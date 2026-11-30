@@ -1,5 +1,7 @@
 # DEV-125：Windows SolidWorks 解析服務與 OpenSWX 退役
 
+> **2026-11-27 架構後續。**以下個人裝置的登錄與單一 Principal 契約繼續適用於個人裝置。[DEV-131](DEV-131-shared-windows-cad-parser.md) 是公司指定共用主機模式的目標契約，取代本文件原先排除共用主機的部署選擇。匿名、固定帳號及跨裝置共用憑證的禁止條件同樣適用於共用主機。
+
 狀態：`CLOSED_BY_SCOPE_DECISION / RELEASED_PDF_PREVIEW_PASS / 125-C_OPENSWX_EXIT_COMPLETE`。`.1405` 安裝與 Google 自助連結已由使用者在正式環境完成；外部 Chrome PDF 預覽 corrective 已發布並記錄 PASS。使用者明確決定不再執行三角色、原生三格式、Windows lifecycle／撤權／離線及 redaction 正式驗證，這些維持 `NOT_EXECUTED_NOT_PASS`，不阻擋本任務結案。§3～9 保留資料／API／架構契約，§11.6～11.14 保留歷史收據及首敗，最新結案處置見 §11.15。
 
 > **2026-10-28 取代聲明：**本次使用者定案完整取代 PR #533 草案的匿名 worker、固定 `windows-parser` 身分、共用 API key、任何可連線 caller 可下載 CAD／取得 Document Manager key／claim／complete，以及「使用者已接受匿名風險」等敘述。使用者從未授權匿名開放。所有 Windows 解析請求必須來自公司 Google SSO 自助連結後建立的單機、單一 Principal、可撤銷裝置身分；無此身分一律拒絕。PR #533 未完成 merge 不得成為實作或發布來源。

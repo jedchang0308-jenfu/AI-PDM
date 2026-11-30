@@ -21,6 +21,7 @@ export async function GET(request: Request, context: { params: Promise<{ session
       sourceId: requireSafeRecognitionId(sourceId, "RECOGNITION_SOURCE_ID_INVALID"),
       workerId: requireSafeRecognitionId(workerId, "RECOGNITION_WORKER_ID_INVALID"),
       ownerPrincipalId: actor.ownerPrincipalId,
+      companyParser: actor.companyParser,
       leaseBasis
     });
     const safeName = result.fileName.replace(/[\r\n"\\]/gu, "_").slice(0, 180) || "source.bin";

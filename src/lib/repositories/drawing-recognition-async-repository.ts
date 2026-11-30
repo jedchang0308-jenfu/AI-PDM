@@ -44,8 +44,11 @@ import type { VerifiedPrincipalRequest } from '@/lib/jenfu-principal-request-gua
 import { principalJobInitiatorFromVerifiedRequest } from '@/lib/principal-job-authority';
 import { requireRecognitionImpactCapabilities, requireRecognitionJobAuthority } from '@/lib/principal-recognition-capability';
 import type { RecognitionLeaseBasis } from '@/lib/recognition-worker-lease';
+import { personalCompanyParserClaimFilter, readCompanyParserLeaseGeneration, readCompanyParserWorkStatus, type CompanyParserJobScope } from "@/lib/windows-service-company-dispatch";
+import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
 type SessionRow = {
+  company_dispatch?: boolean;
   id: string;
   company_id: string;
   source_context_type: DrawingRecognitionSourceContextType;
@@ -79,7 +82,17 @@ type SessionRow = {
   formalized_by: string | null;
   formalized_at: string | null;
   worker_completion_json?: unknown;
+  company_dispatch_lease_generation?: string | null;
 };
+
+async function recognitionLeaseOwnerMatches(client: AsyncDatabaseClient, session: SessionRow,
+  scope: CompanyParserJobScope, lock: boolean) {
+  if (!scope.companyParser) return Boolean(scope.ownerPrincipalId && session.initiator_principal_id === scope.ownerPrincipalId);
+  if (scope.companyParser.companyId !== session.company_id) return false;
+  if (!session.heartbeat_at || !(new Date(session.heartbeat_at).getTime() >= Date.now() - 60_000)) return false;
+  const generation = await readCompanyParserLeaseGeneration(client, scope.companyParser, lock);
+  return generation !== null && String(session.company_dispatch_lease_generation) === generation;
+}
 
 type SourceRow = {
   id: string;
@@ -173,6 +186,7 @@ type FileSourceRow = {
 type ScopeRow = { drawing_id: string | null; drawing_revision_id: string | null; owner_id: string | null };
 
 export type RecognitionSessionProjection = ReturnType<typeof mapSession> & {
+  parserStatus?: CompanyParserWorkStatus | null;
   sources: Array<ReturnType<typeof mapSource>>;
   candidates: Array<ReturnType<typeof mapCandidate> & { observations: Array<ReturnType<typeof mapObservation>> }>;
   reviewGroups: RecognitionReviewGroup[];
@@ -831,6 +845,9 @@ export class DrawingRecognitionAsyncRepository {
     const pdfOcrSources = projectPdfOcrSources(sources, adapterResults, mappedCandidates);
     return {
       ...mapSession(session),
+      parserStatus: session.company_dispatch && ["queued", "extracting"].includes(session.status)
+        && sources.some(source => /^(slddrw|sldasm|sldprt)$/i.test(source.file_ext.replace(/^\./, "")))
+        ? await readCompanyParserWorkStatus(this.client, { companyId, reference: session.id, capability: "solidworks_document_manager" }) : null,
       conflictCount: effectiveConflictCount,
       sources: sources.map(mapSource),
       candidates: mappedCandidates,
@@ -924,7 +941,7 @@ export class DrawingRecognitionAsyncRepository {
     return { ...mapSession(row), conflictCount: await this.effectiveConflictCount(row.id), sourceAssetIds: sources.map((source) => source.file_asset_id) };
   }
 
-  async claimJob(input: {
+  async claimJob(input: CompanyParserJobScope & {
     workerId: string;
     companyId: string;
     ownerPrincipalId?: string;
@@ -944,12 +961,15 @@ export class DrawingRecognitionAsyncRepository {
         throw new DrawingRecognitionError("RECOGNITION_JOB_TARGET_INVALID", "辨識工作公司範圍不符。", 400);
       }
       const browserBaseline = Boolean(input.targetSessionId) && input.workerId.startsWith("browser-baseline-");
-      if (client.kind === "postgres" && !browserBaseline && !input.ownerPrincipalId?.trim()) return null;
+      if (client.kind === "postgres" && !browserBaseline && !input.companyParser && !input.ownerPrincipalId?.trim()) return null;
+      const generation = input.companyParser ? await readCompanyParserLeaseGeneration(client, input.companyParser, true) : null;
+      if (input.companyParser && (generation === null || input.companyParser.companyId !== input.companyId || browserBaseline)) return null;
       const targetFilter = input.targetSessionId
         ? "AND id = :targetSessionId"
         : "";
       const ownerFilter = client.kind === "postgres" && !browserBaseline
-        ? "AND initiator_principal_id=:ownerPrincipalId"
+        ? input.companyParser ? "AND job.company_dispatch"
+          : `AND initiator_principal_id=:ownerPrincipalId AND (${personalCompanyParserClaimFilter})`
         : "";
       const claimableState = input.targetSessionId
         ? "status = 'queued'"
@@ -958,13 +978,13 @@ export class DrawingRecognitionAsyncRepository {
            OR (status = 'extracting' AND heartbeat_at IS NOT NULL AND heartbeat_at < :staleBefore)
          )`;
       const session = await client.queryOne<SessionRow>(
-        `SELECT * FROM drawing_recognition_sessions
+        `SELECT * FROM drawing_recognition_sessions job
          WHERE company_id = :companyId AND attempt_count < :maxAttempts AND ${claimableState} ${targetFilter}
            ${ownerFilter}
            AND (:allowNativeSources=0 OR EXISTS (
              SELECT 1 FROM drawing_recognition_sources native_source
-             WHERE native_source.session_id=drawing_recognition_sessions.id
-               AND native_source.company_id=drawing_recognition_sessions.company_id
+             WHERE native_source.session_id=job.id
+               AND native_source.company_id=job.company_id
                AND LOWER(REPLACE(native_source.file_ext,'.','')) IN ('sldprt','sldasm','slddrw')
            ))
          ORDER BY priority ASC, created_at ASC LIMIT 1${lock}`,
@@ -981,15 +1001,26 @@ export class DrawingRecognitionAsyncRepository {
       );
       if (!session) return null;
       if (client.kind === "postgres") {
-        if (!browserBaseline && session.initiator_principal_id !== input.ownerPrincipalId) return null;
-        await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: !browserBaseline });
+        if (!browserBaseline && !input.companyParser && session.initiator_principal_id !== input.ownerPrincipalId) return null;
+        try {
+          await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: !browserBaseline });
+          if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
+        } catch (error) {
+          if (!input.companyParser || !(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status)) throw error;
+          await client.execute(`UPDATE drawing_recognition_sessions SET status='failed', error_code=:code,
+            error_summary=:summary, locked_by=NULL, locked_at=NULL, heartbeat_at=NULL, updated_at=:timestamp,
+            row_version=row_version+1 WHERE id=:id AND company_id=:companyId`,
+          { id: session.id, companyId: input.companyId, code: error.code, summary: error.message, timestamp });
+          return null;
+        }
       }
       await client.execute(
         `UPDATE drawing_recognition_sessions SET status = 'extracting', locked_by = :workerId, locked_at = :timestamp,
            heartbeat_at = :timestamp, attempt_count = attempt_count + 1, row_version = row_version + 1, updated_at = :timestamp,
            error_code = NULL, error_summary = NULL, worker_completion_json = NULL
+           ${client.kind === "postgres" ? ", company_dispatch_lease_generation=:generation" : ""}
          WHERE id = :id AND company_id = :companyId`,
-        { id: session.id, companyId: input.companyId, workerId: input.workerId, timestamp }
+        { id: session.id, companyId: input.companyId, workerId: input.workerId, timestamp, generation }
       );
       const sources = await client.query<SourceRow>(
         `SELECT source.*, asset.original_path, asset.storage_provider, asset.storage_key
@@ -1056,7 +1087,7 @@ export class DrawingRecognitionAsyncRepository {
     });
   }
 
-  async heartbeatJob(input: { sessionId: string; workerId: string; ownerPrincipalId?: string; leaseBasis: RecognitionLeaseBasis }) {
+  async heartbeatJob(input: CompanyParserJobScope & { sessionId: string; workerId: string; leaseBasis: RecognitionLeaseBasis }) {
     await this.client.transaction(async (client) => {
       const lock = client.kind === "postgres" ? " FOR UPDATE" : "";
       const session = await client.queryOne<SessionRow>(
@@ -1064,12 +1095,12 @@ export class DrawingRecognitionAsyncRepository {
          WHERE id=:sessionId AND company_id=:companyId AND status='extracting' AND locked_by=:workerId
            AND source_set_fingerprint=:sourceSetFingerprint AND attempt_count=:attemptCount AND locked_at=:lockedAt${lock}`,
         { ...input, ...input.leaseBasis });
-      if (!session || (client.kind === "postgres" && (!input.ownerPrincipalId ||
-          session.initiator_principal_id !== input.ownerPrincipalId))) {
+      if (!session || (client.kind === "postgres" && !await recognitionLeaseOwnerMatches(client, session, input, true))) {
         throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409);
       }
       if (client.kind === "postgres") await requireRecognitionJobAuthority(client, session,
         { requireCurrentPolicy: !input.workerId.startsWith("browser-baseline-") });
+      if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
       const updated = await client.queryOne<{ id: string }>(
         `UPDATE drawing_recognition_sessions SET heartbeat_at=:timestamp,updated_at=:timestamp
          WHERE id=:sessionId AND company_id=:companyId AND status='extracting' AND locked_by=:workerId
@@ -1079,15 +1110,15 @@ export class DrawingRecognitionAsyncRepository {
     });
   }
 
-  async getClaimedSourceForWorker(input: { sessionId: string; sourceId: string; workerId: string;
-    ownerPrincipalId?: string; leaseBasis: RecognitionLeaseBasis }) {
+  async getClaimedSourceForWorker(input: CompanyParserJobScope & { sessionId: string; sourceId: string; workerId: string;
+    leaseBasis: RecognitionLeaseBasis }) {
     const session = await this.client.queryOne<SessionRow>(
       `SELECT * FROM drawing_recognition_sessions WHERE id=:sessionId AND company_id=:companyId
         AND source_set_fingerprint=:sourceSetFingerprint AND attempt_count=:attemptCount AND locked_at=:lockedAt`,
       { sessionId: input.sessionId, ...input.leaseBasis }
     );
     if (!session || session.status !== "extracting" || session.locked_by !== input.workerId ||
-        (this.client.kind === "postgres" && (!input.ownerPrincipalId || session.initiator_principal_id !== input.ownerPrincipalId))) {
+        (this.client.kind === "postgres" && !await recognitionLeaseOwnerMatches(this.client, session, input, false))) {
       throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409, true);
     }
     if (await requireRecognitionJobAuthority(this.client, session,
@@ -1170,7 +1201,7 @@ export class DrawingRecognitionAsyncRepository {
     };
   }
 
-  async completeJob(input: { sessionId: string; workerId: string; ownerPrincipalId?: string;
+  async completeJob(input: CompanyParserJobScope & { sessionId: string; workerId: string;
     leaseBasis: RecognitionLeaseBasis; results: DrawingRecognitionAdapterCompletion[] }) {
     if (input.results.length > 64) throw new DrawingRecognitionError("RECOGNITION_RESULT_LIMIT", "辨識 adapter 結果數量超過限制。", 400);
     return this.client.transaction(async (client) => {
@@ -1182,7 +1213,7 @@ export class DrawingRecognitionAsyncRepository {
       const browserBaseline = input.workerId.startsWith("browser-baseline-");
       if (!session || session.status !== "extracting" || session.locked_by !== input.workerId ||
           (client.kind === "postgres" && !browserBaseline &&
-            (!input.ownerPrincipalId || session.initiator_principal_id !== input.ownerPrincipalId))) {
+            !await recognitionLeaseOwnerMatches(client, session, input, true))) {
         throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409);
       }
       if (await requireRecognitionJobAuthority(client, session,

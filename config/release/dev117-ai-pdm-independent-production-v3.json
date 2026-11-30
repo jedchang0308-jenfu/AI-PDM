@@ -557,6 +557,11 @@
         "order": 50,
         "path": "db/postgres/109_dev129_assembly_packages.sql",
         "sha256": "eb785318dc49e76579d75079e1e10d80997b8bf0f9828393438cc7d51f2c0800"
+      },
+      {
+        "order": 51,
+        "path": "db/postgres/111_dev131_shared_windows_cad_parser.sql",
+        "sha256": "d7a789b1a295f9674dd115cb3f271e79edca0f4e0ba84cf2cc3fc3be75ae6113"
       }
     ]
   },

@@ -16,6 +16,7 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import { assemblyBomProjection, normalizeAssemblyQuantity, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
 import { deriveAssemblySelectionFromCache } from "@/lib/drawing-assembly-cache";
+import { readCompanyParserWorkStatus } from "@/lib/windows-service-company-dispatch";
 
 export const ASSEMBLY_PACKAGE_LIMITS = { chunkBytes: 8 * 1024 * 1024, maxArchiveBytes: 256 * 1024 * 1024 };
 export const assemblyJson = <T>(value: unknown, fallback: T): T => {
@@ -37,7 +38,7 @@ export type AssemblyPackageRow = {
   active_at: string | Date | null; superseded_at: string | Date | null; diagnostic: string | null;
 };
 export type AssemblyAnalysisRow = { id: string; status: string; raw_result_json:string|null; result_json: string | null; result_digest: string | null;
-  overrides_json: string; draft_version: number; parser_version: string | null };
+  overrides_json: string; draft_version: number; parser_version: string | null; company_dispatch?: boolean };
 export async function readAssemblyPackage(client: AsyncDatabaseClient, companyId: string, packageId: string, options: {lock?: boolean} = {}) {
   return client.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND id=:packageId${options.lock && client.kind === "postgres" ? " FOR UPDATE" : ""}`, { companyId, packageId });
 }
@@ -96,6 +97,8 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
   const assemblyKeys = new Set(manifest?.assemblyEntryKeys);
   const entriesByKey = new Map(manifest?.entries.map(entry => [entry.entryKey, entry.relativePath]));
   return { packageId: pkg.id, fileName: pkg.file_name, byteSize: Number(pkg.byte_size), nextOffset: Number(pkg.next_offset),
+    parserStatus: pkg.status === "accepted" && !pkg.superseded_at && analysis?.company_dispatch && ["queued", "running"].includes(analysis.status)
+      ? await readCompanyParserWorkStatus(client, { companyId: pkg.company_id, reference: analysis.id, capability: "solidworks_document_manager" }) : null,
     status: pkg.status === "accepted" ? analysis?.status ?? "queued" : pkg.status,
     archiveSha256: pkg.archive_sha256, selectionVersion: Number(pkg.selection_version), mainEntryKey: pkg.main_entry_key,
     deliveryConfigurations: assemblyJson<string[]>(pkg.configurations_json, []), primaryConflict: Number(pkg.primary_conflict) === 1,conflictingPrimaryBindingId:pkg.primary_conflict_binding_id,
@@ -321,7 +324,8 @@ export async function assemblyDownloadResponse(pkg: Pick<AssemblyPackageRow,"sta
 }
 
 /** Call after a validated worker result commits. No object I/O runs under a DB lock. */
-export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;companyId:string;packageId:string;selectionVersion:number;mainEntryKey:string;confirmPrimaryReplacement?:boolean;observedBindingId?:string|null}) {
+export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;companyId:string;packageId:string;selectionVersion:number;mainEntryKey:string;confirmPrimaryReplacement?:boolean;observedBindingId?:string|null;
+  requireCurrentLease?:(tx:AsyncDatabaseClient)=>Promise<void>}) {
   const {client,companyId,packageId}=input;
   const pkg=await readAssemblyPackage(client,companyId,packageId);
   if(!pkg || Number(pkg.selection_version)!==input.selectionVersion || pkg.main_entry_key!==input.mainEntryKey) assemblyError("組立包來源已改變");
@@ -336,6 +340,7 @@ export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;
       const work=await new DrawingRevisionWorkAsyncRepository(tx).readWork(tx,companyId,pkg.work_id,true);
       const locked=await readAssemblyPackage(tx,companyId,packageId,{lock:true});
       if(!work || work.handling!=="owner" || !locked?.active_at || locked.superseded_at || Number(locked.selection_version)!==input.selectionVersion) assemblyError("組立包來源已改變");
+      await input.requireCurrentLease?.(tx);
       await tx.execute(`UPDATE drawing_assembly_packages SET primary_conflict=1,primary_conflict_binding_id=:bindingId,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,{id:packageId,bindingId:current.id});
     },{isolationLevel:"serializable"});
     return {bound:false,conflict:true};
@@ -355,7 +360,7 @@ export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;
     context:{idempotencyKey:`assembly-primary:${packageId}:${input.selectionVersion}:${entry.sha256}`,contractToken:await issueCanonicalWorkbenchContract(client,{companyId,actorId:pkg.created_by}),expectedRowVersion:Number(work.row_version)},
     packageBinding:{packageId,selectionVersion:input.selectionVersion,mainEntryKey:input.mainEntryKey,confirmPrimaryReplacement:input.confirmPrimaryReplacement===true,expectedPrimaryBindingId:pkg.primary_conflict_binding_id},
     packageInitiator:parsePrincipalJobInitiator(pkg.initiator_authority_json)??undefined,
-    validatePackageAuthority:async tx=>{const active=await readAssemblyPackage(tx,companyId,packageId);if(!active) assemblyError("組立包不存在",404);await requireAssemblyPackageJobAuthority(tx,active);}
+    validatePackageAuthority:async tx=>{const active=await readAssemblyPackage(tx,companyId,packageId);if(!active) assemblyError("組立包不存在",404);await requireAssemblyPackageJobAuthority(tx,active);await input.requireCurrentLease?.(tx);}
   });
   return {bound:true,conflict:false};
 }

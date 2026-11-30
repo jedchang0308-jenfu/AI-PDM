@@ -11,10 +11,11 @@ import { validateAssemblyAnalysisResult, assemblyResultDigest } from "./assembly
 import { DrawingRevisionWorkAsyncRepository } from "./repositories/drawing-revision-work-async-repository";
 import { mergeAssemblyRawCache, readAssemblyRawCache } from "./drawing-assembly-cache";
 import { isSupportedAssemblyParserVersion } from "./assembly-parser-version";
+import { personalCompanyParserClaimFilter, readCompanyParserLeaseGeneration } from "./windows-service-company-dispatch";
 
-type Actor = Pick<VerifiedWindowsServiceDevice, "id" | "companyId" | "ownerPrincipalId">;
+type Actor = Pick<VerifiedWindowsServiceDevice, "id" | "companyId" | "ownerPrincipalId" | "companyParser">;
 type Job = {
-  id: string; package_id: string; selection_version: number; status: string; lease_version: number;
+  id: string; package_id: string; selection_version: number; status: string; lease_version: number; initiator_principal_id: string;
   lease_token: string | null; lease_owner_id: string | null; live: boolean; result_digest: string | null;
 };
 export type AssemblyLease = { token: string; version: number; packageId: string; selectionVersion: number; archiveSha256: string };
@@ -35,14 +36,17 @@ function manifestOf(pkg: AssemblyPackageRow) {
   return manifest;
 }
 async function ownedJob(tx: AsyncDatabaseClient, actor: Actor, id: string, lock = false) {
+  const generation = actor.companyParser ? await readCompanyParserLeaseGeneration(tx, actor.companyParser, lock) : null;
+  if (actor.companyParser && (generation === null || actor.companyParser.companyId !== actor.companyId)) return null;
   return tx.queryOne<Job>(`SELECT a.*,lease_expires_at>CURRENT_TIMESTAMP AS live FROM drawing_assembly_analysis a
-    WHERE id=:id AND company_id=:companyId AND initiator_principal_id=:principal${lock ? " FOR UPDATE" : ""}`,
-    {id, companyId: actor.companyId, principal: actor.ownerPrincipalId});
+    WHERE id=:id AND company_id=:companyId AND ${actor.companyParser
+      ? "company_dispatch_lease_generation=:generation" : "initiator_principal_id=:principal"}${lock ? " FOR UPDATE" : ""}`,
+    {id, companyId: actor.companyId, principal: actor.ownerPrincipalId ?? null, generation});
 }
 async function checked(tx: AsyncDatabaseClient, actor: Actor, id: string, lease: AssemblyLease, lock = false) {
   if (lock) {
     const identity = await readAssemblyPackage(tx, actor.companyId, lease.packageId);
-    if (!identity || identity.initiator_principal_id !== actor.ownerPrincipalId) reject("ASSEMBLY_LEASE_INVALID",403);
+    if (!identity || (!actor.companyParser && identity.initiator_principal_id !== actor.ownerPrincipalId)) reject("ASSEMBLY_LEASE_INVALID",403);
     await new DrawingRevisionWorkAsyncRepository(tx).readWork(tx,actor.companyId,identity.work_id,true);
   }
   const pkg = await readAssemblyPackage(tx, actor.companyId, lease.packageId, {lock});
@@ -50,7 +54,7 @@ async function checked(tx: AsyncDatabaseClient, actor: Actor, id: string, lease:
   if (!pkg || !job || job.status !== "running" || !job.live || job.lease_owner_id !== actor.id ||
       job.lease_token !== lease.token || job.lease_version !== lease.version || job.package_id !== pkg.id ||
       job.selection_version !== lease.selectionVersion || pkg.selection_version !== job.selection_version ||
-      pkg.archive_sha256 !== lease.archiveSha256 || pkg.initiator_principal_id !== actor.ownerPrincipalId) reject("ASSEMBLY_LEASE_INVALID", 403);
+      pkg.archive_sha256 !== lease.archiveSha256 || pkg.initiator_principal_id !== job.initiator_principal_id) reject("ASSEMBLY_LEASE_INVALID", 403);
   await requireAssemblyPackageJobAuthority(tx, pkg);
   return pkg;
 }
@@ -60,20 +64,24 @@ export function verifyAssemblyLease(actor: Actor, id: string, lease: AssemblyLea
 export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string) {
   if(!isSupportedAssemblyParserVersion(parserVersion))reject("ASSEMBLY_PARSER_VERSION_UNSUPPORTED",426);
   return getAsyncDatabaseClient().transaction(async tx => {
-    const candidates = await tx.query<{id:string;package_id:string;work_id:string}>(`SELECT a.id,a.package_id,p.work_id
-      FROM drawing_assembly_analysis a JOIN drawing_assembly_packages p ON p.company_id=a.company_id AND p.id=a.package_id
-      AND p.selection_version=a.selection_version WHERE a.company_id=:company AND a.initiator_principal_id=:principal
-      AND p.active_at IS NOT NULL AND p.superseded_at IS NULL AND (a.status='queued' OR
-      (a.status='running' AND a.lease_expires_at<=CURRENT_TIMESTAMP)) ORDER BY a.created_at,a.id LIMIT 20`,
-      {company:actor.companyId, principal:actor.ownerPrincipalId});
+    const generation = actor.companyParser ? await readCompanyParserLeaseGeneration(tx, actor.companyParser, true) : null;
+    if (actor.companyParser && (generation === null || actor.companyParser.companyId !== actor.companyId)) return null;
+    const scope = actor.companyParser ? "job.company_dispatch"
+      : `job.initiator_principal_id=:principal AND (${personalCompanyParserClaimFilter})`;
+    const candidates = await tx.query<{id:string;package_id:string;work_id:string}>(`SELECT job.id,job.package_id,p.work_id
+      FROM drawing_assembly_analysis job JOIN drawing_assembly_packages p ON p.company_id=job.company_id AND p.id=job.package_id
+      AND p.selection_version=job.selection_version WHERE job.company_id=:company AND ${scope}
+      AND p.active_at IS NOT NULL AND p.superseded_at IS NULL AND (job.status='queued' OR
+      (job.status='running' AND job.lease_expires_at<=CURRENT_TIMESTAMP)) ORDER BY job.created_at,job.id LIMIT 20`,
+      {company:actor.companyId, principal:actor.ownerPrincipalId ?? null});
     for (const candidate of candidates) {
       await new DrawingRevisionWorkAsyncRepository(tx).readWork(tx,actor.companyId,candidate.work_id,true);
       const pkg = await readAssemblyPackage(tx, actor.companyId, candidate.package_id,{lock:true});
       if (!pkg || !pkg.active_at || pkg.superseded_at) continue;
-      const available = await tx.queryOne<{attempts:number}>(`SELECT attempts FROM drawing_assembly_analysis
+      const available = await tx.queryOne<{attempts:number;initiator_principal_id:string}>(`SELECT attempts,initiator_principal_id FROM drawing_assembly_analysis
         WHERE id=:id AND selection_version=:version AND (status='queued' OR (status='running' AND lease_expires_at<=CURRENT_TIMESTAMP))
         FOR UPDATE SKIP LOCKED`,{id:candidate.id,version:pkg.selection_version});
-      if (!available) continue;
+      if (!available || available.initiator_principal_id !== pkg.initiator_principal_id) continue;
       try { await requireAssemblyPackageJobAuthority(tx, pkg); }
       catch (error) {
         if (![403,404,409].includes(Number((error as {status?:number}).status))) throw error;
@@ -88,8 +96,9 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
       const token = randomUUID();
       const row = await tx.queryOne<{lease_version:number}>(`UPDATE drawing_assembly_analysis SET status='running',
         lease_version=lease_version+1, lease_owner_id=:owner,lease_token=:token,attempts=attempts+1,parser_version=:parserVersion,
-        lease_expires_at=CURRENT_TIMESTAMP+interval '90 seconds',updated_at=CURRENT_TIMESTAMP WHERE id=:id RETURNING lease_version`,
-        {id:candidate.id,owner:actor.id,token,parserVersion});
+        lease_expires_at=CURRENT_TIMESTAMP+interval '90 seconds',updated_at=CURRENT_TIMESTAMP,
+        company_dispatch_lease_generation=:generation WHERE id=:id RETURNING lease_version`,
+        {id:candidate.id,owner:actor.id,token,parserVersion,generation});
       const leaseBasis = {token,version:row!.lease_version,packageId:pkg.id,selectionVersion:pkg.selection_version,archiveSha256:pkg.archive_sha256};
       const manifest = manifestOf(pkg);
       const selected = assemblyJson<string[]>(pkg.configurations_json,[]);
@@ -111,7 +120,12 @@ export async function pulseAssembly(actor: Actor, id: string, lease: AssemblyLea
   });
 }
 export async function assemblyJobContent(actor: Actor, id: string, lease: AssemblyLease) {
-  return assemblyDownloadResponse(await verifyAssemblyLease(actor,id,lease));
+  const response = await assemblyDownloadResponse(await verifyAssemblyLease(actor,id,lease));
+  if (actor.companyParser) {
+    try { await verifyAssemblyLease(actor,id,lease); }
+    catch (error) { await response.body?.cancel(); throw error; }
+  }
+  return response;
 }
 export async function assemblyJobReceipt(actor: Actor,id: string) {
   const job = await ownedJob(getAsyncDatabaseClient(),actor,id);
@@ -137,7 +151,8 @@ export async function finishAssembly(actor: Actor, id: string, lease: AssemblyLe
     return result;
   });
   if (result.mainEntryKey) await bindAssemblyPackageMain({client,companyId:actor.companyId,packageId:lease.packageId,
-    selectionVersion:lease.selectionVersion,mainEntryKey:result.mainEntryKey});
+    selectionVersion:lease.selectionVersion,mainEntryKey:result.mainEntryKey,
+    requireCurrentLease: actor.companyParser ? async tx => { await checked(tx,actor,id,lease,true); } : undefined});
   return client.transaction(async tx => {
     const pkg = await checked(tx,actor,id,lease,true);
     const projected = await projectAssemblyAnalysisResult(tx,pkg,result);

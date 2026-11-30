@@ -29,7 +29,7 @@ const actor: VerifiedWindowsServiceDevice = {
     instanceId: "instance-one", serviceVersion: "test", protocolVersion: 1,
     ownerPrincipalId: "principal-one",
     registeredBy: "profile-one", registeredAt: "2026-10-23T00:00:00.000Z",
-    lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1
+    lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1, isCompanyParser: false
   },
   purposes: ["preview_jobs", "preview_heartbeat", "recognition_jobs", "recognition_heartbeat", "settings_secret_probe", "solidworks_credential"],
   capabilities: ["solidworks_3d_preview_png", "solidworks_2d_preview_png", "solidworks_document_manager"]

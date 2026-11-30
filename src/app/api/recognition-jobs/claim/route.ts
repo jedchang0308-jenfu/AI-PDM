@@ -18,6 +18,7 @@ export async function POST(request: Request) {
       workerId: actor.id,
       companyId: actor.companyId,
       ownerPrincipalId: actor.ownerPrincipalId,
+      companyParser: actor.companyParser,
       maxAttempts: Number(body.maxAttempts ?? 2),
       allowNativeSources: body.allowNativeSources !== false
     });

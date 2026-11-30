@@ -1,5 +1,8 @@
 "use client";
 
+import { CompanyParserWorkNotice } from "./company-parser-work-notice";
+import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch } from "lucide-react";
 import {
@@ -96,6 +99,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   conflictCount: number;
   errorSummary: string | null;
   adapterHealth?: { nativeMetadata: NativeMetadataHealth | null };
+  parserStatus?: CompanyParserWorkStatus | null;
   sources: Array<{ id: string; fileName: string; sourceRole: string }>;
   candidates: Candidate[];
   reviewGroups?: ReviewGroup[];
@@ -921,7 +925,9 @@ export function DrawingRecognitionWorkspacePanel({
         <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>尚無可辨識的檔案</strong><span>檔案上傳完成後，系統會自動開始辨識。</span></div>
       ) : null}
 
-      {recognitionProcessing ? <div className="dev079-recognition-state" role="status"><LoaderCircle className="spin" size={18} /><strong>智慧辨識處理中</strong><span>完成後會自動顯示辨識結果。</span></div> : null}
+      {recognitionProcessing && session?.parserStatus
+        ? <CompanyParserWorkNotice status={session.parserStatus} onRefresh={() => void loadSession(session.id, true)} />
+        : recognitionProcessing && <div className="dev079-recognition-state" role="status"><LoaderCircle className="spin" size={18} /><strong>智慧辨識處理中</strong><span>完成後會自動顯示辨識結果。</span></div>}
 
       {session && !recognitionProcessing ? <div className="dev130-recognition-source-summary" role="status">
         {!hasPdfSource ? <><strong>{session.adapterHealth?.nativeMetadata && !["ready", "empty"].includes(session.adapterHealth.nativeMetadata.state) ? "原生檔屬性辨識未完整完成" : "已完成原生檔屬性辨識"}</strong><span>未提供 PDF，因此未辨識圖框與圖面文字。</span></>

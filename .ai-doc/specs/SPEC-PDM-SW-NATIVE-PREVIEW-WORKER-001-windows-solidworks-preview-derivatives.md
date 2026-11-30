@@ -1,5 +1,7 @@
 # SPEC-PDM-SW-NATIVE-PREVIEW-WORKER-001 - Windows SolidWorks Native Preview Derivatives
 
+> **2026-11-27 架構後續。**本文件的原生預覽生命週期及來源驗證仍適用。個人裝置沿用 DEV-125。公司指定共用主機依 [DEV-131](DEV-131-shared-windows-cad-parser.md) 的裝置與派工授權契約。
+
 ## 現行後續入口（2026-10-28）
 
 Windows 安裝、裝置清單／撤銷、原生解析整合及 OpenSWX 拆除統一交付 [DEV-125](DEV-125-windows-solidworks-service-and-openswx-retirement.md)。每位有效 AI-PDM 使用者在自己的 Windows 電腦安裝並經公司 Google SSO 自助連結；不使用公司共用常開解析主機，也不需要 PDM 管理員逐台核准。本 SPEC 保留既有 queue／derivative／source hash／quality／預覽生命週期契約供重用，不另維護一套裝置資料或產品排程。

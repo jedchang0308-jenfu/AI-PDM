@@ -4,6 +4,7 @@
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
 - PNG 簡易預覽、選配 PDF 辨識與正式版檔案門檻（DEV-130） [任務入口](dev_task.md#dev-130-png-preview-optional-pdf-formal-file-gate) · [開發契約](specs/DEV-130-png-preview-optional-pdf-formal-file-gate.md)
+- 公司共用 Windows 解析機與故障引導（DEV-131） [任務入口](dev_task.md#dev-131-shared-windows-cad-parser) · [開發契約](specs/DEV-131-shared-windows-cad-parser.md)
 
 
 ## DEV-126 地端 SSO 與前端權限投影（Local Principal Sandbox 實作中）
@@ -16,7 +17,7 @@
 
 ## DEV-122／124 結案與 DEV-125 唯一後續入口（2026-10-28）
 
-現行規劃從 [DEV-125 Windows SolidWorks 解析服務與 OpenSWX 退役](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md) → [Windows worker ADR](decisions/ADR-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-worker-derivative-boundary.md) → [Native preview SPEC](specs/SPEC-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-solidworks-preview-derivatives.md) → [QA／驗收 JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json) → [任務入口](dev_task.md#dev-125-windows-service)。最新權威是每位 active AI-PDM 使用者在自己的 Windows 電腦安裝並經公司 Google SSO 自助連結；無人工註冊碼、無管理員逐台核准、無匿名／固定／共用 worker 身分。
+個人裝置契約及發布證據從 [DEV-125 Windows SolidWorks 解析服務與 OpenSWX 退役](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md) → [Windows worker ADR](decisions/ADR-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-worker-derivative-boundary.md) → [Native preview SPEC](specs/SPEC-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-solidworks-preview-derivatives.md) → [QA／驗收 JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json) → [任務入口](dev_task.md#dev-125-windows-service)。公司共用主機的目標契約見 [DEV-131](specs/DEV-131-shared-windows-cad-parser.md)。
 
 [DEV-122](specs/DEV-122-ai-pdm-internal-function-issues.md#dev122-closure-handoff-20261027) 為 `CLOSED_PARTIAL_HANDOFF`；[DEV-124](specs/DEV-124-openswx-worker-independent-repair.md) 為 `CLOSED_CANCELLED_REPLACED / RETIREMENT_COMPLETED_BY_DEV-125`。DEV-125 為 `CLOSED_BY_SCOPE_DECISION / RELEASED_PDF_PREVIEW_PASS / 125-C EXIT COMPLETE`。`.1405` 安裝／Google 連結已由使用者完成；A0001 PDF corrective 已發布，外部 Chrome 預覽記錄 PASS。#535 official interop 保留，#533 已撤回未合併；089 immutable、090 已套用；OrgMaster 無裝置 writer／安裝管理責任。
 

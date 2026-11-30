@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ job
   if (!leaseBasis) return NextResponse.json({ error: "INVALID_PREVIEW_LEASE" }, { status: 400 });
   try {
     const accepted = await heartbeatPreviewJobAsync(getAsyncDatabaseClient(), {
-      jobId, workerId, ownerPrincipalId: actor.ownerPrincipalId, leaseBasis
+      jobId, workerId, ownerPrincipalId: actor.ownerPrincipalId, companyParser: actor.companyParser, leaseBasis
     });
     return accepted
       ? NextResponse.json({ ok: true, leaseProtocolVersion: previewLeaseProtocolVersion })

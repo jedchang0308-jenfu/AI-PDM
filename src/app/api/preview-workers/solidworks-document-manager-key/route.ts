@@ -8,6 +8,7 @@ import { hasClaimedPreviewSourceAccessAsync } from "@/lib/preview-derivatives";
 import { decodePreviewLeaseHeader, previewLeaseHeader } from "@/lib/preview-worker-lease";
 import { decodeRecognitionLeaseHeader, recognitionLeaseHeader } from "@/lib/recognition-worker-lease";
 import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-recognition-async-repository";
+import { hasCompanyParserCheckLease } from "@/lib/windows-service-company-dispatch";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,9 @@ async function ownsCurrentNativeJob(request: Request, actor: VerifiedWorkloadAct
   const jobId = query.get("jobId");
   if (!jobId || !/^[A-Za-z0-9._:-]{1,180}$/u.test(jobId)) return false;
   const client = getAsyncDatabaseClient();
+  if (kind === "company_parser_check") {
+    return Boolean(actor.companyParser && await hasCompanyParserCheckLease(client, actor.companyParser, jobId));
+  }
   if (kind === "assembly_analysis") {
     await verifyAssemblyLease(actor, jobId, readAssemblyLease(request));
     return true;
@@ -25,7 +29,7 @@ async function ownsCurrentNativeJob(request: Request, actor: VerifiedWorkloadAct
     const leaseBasis = decodePreviewLeaseHeader(request.headers.get(previewLeaseHeader));
     if (!leaseBasis || leaseBasis.companyId !== actor.companyId) return false;
     return hasClaimedPreviewSourceAccessAsync(client, {
-      jobId, workerId: actor.id, ownerPrincipalId: actor.ownerPrincipalId, leaseBasis
+      jobId, workerId: actor.id, ownerPrincipalId: actor.ownerPrincipalId, companyParser: actor.companyParser, leaseBasis
     });
   }
   if (kind === "recognition") {
@@ -35,7 +39,7 @@ async function ownsCurrentNativeJob(request: Request, actor: VerifiedWorkloadAct
         leaseBasis.companyId !== actor.companyId) return false;
     const source = await client.transaction(snapshot => new DrawingRecognitionAsyncRepository(snapshot)
       .getClaimedSourceForWorker({ sessionId: jobId, sourceId, workerId: actor.id,
-        ownerPrincipalId: actor.ownerPrincipalId, leaseBasis }),
+        ownerPrincipalId: actor.ownerPrincipalId, companyParser: actor.companyParser, leaseBasis }),
     { isolationLevel: "repeatable_read", readOnly: true });
     return /\.(?:sldprt|sldasm|slddrw)$/iu.test(source.fileName);
   }

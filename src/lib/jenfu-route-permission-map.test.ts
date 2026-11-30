@@ -10,7 +10,7 @@ import type { JenfuRouteDiscriminator } from "@/lib/jenfu-route-permission-map";
 
 describe("DEV-121 route authorization manifest", () => {
   it("retires the auxiliary context policies and preserves the exact denominator", () => {
-    expect(JENFU_ROUTE_PERMISSION_MAP.denominator).toEqual({ uniqueFiles: 167, uniqueMethods: 192, policyEntries: 202 });
+    expect(JENFU_ROUTE_PERMISSION_MAP.denominator).toEqual({ uniqueFiles: 167, uniqueMethods: 193, policyEntries: 203 });
     const path = "src/app/api/numbering/openswx-metadata/drawing_revision/own-context/route.ts";
     expect(resolveJenfuRoutePolicy(path, "GET", { expectedPermissionCode: "numbering.recognition.review" })).toBeNull();
     expect(resolveJenfuRoutePolicy(path, "POST", { expectedPermissionCode: "numbering.recognition.run" })).toBeNull();
@@ -24,6 +24,15 @@ describe("DEV-121 route authorization manifest", () => {
   });
   it("checks the declared denominator against actual entries and routes", () => {
     expect(validateJenfuRoutePermissionMap()).toEqual(JENFU_ROUTE_PERMISSION_MAP.denominator);
+  });
+
+  it("includes the company parser device registration route policy", () => {
+    expect(resolveJenfuRoutePolicy("src/app/api/settings/windows-service/devices/route.ts", "POST", {}))
+      .toMatchObject({
+        authorizationMode: "authenticated_domain",
+        permissionCode: null,
+        scopeResolver: "workspace"
+      });
   });
 
   it("fails closed on stale denominator or duplicate policy keys", () => {

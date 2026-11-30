@@ -234,7 +234,8 @@ test("DEV-125A active users self-link while PDM managers retain emergency scope"
     "src/app/api/settings/windows-service/installer/route.ts"
   ]);
   const entries = routeMap.entries.filter((row) => expected.has(row.path));
-  assert.equal(entries.length, 4);
+  assert.equal(entries.length, 5);
+  assert.deepEqual(entries.filter(row => row.path.endsWith("/devices/route.ts")).map(row => row.method).sort(), ["GET", "POST"]);
   assert.deepEqual(new Set(entries.map((row) => row.permissionCode)), new Set([null]));
   assert.deepEqual(new Set(entries.map((row) => row.authorizationMode)), new Set(["authenticated_domain"]));
   assert.ok(entries.some((row) => row.preservedGuards.includes("owner-only self revoke")));

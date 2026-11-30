@@ -9,12 +9,11 @@ const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
  * admission, empty unrelated queues and the in-memory key broker are adapters.
  * Package/lease/content/completion requests go through the actual route handlers. */
 export async function verifyAssemblyLiveWorker({archivePath,extractorPath,dispatch,readDocumentManagerKey,validateKeyLease,
-  onDeviceCredential,outputDirectory,timeoutMs=240000}) {
+  onDeviceCredential,outputDirectory,workerId="test-device:instance",token=randomBytes(32).toString("base64url"),timeoutMs=240000}) {
   const root=process.cwd(),temporaryBase=path.join(root,".tmp");
   await fs.mkdir(temporaryBase,{recursive:true});
   const temporary=await fs.mkdtemp(path.join(temporaryBase,"dev129-live-worker-"));
   const previousFetch=globalThis.fetch,previousProgramData=process.env.ProgramData;
-  const workerId="test-device:instance",token=randomBytes(32).toString("base64url");
   const origin="https://dev129-task-owned.invalid";
   const calls=[],logs=[];let stopped=false,completion=null,keyMaterial=null,workerFailure=null;
   let workerPromise;

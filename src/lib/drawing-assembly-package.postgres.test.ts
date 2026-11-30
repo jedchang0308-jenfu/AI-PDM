@@ -16,8 +16,10 @@ import {GET as collectionGET,POST as collectionPOST} from "../app/api/pdm/drawin
 import {PUT as contentPUT} from "../app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/content/route";
 import {POST as finalizePOST} from "../app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/finalize/route";
 import {claimAssemblyAnalysis,assemblyJobContent,assemblyJobReceipt,finishAssembly,pulseAssembly,verifyAssemblyLease,readAssemblyLease} from "./assembly-analysis-jobs";
+import { readCompanyParserLeaseGeneration, readCompanyParserWorkStatus } from "./windows-service-company-dispatch";
+import type { CompanyParserInstance } from "./windows-service-company-dispatch";
 
-const state=vi.hoisted(()=>({client:null as unknown as AsyncDatabaseClient,allowed:true,bytes:true,revoked:false,updateAllowed:true,realWorkRepo:false,deviceToken:"",workerId:"test-device:instance"}));
+const state=vi.hoisted(()=>({client:null as unknown as AsyncDatabaseClient,allowed:true,bytes:true,revoked:false,updateAllowed:true,realWorkRepo:false,deviceToken:"",workerId:"test-device:instance",companyParser:undefined as CompanyParserInstance|undefined}));
 const verified={session:{contractVersion:"jenfu.ai-pdm-session.v2",appId:"ai-pdm",principalId:"principal",employeeId:"employee",identityIssuer:"fixture-issuer",identitySubject:"fixture-subject",profileVersion:1,accountLifecycleVersion:1,authEpoch:0,authenticatedAt:"2026-11-19T00:00:00Z",issuedAt:"2026-11-19T00:00:00Z"},profile:{pdmUserId:"user",companyId:"company"}} as VerifiedPrincipalRequest;
 vi.mock("@/lib/db-async-provider",async original=>({...await original<typeof import("./db-async-provider")>(),getAsyncDatabaseClient:()=>state.client}));
 vi.mock("@/lib/jenfu-principal-http",async original=>({...await original<typeof import("./jenfu-principal-http")>(),principalRequestInput:async(token:string)=>({fixtureToken:token}),principalSessionTokenFromRequest:(request:Request)=>request.headers.get("x-fixture-principal")}));
@@ -37,7 +39,8 @@ vi.mock("@/lib/preview-derivatives",()=>({isNativeSolidWorksPreviewSource:(ext:s
 vi.mock("@/lib/sldasm-assembly-evidence",()=>({reconcileSldasmAssemblyEvidence:async()=>{}}));
 vi.mock("@/lib/windows-service-device-auth",async original=>({...await original<typeof import("./windows-service-device-auth")>(),authenticateWindowsServiceDevice:async(request:Request)=>{
   if(state.revoked || !state.deviceToken || request.headers.get("authorization")!==`Bearer ${state.deviceToken}` || request.headers.get("x-pdm-worker-id")!==state.workerId)return {response:Response.json({error:"FIXTURE_DEVICE_UNAUTHORIZED"},{status:403})};
-  return {actor:{kind:"windows_service_device",id:state.workerId,deviceId:"test-device",companyId:"company",ownerPrincipalId:"principal",instanceId:"instance"}};
+  return {actor:{kind:"windows_service_device",id:state.workerId,deviceId:state.companyParser?.deviceId??"test-device",companyId:"company",
+    ownerPrincipalId:state.companyParser?undefined:"principal",instanceId:state.companyParser?.instanceId??"instance",companyParser:state.companyParser}};
 }}));
 vi.mock("@/lib/repositories/drawing-revision-work-async-repository",async original=>{
   const source=await original<typeof import("./repositories/drawing-revision-work-async-repository")>();
@@ -85,9 +88,54 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       INSERT INTO canonical_workbench_states VALUES('company','work','owner',1,CURRENT_TIMESTAMP);
       GRANT ALL ON ALL TABLES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_migrator;`);
     await state.client.execute(await fs.readFile("db/postgres/109_dev129_assembly_packages.sql","utf8"));
+    await state.client.execute(`CREATE ROLE jenfu_platform_runtime; CREATE ROLE jenfu_orgmaster_runtime;
+      CREATE ROLE jenfu_r1_verifier; SET ROLE jenfu_ai_pdm_migrator;
+      CREATE TABLE principal_accounts(principal_id text PRIMARY KEY);
+      CREATE TABLE preview_jobs(id text PRIMARY KEY, company_id text NOT NULL);
+      CREATE TABLE drawing_recognition_sessions(id text PRIMARY KEY, company_id text NOT NULL);
+      CREATE TABLE settings_secret_probe_jobs(id text PRIMARY KEY);
+      CREATE TABLE worker_capability_heartbeats(worker_id text, capability_code text, status text, last_seen_at timestamptz);
+      RESET ROLE;`);
+    await state.client.execute(await fs.readFile("db/postgres/089_dev125_windows_service_devices.sql","utf8"));
+    await state.client.execute(await fs.readFile("db/postgres/111_dev131_shared_windows_cad_parser.sql","utf8"));
   },30000);
   afterAll(async()=>{await state.client?.close();});
-  beforeEach(()=>{state.allowed=true;state.bytes=true;state.revoked=false;state.updateAllowed=true;state.realWorkRepo=false;});
+  beforeEach(()=>{state.allowed=true;state.bytes=true;state.revoked=false;state.updateAllowed=true;state.realWorkRepo=false;state.companyParser=undefined;});
+  it("preserves personal jobs, reports offline recovery and fences a paused or replaced shared parser", async () => {
+    const companyId = "dispatch-fixture", deviceId = crypto.randomUUID(), instanceId = crypto.randomUUID();
+    const instance = { companyId, deviceId, instanceId, credentialHash: "e".repeat(64) };
+    await state.client.transaction(async tx => {
+      await tx.execute("INSERT INTO companies(id) VALUES(:companyId)", { companyId });
+      await tx.execute("INSERT INTO principal_accounts(principal_id) VALUES('dispatch-admin')");
+      await tx.execute(`INSERT INTO windows_service_devices(id,company_id,name,credential_hash,status,instance_id,
+        service_version,protocol_version,registered_by,is_company_parser) VALUES
+        (:deviceId,:companyId,'Fixture',:credentialHash,'active',:instanceId,'fixture',1,'dispatch-admin',true)`, instance);
+      await tx.execute("INSERT INTO preview_jobs VALUES('before-dispatch',:companyId)", { companyId });
+      await tx.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", instance);
+      await tx.execute("INSERT INTO preview_jobs(id,company_id) VALUES('after-dispatch',:companyId)", { companyId });
+      expect(await tx.query("SELECT id,company_dispatch FROM preview_jobs ORDER BY id")).toEqual([
+        { id: "after-dispatch", company_dispatch: true }, { id: "before-dispatch", company_dispatch: false }
+      ]);
+      const input = { companyId, reference: "after-dispatch", capability: "solidworks_2d_preview_png" };
+      const offline = await readCompanyParserWorkStatus(tx, input);
+      expect(offline).toEqual({ state: "offline", reference: input.reference, lastSeenAt: null, checkedAt: expect.any(String) });
+      await tx.execute("UPDATE windows_service_devices SET last_seen_at=CURRENT_TIMESTAMP WHERE id=:deviceId", instance);
+      expect(await readCompanyParserWorkStatus(tx, input)).toBeNull();
+      await tx.execute(`INSERT INTO worker_capability_heartbeats VALUES(:worker,:capability,'blocked',CURRENT_TIMESTAMP)`,
+        { worker: deviceId + ":" + instanceId, capability: input.capability });
+      expect((await readCompanyParserWorkStatus(tx, input))?.state).toBe("capability_unavailable");
+      expect(await readCompanyParserWorkStatus(tx, { ...input, capability: "solidworks_3d_preview_png" })).toBeNull();
+      expect(await readCompanyParserLeaseGeneration(tx, instance, true)).toBe("1");
+      expect(await readCompanyParserLeaseGeneration(tx, { ...instance, companyId: "other" }, false)).toBeNull();
+      await tx.execute("UPDATE windows_service_company_dispatch SET enabled=false,generation=generation+1 WHERE company_id=:companyId", instance);
+      expect(await readCompanyParserLeaseGeneration(tx, instance, true)).toBeNull();
+      expect((await readCompanyParserWorkStatus(tx, input))?.state).toBe("paused");
+      await tx.execute("UPDATE windows_service_company_dispatch SET enabled=true,generation=generation+1 WHERE company_id=:companyId", instance);
+      expect(await readCompanyParserLeaseGeneration(tx, instance, true)).toBe("3");
+      await tx.execute("UPDATE windows_service_devices SET instance_id=:replacement WHERE id=:deviceId", { deviceId, replacement: crypto.randomUUID() });
+      expect(await readCompanyParserLeaseGeneration(tx, instance, false)).toBeNull();
+    });
+  });
   it("rejects no session and denied workspace permission through normal route handlers",async()=>{
     expect((await collectionGET(new Request("http://localhost/api/pdm/drawing-revision-works/work/assembly-packages"),{params:Promise.resolve({workId:"work"})})).status).toBe(401);
     state.allowed=false;expect((await collectionGET(request(),{params:Promise.resolve({workId:"work"})})).status).toBe(403);state.allowed=true;
@@ -224,6 +272,56 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     expect((await assemblyJobReceipt(owner,first!.jobId)).completion?.resultDigest).toBe(completed.resultDigest);
     await expect(assemblyJobContent(owner,first!.jobId,lease)).rejects.toMatchObject({status:403});
   });
+  it("processes two submitters' ZIPs on one shared station and fences stale bytes and completion after pause", async () => {
+    const companyId = "company", deviceId = crypto.randomUUID(), instanceId = crypto.randomUUID();
+    const companyParser = { companyId, deviceId, instanceId, credentialHash: "f".repeat(64) };
+    const station = { id: deviceId + ":" + instanceId, companyId, companyParser, ownerPrincipalId: undefined };
+    const version = "solidworks-document-manager.assembly.v2";
+    await state.client.execute("INSERT INTO principal_accounts VALUES('station-admin')");
+    await state.client.execute("INSERT INTO users VALUES('reviewer','company') ON CONFLICT DO NOTHING");
+    await state.client.execute(`INSERT INTO windows_service_devices(id,company_id,name,credential_hash,status,instance_id,
+      service_version,protocol_version,registered_by,is_company_parser) VALUES
+      (:deviceId,:companyId,'Fixture',:credentialHash,'active',:instanceId,'fixture',1,'station-admin',true)`, companyParser);
+    await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
+    try {
+      for (const token of ["fixture", "reviewer"]) {
+        const current = await service().get(token, request(), "work");
+        const bytes = zip("shared-" + token);
+        const started = await service().start(token, request(), "work", { fileName: token + ".zip", byteSize: bytes.length,
+          activePackageId: current.data?.packageId ?? null }, "shared-" + token);
+        const id = started.data!.packageId;
+        await service().content(token, request(), "work", id, `bytes 0-${bytes.length-1}/${bytes.length}`, bytes);
+        await service().finalize(token, request(), "work", id);
+        const submitter = token === "reviewer" ? "reviewer-principal" : "principal";
+        expect((await readAssemblyPackage(state.client, companyId, id))?.initiator_principal_id).toBe(submitter);
+        expect(await claimAssemblyAnalysis({ id: "personal:fixture", companyId, ownerPrincipalId: submitter }, version)).toBeNull();
+        let claim = (await claimAssemblyAnalysis(station, version))!;
+        expect(claim.packageId).toBe(id);
+        let lease = { ...claim.leaseBasis, archiveSha256: claim.archiveSha256! };
+        expectSameArchive(Buffer.from(await (await assemblyJobContent(station, claim.jobId, lease)).arrayBuffer()), bytes);
+        const main = claim.mainEntryKey!;
+        const result = { version: 1, parserVersion: version, status: "complete", mainEntryKey: main, mainCandidates: [main],
+          configurationNames: ["Default"], configurations: [{ name: "Default", references: { status: "passed", issues: [] }, bom: { rows: [] } }] };
+        if (token === "fixture") {
+          await state.client.execute("UPDATE windows_service_company_dispatch SET enabled=false,generation=generation+1 WHERE company_id=:companyId", {companyId});
+          await expect(assemblyJobContent(station, claim.jobId, lease)).rejects.toMatchObject({ status: 403 });
+          await state.client.execute("UPDATE windows_service_company_dispatch SET enabled=true,generation=generation+1 WHERE company_id=:companyId", {companyId});
+          await expect(finishAssembly(station, claim.jobId, lease, result)).rejects.toMatchObject({ status: 403 });
+          await state.client.execute("UPDATE drawing_assembly_analysis SET lease_expires_at=CURRENT_TIMESTAMP WHERE id=:id", {id: claim.jobId});
+          const newClaim = (await claimAssemblyAnalysis(station, version))!;
+          expect(newClaim.jobId).toBe(claim.jobId);
+          expect(newClaim.leaseBasis.version).toBe(lease.version + 1);
+          claim = newClaim;
+          lease = { ...claim.leaseBasis, archiveSha256: claim.archiveSha256! };
+        }
+        const completed = await finishAssembly(station, claim.jobId, lease, result);
+        expect((await assemblyJobReceipt(station, claim.jobId)).completion?.resultDigest).toBe(completed.resultDigest);
+      }
+    } finally {
+      await state.client.execute("DELETE FROM windows_service_company_dispatch WHERE company_id=:companyId AND device_id=:deviceId", {companyId,deviceId});
+      await state.client.execute("DELETE FROM windows_service_devices WHERE company_id=:companyId AND id=:deviceId", {companyId,deviceId});
+    }
+  });
   it.skipIf(!process.env.DEV129_LIVE_ARCHIVE)("runs a live CAD package through the real UI, installed background worker, draft persistence and historical download",async()=>{
     const archivePath=path.resolve(process.env.DEV129_LIVE_ARCHIVE!);
     const extractorPath=path.resolve(process.env.DEV129_LIVE_EXTRACTOR??".tmp/dev129-native/AipdmAssemblyAnalyzer.exe");
@@ -259,14 +357,26 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const helperPath=path.resolve("scripts/qc-dev129-assembly-live-worker.mjs"),browserPath=path.resolve("scripts/qc-dev129-assembly-browser.mjs");
     const {verifyAssemblyLiveWorker}=await import(/* webpackIgnore: true */ pathToFileURL(helperPath).href);
     const {verifyAssemblyPackageBrowser}=await import(/* webpackIgnore: true */ pathToFileURL(browserPath).href);
-    const actor={id:"test-device:instance",companyId:"company",ownerPrincipalId:"principal"};
+    const deviceToken = crypto.randomBytes(32).toString("base64url");
+    if (process.env.DEV131_LIVE_SHARED === "1") {
+      const companyParser = { companyId:"company",deviceId:crypto.randomUUID(),instanceId:crypto.randomUUID(),
+        credentialHash:crypto.createHash("sha256").update(deviceToken).digest("hex") };
+      await state.client.execute("INSERT INTO principal_accounts VALUES('pilot-admin')");
+      await state.client.execute(`INSERT INTO windows_service_devices(id,company_id,name,credential_hash,status,instance_id,
+        service_version,protocol_version,registered_by,is_company_parser,last_seen_at) VALUES
+        (:deviceId,:companyId,'Isolated pilot',:credentialHash,'active',:instanceId,'fixture',1,'pilot-admin',true,CURRENT_TIMESTAMP)`,companyParser);
+      await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)",companyParser);
+      state.companyParser=companyParser;
+    }
+    const actor={id:state.companyParser ? state.companyParser.deviceId+":"+state.companyParser.instanceId : "test-device:instance",
+      companyId:"company",ownerPrincipalId:state.companyParser ? undefined : "principal",companyParser:state.companyParser};
     let native: {result:{status:string;configurations:{name:string;references:{status:string;issues:unknown[]};bom:{rows:unknown[]}}[]};nativeExecutableSha256:string;layer:string}|null=null;
     const browserReceipt=await verifyAssemblyPackageBrowser(dispatch,archivePath,{workId:"live-work",fileName:path.basename(archivePath),
       inputDirectory:process.env.DEV129_UPLOAD_DIRECTORY??null,inputFiles:process.env.DEV129_UPLOAD_FILES?JSON.parse(process.env.DEV129_UPLOAD_FILES):null,
       canonical:process.env.DEV129_UPLOAD_CANONICAL==="1",
       receivedArchivePath:path.resolve(process.env.DEV129_LIVE_RECEIVED_ARCHIVE??".tmp/dev129-desktop-oracle/received.zip"),
       afterUpload:async({page}:{page:import("playwright").Page})=>{
-        native=await verifyAssemblyLiveWorker({archivePath,extractorPath,dispatch,readDocumentManagerKey:readKeyModule.readAuthorizedDocumentManagerKey,
+        native=await verifyAssemblyLiveWorker({archivePath,extractorPath,dispatch,workerId:actor.id,token:deviceToken,readDocumentManagerKey:readKeyModule.readAuthorizedDocumentManagerKey,
           onDeviceCredential:(token:string,workerId:string)=>{state.deviceToken=token;state.workerId=workerId;},
           validateKeyLease:async(request:Request,jobId:string)=>verifyAssemblyLease(actor,jobId,readAssemblyLease(request)),outputDirectory:evidence});
         const summary=(await service().get("fixture",request(),"live-work")).data!;

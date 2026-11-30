@@ -48,7 +48,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ job
             errorCode: String(body.errorCode ?? "preview_worker_failed"),
             errorSummary: String(body.errorSummary ?? "預覽 worker 未完成，請確認 worker 狀態後重試。")
           } satisfies PreviewWorkerCompletionInput);
-    const result = await completePreviewJobAsync(getAsyncDatabaseClient(), completion);
+    const result = await completePreviewJobAsync(getAsyncDatabaseClient(), { ...completion, companyParser: actor.companyParser });
     return NextResponse.json({ ...result, leaseProtocolVersion: previewLeaseProtocolVersion }, { status: result.accepted ? 200 : 409 });
   } catch (error) {
     if (error instanceof PrincipalJobAuthorityError) return NextResponse.json({ error: error.code }, {

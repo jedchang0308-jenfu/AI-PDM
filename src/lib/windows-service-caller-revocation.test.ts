@@ -51,7 +51,7 @@ const device: WindowsServiceDevice = {
   instanceId: "instance-one", protocolVersion: 1, name: "Caller test PC", serviceVersion: "test",
   ownerPrincipalId: "principal-one", registeredBy: "principal-one",
   registeredAt: "2026-10-23T00:00:00.000Z", lastSeenAt: null,
-  revokedAt: null, revokedBy: null, rowVersion: 1
+  revokedAt: null, revokedBy: null, rowVersion: 1, isCompanyParser: false
 };
 const workerId = `${device.id}:${device.instanceId}`;
 const owner = {

@@ -3,8 +3,13 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-published-grant-validation";
 import { AsyncAuditRepository } from "@/lib/repositories/audit-async-repository";
+import { requireWindowsServiceOwnerAuthorization } from "@/lib/windows-service-owner-authorization";
+import type { CompanyParserCheckResult } from "@/lib/windows-service-company-dispatch";
+import { isCompanyParserCheckEvidenceReady, matchesCompanyParserCheckReceipt, parseCompanyParserCheckEvidence } from "@/lib/windows-service-company-check";
+import type { CompanyParserCheckEvidence, CompanyParserCheckReceipt } from "@/lib/windows-service-company-check";
 
 export const WINDOWS_SERVICE_PROTOCOL_VERSION = 1;
+export const WINDOWS_SERVICE_MANAGE_PERMISSION = "settings.secret.manage";
 export const WINDOWS_SERVICE_PURPOSES = [
   "preview_jobs", "preview_heartbeat", "recognition_jobs", "recognition_heartbeat",
   "settings_secret_probe", "solidworks_credential"
@@ -23,6 +28,7 @@ export type WindowsServiceDevice = {
   serviceVersion: string;
   protocolVersion: 1;
   ownerPrincipalId: string;
+  isCompanyParser: boolean;
   registeredBy: string;
   registeredAt: string;
   lastSeenAt: string | null;
@@ -33,6 +39,8 @@ export type WindowsServiceDevice = {
 export type WindowsServiceDeviceListItem = WindowsServiceDevice & {
   connection: "online" | "offline" | "revoked";
   capabilities: Array<{ code: string; status: "ready" | "blocked" | "degraded"; readerVersion: string | null }>;
+  companyCheck: CompanyParserCheckResult | "pending" | "expired" | null;
+  companyCheckEvidence?: CompanyParserCheckReceipt | null;
 };
 export type WindowsServiceActiveJob = {
   kind: "preview" | "recognition" | "probe";
@@ -54,6 +62,7 @@ export type WindowsServiceEnrollment = {
   expiresAt: string;
   consumedAt: string | null;
   deviceId: string | null;
+  isCompanyParser: boolean;
 };
 
 type DeviceRow = {
@@ -61,12 +70,18 @@ type DeviceRow = {
   instance_id: string | null; service_version: string; protocol_version: number | string;
   owner_principal_id: string; registered_by: string; registered_at: string | Date; last_seen_at: string | Date | null;
   revoked_at: string | Date | null; revoked_by: string | null; row_version: number | string;
+  is_company_parser?: boolean;
+  company_check_id?: string | null;
+  company_check_result?: CompanyParserCheckResult | null;
+  company_check_instance_id?: string | null;
+  company_check_expires_at?: string | Date | null;
 };
 type EnrollmentRow = {
   id: string; company_id: string; request_id: string; request_hash: string; code_hash: string;
   created_by: string; creator_session_hash: string; creator_auth_epoch: number | string;
   creator_identity_issuer: string; creator_identity_subject: string;
   created_at: string | Date; expires_at: string | Date; consumed_at: string | Date | null; device_id: string | null;
+  is_company_parser?: boolean;
 };
 
 export class WindowsServiceDeviceError extends Error {
@@ -82,6 +97,7 @@ function mapDevice(row: DeviceRow): WindowsServiceDevice {
     id: row.id, companyId: row.company_id, name: row.name, status: row.status,
     instanceId: row.instance_id, serviceVersion: row.service_version,
     protocolVersion: Number(row.protocol_version) as 1, ownerPrincipalId: row.owner_principal_id,
+    isCompanyParser: row.is_company_parser === true,
     registeredBy: row.registered_by,
     registeredAt: iso(row.registered_at)!, lastSeenAt: iso(row.last_seen_at),
     revokedAt: iso(row.revoked_at), revokedBy: row.revoked_by, rowVersion: Number(row.row_version)
@@ -93,7 +109,8 @@ function mapEnrollment(row: EnrollmentRow): WindowsServiceEnrollment {
     codeHash: row.code_hash, createdBy: row.created_by, creatorSessionHash: row.creator_session_hash,
     creatorAuthEpoch: Number(row.creator_auth_epoch), creatorIdentityIssuer: row.creator_identity_issuer,
     creatorIdentitySubject: row.creator_identity_subject, createdAt: iso(row.created_at)!,
-    expiresAt: iso(row.expires_at)!, consumedAt: iso(row.consumed_at), deviceId: row.device_id
+    expiresAt: iso(row.expires_at)!, consumedAt: iso(row.consumed_at), deviceId: row.device_id,
+    isCompanyParser: row.is_company_parser === true
   };
 }
 function validUuid(value: string) {
@@ -134,12 +151,91 @@ const RATE_LIMIT_UPSERT = `
 export class WindowsServiceDeviceRepository {
   constructor(private readonly client: AsyncDatabaseClient) {}
 
+  async getCompanyDispatch(companyId: string) {
+    return this.client.queryOne<{ device_id: string; enabled: boolean }>(`
+      SELECT device_id,enabled FROM ai_pdm_core.windows_service_company_dispatch WHERE company_id=:companyId
+    `, { companyId });
+  }
+
+  async configureCompanyParser(input: { companyId: string; deviceId: string; actorPrincipalId: string;
+    action: "check" | "enable" | "pause"; keyVersion?: number | null; keyFingerprint?: string | null }) {
+    if (!validUuid(input.deviceId)) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);
+    return this.client.transaction(async client => {
+      const dispatch = await client.queryOne<{ device_id: string; enabled: boolean }>(`
+        SELECT device_id,enabled FROM ai_pdm_core.windows_service_company_dispatch
+        WHERE company_id=:companyId FOR UPDATE
+      `, input);
+      const row = await client.queryOne<DeviceRow>(`
+        SELECT * FROM ai_pdm_core.windows_service_devices
+        WHERE company_id=:companyId AND id=:deviceId AND is_company_parser FOR UPDATE
+      `, input);
+      if (!row) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);
+      const now = Date.parse(await databaseNow(client));
+      if (input.action !== "pause" && (row.status !== "active" || !row.instance_id || !row.last_seen_at ||
+          now - nowMs(row.last_seen_at) >= 30_000)) {
+        throw new WindowsServiceDeviceError("WINDOWS_SERVICE_COMPANY_PARSER_OFFLINE", 409);
+      }
+      if (input.action === "check") {
+        if (row.company_check_id && row.company_check_instance_id === row.instance_id &&
+            row.company_check_result == null && row.company_check_expires_at && nowMs(row.company_check_expires_at) > now) return;
+        await client.execute(`UPDATE ai_pdm_core.windows_service_devices SET company_check_id=:checkId,
+          company_check_instance_id=instance_id, company_check_expires_at=CURRENT_TIMESTAMP+INTERVAL '12 minutes',
+          company_check_result=NULL WHERE id=:deviceId AND company_id=:companyId`,
+        { ...input, checkId: crypto.randomUUID() });
+      } else if (input.action === "enable") {
+        if (row.company_check_instance_id !== row.instance_id || row.company_check_result !== "ready") {
+          throw new WindowsServiceDeviceError("WINDOWS_SERVICE_COMPANY_PARSER_CHECK_REQUIRED", 409);
+        }
+        if (!input.keyFingerprint || !/^[a-f0-9]{64}$/iu.test(input.keyFingerprint) ||
+            !(input.keyVersion === null || Number.isSafeInteger(input.keyVersion))) {
+          throw new WindowsServiceDeviceError("WINDOWS_SERVICE_COMPANY_PARSER_KEY_UNAVAILABLE", 409);
+        }
+        const checkEvents = await client.query<{ detail_json: unknown; created_at: string | Date }>(`
+          SELECT detail_json,created_at FROM ai_pdm_core.audit_logs
+          WHERE company_id=:companyId AND scope_kind='tenant' AND action='windows_service.company_parser.check_result'
+          ORDER BY created_at DESC LIMIT 200
+        `, input);
+        const matchingReceipt = checkEvents.map(event => {
+          let detail: Record<string, unknown> | null = null;
+          try {
+            const parsed = typeof event.detail_json === "string" ? JSON.parse(event.detail_json) : event.detail_json;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) detail = parsed as Record<string, unknown>;
+          } catch { return null; }
+          const evidence = parseCompanyParserCheckEvidence(detail?.evidence, String(detail?.checkId ?? ""));
+          if (!matchesCompanyParserCheckReceipt({ evidence, result: detail?.result,
+            checkId: String(row.company_check_id ?? ""), deviceId: row.id, instanceId: row.instance_id!,
+            serviceVersion: row.service_version, receiptDeviceId: detail?.deviceId,
+            receiptInstanceId: detail?.instanceId, receiptServiceVersion: detail?.serviceVersion,
+            receiptCheckId: detail?.checkId, keyVersion: input.keyVersion ?? null,
+            keyFingerprint: input.keyFingerprint! })) return null;
+          return { evidence, detail, checkedAt: iso(event.created_at)! };
+        }).find(Boolean);
+        if (!matchingReceipt || !isCompanyParserCheckEvidenceReady(matchingReceipt.evidence)) {
+          throw new WindowsServiceDeviceError("WINDOWS_SERVICE_COMPANY_PARSER_CHECK_REQUIRED", 409);
+        }
+        if (dispatch?.enabled && dispatch.device_id === input.deviceId) return;
+        await client.execute(`INSERT INTO ai_pdm_core.windows_service_company_dispatch AS dispatch
+          (company_id,device_id,enabled) VALUES (:companyId,:deviceId,true)
+          ON CONFLICT(company_id) DO UPDATE SET device_id=EXCLUDED.device_id, enabled=true,
+            generation=dispatch.generation+1`, input);
+      } else {
+        if (!dispatch?.enabled || dispatch.device_id !== input.deviceId) return;
+        await client.execute(`UPDATE ai_pdm_core.windows_service_company_dispatch SET enabled=false, generation=generation+1
+          WHERE company_id=:companyId AND device_id=:deviceId`, input);
+      }
+      await new AsyncAuditRepository(client).createAuditLog({ actorId: input.actorPrincipalId,
+        action: `settings.windows_service.company_parser.${input.action}`, companyId: input.companyId,
+        scopeKind: "tenant", detail: { deviceId: input.deviceId } });
+    }, { isolationLevel: "serializable" });
+  }
+
   async list(companyId: string, ownerPrincipalId?: string): Promise<WindowsServiceDeviceListItem[]> {
     const currentTime = await databaseNow(this.client);
     const rows = await this.client.query<DeviceRow>(`
       SELECT * FROM ai_pdm_core.windows_service_devices
       WHERE company_id=:companyId
-        AND (CAST(:ownerPrincipalId AS text) IS NULL OR owner_principal_id=CAST(:ownerPrincipalId AS text))
+        AND (CAST(:ownerPrincipalId AS text) IS NULL OR
+          (NOT is_company_parser AND owner_principal_id=CAST(:ownerPrincipalId AS text)))
       ORDER BY registered_at DESC,id
     `, { companyId, ownerPrincipalId: ownerPrincipalId ?? null });
     const heartbeats = await this.client.query<{
@@ -152,8 +248,16 @@ export class WindowsServiceDeviceRepository {
       JOIN ai_pdm_core.windows_service_devices device
         ON heartbeat.worker_id=(device.id || ':' || device.instance_id)
       WHERE device.company_id=:companyId AND device.status='active' AND device.instance_id IS NOT NULL
-        AND (CAST(:ownerPrincipalId AS text) IS NULL OR device.owner_principal_id=CAST(:ownerPrincipalId AS text))
+        AND (CAST(:ownerPrincipalId AS text) IS NULL OR
+          (NOT device.is_company_parser AND device.owner_principal_id=CAST(:ownerPrincipalId AS text)))
     `, { companyId, ownerPrincipalId: ownerPrincipalId ?? null });
+    const checkEvents = rows.some(row => row.is_company_parser) ? await this.client.query<{
+      detail_json: unknown; created_at: string | Date;
+    }>(`
+      SELECT detail_json,created_at FROM ai_pdm_core.audit_logs
+      WHERE company_id=:companyId AND scope_kind='tenant' AND action='windows_service.company_parser.check_result'
+      ORDER BY created_at DESC LIMIT 500
+    `, { companyId }) : [];
     const cutoff = Date.parse(currentTime) - 30_000;
     return rows.map((row) => {
       const device = mapDevice(row);
@@ -162,7 +266,25 @@ export class WindowsServiceDeviceRepository {
         Number.isFinite(nowMs(item.last_seen_at)) && nowMs(item.last_seen_at) >= cutoff)
         .map((item) => ({ code: item.capability_code, status: item.status, readerVersion: item.reader_version }));
       const online = device.lastSeenAt != null && Date.parse(device.lastSeenAt) >= cutoff;
-      return { ...device, connection: device.status === "revoked" ? "revoked" : online ? "online" : "offline", capabilities };
+      const companyCheck = device.isCompanyParser && device.instanceId && row.company_check_instance_id === device.instanceId && row.company_check_id
+        ? row.company_check_result ?? (row.company_check_expires_at && nowMs(row.company_check_expires_at) > Date.parse(currentTime)
+          ? "pending" : "expired") : null;
+      const companyCheckEvidence = device.isCompanyParser && row.company_check_id && row.company_check_instance_id === device.instanceId
+        ? checkEvents.map(event => {
+          let detail: Record<string, unknown> | null = null;
+          try {
+            const parsed = typeof event.detail_json === "string" ? JSON.parse(event.detail_json) : event.detail_json;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) detail = parsed as Record<string, unknown>;
+          } catch { return null; }
+          if (detail?.deviceId !== device.id || detail?.instanceId !== device.instanceId ||
+              detail?.checkId !== row.company_check_id || detail?.serviceVersion !== device.serviceVersion ||
+              detail.result !== row.company_check_result) return null;
+          const evidence = parseCompanyParserCheckEvidence(detail.evidence, String(detail.checkId));
+          if (!evidence) return null;
+          return { ...evidence, checkedAt: iso(event.created_at)!, serviceVersion: device.serviceVersion };
+        }).find(value => value !== null) ?? null : null;
+      return { ...device, connection: device.status === "revoked" ? "revoked" : online ? "online" : "offline",
+        capabilities, companyCheck, companyCheckEvidence };
     });
   }
 
@@ -170,6 +292,7 @@ export class WindowsServiceDeviceRepository {
     companyId: string; requestId: string; requestHash: string; codeHash: string;
     createdBy: string; creatorSessionHash: string; creatorAuthEpoch: number;
     creatorIdentityIssuer: string; creatorIdentitySubject: string;
+    isCompanyParser?: boolean;
   }) {
     if (!validUuid(input.requestId) || !validHash(input.requestHash) || !validHash(input.codeHash) ||
       !validHash(input.creatorSessionHash) || !Number.isSafeInteger(input.creatorAuthEpoch) ||
@@ -184,7 +307,8 @@ export class WindowsServiceDeviceRepository {
       `, input);
       if (existing) {
         if (!timingSafeHashEqual(existing.request_hash, input.requestHash) ||
-          !timingSafeHashEqual(existing.code_hash, input.codeHash) || existing.created_by !== input.createdBy) {
+          !timingSafeHashEqual(existing.code_hash, input.codeHash) || existing.created_by !== input.createdBy ||
+          (existing.is_company_parser === true) !== (input.isCompanyParser === true)) {
           throw new WindowsServiceDeviceError("WINDOWS_SERVICE_REQUEST_ID_REUSE", 409);
         }
         return { enrollment: mapEnrollment(existing), created: false };
@@ -192,18 +316,19 @@ export class WindowsServiceDeviceRepository {
       const createdAt = await databaseNow(client);
       const expiresAt = new Date(Date.parse(createdAt) + 10 * 60_000).toISOString();
       const id = crypto.randomUUID();
+      const isCompanyParser = input.isCompanyParser === true;
       await client.execute(`
         INSERT INTO ai_pdm_core.windows_service_enrollments
           (id,company_id,request_id,request_hash,code_hash,created_by,creator_session_hash,
-           creator_auth_epoch,creator_identity_issuer,creator_identity_subject,created_at,expires_at)
+           creator_auth_epoch,creator_identity_issuer,creator_identity_subject,created_at,expires_at,is_company_parser)
         VALUES (:id,:companyId,:requestId,:requestHash,:codeHash,:createdBy,:creatorSessionHash,
-          :creatorAuthEpoch,:creatorIdentityIssuer,:creatorIdentitySubject,:createdAt,:expiresAt)
-      `, { ...input, id, createdAt, expiresAt });
+          :creatorAuthEpoch,:creatorIdentityIssuer,:creatorIdentitySubject,:createdAt,:expiresAt,:isCompanyParser)
+      `, { ...input, id, createdAt, expiresAt, isCompanyParser });
       await new AsyncAuditRepository(client).createAuditLog({
         actorId: input.createdBy, action: "settings.windows_service.enrollment.create",
-        companyId: input.companyId, scopeKind: "tenant", detail: { enrollmentId: id, requestId: input.requestId, expiresAt }
+        companyId: input.companyId, scopeKind: "tenant", detail: { enrollmentId: id, requestId: input.requestId, expiresAt, isCompanyParser }
       });
-      return { enrollment: { ...input, id, createdAt, expiresAt, consumedAt: null, deviceId: null }, created: true };
+      return { enrollment: { ...input, id, createdAt, expiresAt, consumedAt: null, deviceId: null, isCompanyParser }, created: true };
     });
   }
 
@@ -220,7 +345,7 @@ export class WindowsServiceDeviceRepository {
       `, input);
       if (!row) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);
       const current = mapDevice(row);
-      if (!input.canManageAll && current.ownerPrincipalId !== input.actorPrincipalId) {
+      if (!input.canManageAll && (current.isCompanyParser || current.ownerPrincipalId !== input.actorPrincipalId)) {
         throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_FORBIDDEN", 403);
       }
       if (current.status === "revoked") return current;
@@ -236,6 +361,10 @@ export class WindowsServiceDeviceRepository {
       `, { ...input, revokedAt });
       const updated = await client.queryOne<DeviceRow>("SELECT * FROM ai_pdm_core.windows_service_devices WHERE id=:deviceId", input);
       if (!updated || updated.status !== "revoked") throw new WindowsServiceDeviceError("WINDOWS_SERVICE_VERSION_CONFLICT", 409);
+      if (current.isCompanyParser) {
+        await client.execute(`UPDATE ai_pdm_core.windows_service_company_dispatch
+          SET enabled=false,generation=generation+1 WHERE company_id=:companyId AND device_id=:deviceId AND enabled`, input);
+      }
       await new AsyncAuditRepository(client).createAuditLog({
         actorId: input.actorPrincipalId, action: "settings.windows_service.device.revoke",
         companyId: input.companyId, scopeKind: "tenant",
@@ -290,17 +419,19 @@ export class WindowsServiceDeviceRepository {
       }
       const duplicate = await client.queryOne<DeviceRow>(`
         SELECT * FROM ai_pdm_core.windows_service_devices
-        WHERE id=:deviceId OR credential_hash=:credentialHash${lock}
-      `, input);
+        WHERE id=:deviceId OR credential_hash=:credentialHash OR
+          (:isCompanyParser AND company_id=:companyId AND is_company_parser AND status='active')${lock}
+      `, { ...input, companyId: enrollment.companyId, isCompanyParser: enrollment.isCompanyParser });
       if (duplicate) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_CONFLICT", 409);
       await client.execute(`
         INSERT INTO ai_pdm_core.windows_service_devices
           (id,company_id,name,credential_hash,status,instance_id,service_version,protocol_version,
-           owner_principal_id,registered_by,registered_at,row_version,updated_at)
+           owner_principal_id,registered_by,registered_at,row_version,updated_at,is_company_parser)
         VALUES (:deviceId,:companyId,:name,:credentialHash,'active',NULL,:serviceVersion,
-          :protocolVersion,:registeredBy,:registeredBy,:registeredAt,1,:registeredAt)
+          :protocolVersion,:registeredBy,:registeredBy,:registeredAt,1,:registeredAt,:isCompanyParser)
       `, {
-        ...input, companyId: enrollment.companyId, registeredBy: enrollment.createdBy, registeredAt: currentTime
+        ...input, companyId: enrollment.companyId, registeredBy: enrollment.createdBy, registeredAt: currentTime,
+        isCompanyParser: enrollment.isCompanyParser
       });
       await client.execute(`
         UPDATE ai_pdm_core.windows_service_enrollments SET consumed_at=:currentTime,device_id=:deviceId
@@ -316,7 +447,7 @@ export class WindowsServiceDeviceRepository {
         actorId: enrollment.createdBy, action: "settings.windows_service.device.register",
         companyId: enrollment.companyId, scopeKind: "tenant",
         detail: { enrollmentId: enrollment.id, deviceId: input.deviceId, name: input.name,
-          serviceVersion: input.serviceVersion, protocolVersion: input.protocolVersion }
+          serviceVersion: input.serviceVersion, protocolVersion: input.protocolVersion, isCompanyParser: enrollment.isCompanyParser }
       });
       const device = await client.queryOne<DeviceRow>(
         "SELECT * FROM ai_pdm_core.windows_service_devices WHERE id=:deviceId", input
@@ -335,6 +466,7 @@ export class WindowsServiceDeviceRepository {
       );
       if (!row || row.status !== "active") return null;
       const device = mapDevice(row);
+      if (device.isCompanyParser) return { device, credentialHash: row.credential_hash, owner: null };
       const account = await new JenfuPrincipalAccountRepository(snapshot).requireActive(device.ownerPrincipalId);
       if (account.companyId !== device.companyId) return null;
       const identities = await snapshot.query<{
@@ -445,7 +577,8 @@ export class WindowsServiceDeviceRepository {
     });
   }
 
-  async heartbeat(input: { credentialHash: string; deviceId: string; companyId: string; instanceId: string }) {
+  async heartbeat(input: { credentialHash: string; deviceId: string; companyId: string; instanceId: string;
+    check?: { id: string; result: CompanyParserCheckResult; evidence: CompanyParserCheckEvidence } }) {
     return this.client.transaction(async (client) => {
       const lock = client.kind === "postgres" ? " FOR UPDATE" : "";
       const row = await client.queryOne<DeviceRow>(`
@@ -456,12 +589,31 @@ export class WindowsServiceDeviceRepository {
         throw new WindowsServiceDeviceError("WORKER_DEVICE_UNAUTHORIZED", 403);
       }
       const now = await databaseNow(client);
+      const checkId = row.is_company_parser && row.company_check_instance_id === input.instanceId &&
+        row.company_check_result == null && row.company_check_expires_at && nowMs(row.company_check_expires_at) > Date.parse(now)
+        ? row.company_check_id : null;
       await client.execute(`
         UPDATE ai_pdm_core.windows_service_devices SET last_seen_at=:now,updated_at=:now
         WHERE id=:deviceId AND company_id=:companyId AND credential_hash=:credentialHash
           AND status='active' AND instance_id=:instanceId
       `, { ...input, now });
-      return { ...mapDevice(row), lastSeenAt: now };
+      if (checkId && input.check?.id === checkId) {
+        const evidenceReady = isCompanyParserCheckEvidenceReady(input.check.evidence);
+        if ((input.check.result === "ready") !== evidenceReady ||
+            input.check.result === "ready" && (!input.check.evidence.keyFingerprint || !input.check.evidence.capabilities.every(item => item.sourceSha256))) {
+          throw new WindowsServiceDeviceError("WINDOWS_SERVICE_COMPANY_PARSER_CHECK_RESULT_INVALID", 422);
+        }
+        await client.execute(`UPDATE ai_pdm_core.windows_service_devices SET company_check_result=:result
+          WHERE id=:deviceId AND company_id=:companyId AND company_check_id=:checkId`,
+        { ...input, checkId, result: input.check.result });
+        await new AsyncAuditRepository(client).createAuditLog({
+          actorId: null, action: "windows_service.company_parser.check_result", companyId: input.companyId, scopeKind: "tenant",
+          detail: { contractVersion: "ai-pdm.dev131.company-parser-check.v1", checkId,
+            deviceId: input.deviceId, instanceId: input.instanceId, serviceVersion: row.service_version,
+            result: input.check.result, checkedAt: now, evidence: input.check.evidence }
+        });
+      }
+      return { ...mapDevice(row), lastSeenAt: now, pendingCompanyCheckId: checkId !== input.check?.id ? checkId ?? null : null };
     });
   }
 
@@ -510,6 +662,14 @@ export class WindowsServiceDeviceRepository {
     try {
       const account = await new JenfuPrincipalAccountRepository(client).requireActive(enrollment.createdBy);
       if (account.companyId !== enrollment.companyId) return false;
+      if (enrollment.isCompanyParser) {
+        await requireWindowsServiceOwnerAuthorization(client, {
+          principalId: enrollment.createdBy, employeeId: account.employeeId, pdmUserId: account.pdmUserId,
+          companyId: enrollment.companyId, identityIssuer: enrollment.creatorIdentityIssuer,
+          identitySubject: enrollment.creatorIdentitySubject
+        }, WINDOWS_SERVICE_MANAGE_PERMISSION);
+        return true;
+      }
       await validatePrincipalPublishedGrantSnapshot(client, {
         principalId: enrollment.createdBy,
         employeeId: account.employeeId,
@@ -523,10 +683,11 @@ export class WindowsServiceDeviceRepository {
   }
 }
 
-export function windowsServiceRequestHash(input: { companyId: string; requestId: string; codeHash: string }) {
+export function windowsServiceRequestHash(input: { companyId: string; requestId: string; codeHash: string; isCompanyParser?: boolean }) {
   return crypto.createHash("sha256").update(JSON.stringify({
     contractVersion: "ai-pdm.windows-service-enrollment.v1", operation: "create",
-    companyId: input.companyId, requestId: input.requestId, codeHash: input.codeHash
+    companyId: input.companyId, requestId: input.requestId, codeHash: input.codeHash,
+    ...(input.isCompanyParser ? { isCompanyParser: true } : {})
   })).digest("hex");
 }
 

@@ -14,6 +14,15 @@ type Device = {
   lastSeenAt: string | null;
   rowVersion: number;
   ownedByCurrentUser: boolean;
+  isCompanyParser?: boolean;
+  companyDispatchEnabled?: boolean;
+  companyCheckCanEnable?: boolean;
+  companyCheck?: "pending" | "expired" | "ready" | "missing_component" | "key_unavailable" | "native_probe_failed" | null;
+  companyCheckEvidence?: {
+    checkId: string; checkedAt: string; serviceVersion: string; keyVersion: number | null;
+    capabilities: Array<{ code: string; fixture: string; status: "ready" | "blocked"; issueCode: string | null;
+      readerVersion: string; sourceSha256?: string; output?: { width: number; height: number } }>;
+  } | null;
 };
 
 type Pairing = { port: number; state: string } | null;
@@ -21,8 +30,45 @@ type PageState = "loading" | "ready" | "forbidden" | "error";
 const capabilityLabels: Record<string, string> = {
   solidworks_3d_preview_png: "3D 預覽",
   solidworks_2d_preview_png: "2D 預覽",
-  solidworks_document_manager: "原生屬性"
+  solidworks_document_manager: "原生屬性",
+  solidworks_assembly_analysis: "組立分析"
 };
+
+const companyCheckMessage: Record<NonNullable<Device["companyCheck"]>, string> = {
+  pending: "預檢執行中，完成後會自動更新。",
+  expired: "預檢逾時。請確認解析服務版本及連線，再執行一次。",
+  ready: "本次 3D／2D PNG、原生屬性及組立實檔檢查均通過。",
+  missing_component: "缺少解析元件。請在主機重新安裝目前版本後再執行預檢。",
+  key_unavailable: "無法取得 Document Manager 金鑰。請在系統設定確認已啟用有效金鑰。",
+  native_probe_failed: "Document Manager 無法啟動。請檢查相容元件與授權，並到事件檢視器確認有無執行封鎖。"
+};
+
+const companyCheckIssueMessage: Record<string, string> = {
+  required_component_missing: "缺少必要解析元件，請更新安裝程式。",
+  not_run: "此項尚未執行。",
+  key_unavailable: "目前無法取得 Document Manager 金鑰。",
+  fixture_missing: "缺少指定的本機驗收檔案。",
+  fixture_invalid: "驗收檔案格式或大小不符合要求。",
+  attribute_unavailable: "無法從樣本讀到至少一個非空原生自訂屬性。",
+  native_png_export_failed: "未能由本機圖檔輸出有效 PNG。",
+  assembly_fixture_missing: "缺少組立主檔或必要零件樣本。",
+  assembly_fixture_invalid: "組立樣本包含不支援檔案或連結。",
+  assembly_analysis_not_complete: "組立樣本未能完成參照與 BOM 分析。",
+  native_probe_failed: "Document Manager 原生元件啟動失敗。"
+};
+
+const companyCheckCapabilityLabels: Record<string, string> = {
+  solidworks_3d_preview_png: "3D 原生 PNG",
+  solidworks_2d_preview_png: "2D 原生 PNG",
+  solidworks_document_manager: "原生屬性讀取",
+  solidworks_assembly_analysis: "組立參照與 BOM 分析"
+};
+
+function companyCheckReady(device: Device) {
+  return device.companyCheck === "ready" && device.companyCheckEvidence?.capabilities.length === 4 &&
+    device.companyCheckCanEnable === true &&
+    device.companyCheckEvidence.capabilities.every(capability => capability.status === "ready");
+}
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";
@@ -46,7 +92,12 @@ function errorMessage(body: { error?: string; code?: string } | null, fallback: 
   const known: Record<string, string> = {
     INSTALLER_UNAVAILABLE: "目前版本的安裝程式尚未就緒。",
     WINDOWS_SERVICE_VERSION_CONFLICT: "電腦狀態已更新，請重新整理後再試。",
-    WINDOWS_SERVICE_DEVICE_FORBIDDEN: "你只能解除連結自己的電腦。"
+    WINDOWS_SERVICE_DEVICE_FORBIDDEN: "你只能解除連結自己的電腦。",
+    WINDOWS_SERVICE_DEVICE_CONFLICT: "公司已有共用解析機。請由管理員確認原主機狀態後再連結。",
+    WINDOWS_SERVICE_COMPANY_PARSER_OFFLINE: "共用解析機已離線，請確認連線後再試。",
+    WINDOWS_SERVICE_COMPANY_PARSER_CHECK_REQUIRED: "請在目前執行中的主機完成預檢後再啟用。",
+    WINDOWS_SERVICE_COMPANY_PARSER_KEY_UNAVAILABLE: "目前沒有可用的金鑰，或預檢後金鑰已更新。請確認金鑰後重新執行主機預檢。",
+    WINDOWS_SERVICE_COMPANY_PARSER_FORBIDDEN: "需要解析服務管理權限。"
   };
   return code ? known[code] ?? `${fallback}（${code}）` : fallback;
 }
@@ -72,8 +123,8 @@ export function WindowsServiceSettings() {
   const [pairingInvalid, setPairingInvalid] = useState(false);
   const [canManageAll, setCanManageAll] = useState(false);
 
-  const loadDevices = useCallback(async () => {
-    setState("loading");
+  const loadDevices = useCallback(async (quiet = false) => {
+    if (!quiet) setState("loading");
     try {
       const response = await fetch("/api/settings/windows-service/devices", { cache: "no-store" });
       const body = await response.json().catch(() => null) as {
@@ -90,6 +141,7 @@ export function WindowsServiceSettings() {
       setCanManageAll(body.canManageAll === true);
       setState("ready");
     } catch (error) {
+      if (quiet) return;
       setMessage({ type: "error", text: error instanceof Error ? error.message : "解析電腦清單讀取失敗。" });
       setState("error");
     }
@@ -102,7 +154,14 @@ export function WindowsServiceSettings() {
     void loadDevices();
   }, [loadDevices]);
 
-  async function linkComputer() {
+  const checkPending = devices.some(device => device.companyCheck === "pending");
+  useEffect(() => {
+    if (!checkPending) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void loadDevices(true); }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [checkPending, loadDevices]);
+
+  async function linkComputer(isCompanyParser = false) {
     if (!pairing) return;
     setBusy(true);
     setMessage(null);
@@ -112,7 +171,7 @@ export function WindowsServiceSettings() {
       const response = await fetch("/api/settings/windows-service/enrollments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ requestId, codeHash: await sha256(code) })
+        body: JSON.stringify({ requestId, codeHash: await sha256(code), ...(isCompanyParser ? { isCompanyParser: true } : {}) })
       });
       const body = await response.json().catch(() => null) as {
         id?: string; expiresAt?: string; error?: string; code?: string;
@@ -129,6 +188,21 @@ export function WindowsServiceSettings() {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "無法連結這台電腦。" });
       setBusy(false);
     }
+  }
+
+  async function configureCompanyParser(device: Device, action: "check" | "enable" | "pause") {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/settings/windows-service/devices", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deviceId: device.id, action })
+      });
+      if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => null), "共用解析機設定未完成。"));
+      await loadDevices(true);
+    } catch (error) {
+      setMessage({ type: "error", text: error instanceof Error ? error.message : "共用解析機設定未完成。" });
+    } finally { setBusy(false); }
   }
 
   async function revoke(device: Device) {
@@ -155,7 +229,7 @@ export function WindowsServiceSettings() {
       <header className="page-header windows-service-heading">
         <div>
           <h1>Windows 解析程式</h1>
-          <p>每位使用者在自己的 Windows 電腦安裝；登入公司 Google 帳號後即可自行連結。</p>
+          <p>個人模式由使用者在自己的 Windows 電腦安裝並連結；公司共用模式由管理員設定一台共用解析機，同公司使用者無須各自安裝。</p>
           {!pairing ? <p>已安裝時，請從 Windows 開始功能表開啟「AI-PDM → 解析服務設定」，再於自動開啟的網頁按「連結這台電腦」。</p> : null}
         </div>
         {!pairing ? <a className="primary-button" href="/api/settings/windows-service/installer">
@@ -178,6 +252,52 @@ export function WindowsServiceSettings() {
         <button className="primary-button" type="button" disabled={busy || state !== "ready"} onClick={() => void linkComputer()}>
           {busy ? <LoadingIndicator>正在連結…</LoadingIndicator> : <><Link2 size={17} aria-hidden="true" />連結這台電腦</>}
         </button>
+        {canManageAll ? <button className="secondary-button" type="button" disabled={busy || state !== "ready"}
+          onClick={() => void linkComputer(true)}>設定共用解析機</button> : null}
+      </section> : null}
+
+      {!pairing && state === "ready" && canManageAll ? <section className="panel windows-service-device-panel">
+        <h2>共用解析機</h2>
+        {devices.some(device => device.isCompanyParser && (device.status === "active" || device.companyDispatchEnabled))
+          ? devices.filter(device => device.isCompanyParser && (device.status === "active" || device.companyDispatchEnabled)).map(device => (
+            <div key={device.id}>
+              <p><strong>{device.name}</strong> · {device.companyDispatchEnabled ? "共用派工已啟用" : "共用派工未啟用"} · {
+                device.connection === "online" ? "在線" : device.connection === "revoked" ? "已解除連結" : "離線"}</p>
+              <p>最後連線 {formatTime(device.lastSeenAt)}</p>
+              {device.connection === "online" ? <p role="status">{device.companyCheck === "ready" && !device.companyCheckCanEnable
+                ? "原生檢查曾通過，但目前金鑰與驗收收據不一致或已停用；請確認金鑰後重新執行主機預檢。"
+                : device.companyCheck ? companyCheckMessage[device.companyCheck] : "請先檢查此主機的解析元件與授權。"}</p> : null}
+              {device.connection === "online" && device.companyCheckEvidence ? <div className="windows-service-company-check-evidence" aria-label="共用解析機能力驗證證據">
+                <p>本次驗證：{formatTime(device.companyCheckEvidence.checkedAt)} · 服務版本 {device.companyCheckEvidence.serviceVersion} · 金鑰版本 {device.companyCheckEvidence.keyVersion ?? "環境金鑰"}</p>
+                <ul>
+                  {device.companyCheckEvidence.capabilities.map(capability => <li key={capability.code}>
+                    <strong>{companyCheckCapabilityLabels[capability.code] ?? capability.code}</strong>：
+                    {capability.status === "ready" ? "通過" : companyCheckIssueMessage[capability.issueCode ?? ""] ?? "未通過"}
+                    {capability.output ? ` · ${capability.output.width} × ${capability.output.height} px` : ""}
+                    {capability.sourceSha256 ? <span title={capability.sourceSha256}> · 樣本 SHA-256 {capability.sourceSha256.slice(0, 12)}…</span> : null}
+                  </li>)}
+                </ul>
+              </div> : null}
+              {device.connection === "online" ? <button className="secondary-button" type="button"
+                disabled={busy || device.companyCheck === "pending"}
+                onClick={() => void configureCompanyParser(device, "check")}>執行主機預檢</button> : null}
+              {device.companyDispatchEnabled ? <button className="secondary-button" type="button" disabled={busy}
+                onClick={() => void configureCompanyParser(device, "pause")}>暫停共用派工</button>
+                : companyCheckReady(device) && device.connection === "online" ? <button className="primary-button" type="button"
+                  disabled={busy} onClick={() => void configureCompanyParser(device, "enable")}>啟用共用派工</button> : null}
+            </div>
+          )) : <p>在指定主機安裝解析服務，從 Windows 開始功能表開啟「解析服務設定」，再選「設定共用解析機」。</p>}
+        <details>
+          <summary>查看主機檢查步驟</summary>
+          <ol>
+            <li>在解析主機的「%ProgramData%\AI-PDM Windows Service\company-parser-check\fixtures」放入受控樣本：`3d-preview.SLDPRT`（至少一個非空自訂屬性）、已儲存預覽的 `2d-preview.SLDDRW`，以及 `assembly\main.SLDASM` 和它引用的 `.SLDASM`／`.SLDPRT` 檔案。組立樣本須可完成參照解析並至少有一筆 BOM 列；不可用捷徑、連結或外部路徑。只放經 IT 核准的測試副本，不要移動正式主檔。各樣本獨立驗證，缺一項不會跳過其他項。</li>
+            <li>確認服務帳號可讀取此目錄，再按「執行主機預檢」。頁面會分別驗證 3D PNG、2D PNG、原生屬性標記及組立參照／BOM，並顯示輸出尺寸、檔案雜湊及診斷分類；不會顯示絕對路徑、金鑰或原始日誌。</li>
+            <li>確認主機已開機、未休眠，並檢查「AI-PDM Windows 解析服務」是否正在執行。</li>
+            <li>確認主機能連到連結時選用的 AI-PDM 網址。若使用代理伺服器，請確認背景服務帳號也可連線。</li>
+            <li>若服務無法啟動，在事件檢視器查看 Windows 系統事件及 Microsoft → Windows → CodeIntegrity → Operational，核對時間、檔名與發行者。若確認被封鎖，請由 IT 檢查受信任的安裝版本與公司原則。</li>
+            <li>檢查同一台主機是否有兩個服務程序，並核對安裝版本。解除連結過的主機要由管理員重新設定。</li>
+          </ol>
+        </details>
       </section> : null}
 
       {!pairing && state !== "forbidden" ? <section className="panel windows-service-device-panel">

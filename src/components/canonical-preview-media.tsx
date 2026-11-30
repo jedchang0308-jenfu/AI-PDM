@@ -8,6 +8,8 @@ import { LoadingIndicator } from "@/components/loading-indicator";
 import { normalizeMediaType } from "@/lib/media-type";
 import { invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { usePdmPreviewImageCache } from "./pdm-preview-image-cache-context";
+import { CompanyParserWorkNotice } from "./company-parser-work-notice";
+import { companyParserMessages, isCompanyParserWorkStatus, nativePreviewFailureGuidance, type CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
 export type CanonicalPreviewMediaModel = {
   href: string;
@@ -36,7 +38,8 @@ class PreviewResponseError extends Error {
     readonly state: string | null,
     readonly status: number,
     readonly code: string | null,
-    readonly jobErrorCode: string | null
+    readonly jobErrorCode: string | null,
+    readonly parserStatus: CompanyParserWorkStatus | null
   ) {
     super("preview-response");
   }
@@ -48,18 +51,21 @@ class PreviewRequestTimeoutError extends Error {
 
 function previewErrorFields(body: unknown) {
   if (!body || typeof body !== "object" || !("error" in body) || !body.error || typeof body.error !== "object") {
-    return { code: null, jobErrorCode: null };
+    return { code: null, jobErrorCode: null, parserStatus: null };
   }
   const error = body.error as Record<string, unknown>;
   return {
+    parserStatus: isCompanyParserWorkStatus(error.parserStatus) ? error.parserStatus : null,
     code: typeof error.code === "string" ? error.code : null,
     jobErrorCode: typeof error.jobErrorCode === "string" ? error.jobErrorCode : null
   };
 }
 
-function terminalPreviewReason(error: PreviewResponseError) {
+function terminalPreviewReason(error: PreviewResponseError, drawing: boolean) {
   if (error.status === 401) return "登入狀態已失效，請重新開啟工作區。";
   if (error.status === 403) return "目前沒有讀取這份預覽的權限。";
+  const guidance = nativePreviewFailureGuidance(error.jobErrorCode, drawing);
+  if (guidance) return guidance.title + "。" + guidance.action;
   if (error.state === "cancelled" || error.code === "PREVIEW_CANCELLED") return "預覽已取消；可下載原檔。";
   if (error.state === "unsupported" || error.code === "PREVIEW_UNSUPPORTED") return "此格式目前不支援預覽，可下載原檔。";
   if (error.code === "PREVIEW_OUTPUT_MISSING") return "預覽工作已完成，但找不到輸出檔。";
@@ -100,6 +106,7 @@ export function CanonicalPreviewMedia({
   const [loadState, setLoadState] = useState<"loading" | "waiting" | "ready" | "failed">("loading");
   const [retryToken, setRetryToken] = useState(0);
   const [terminalReason, setTerminalReason] = useState("");
+  const [parserNotice, setParserNotice] = useState<{ href: string; status: CompanyParserWorkStatus } | null>(null);
   const [loadedHref, setLoadedHref] = useState("");
   const [deniedHref, setDeniedHref] = useState("");
   const previewContext = usePdmPreviewImageCache();
@@ -128,6 +135,7 @@ export function CanonicalPreviewMedia({
     setPdfBytes(null);
     setResolvedMode(null);
     setTerminalReason("");
+    setParserNotice(null);
     setLoadedHref("");
 
     const readBlob = async (signal: AbortSignal) => {
@@ -151,7 +159,7 @@ export function CanonicalPreviewMedia({
           const body: unknown = await response.json().catch(() => null);
           const fields = previewErrorFields(body);
           throw new PreviewResponseError(canonicalPreviewResponseDisposition(response.status, state, body) === "pending", state,
-            response.status, fields.code, fields.jobErrorCode);
+            response.status, fields.code, fields.jobErrorCode, fields.parserStatus);
         }
         return response.blob();
       } catch (error) {
@@ -200,13 +208,19 @@ export function CanonicalPreviewMedia({
       } catch (error) {
         if (cancelled) return;
         if (error instanceof PreviewResponseError) {
+          setParserNotice(error.pending && error.parserStatus ? { href: media.href, status: error.parserStatus } : null);
+          if (error.pending && error.parserStatus) {
+            setLoadState("waiting");
+            retryTimer = setTimeout(() => { retryTimer = null; void load(); }, 15_000);
+            return;
+          }
           if (error.pending && retryCount < retryLimit) {
             retryCount += 1;
             setLoadState("waiting");
             retryTimer = setTimeout(() => { retryTimer = null; void load(); }, retryIntervalMs);
             return;
           }
-          setTerminalReason(error.pending ? "預覽服務處理逾時，可稍後重新讀取。" : terminalPreviewReason(error));
+          setTerminalReason(error.pending ? "預覽服務處理逾時，可稍後重新讀取。" : terminalPreviewReason(error, media.mode === "document"));
         } else if (error instanceof PreviewRequestTimeoutError) {
           setTerminalReason("預覽服務回應逾時，請稍後重新讀取。");
         } else {
@@ -273,6 +287,12 @@ export function CanonicalPreviewMedia({
       aria-label={`${media.title}，點擊開啟預覽`}
       data-preview-rendered-mode={resolvedMode ?? media.mode}
     >{rendered}</a>;
+  }
+
+  if (enabled && !previewBlocked && loadState === "waiting" && parserNotice?.href === media.href) {
+    return interactive && !compact
+      ? <CompanyParserWorkNotice status={parserNotice.status} onRefresh={() => setRetryToken(n => n + 1)} />
+      : <span className="drawing-preview-placeholder" role="status">{companyParserMessages[parserNotice.status.state]}</span>;
   }
 
   if (loadState === "failed" && media.fallback) {

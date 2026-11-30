@@ -462,6 +462,19 @@ export async function isActiveSolidWorksDocumentManagerKeyConfigured(): Promise<
   return active?.vaultProvider === "google_secret_manager" || active?.vaultProvider === "windows_dpapi";
 }
 
+/** Read only the active key identity used to bind a company parser readiness receipt. */
+export async function getActiveSolidWorksDocumentManagerKeyIdentity(client = getAsyncDatabaseClient()) {
+  const environmentSecret = workerEnvironmentSecret();
+  if (environmentSecret && workerEnvironmentFallbackAllowed()) {
+    return { version: null, fingerprint: fingerprintSecret(environmentSecret) };
+  }
+  const repository = new AsyncSettingsSecretRepository(client);
+  const active = (await repository.listReferencesByKind("solidworks_document_manager"))
+    .find((reference) => reference.lifecycleStatus === "active");
+  if (!active || !["google_secret_manager", "windows_dpapi"].includes(active.vaultProvider)) return null;
+  return { version: active.version, fingerprint: active.fingerprint };
+}
+
 async function resolveSecretReferenceValue(client: AsyncDatabaseClient, reference: SettingsSecretReference) {
   const environmentSecret = workerEnvironmentSecret();
   if (environmentSecret && workerEnvironmentFallbackAllowed()) return { value: environmentSecret, source: "worker_environment" as const };
@@ -877,11 +890,12 @@ function probeProvenance(job: SettingsSecretProbeJob) {
 }
 
 function requireProbeWorker(actor: VerifiedWorkloadActor) {
-  if (actor.kind !== "windows_service_device" || !actor.id || !actor.companyId || !actor.instanceId ||
+  if (!actor.owner || actor.companyParser || actor.kind !== "windows_service_device" || !actor.id || !actor.companyId || !actor.instanceId ||
       !actor.purposes.includes("settings_secret_probe") ||
       !actor.capabilities.includes("solidworks_document_manager")) {
     throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker purpose/capability 不符。", 403);
   }
+  return actor.owner;
 }
 
 function requireProbeLease(job: SettingsSecretProbeJob, actor: VerifiedWorkloadActor, leaseAttempt?: number) {
@@ -918,7 +932,7 @@ export async function completeSettingsSecretProbe(input: {
   probeJobId: string; worker: VerifiedWorkloadActor; status: "passed" | "failed" | "blocked";
   resultCode: string | null; readerVersion: string | null; summary?: string; leaseAttempt?: number;
 }) {
-  requireProbeWorker(input.worker);
+  const owner = requireProbeWorker(input.worker);
   const result = normalizedProbeResult(input);
   return getAsyncDatabaseClient().transaction(async snapshot => {
     const repository = new AsyncSettingsSecretRepository(snapshot);
@@ -926,7 +940,7 @@ export async function completeSettingsSecretProbe(input: {
     const job = await repository.getProbeJobById(input.probeJobId, true);
     if (!job) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
     if (job.companyId !== input.worker.companyId) throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker 公司範圍不符。", 403);
-    await requireWindowsServiceOwnerAuthorization(snapshot, input.worker.owner, "settings.secret.manage");
+    await requireWindowsServiceOwnerAuthorization(snapshot, owner, "settings.secret.manage");
     const digest = crypto.createHash("sha256").update(JSON.stringify({ workerId: input.worker.id,
       referenceId: job.secretReferenceId, attempt: input.leaseAttempt ?? null, ...result })).digest("hex");
     if (["passed","failed","blocked"].includes(job.status)) {
@@ -954,7 +968,7 @@ export async function completeSettingsSecretProbe(input: {
       leaseBasis: { companyId: job.companyId, attemptCount: job.attemptCount, lockedAt: job.lockedAt ?? null },
       resultDigest: digest, terminalStatus: result.status, committedAt: completedAt });
     if (!await repository.completeProbeJob({ id: job.id, workerId: input.worker.id,
-      companyId: input.worker.companyId, owner: input.worker.owner,
+      companyId: input.worker.companyId, owner,
       status: result.status, resultCode: result.resultCode, readerVersion: result.readerVersion, completedAt,
       leaseAttempt: input.leaseAttempt, workerCompletionJson })) {
       throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_LOCKED", "probe job 狀態已變更。", 409);
@@ -985,13 +999,13 @@ export async function completeSettingsSecretProbe(input: {
 }
 
 export async function resolveSettingsSecretProbeCredential(probeJobId: string, worker: VerifiedWorkloadActor, leaseAttempt?: number) {
-  requireProbeWorker(worker);
+  const owner = requireProbeWorker(worker);
   const client = getAsyncDatabaseClient();
   const repository = new AsyncSettingsSecretRepository(client);
   const job = await repository.getProbeJobById(probeJobId);
   if (!job) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
   if (job.companyId !== worker.companyId) throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker 公司範圍不符。", 403);
-  await requireWindowsServiceOwnerAuthorization(client, worker.owner, "settings.secret.manage");
+  await requireWindowsServiceOwnerAuthorization(client, owner, "settings.secret.manage");
   requireProbeLease(job, worker, leaseAttempt);
   if (leaseAttempt === undefined && await repository.getLatestIntent(job.secretReferenceId)) {
     throw new SettingsSecretLifecycleError("PROBE_PROTOCOL_UPGRADE_REQUIRED", "此工作需要新版 worker。", 409);
@@ -1009,7 +1023,7 @@ export async function resolveSettingsSecretProbeCredential(probeJobId: string, w
   const currentJob = await repository.getProbeJobById(probeJobId);
   if (!currentJob) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
   requireProbeLease(currentJob, worker, leaseAttempt);
-  await requireWindowsServiceOwnerAuthorization(client, worker.owner, "settings.secret.manage");
+  await requireWindowsServiceOwnerAuthorization(client, owner, "settings.secret.manage");
   if (leaseAttempt === undefined && await repository.getLatestIntent(job.secretReferenceId)) {
     throw new SettingsSecretLifecycleError("PROBE_PROTOCOL_UPGRADE_REQUIRED", "此工作需要新版 worker。", 409);
   }
