@@ -35,6 +35,51 @@ it("resumes an interrupted current PDF on remount but does not rerun a terminal 
   await act(async () => root.render(<Harness value={{ ...session, pendingClientAdapters: [] }} />));
   expect(ocr.run).toHaveBeenCalledTimes(2);
 });
+
+it.each(["queued", "extracting"] as const)("runs PDF OCR during shared native %s work only when the server marks the mixed lease", async (status) => {
+  const mixedSession = { ...session, status, sharedNativeWorkPending: true };
+  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
+    ? Response.json({ session: { ...mixedSession, pendingClientAdapters: [], pdfOcrSources: [] } })
+    : new Response("%PDF-source", { headers: { "content-type": "application/pdf", "content-hash": "hash" } }));
+  await act(async () => root.render(<Harness value={mixedSession} />));
+  expect(ocr.run).toHaveBeenCalledOnce();
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+
+  await act(async () => root.unmount()); root = createRoot(container);
+  vi.clearAllMocks();
+  await act(async () => root.render(<Harness value={{ ...session, status }} />));
+  expect(ocr.run).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("rebases a PDF result on the latest rowVersion after native work wins the first write", async () => {
+  const mixedSession = { ...session, status: "extracting", sharedNativeWorkPending: true };
+  let resolveOcr!: (value: { adapterCode: "browser-pdf-ocr.v1"; adapterVersion: string; status: "succeeded"; diagnostics: string[]; observations: never[] }) => void;
+  ocr.run.mockImplementationOnce(() => new Promise((resolve) => { resolveOcr = resolve; }));
+  const latest = { ...mixedSession, rowVersion: 3 };
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/client-adapter-results") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { expectedRowVersion: number };
+      if (body.expectedRowVersion !== 3) return Response.json({ code: "RECOGNITION_SESSION_STALE", message: "辨識內容已更新。" }, { status: 409 });
+      return Response.json({ session: { ...latest, pendingClientAdapters: [], pdfOcrSources: [] } });
+    }
+    if (url.endsWith("/sources/source/content")) return new Response("%PDF-source", { headers: { "content-type": "application/pdf", "content-hash": "hash" } });
+    return Response.json({ session: latest });
+  });
+  await act(async () => root.render(<Harness value={mixedSession} />));
+  expect(ocr.run).toHaveBeenCalledOnce();
+  await act(async () => root.render(<Harness value={{ ...mixedSession, rowVersion: 2 }} />));
+  await act(async () => {
+    resolveOcr({ adapterCode: "browser-pdf-ocr.v1", adapterVersion: "1", status: "succeeded", diagnostics: [], observations: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(ocr.run).toHaveBeenCalledOnce();
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init?.body)).expectedRowVersion)).toEqual([2, 3]);
+  expect(onProjection).toHaveBeenCalledOnce();
+  expect(onError).not.toHaveBeenCalled();
+});
 it.each([
   [" Application/PDF ; charset=binary ", "hash", true],
   ["application/pdfx", "hash", false],

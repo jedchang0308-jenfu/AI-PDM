@@ -22,6 +22,7 @@ import {
 import { sha256Canonical } from "@/lib/drawing-recognition-hash";
 import {
   BROWSER_PDF_OCR_ADAPTER_CODE,
+  SOLIDWORKS_NATIVE_ADAPTER_CODE,
   drawingRecognitionAdapterPlanForSource,
   isBrowserPdfRecognitionSource
 } from "@/lib/drawing-recognition-adapters";
@@ -192,6 +193,7 @@ export type RecognitionSessionProjection = ReturnType<typeof mapSession> & {
   reviewGroups: RecognitionReviewGroup[];
   baseline: Array<{ fieldKey: string; fieldLabel: string; value: string; support: number; partCount: number }>;
   adapterHealth: ReturnType<typeof projectNativeMetadataHealth>;
+  sharedNativeWorkPending: boolean;
   pendingClientAdapters: Array<{ sourceId: string; fileName: string; contentHash: string; adapterCode: typeof BROWSER_PDF_OCR_ADAPTER_CODE }>;
   pdfOcrSources: Array<{
     sourceId: string;
@@ -285,6 +287,13 @@ function mapSource(row: SourceRow) {
     sortOrder: Number(row.sort_order),
     adapterPlan: parseJsonValue<string[]>(row.adapter_plan_json, [])
   };
+}
+
+function hasSharedNativeBrowserMixedSources(session: SessionRow, sources: SourceRow[]) {
+  if (!session.company_dispatch) return false;
+  const plans = sources.map(source => parseJsonValue<string[]>(source.adapter_plan_json, []));
+  return plans.some(plan => plan.includes(SOLIDWORKS_NATIVE_ADAPTER_CODE))
+    && plans.some(plan => plan.includes(BROWSER_PDF_OCR_ADAPTER_CODE));
 }
 
 function mapCandidate(row: CandidateRow) {
@@ -843,8 +852,11 @@ export class DrawingRecognitionAsyncRepository {
     }));
     const effectiveConflictCount = mappedCandidates.filter((candidate) => candidate.reviewState === "conflict").length;
     const pdfOcrSources = projectPdfOcrSources(sources, adapterResults, mappedCandidates);
+    const sharedNativeWorkPending = hasSharedNativeBrowserMixedSources(session, sources)
+      && ["queued", "extracting"].includes(session.status);
     return {
       ...mapSession(session),
+      sharedNativeWorkPending,
       parserStatus: session.company_dispatch && ["queued", "extracting"].includes(session.status)
         && sources.some(source => /^(slddrw|sldasm|sldprt)$/i.test(source.file_ext.replace(/^\./, "")))
         ? await readCompanyParserWorkStatus(this.client, { companyId, reference: session.id, capability: "solidworks_document_manager" }) : null,
@@ -977,10 +989,22 @@ export class DrawingRecognitionAsyncRepository {
            (status = 'queued' AND (not_before IS NULL OR not_before <= :timestamp))
            OR (status = 'extracting' AND heartbeat_at IS NOT NULL AND heartbeat_at < :staleBefore)
          )`;
+      const browserMixedNativeFilter = client.kind === "postgres" && browserBaseline
+        ? `AND (NOT job.company_dispatch OR NOT EXISTS (
+             SELECT 1 FROM drawing_recognition_sources native_source
+             WHERE native_source.session_id=job.id AND native_source.company_id=job.company_id
+               AND native_source.adapter_plan_json::jsonb @> :nativeAdapterPlan::jsonb
+           ) OR NOT EXISTS (
+             SELECT 1 FROM drawing_recognition_sources pdf_source
+             WHERE pdf_source.session_id=job.id AND pdf_source.company_id=job.company_id
+               AND pdf_source.adapter_plan_json::jsonb @> :pdfAdapterPlan::jsonb
+           ))`
+        : "";
       const session = await client.queryOne<SessionRow>(
         `SELECT * FROM drawing_recognition_sessions job
          WHERE company_id = :companyId AND attempt_count < :maxAttempts AND ${claimableState} ${targetFilter}
            ${ownerFilter}
+           ${browserMixedNativeFilter}
            AND (:allowNativeSources=0 OR EXISTS (
              SELECT 1 FROM drawing_recognition_sources native_source
              WHERE native_source.session_id=job.id
@@ -996,7 +1020,9 @@ export class DrawingRecognitionAsyncRepository {
           staleBefore,
           targetSessionId: input.targetSessionId ?? null,
           targetCompanyId: input.targetCompanyId ?? null,
-          ownerPrincipalId: input.ownerPrincipalId ?? null
+          ownerPrincipalId: input.ownerPrincipalId ?? null,
+          nativeAdapterPlan: JSON.stringify([SOLIDWORKS_NATIVE_ADAPTER_CODE]),
+          pdfAdapterPlan: JSON.stringify([BROWSER_PDF_OCR_ADAPTER_CODE])
         }
       );
       if (!session) return null;
@@ -1229,6 +1255,7 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT * FROM drawing_recognition_sources WHERE session_id = :sessionId AND company_id = :companyId",
         { sessionId: input.sessionId, companyId: session.company_id }
       );
+      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sources);
       const sourceById = new Map(sources.map((source) => [source.id, source]));
       let observationCount = 0;
       let warningCount = 0;
@@ -1378,7 +1405,18 @@ export class DrawingRecognitionAsyncRepository {
          WHERE session_id = :sessionId AND category = 'unclassified'`,
         { sessionId: session.id }
       );
-      const status = observationCount === 0 || successfulResults === 0
+      const mixedSummary = sharedNativeSession ? await client.queryOne<{ warning_count: number | string; successful_count: number | string; observation_count: number | string }>(
+        `SELECT COALESCE(SUM(CASE WHEN status <> 'succeeded' THEN 1 ELSE 0 END),0) AS warning_count,
+                COALESCE(SUM(CASE WHEN status IN ('succeeded','partial') THEN 1 ELSE 0 END),0) AS successful_count,
+                (SELECT COUNT(*) FROM drawing_recognition_observations WHERE session_id=:sessionId AND company_id=:companyId) AS observation_count
+         FROM drawing_recognition_adapter_results WHERE session_id=:sessionId AND company_id=:companyId`,
+        { sessionId: session.id, companyId: session.company_id }
+      ) : null;
+      if (mixedSummary) {
+        warningCount = Number(mixedSummary.warning_count);
+        successfulResults = Number(mixedSummary.successful_count);
+      }
+      const status = (sharedNativeSession ? Number(mixedSummary?.observation_count ?? observationCount) : observationCount) === 0 || successfulResults === 0
         ? "extraction_failed"
         : warningCount > 0
           ? "extraction_partial"
@@ -1431,7 +1469,13 @@ export class DrawingRecognitionAsyncRepository {
       if (["formalized", "cancelled"].includes(session.status)) {
         throw new DrawingRecognitionError("RECOGNITION_SESSION_TERMINAL", "辨識工作已結束，不能再加入結果。", 409);
       }
-      if (["queued", "extracting"].includes(session.status)) {
+      const sessionSources = await client.query<SourceRow>(
+        "SELECT * FROM drawing_recognition_sources WHERE session_id=:sessionId AND company_id=:companyId",
+        { sessionId: session.id, companyId: session.company_id }
+      );
+      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sessionSources);
+      if (sharedNativeSession) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
+      if (["queued", "extracting"].includes(session.status) && !sharedNativeSession) {
         throw new DrawingRecognitionError("RECOGNITION_WORKER_BASELINE_PENDING", "基礎辨識仍在執行，請稍後再試。", 409, true);
       }
       const source = await client.queryOne<SourceRow>(
@@ -1636,6 +1680,13 @@ export class DrawingRecognitionAsyncRepository {
       if (insertedObservations !== observations.length) {
         throw new DrawingRecognitionError("RECOGNITION_CLIENT_RESULT_INVALID", "瀏覽器辨識結果包含空白或無效欄位。", 400);
       }
+      if (sharedNativeSession && ["queued", "extracting"].includes(session.status)) {
+        await client.execute(
+          "UPDATE drawing_recognition_sessions SET row_version=row_version+1, updated_at=:timestamp WHERE id=:sessionId AND company_id=:companyId",
+          { timestamp, sessionId: session.id, companyId: session.company_id }
+        );
+        return new DrawingRecognitionAsyncRepository(client).getProjection(session.id, session.company_id);
+      }
       const conflict = await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
          WHERE session_id = :sessionId AND review_state = 'conflict'
@@ -1646,16 +1697,29 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT COUNT(*) AS count FROM drawing_recognition_candidates WHERE session_id = :sessionId AND category = 'unclassified'",
         { sessionId: session.id }
       );
-      const adapterWarnings = await client.queryOne<{ count: number | string }>(
+      const mixedSummary = sharedNativeSession ? await client.queryOne<{
+        warning_count: number | string; successful_count: number | string; observation_count: number | string; pdf_failure_count: number | string
+      }>(
+        `SELECT COALESCE(SUM(CASE WHEN status <> 'succeeded' THEN 1 ELSE 0 END),0) AS warning_count,
+                COALESCE(SUM(CASE WHEN status IN ('succeeded','partial') THEN 1 ELSE 0 END),0) AS successful_count,
+                (SELECT COUNT(*) FROM drawing_recognition_observations WHERE session_id=:sessionId AND company_id=:companyId) AS observation_count,
+                COALESCE(SUM(CASE WHEN adapter_code=:adapterCode AND status IN ('failed','timeout','unsupported') THEN 1 ELSE 0 END),0) AS pdf_failure_count
+         FROM drawing_recognition_adapter_results WHERE session_id=:sessionId AND company_id=:companyId`,
+        { sessionId: session.id, companyId: session.company_id, adapterCode: BROWSER_PDF_OCR_ADAPTER_CODE }
+      ) : null;
+      const adapterWarnings = sharedNativeSession ? { count: mixedSummary?.warning_count ?? 0 } : await client.queryOne<{ count: number | string }>(
         "SELECT COUNT(*) AS count FROM drawing_recognition_adapter_results WHERE session_id = :sessionId AND status <> 'succeeded'",
         { sessionId: session.id }
       );
-      const terminalClientFailures = await client.queryOne<{ count: number | string }>(
+      const terminalClientFailures = sharedNativeSession ? { count: mixedSummary?.pdf_failure_count ?? 0 } : await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_adapter_results
          WHERE session_id = :sessionId AND adapter_code = :adapterCode AND status IN ('failed', 'timeout', 'unsupported')`,
         { sessionId: session.id, adapterCode: BROWSER_PDF_OCR_ADAPTER_CODE }
       );
-      const status = Number(adapterWarnings?.count ?? 0) > 0 ? "extraction_partial" : "review_ready";
+      const status = sharedNativeSession
+        ? Number(mixedSummary?.observation_count ?? 0) === 0 || Number(mixedSummary?.successful_count ?? 0) === 0
+          ? "extraction_failed" : Number(mixedSummary?.warning_count ?? 0) > 0 ? "extraction_partial" : "review_ready"
+        : Number(adapterWarnings?.count ?? 0) > 0 ? "extraction_partial" : "review_ready";
       const errorSummary = Number(terminalClientFailures?.count ?? 0) > 0
         ? "PDF 內容辨識未完成，請重試後再正式寫入；圖面儲存與送審不受影響。"
         : null;

@@ -32,6 +32,8 @@ export type DrawingRecognitionBrowserOcrSession = {
   id: string;
   status: string;
   rowVersion: number;
+  sharedNativeWorkPending?: boolean;
+  contractToken?: string | null;
   pendingClientAdapters?: DrawingRecognitionPendingClientAdapter[];
   pdfOcrSources?: DrawingRecognitionPdfOcrSource[];
 };
@@ -48,6 +50,30 @@ function messageFrom(body: unknown, fallback: string) {
   if (!body || typeof body !== "object") return fallback;
   const record = body as { message?: string; error?: string | { message?: string } };
   return record.message || (typeof record.error === "object" ? record.error.message : record.error) || fallback;
+}
+
+function errorCodeFrom(body: unknown) {
+  if (!body || typeof body !== "object") return "";
+  const record = body as { code?: unknown; error?: string | { code?: unknown } };
+  const nestedCode = record.error && typeof record.error === "object" ? record.error.code : null;
+  return String(record.code ?? nestedCode ?? "");
+}
+
+function hasPendingAdapter(session: DrawingRecognitionBrowserOcrSession, sourceId: string, contentHash: string) {
+  return (session.pendingClientAdapters ?? []).some((adapter) => adapter.sourceId === sourceId
+    && adapter.contentHash.toLowerCase() === contentHash.toLowerCase());
+}
+
+async function readCurrentSession<T extends DrawingRecognitionBrowserOcrSession>(sessionId: string, signal: AbortSignal) {
+  const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(sessionId)}`, {
+    cache: "no-store",
+    signal
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.session || body.session.id !== sessionId) {
+    throw new Error(messageFrom(body, "辨識狀態已更新，請重新載入後再試。"));
+  }
+  return { ...body.session, contractToken: body.meta?.contractToken ?? null } as T;
 }
 
 function progressLabel(progress: BrowserPdfOcrProgress) {
@@ -144,7 +170,7 @@ export function useDrawingRecognitionBrowserOcr<T extends DrawingRecognitionBrow
 
   useEffect(() => {
     const session = input.session;
-    if (!session || ["queued", "extracting"].includes(session.status)) return;
+    if (!session || (["queued", "extracting"].includes(session.status) && session.sharedNativeWorkPending !== true)) return;
     if (controllersRef.current.size > 0) return;
     const pending = [...(session.pendingClientAdapters ?? [])]
       .sort((left, right) => left.fileName.localeCompare(right.fileName, "zh-Hant"))
@@ -182,25 +208,49 @@ export function useDrawingRecognitionBrowserOcr<T extends DrawingRecognitionBrow
           }
         });
         if (mountedRef.current) setActivity({ sourceId: pending.sourceId, fileName: pending.fileName, progress: { stage: "submitting" } });
-        const completionResponse = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/client-adapter-results`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            expectedRowVersion: session.rowVersion,
-            sourceId: pending.sourceId,
-            contentHash: pending.contentHash,
-            adapterCode: result.adapterCode,
-            adapterVersion: result.adapterVersion,
-            status: result.status,
-            diagnostics: result.diagnostics,
-            observations: result.observations
-          })
-        });
-        const completionBody = await completionResponse.json().catch(() => ({}));
-        if (!completionResponse.ok || !completionBody.session) throw new Error(messageFrom(completionBody, "PDF 辨識結果目前無法提交。"));
+        let currentSession = callbacksRef.current.session?.id === session.id
+          ? callbacksRef.current.session
+          : session;
+        let completionBody: { session?: T } = {};
+        let completed = false;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const completionResponse = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/client-adapter-results`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              expectedRowVersion: currentSession.rowVersion,
+              sourceId: pending.sourceId,
+              contentHash: pending.contentHash,
+              adapterCode: result.adapterCode,
+              adapterVersion: result.adapterVersion,
+              status: result.status,
+              diagnostics: result.diagnostics,
+              observations: result.observations
+            })
+          });
+          const responseBody = await completionResponse.json().catch(() => ({}));
+          if (completionResponse.ok && responseBody.session) {
+            completionBody = responseBody;
+            completed = true;
+            break;
+          }
+          if (completionResponse.status !== 409 || errorCodeFrom(responseBody) !== "RECOGNITION_SESSION_STALE" || attempt === 2) {
+            throw new Error(messageFrom(responseBody, "PDF 辨識結果目前無法提交。"));
+          }
+          const latest = await readCurrentSession<T>(session.id, controller.signal);
+          if (!hasPendingAdapter(latest, pending.sourceId, pending.contentHash)) {
+            if (mountedRef.current) {
+              callbacksRef.current.onProjection(latest as T);
+              callbacksRef.current.onNotice?.(`${pending.fileName} 的辨識狀態已由其他工作更新。`);
+            }
+            return;
+          }
+          currentSession = latest;
+        }
+        if (!completed || !completionBody.session) throw new Error("原生檔辨識同時更新，PDF 結果尚未送出；請稍後重試。");
         if (mountedRef.current) {
-          callbacksRef.current.onProjection(completionBody.session as T);
+          callbacksRef.current.onProjection({ ...currentSession, ...completionBody.session, contractToken: currentSession.contractToken } as T);
           callbacksRef.current.onNotice?.(result.status === "succeeded" ? `${pending.fileName} 的必要欄位辨識已完成。` : `${pending.fileName} 的 PDF 辨識已結束，請查看欄位覆蓋狀態。`);
         }
       } catch (error) {

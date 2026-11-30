@@ -70,6 +70,25 @@ describe("recognition worker Principal provenance", () => {
     expect(parameters).toMatchObject({ companyId: "company-one", targetSessionId: "session-one", targetCompanyId: "company-one" });
   });
 
+  it("excludes company-dispatched native-capable sessions from browser baseline claims", async () => {
+    const client = workerDatabase("principal-one");
+    vi.mocked(client.queryOne).mockResolvedValueOnce(null as never);
+    await expect(new DrawingRecognitionAsyncRepository(client).claimJob({
+      workerId: "browser-baseline-one",
+      companyId: "company-one",
+      maxAttempts: 2,
+      allowNativeSources: false,
+      targetSessionId: "session-one",
+      targetCompanyId: "company-one"
+    })).resolves.toBeNull();
+    const [statement, parameters] = vi.mocked(client.queryOne).mock.calls[0] ?? [];
+    expect(statement).toContain("NOT job.company_dispatch OR NOT EXISTS");
+    expect(statement).toContain("adapter_plan_json::jsonb @> :nativeAdapterPlan::jsonb");
+    expect(parameters).toMatchObject({ nativeAdapterPlan: expect.stringContaining("native-metadata-bridge.v1") });
+    expect(parameters).toMatchObject({ pdfAdapterPlan: expect.stringContaining("browser-pdf-ocr.v1") });
+    expect(client.execute).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ targetSessionId: "session-one" }, "session without company"],
     [{ targetCompanyId: "company-one" }, "company without session"]
