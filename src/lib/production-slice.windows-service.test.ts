@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { middleware } from "@/middleware";
 import { isProductionSliceAllowedApiMutation, isProductionSliceOpenPagePath, productionSliceClientStatus } from "@/lib/production-slice";
+import { POST as manageDevices } from "@/app/api/settings/windows-service/devices/route";
 import { POST as previewHeartbeat } from "@/app/api/preview-workers/heartbeat/route";
 
 const mocks = vi.hoisted(() => ({ authorize: vi.fn(), upsert: vi.fn() }));
@@ -20,6 +21,7 @@ vi.mock("@/lib/repositories/settings-secret-async-repository", () => ({
 const active = { NODE_ENV: "production", PDM_PRODUCTION_SLICE_MODE: "official-numbering-draft" };
 const commands = [
   "/api/settings/windows-service/enrollments",
+  "/api/settings/windows-service/devices",
   "/api/settings/windows-service/devices/device-one/revoke",
   "/api/windows-service/enroll",
   "/api/windows-service/start",
@@ -57,6 +59,20 @@ describe("DEV125 Windows service reaches only its existing owner guards", () => 
     expect(middleware(new NextRequest(`https://pdm.example${path}`, { method: "POST" })).headers.get("x-middleware-next")).toBe("1");
   });
 
+  it("passes a promotion from the active slice to the device manager's session check", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PDM_PRODUCTION_SLICE_MODE", active.PDM_PRODUCTION_SLICE_MODE);
+    vi.stubEnv("PDM_PUBLIC_BASE_URL", "https://pdm.example");
+    const request = new NextRequest("https://pdm.example/api/settings/windows-service/devices", {
+      method: "POST", headers: { origin: "https://pdm.example", "content-type": "application/json" },
+      body: JSON.stringify({ action: "promote", deviceId: "00000000-0000-4000-8000-000000000001" })
+    });
+    const gate = middleware(request);
+    const response = gate.headers.get("x-middleware-next") === "1" ? await manageDevices(request) : gate;
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: "auth_session_invalid" });
+  });
+
   it.each(commands)("keeps non-POST writes closed for %s", path => {
     for (const method of ["PUT", "PATCH", "DELETE"]) {
       expect(isProductionSliceAllowedApiMutation(method, path, active)).toBe(false);
@@ -64,7 +80,7 @@ describe("DEV125 Windows service reaches only its existing owner guards", () => 
   });
 
   it.each([
-    "/api/settings/windows-service/devices",
+    "/api/settings/windows-service/devices/device-one",
     "/api/settings/windows-service/devices/device-one/revoke/extra",
     "/api/settings/windows-service/devices/device-one/delete",
     "/api/windows-service/enroll/extra",
