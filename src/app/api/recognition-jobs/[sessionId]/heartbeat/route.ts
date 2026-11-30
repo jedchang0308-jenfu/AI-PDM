@@ -20,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
     const { sessionId } = await context.params;
     await heartbeatDrawingRecognitionJob({
       sessionId: requireSafeRecognitionId(sessionId, "RECOGNITION_SESSION_ID_INVALID"),
-      workerId: actor.id, ownerPrincipalId: actor.ownerPrincipalId, leaseBasis
+      workerId: actor.id, ownerPrincipalId: actor.ownerPrincipalId, companyParser: actor.companyParser, leaseBasis
     });
     return NextResponse.json({ ok: true });
   } catch (error) {

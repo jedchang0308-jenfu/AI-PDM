@@ -50,7 +50,7 @@ const worker: VerifiedWorkloadActor = {
   device: { id: "device-one", companyId: "company-one", name: "Worker One", status: "active",
     instanceId: "instance-one", serviceVersion: "test", protocolVersion: 1,
     ownerPrincipalId: "principal-tester", registeredBy: "profile-tester",
-    registeredAt: "2026-10-05T00:00:00.000Z", lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1 },
+    registeredAt: "2026-10-05T00:00:00.000Z", lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1, isCompanyParser: false },
   purposes: ["preview_jobs", "preview_heartbeat", "recognition_jobs", "recognition_heartbeat", "settings_secret_probe", "solidworks_credential"],
   capabilities: ["solidworks_3d_preview_png", "solidworks_2d_preview_png", "solidworks_document_manager"]
 };

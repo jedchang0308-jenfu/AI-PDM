@@ -55,6 +55,24 @@ it("bounds a hung non-PDF preview request", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("shows the safe shared-parser diagnostic and reads the same preview after reconnection", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recovered");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const status = { state: "offline", reference: "job-7", checkedAt: "2026-11-27T08:00:00Z", lastSeenAt: null };
+  const read = vi.fn().mockResolvedValueOnce(Response.json({
+    error: { code: "PREVIEW_NOT_READY", retryable: true, parserStatus: status }
+  }, { status: 202, headers: { "x-pdm-preview-state": "pending" } }))
+    .mockResolvedValueOnce(new Response(new Blob(["png"], { type: "image/png" })));
+  vi.stubGlobal("fetch", read);
+  await act(async () => root.render(<CanonicalPreviewMedia media={{ href: "/protected-native", mode: "image", title: "3D" }} />));
+  expect(host.textContent).toContain("共用解析機已離線");
+  expect(host.textContent).toContain("job-7");
+  expect(host.textContent).not.toContain("完成後會自動顯示");
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(host.querySelector("img")?.getAttribute("src")).toBe("blob:recovered");
+  expect(read.mock.calls.map(([url]) => url)).toEqual(["/protected-native", "/protected-native"]);
+});
+
 it("falls back to the current PNG after the uploaded PDF cannot be read", async () => {
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fallback");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);

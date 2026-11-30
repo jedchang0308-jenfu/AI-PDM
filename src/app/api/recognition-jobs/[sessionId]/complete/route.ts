@@ -23,6 +23,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       sessionId: requireSafeRecognitionId(sessionId, "RECOGNITION_SESSION_ID_INVALID"),
       workerId: actor.id,
       ownerPrincipalId: actor.ownerPrincipalId,
+      companyParser: actor.companyParser,
       leaseBasis,
       results: body.results as DrawingRecognitionAdapterCompletion[]
     });

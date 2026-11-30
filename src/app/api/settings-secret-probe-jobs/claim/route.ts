@@ -20,6 +20,7 @@ export async function POST(request: Request) {
   const workerId = actor.id;
   if (!workerId) return NextResponse.json({ error: "WORKER_ID_REQUIRED" }, { status: 400 });
   if (body.protocolVersion !== undefined && body.protocolVersion !== 2) return NextResponse.json({error:"INVALID_PROBE_PROTOCOL"},{status:400});
+  if (!actor.owner) return new NextResponse(null, { status: 204 });
   try {
     const client = getAsyncDatabaseClient();
     await requireWindowsServiceOwnerAuthorization(client, actor.owner, "settings.secret.manage");

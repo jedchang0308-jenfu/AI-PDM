@@ -1,5 +1,7 @@
 # ADR-PDM-SW-NATIVE-PREVIEW-WORKER-001 - Windows Worker Derivative Boundary
 
+> **2026-11-27 架構後續。**下列定案適用於個人裝置及其歷史發布。[DEV-131](../specs/DEV-131-shared-windows-cad-parser.md) 定義公司指定共用主機的目標模式及工作授權。獨立可撤銷的裝置憑證、既有佇列及租約來源邊界繼續適用。
+
 ## 2026-10-28 最新架構定案：使用者自有 Windows 裝置、Google 自助連結與 OpenSWX 退役
 
 現行狀態：`Accepted / Architecture Finalized / RELEASED_R30 / USER_PRODUCTION_VALIDATION`。本段取代 2026-10-27 管理員貼碼架構及 PR #533 匿名 worker 草案；#533 已關閉未合併且標示撤回，PR #535 官方 interop 執行來源原樣保留。PR #536～#540 完成 owner-bound self-link、冪等覆蓋安裝、逐請求 view＋download、工作租約 key guard 與 typed HTTP 拒絕；R30 正式來源為 `638403b4099bc86245278394d0f01219be235605`，#542～#545 已包含 enroll TEXT 時間比較、程式目錄 RX／重連、同步停止／覆寫與 DB-free producer 修正。資料、API、發布／唯讀 provider 收據與剩餘實機驗收以 DEV-125 §11.13／QA JSON 為唯一權威；正式 23 條未授權請求拒絕通過不代替 Windows 正向解析驗收。

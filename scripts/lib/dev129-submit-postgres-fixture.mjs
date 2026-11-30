@@ -28,9 +28,10 @@ export async function installDev129SubmitFixture(client, prefix="submit") {
       target_minor integer,target_label text,predecessor_revision_id text,claim_state text DEFAULT 'work');
     CREATE TABLE pdm_workbench_aggregates(id text PRIMARY KEY,company_id text,entity_type text,canonical_entity_id text,
       open_branch_count integer,row_version integer DEFAULT 1,updated_at timestamptz DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE drawing_recognition_sessions(id text,company_id text,drawing_id text,drawing_revision_id text,source_context_type text,
-      source_context_id text,source_lineage_key text,source_set_fingerprint text,session_purpose text,evidence_origin_session_id text,
-      supersedes_session_id text,status text,created_at timestamptz);
+    ALTER TABLE drawing_recognition_sessions ADD COLUMN drawing_id text, ADD COLUMN drawing_revision_id text,
+      ADD COLUMN source_context_type text, ADD COLUMN source_context_id text, ADD COLUMN source_lineage_key text,
+      ADD COLUMN source_set_fingerprint text, ADD COLUMN session_purpose text, ADD COLUMN evidence_origin_session_id text,
+      ADD COLUMN supersedes_session_id text, ADD COLUMN status text, ADD COLUMN created_at timestamptz;
   `);
   await client.execute(`
     INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING;

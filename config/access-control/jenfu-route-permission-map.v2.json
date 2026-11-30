@@ -2,11 +2,11 @@
   "contractVersion": "jenfu.platform-entitlement.v1",
   "applicationId": "ai-pdm",
   "source": "AIPDM/DEV-121#principal-only-route-policy; DEV-005 v1 preserved",
-  "sourceSha256": "a44b1314a2528d645f8b2fc4441464774cb24dfd1d3d399f0a6311bc036ad14a",
+  "sourceSha256": "37104b6651a37acdc9f863e2df6ac6549cf083ad3658ce756d2ff73fe8ec6414",
   "denominator": {
     "uniqueFiles": 167,
-    "uniqueMethods": 192,
-    "policyEntries": 202
+    "uniqueMethods": 193,
+    "policyEntries": 203
   },
   "entries": [
     {
@@ -1088,6 +1088,16 @@
       "authorizationTarget": "current Principal devices; settings.secret.manage may view company devices",
       "scopeResolver": "workspace",
       "preservedGuards": "verified active AI-PDM Principal＋owner-scoped projection; PDM manager emergency company projection"
+    },
+    {
+      "path": "src/app/api/settings/windows-service/devices/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "authenticated_domain",
+      "permissionCode": null,
+      "authorizationTarget": "settings.secret.manage may check, enable or pause the company parser",
+      "scopeResolver": "workspace",
+      "preservedGuards": "verified active AI-PDM Principal＋Origin＋settings.secret.manage＋same-company registered parser＋generation fence"
     },
     {
       "path": "src/app/api/settings/windows-service/enrollments/route.ts",

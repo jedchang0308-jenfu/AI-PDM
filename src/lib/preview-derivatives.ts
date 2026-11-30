@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { canonicalJsonStringify } from "@/lib/canonical-json";
+import { personalCompanyParserClaimFilter, readCompanyParserLeaseGeneration, readCompanyParserWorkStatus, type CompanyParserJobScope } from "@/lib/windows-service-company-dispatch";
+import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 import { parsePreviewLeaseBasis, previewLeaseProtocolVersion, type PreviewLeaseBasis } from "@/lib/preview-worker-lease";
 import {
   assertStoredFileIntegrity,
@@ -102,6 +104,8 @@ type PreviewJobRow = {
   updated_at: string | Date;
   completed_at: string | null;
   metadata_json?: unknown;
+  company_dispatch_lease_generation?: string | null;
+  company_dispatch?: boolean;
 };
 
 type FileDerivativeRow = {
@@ -151,7 +155,7 @@ export type PreviewWorkerClaim = {
   leaseBasis: PreviewLeaseBasis;
 };
 
-export type PreviewWorkerCompletionInput =
+export type PreviewWorkerCompletionInput = CompanyParserJobScope & (
   | { workerId: string; ownerPrincipalId?: string; jobId: string; leaseBasis: PreviewLeaseBasis; status: "cancelled"; cancelReason: "operator_shutdown" }
   | {
       workerId: string;
@@ -180,7 +184,7 @@ export type PreviewWorkerCompletionInput =
         generatorProfile?: string | null;
         generatorVersion?: string | null;
       }>;
-    };
+    });
 
 const nativeSolidWorksExtensions = new Set(["sldprt", "sldasm", "slddrw"]);
 const fakePreviewGeneratorProfile = "fake_preview_worker";
@@ -237,22 +241,27 @@ export type AutomaticPreviewPreparationResult = {
 export async function readLatestPreviewJobForSourceAsync(client: AsyncDatabaseClient, input: {
   companyId: string; sourceFileAssetId: string; sourceContentHash: string;
   requestedKind: PreviewRequestedKind;
-}): Promise<MasterAttachmentPreviewJob | null> {
+}): Promise<(MasterAttachmentPreviewJob & { parserStatus?: CompanyParserWorkStatus | null }) | null> {
   const job = await client.queryOne<PreviewJobRow>(`SELECT * FROM preview_jobs
     WHERE generator_profile <> 'fake_preview_worker' AND company_id=:companyId AND source_file_asset_id=:sourceFileAssetId
       AND source_content_hash=:sourceContentHash AND requested_kind=:requestedKind
     ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1`, input);
-  return job ? mapPreviewJob(job) : null;
+  if (!job) return null;
+  const mapped = mapPreviewJob(job);
+  if (!job.company_dispatch || !["queued", "running"].includes(job.status)) return mapped;
+  const capability = job.source_extension.toLowerCase().replace(/^\./, "") === "slddrw" ? "solidworks_2d_preview_png" : "solidworks_3d_preview_png";
+  return { ...mapped, parserStatus: await readCompanyParserWorkStatus(client, { companyId: input.companyId, reference: job.id, capability }) };
 }
 
-export function canonicalPreviewJobResponse(job: MasterAttachmentPreviewJob | null): {
+export function canonicalPreviewJobResponse(job: (MasterAttachmentPreviewJob & { parserStatus?: CompanyParserWorkStatus | null }) | null): {
   status: number; headers: Record<string, string>;
-  body: { error: { code: string; message: string; retryable: boolean; jobErrorCode?: string } };
+  body: { error: { code: string; message: string; retryable: boolean; jobErrorCode?: string; parserStatus?: CompanyParserWorkStatus } };
 } {
   const headers: Record<string, string> = { "cache-control": "private, no-store" };
   if (job?.status === "queued" || job?.status === "running") {
     return { status: 202, headers: { ...headers, "retry-after": "2", "x-pdm-preview-state": "pending" },
-      body: { error: { code: "PREVIEW_NOT_READY", message: "預覽正在準備；可先下載原檔。", retryable: true } } };
+      body: { error: { code: "PREVIEW_NOT_READY", message: "預覽正在準備；可先下載原檔。", retryable: true,
+        ...(job.parserStatus && { parserStatus: job.parserStatus }) } } };
   }
   const unsupported = job?.status === "skipped";
   const code = unsupported ? "PREVIEW_UNSUPPORTED" : job?.status === "cancelled"
@@ -530,17 +539,20 @@ async function previewClock(client: AsyncDatabaseClient) {
 
 export async function claimPreviewJobAsync(
   client: AsyncDatabaseClient,
-  input: { leaseProtocolVersion: 2; workerId: string; companyId: string; ownerPrincipalId?: string;
+  input: CompanyParserJobScope & { leaseProtocolVersion: 2; workerId: string; companyId: string;
     supportedKinds: PreviewRequestedKind[]; supportedExtensions: string[] }
 ): Promise<PreviewWorkerClaim | null> {
   if (input.leaseProtocolVersion !== previewLeaseProtocolVersion) throw new Error("WORKLOAD_LEASE_PROTOCOL_REQUIRED");
   if (!input.companyId.trim() || !input.supportedKinds.length || !input.supportedExtensions.length ||
-      (client.kind === "postgres" && !input.ownerPrincipalId?.trim())) return null;
+      (client.kind === "postgres" && !input.companyParser && !input.ownerPrincipalId?.trim())) return null;
   await recoverStalePreviewJobsAsync(client, { companyId: input.companyId, supportedKinds: input.supportedKinds, supportedExtensions: input.supportedExtensions });
   const kindClause = buildNamedInClause("kind", input.supportedKinds);
   const extensionClause = buildNamedInClause("extension", input.supportedExtensions.map(normalizeExtension));
   let claimMissStage = "no_selection";
   const result = await client.transaction(async (transactionClient) => {
+    const generation = input.companyParser
+      ? await readCompanyParserLeaseGeneration(transactionClient, input.companyParser, true) : null;
+    if (input.companyParser && (generation === null || input.companyParser.companyId !== input.companyId)) return null;
     // A legacy/malformed queue row must not permanently block every later
     // valid job for the same device owner. Keep the row unchanged, exclude it
     // from this bounded claim attempt, and continue to the next candidate.
@@ -556,7 +568,7 @@ export async function claimPreviewJobAsync(
             AND attempt_count < :maxAttempts
             AND requested_kind IN (${kindClause.sql})
             AND source_extension IN (${extensionClause.sql})
-            AND ${previewOwnerPredicate(transactionClient)}
+            AND ${previewOwnerPredicate(transactionClient, Boolean(input.companyParser))}
             AND ${recoverablePreviewSourcePredicate()}
             ${excludedClause ? `AND job.id NOT IN (${excludedClause.sql})` : ""}
           ORDER BY priority ASC, created_at ASC
@@ -581,16 +593,26 @@ export async function claimPreviewJobAsync(
       }
       if (transactionClient.kind === "postgres") {
         const initiator = previewJobInitiatorFromMetadata(selected.metadata_json);
-        if (!initiator || initiator.principalId !== input.ownerPrincipalId) {
+        if (!initiator || initiator.companyId !== selected.company_id ||
+            (!input.companyParser && initiator.principalId !== input.ownerPrincipalId)) {
           skipCandidate("initiator_invalid");
           continue;
         }
-        await requireCurrentPrincipalJobAuthority(transactionClient, initiator, {
-          action: "view_and_download",
-          linkedEntityType: source.linked_entity_type,
-          documentCategory: source.document_category,
-          capabilityRole: previewSourceCapabilityRole(source)
-        });
+        try {
+          await requireCurrentPrincipalJobAuthority(transactionClient, initiator, {
+            action: "view_and_download",
+            linkedEntityType: source.linked_entity_type,
+            documentCategory: source.document_category,
+            capabilityRole: previewSourceCapabilityRole(source)
+          });
+        } catch (error) {
+          if (!input.companyParser || !(error instanceof PrincipalJobAuthorityError) || error.status !== 403) throw error;
+          await transactionClient.execute(`UPDATE preview_jobs SET status='failed', error_code=:errorCode,
+            error_summary='此工作已無原檔讀取權限。', completed_at=CURRENT_TIMESTAMP WHERE id=:id`,
+          { id: selected.id, errorCode: error.code });
+          skipCandidate("initiator_authority_denied");
+          continue;
+        }
       }
       const now = (await previewClock(transactionClient)).iso;
       if (!parsePreviewLeaseBasis({ companyId: selected.company_id, sourceFileAssetId: selected.source_file_asset_id,
@@ -607,12 +629,13 @@ export async function claimPreviewJobAsync(
               attempt_count = attempt_count + 1,
               worker_completion_json = NULL,
               updated_at = :now
+              ${transactionClient.kind === "postgres" ? ", company_dispatch_lease_generation=:generation" : ""}
           WHERE id = :id AND status = 'queued' AND attempt_count < :maxAttempts
             AND ${recoverablePreviewSourcePredicate()}
             ${previewWriteFreshnessPredicate(transactionClient)}
           RETURNING *, CAST(locked_at AS TEXT) AS lease_locked_at
         `,
-        { id: selected.id, workerId: input.workerId, now, maxAttempts: previewMaxAttempts }
+        { id: selected.id, workerId: input.workerId, now, maxAttempts: previewMaxAttempts, generation }
       );
       if (claimed) return { row: claimed, source };
       skipCandidate("claim_cas_miss");
@@ -621,7 +644,7 @@ export async function claimPreviewJobAsync(
     return null;
   }, { isolationLevel: "repeatable_read", readOnly: false });
   if (!result) {
-    if (client.kind === "postgres" && Date.now() - lastEmptyPreviewClaimDiagnosticAt >= 60_000) {
+    if (client.kind === "postgres" && !input.companyParser && Date.now() - lastEmptyPreviewClaimDiagnosticAt >= 60_000) {
       lastEmptyPreviewClaimDiagnosticAt = Date.now();
       const diagnostic = await client.queryOne<{
         queued_in_company: number | string;
@@ -676,11 +699,12 @@ export async function claimPreviewJobAsync(
   };
 }
 
-type PreviewLeaseInput = { jobId: string; workerId: string; ownerPrincipalId?: string; leaseBasis: PreviewLeaseBasis };
+type PreviewLeaseInput = CompanyParserJobScope & { jobId: string; workerId: string; leaseBasis: PreviewLeaseBasis };
 
-function previewOwnerPredicate(client: AsyncDatabaseClient) {
+function previewOwnerPredicate(client: AsyncDatabaseClient, companyParser = false) {
   return client.kind === "postgres"
-    ? "job.metadata_json::jsonb #>> '{initiator,principalId}' = :ownerPrincipalId"
+    ? companyParser ? "job.company_dispatch"
+      : `job.metadata_json::jsonb #>> '{initiator,principalId}' = :ownerPrincipalId AND (${personalCompanyParserClaimFilter})`
     : "(:ownerPrincipalId IS NULL OR json_extract(job.metadata_json,'$.initiator.principalId')=:ownerPrincipalId)";
 }
 
@@ -701,11 +725,14 @@ function previewWriteFreshnessPredicate(client: AsyncDatabaseClient, heartbeat =
 
 async function readPreviewLease(client: AsyncDatabaseClient, input: PreviewLeaseInput, lock = false, checkFreshness = true) {
   if (!input.jobId?.trim() || !input.workerId?.trim() || !parsePreviewLeaseBasis(input.leaseBasis)) return null;
+  const generation = input.companyParser ? await readCompanyParserLeaseGeneration(client, input.companyParser, lock) : null;
+  if (input.companyParser && (generation === null || input.companyParser.companyId !== input.leaseBasis.companyId)) return null;
   const job = await client.queryOne<PreviewJobRow & { heartbeat_token: string; metadata_json: string }>(
     `SELECT job.*, CAST(job.updated_at AS TEXT) AS heartbeat_token FROM preview_jobs job
       WHERE ${previewLeasePredicate()} ${lock && client.kind === "postgres" ? "FOR UPDATE OF job" : ""}`,
     { jobId: input.jobId, workerId: input.workerId, ...input.leaseBasis });
   if (!job) return null;
+  if (input.companyParser && String(job.company_dispatch_lease_generation) !== generation) return null;
   const updatedAt = typeof job.updated_at === "string" ? Date.parse(job.updated_at) : job.updated_at?.getTime();
   if (!Number.isFinite(updatedAt)) return null;
   const source = await readPreviewSource(client, input.leaseBasis.sourceFileAssetId, job.company_id, lock);
@@ -1141,6 +1168,7 @@ async function finishPreviewJob(client: AsyncDatabaseClient, input: Exclude<Prev
   return client.transaction(async transaction => {
     const owned = await readPreviewLease(transaction, input, true);
     if (!owned) return false;
+    if (input.companyParser && !await readClaimedPreviewSourceInSnapshot(transaction, input)) return false;
     const cancelled = input.status === "cancelled";
     const completionTime = (await previewClock(transaction)).iso;
     const updated = await transaction.queryOne<{ id: string }>(`UPDATE preview_jobs AS job
@@ -1159,8 +1187,9 @@ async function finishPreviewJob(client: AsyncDatabaseClient, input: Exclude<Prev
 }
 
 function previewCompletionReceipt(input: PreviewWorkerCompletionInput, terminalStatus: string, committedAt: string) {
+  const { companyParser: _device, ownerPrincipalId: _owner, ...completion } = input;
   return JSON.stringify({ workerId: input.workerId, leaseBasis: input.leaseBasis,
-    resultDigest: crypto.createHash("sha256").update(canonicalJsonStringify(input)).digest("hex"),
+    resultDigest: crypto.createHash("sha256").update(canonicalJsonStringify(completion)).digest("hex"),
     terminalStatus, committedAt });
 }
 
@@ -1407,8 +1436,8 @@ async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient,
   if (!owned) return null;
   const { job } = owned;
   const initiator = previewJobInitiatorFromMetadata(job.metadata_json);
-  if (!input.ownerPrincipalId || !initiator || initiator.companyId !== job.company_id ||
-      initiator.principalId !== input.ownerPrincipalId) return null;
+  if (!initiator || initiator.companyId !== job.company_id ||
+      (!input.companyParser && (!input.ownerPrincipalId || initiator.principalId !== input.ownerPrincipalId))) return null;
   const source = await snapshot.queryOne<PreviewSourceRow>(
     `SELECT fa.*,job.company_id AS company_id,
         COALESCE(

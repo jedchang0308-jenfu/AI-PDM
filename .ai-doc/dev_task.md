@@ -2013,6 +2013,12 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-131-shared-windows-cad-parser"></a>
+
+- ◇ DEV-131 [開發契約完成／實作中／待實機驗收] 公司共用 Windows 解析機與故障引導
+  - 現況與證據：使用者定案使用一台現有公司 Windows 電腦常開，背景處理原生預覽、屬性辨識及組立包分析。已完成[開發契約](specs/DEV-131-shared-windows-cad-parser.md)，包含逐情境除錯、裝置／派工授權及實機驗收。
+  - 試用進度：NB-RD-JED 已在登入狀態通過 A0007 原生預覽、屬性及 A0054 組立分析自查。已授權正式環境使用測試副本。待完成發布、安裝與約定時段的無人登入／跨機送件驗收；詳見開發契約。
+
 <a id="dev-130-png-preview-optional-pdf-formal-file-gate"></a>
 
 - ◇ DEV-130 [交付點] [RD Complete／Local Verification Passed／Not Released] [P1] PNG 簡易預覽、選配 PDF 辨識與正式版檔案門檻

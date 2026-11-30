@@ -9,6 +9,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ job
   const authentication = await authenticateWorkerService(request, "settings_secret_probe");
   if ("response" in authentication) return authentication.response;
   const { actor } = authentication;
+  if (!actor.owner) return NextResponse.json({ error: "WORKER_JOB_LEASE_REQUIRED" }, { status: 403 });
   const capabilityDenied = rejectWorkerCapability(actor, "solidworks_document_manager");
   if (capabilityDenied) return capabilityDenied;
   const { jobId } = await params;

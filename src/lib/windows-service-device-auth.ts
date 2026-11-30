@@ -9,6 +9,8 @@ import {
 } from "@/lib/windows-service-devices";
 import { JenfuPrincipalAccountError } from "@/lib/jenfu-principal-account-repository";
 import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
+import type { WindowsServiceOwnerIdentity } from "@/lib/windows-service-owner-authorization";
+import type { CompanyParserInstance } from "@/lib/windows-service-company-dispatch";
 
 export type VerifiedWindowsServiceDevice = Readonly<{
   kind: "windows_service_device";
@@ -17,15 +19,9 @@ export type VerifiedWindowsServiceDevice = Readonly<{
   companyId: string;
   instanceId: string | null;
   credentialHash: string;
-  ownerPrincipalId: string;
-  owner: Readonly<{
-    principalId: string;
-    employeeId: string;
-    pdmUserId: string;
-    companyId: string;
-    identityIssuer: string;
-    identitySubject: string;
-  }>;
+  ownerPrincipalId?: string;
+  owner: WindowsServiceOwnerIdentity | null;
+  companyParser?: CompanyParserInstance;
   device: WindowsServiceDevice;
   purposes: typeof WINDOWS_SERVICE_PURPOSES;
   capabilities: typeof WINDOWS_SERVICE_CAPABILITIES;
@@ -67,7 +63,11 @@ export async function authenticateWindowsServiceDevice(
   const actor: VerifiedWindowsServiceDevice = Object.freeze({
     kind: "windows_service_device", id: input.bootstrap ? device.id : instanceLabel!,
     deviceId: device.id, companyId: device.companyId, instanceId: device.instanceId,
-    ownerPrincipalId: device.ownerPrincipalId, owner: Object.freeze(found.owner),
+    ownerPrincipalId: found.owner?.principalId,
+    owner: found.owner ? Object.freeze(found.owner) : null,
+    ...(device.isCompanyParser && device.instanceId ? { companyParser: Object.freeze({
+      deviceId: device.id, instanceId: device.instanceId, credentialHash, companyId: device.companyId
+    }) } : {}),
     credentialHash, device,
     purposes: WINDOWS_SERVICE_PURPOSES,
     capabilities: WINDOWS_SERVICE_CAPABILITIES

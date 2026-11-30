@@ -222,6 +222,8 @@ async function processPreview(credentials, workerId, job, isStopping, probe, sle
     const outputPath = path.join(staged.directory, "preview.png");
     const result = await runJson(path.join(extractors, "SolidWorksDocumentManagerPreviewExporter.exe"),
       [staged.sourcePath, outputPath], credential.value);
+    if (result.code === 71) throw new Error("DOCUMENT_MANAGER_OPEN_FAILED");
+    if (result.code === 72) throw new Error("DOCUMENT_MANAGER_PREVIEW_NOT_AVAILABLE");
     if (result.code !== 0) throw new Error("DOCUMENT_MANAGER_PREVIEW_FAILED");
     const output = await fs.readFile(outputPath);
     const kind = job.sourceExtension === "slddrw" ? "sheet_png" : "model_preview_png";
@@ -236,8 +238,13 @@ async function processPreview(credentials, workerId, job, isStopping, probe, sle
         sourceContentHash: job.sourceContentHash, derivatives: complete.derivatives }), status: "succeeded" });
   } catch (error) {
     if (credential && !completionStarted) {
+      const diagnostic = error?.message === "DOCUMENT_MANAGER_PREVIEW_NOT_AVAILABLE"
+        ? { errorCode: "document_manager_preview_not_available", errorSummary: "已開啟原檔，但未取得可用的預覽圖。" }
+        : error?.message === "DOCUMENT_MANAGER_OPEN_FAILED"
+        ? { errorCode: "document_manager_open_failed", errorSummary: "解析機無法開啟本版原檔。" }
+        : { errorCode: "document_manager_preview_failed", errorSummary: "解析機未完成預覽擷取。" };
       const failed = { workerId, leaseProtocolVersion: 2, leaseBasis: job.leaseBasis, status: "failed",
-        errorCode: "document_manager_preview_failed", errorSummary: "Document Manager 未提供可用的已儲存預覽。" };
+        ...diagnostic };
       await completeWithReadback(credentials, workerId, "preview", job.jobId,
         `/api/preview-jobs/${encodeURIComponent(job.jobId)}/complete`, failed,
         { digest: canonicalDigest({ workerId, jobId: job.jobId, leaseBasis: job.leaseBasis, status: "failed",
@@ -320,6 +327,201 @@ async function processProbe(credentials, workerId, job) {
       { digest, status: completion.status });
   } finally { clearInterval(heartbeat); }
   return true;
+}
+
+const companyParserCheckCapabilities = [
+  { code: "solidworks_3d_preview_png", fixture: "3d-preview.SLDPRT", readerVersion: "company-parser-check.v1" },
+  { code: "solidworks_2d_preview_png", fixture: "2d-preview.SLDDRW", readerVersion: "company-parser-check.v1" },
+  { code: "solidworks_document_manager", fixture: "3d-preview.SLDPRT", readerVersion: "solidworks-native-properties.v1" },
+  { code: "solidworks_assembly_analysis", fixture: "assembly/main.SLDASM", readerVersion: "solidworks-document-manager.assembly.v2" }
+];
+
+function pngDimensions(bytes) {
+  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+      bytes.toString("ascii", 12, 16) !== "IHDR") return null;
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  return width > 0 && height > 0 && width <= 8192 && height <= 8192 ? { width, height } : null;
+}
+
+async function safeCompanyFixture(root, relativePath) {
+  const absoluteRoot = path.resolve(root);
+  const rootStat = await fs.lstat(absoluteRoot).catch(() => null);
+  if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) throw new Error("company_fixture_missing");
+  const absolute = path.resolve(absoluteRoot, relativePath);
+  const rel = path.relative(absoluteRoot, absolute);
+  if (!rel || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error("company_fixture_path_invalid");
+  let current = absoluteRoot;
+  for (const segment of rel.split(path.sep)) {
+    current = path.join(current, segment);
+    const stat = await fs.lstat(current).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || current === absolute && !stat.isFile() || current !== absolute && !stat.isDirectory()) {
+      throw new Error("company_fixture_missing");
+    }
+  }
+  const bytes = await fs.readFile(absolute);
+  if (!bytes.length || bytes.length > maxSourceBytes) throw new Error("company_fixture_size_invalid");
+  return { absolute, bytes, sha256: hash(bytes) };
+}
+
+async function companyAssemblyManifest(root) {
+  const absoluteRoot = path.resolve(root);
+  const rootStat = await fs.lstat(absoluteRoot).catch(() => null);
+  if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) throw new Error("company_fixture_missing");
+  const entries = [];
+  let totalBytes = 0;
+  async function walk(directory, relative = "") {
+    const children = await fs.readdir(directory, { withFileTypes: true });
+    for (const child of children.sort((left, right) => left.name.localeCompare(right.name))) {
+      const childPath = path.join(directory, child.name);
+      const stat = await fs.lstat(childPath);
+      if (stat.isSymbolicLink()) throw new Error("company_fixture_link_not_allowed");
+      const childRelative = relative ? `${relative}/${child.name}` : child.name;
+      if (stat.isDirectory()) { await walk(childPath, childRelative); continue; }
+      if (!stat.isFile() || !/\.(?:sldasm|sldprt)$/iu.test(child.name)) throw new Error("company_fixture_type_invalid");
+      if (entries.length >= 512) throw new Error("company_fixture_limit_exceeded");
+      const bytes = await fs.readFile(childPath);
+      totalBytes += bytes.length;
+      if (!bytes.length || bytes.length > maxSourceBytes || totalBytes > 536_870_912) throw new Error("company_fixture_size_invalid");
+      entries.push({ entryKey: `fixture-${entries.length + 1}`, relativePath: childRelative.replaceAll("\\", "/"),
+        sha256: hash(bytes), byteSize: bytes.length });
+    }
+  }
+  await walk(absoluteRoot);
+  const main = entries.filter(entry => entry.relativePath.toLowerCase() === "main.sldasm");
+  if (main.length !== 1 || !entries.some(entry => entry.relativePath.toLowerCase().endsWith(".sldprt"))) {
+    throw new Error("company_assembly_fixture_incomplete");
+  }
+  return { root: absoluteRoot, entries, mainEntryKey: main[0].entryKey };
+}
+
+function checkEvidenceItem(capability, status, issueCode, sha256 = null, dimensions = null) {
+  return { code: capability.code, fixture: capability.fixture, status, issueCode,
+    readerVersion: capability.readerVersion, ...(sha256 ? { sourceSha256: sha256 } : {}),
+    ...(dimensions ? { output: dimensions } : {}) };
+}
+
+function companyCheckResult(evidence) {
+  if (evidence.every(item => item.status === "ready")) return "ready";
+  return evidence.some(item => item.issueCode === "key_unavailable") ? "key_unavailable"
+    : evidence.some(item => item.issueCode === "required_component_missing") ? "missing_component" : "native_probe_failed";
+}
+
+export async function runCompanyParserCheck(credentials, workerId, checkId, options = {}) {
+  const fixturesRoot = options.fixturesRoot ?? path.join(dataRoot, "company-parser-check", "fixtures");
+  const temporaryRoot = options.temporaryRoot ?? jobsRoot;
+  const runNative = options.runNative ?? runJson;
+  const evidence = [];
+  const componentFor = {
+    solidworks_3d_preview_png: "SolidWorksDocumentManagerPreviewExporter.exe",
+    solidworks_2d_preview_png: "SolidWorksDocumentManagerPreviewExporter.exe",
+    solidworks_document_manager: "SolidWorksDocumentManagerMetadataExporter.exe",
+    solidworks_assembly_analysis: "AipdmAssemblyAnalyzer.exe"
+  };
+  const missing = new Set((await Promise.all([
+    "SolidWorksDocumentManagerPreviewExporter.exe", "SolidWorksDocumentManagerMetadataExporter.exe",
+    "SolidWorksDocumentManagerCredentialProbe.exe", "AipdmAssemblyAnalyzer.exe"
+  ].map(async name => await fs.access(path.join(extractors, name)).then(() => null, () => name)))).filter(Boolean));
+
+  const query = new URLSearchParams({ kind: "company_parser_check", jobId: checkId });
+  let credential;
+  try {
+    credential = await api(credentials, workerId, `/api/preview-workers/solidworks-document-manager-key?${query}`);
+  } catch (error) {
+    if (error?.status !== 404 && error?.body?.error !== "DOCUMENT_MANAGER_CREDENTIAL_READ_FAILED") throw error;
+    for (const capability of companyParserCheckCapabilities) evidence.push(checkEvidenceItem(capability, "blocked", "key_unavailable"));
+    return { result: "key_unavailable", evidence: { version: 1, checkId, keyVersion: null,
+      keyFingerprint: null, capabilities: evidence } };
+  }
+  if (typeof credential?.key !== "string" || !credential.key) {
+    for (const capability of companyParserCheckCapabilities) evidence.push(checkEvidenceItem(capability, "blocked", "key_unavailable"));
+    return { result: "key_unavailable", evidence: { version: 1, checkId, keyVersion: null,
+      keyFingerprint: null, capabilities: evidence } };
+  }
+
+  if (missing.has("SolidWorksDocumentManagerCredentialProbe.exe")) {
+    for (const capability of companyParserCheckCapabilities) evidence.push(checkEvidenceItem(capability, "blocked", "required_component_missing"));
+    return { result: companyCheckResult(evidence), evidence: { version: 1, checkId, keyVersion: null,
+      keyFingerprint: null, capabilities: evidence } };
+  }
+  try {
+    const probe = await runNative(path.join(extractors, "SolidWorksDocumentManagerCredentialProbe.exe"), [], credential.key, 30_000);
+    if (probe.code !== 0) throw new Error("native_probe_failed");
+  } catch (error) {
+    for (const capability of companyParserCheckCapabilities) evidence.push(checkEvidenceItem(capability, "blocked", "native_probe_failed"));
+    return { result: companyCheckResult(evidence), evidence: { version: 1, checkId, keyVersion: null,
+      keyFingerprint: null, capabilities: evidence } };
+  }
+
+  for (const capability of companyParserCheckCapabilities) {
+    const component = componentFor[capability.code];
+    if (missing.has(component)) {
+      evidence.push(checkEvidenceItem(capability, "blocked", "required_component_missing"));
+      continue;
+    }
+    if (capability.code === "solidworks_3d_preview_png" || capability.code === "solidworks_2d_preview_png") {
+      try {
+        const source = await safeCompanyFixture(fixturesRoot, capability.fixture);
+        await fs.mkdir(temporaryRoot, { recursive: true });
+        const outputDir = await fs.mkdtemp(path.join(temporaryRoot, "company-check-"));
+        try {
+          const outputPath = path.join(outputDir, "preview.png");
+          const rendered = await runNative(path.join(extractors, component), [source.absolute, outputPath], credential.key);
+          const output = rendered.code === 0 ? await fs.readFile(outputPath).catch(() => Buffer.alloc(0)) : Buffer.alloc(0);
+          const dimensions = pngDimensions(output);
+          evidence.push(checkEvidenceItem(capability, dimensions ? "ready" : "blocked",
+            dimensions ? null : "native_png_export_failed", source.sha256, dimensions));
+        } finally { await fs.rm(outputDir, { recursive: true, force: true }); }
+      } catch (error) {
+        const issueCode = error?.message === "company_fixture_missing" ? "fixture_missing"
+          : error?.message === "company_fixture_size_invalid" ? "fixture_invalid" : "native_png_export_failed";
+        evidence.push(checkEvidenceItem(capability, "blocked", issueCode));
+      }
+      continue;
+    }
+    if (capability.code === "solidworks_document_manager") {
+      try {
+        const source = await safeCompanyFixture(fixturesRoot, "3d-preview.SLDPRT");
+        const metadata = await runNative(path.join(extractors, component), [source.absolute], credential.key);
+        const hasReadableAttribute = metadata.code === 0 && metadata.body?.schemaVersion === "solidworks-native-properties.v1" &&
+          metadata.body?.status === "succeeded" && Array.isArray(metadata.body?.properties) &&
+          metadata.body.properties.some(property => typeof property?.name === "string" && property.name.trim() &&
+            typeof property?.evaluatedValue === "string" && property.evaluatedValue.trim());
+        evidence.push(checkEvidenceItem(capability, hasReadableAttribute ? "ready" : "blocked",
+          hasReadableAttribute ? null : "attribute_unavailable", source.sha256));
+      } catch (error) {
+        const issueCode = error?.message === "company_fixture_missing" ? "fixture_missing"
+          : error?.message === "company_fixture_size_invalid" ? "fixture_invalid" : "native_probe_failed";
+        evidence.push(checkEvidenceItem(capability, "blocked", issueCode));
+      }
+      continue;
+    }
+    try {
+      const manifest = await companyAssemblyManifest(path.join(fixturesRoot, "assembly"));
+      const requestPath = path.join(temporaryRoot, `company-check-${safe(checkId)}.json`);
+      await fs.mkdir(temporaryRoot, { recursive: true });
+      await fs.writeFile(requestPath, JSON.stringify(manifest), { flag: "wx" });
+      try {
+        const analyzed = await runNative(path.join(extractors, component), [requestPath], credential.key, 180_000, 8 * 1024 * 1024);
+        const passed = analyzed.code === 0 && analyzed.body?.version === 1 && analyzed.body?.status === "complete" &&
+          Array.isArray(analyzed.body?.configurations) && analyzed.body.configurations.length > 0 &&
+          analyzed.body.configurations.every(configuration => configuration?.references?.status === "passed" &&
+            Array.isArray(configuration?.bom?.rows) && configuration.bom.rows.length > 0);
+        evidence.push(checkEvidenceItem(capability, passed ? "ready" : "blocked",
+          passed ? null : "assembly_analysis_not_complete", hash(Buffer.from(JSON.stringify(manifest.entries)))));
+      } finally { await fs.rm(requestPath, { force: true }); }
+    } catch (error) {
+      const issueCode = error?.message === "company_fixture_missing" || error?.message === "company_assembly_fixture_incomplete"
+        ? "assembly_fixture_missing" : error?.message === "company_fixture_link_not_allowed" ||
+          error?.message === "company_fixture_type_invalid" ? "assembly_fixture_invalid" : "assembly_analysis_not_complete";
+      evidence.push(checkEvidenceItem(capability, "blocked", issueCode));
+    }
+  }
+  const order = new Map(companyParserCheckCapabilities.map((item, index) => [item.code, index]));
+  evidence.sort((left, right) => order.get(left.code) - order.get(right.code));
+  return { result: companyCheckResult(evidence), evidence: { version: 1, checkId,
+    keyVersion: Number.isSafeInteger(credential.version) ? credential.version : null,
+    keyFingerprint: typeof credential.fingerprint === "string" && /^[a-f0-9]{64}$/iu.test(credential.fingerprint)
+      ? credential.fingerprint.toLowerCase() : null, capabilities: evidence } };
 }
 
 async function processAssembly(credentials, workerId, job, isStopping, probe, sleep) {

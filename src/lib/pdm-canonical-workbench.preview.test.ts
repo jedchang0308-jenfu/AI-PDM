@@ -11,6 +11,16 @@ const source: CanonicalPreviewSourceRow = {
   contentHash: "hash", isPrimary: true, sortOrder: 0
 };
 describe("canonical 2D preview projection", () => {
+  it.each(["three-d", "two-d"] as const)("opens a protected %s shared job and displays actionable terminal guidance", kind => {
+    const current = kind === "three-d" ? { ...source, role: "cad_3d", fileExt: "sldprt" } : source;
+    const job = { sourceFileAssetId: source.assetId, sourceContentHash: source.contentHash, status: "queued",
+      lastHeartbeatAt: new Date().toISOString(), companyDispatch: true };
+    const pending = canonicalPreviewSlot(kind, kind, current, [], [job], "candidate_revision", null);
+    expect(new URL(pending.mediaHref!, "http://localhost").searchParams.get("preview")).toBe("1");
+    const failed = canonicalPreviewSlot(kind, kind, current, [], [{ ...job, status: "failed", errorCode: "document_manager_preview_not_available" }], "candidate_revision", null);
+    expect(failed.stateTitle).toBe("原檔沒有可用的預覽圖");
+    expect(failed.stateText.includes("PDF")).toBe(kind === "two-d");
+  });
   it("uses the renewed heartbeat rather than the old lease start to judge live processing", async () => {
     const database = new Database(":memory:");
     try {

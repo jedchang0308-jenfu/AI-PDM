@@ -5,8 +5,11 @@ import type { ReactNode } from "react";
 import { Download, Upload } from "lucide-react";
 import { AssemblyHttpError, assemblyRequest, uploadAssemblyPackage } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomDraft } from "./drawing-assembly-bom-draft";
+import { CompanyParserWorkNotice } from "./company-parser-work-notice";
+import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
 type PackageSummary = {
+  parserStatus?: CompanyParserWorkStatus | null;
   packageId:string; fileName:string; byteSize:number; nextOffset:number; status:string; mainEntryKey:string|null;
   primaryBindingId:string|null; primaryConflict?:boolean; conflictingPrimaryBindingId?:string|null; diagnostic?:string; downloadAvailable:boolean; active?:boolean;
   selectionVersion:number; deliveryConfigurations:string[]; mainRelativePath?:string;
@@ -135,7 +138,8 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
     {error && <p role="alert">{error}</p>}
     {progress!==null && <p role="status">{progress===100?"正在驗證 ZIP":`正在上傳 ${progress}%`}</p>}
     {pkg && <div>
-      <p role="status">{pkg.fileName}{messages[pkg.status] && " · "+messages[pkg.status]}{mainPath && " · "+mainPath}</p>
+      <p role="status">{pkg.fileName}{!pkg.parserStatus && messages[pkg.status] && " · "+messages[pkg.status]}{mainPath && " · "+mainPath}</p>
+      {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
       {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
       {pkg.status==="uploading" && editable && !busy && <button type="button" className="ghost-button"

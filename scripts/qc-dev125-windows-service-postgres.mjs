@@ -135,6 +135,7 @@ try {
       id text PRIMARY KEY, company_id text NOT NULL, status text NOT NULL,
       locked_by text, attempt_count integer NOT NULL DEFAULT 0, locked_at timestamptz
     );
+    CREATE TABLE ai_pdm_core.drawing_assembly_analysis (id text PRIMARY KEY, company_id text NOT NULL);
     CREATE TABLE ai_pdm_core.worker_capability_heartbeats (
       worker_id text NOT NULL, capability_code text NOT NULL, status text NOT NULL,
       reader_version text, last_seen_at timestamptz NOT NULL,
@@ -148,26 +149,30 @@ try {
       contract_version text NOT NULL, principal_issuer text NOT NULL, principal_subject text NOT NULL,
       principal_id text NOT NULL, employee_id text NOT NULL, employee_status text NOT NULL
     );
-    CREATE VIEW orgmaster_contract.v_active_principal_accounts_v1 AS
-      SELECT * FROM orgmaster_contract.test_active_principal_accounts;
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_active_principal_accounts_v1(target text)
+      RETURNS SETOF orgmaster_contract.test_active_principal_accounts LANGUAGE sql STABLE SECURITY DEFINER
+      SET search_path=pg_catalog AS $$ SELECT * FROM orgmaster_contract.test_active_principal_accounts WHERE principal_id=target $$;
     CREATE TABLE orgmaster_contract.test_ai_pdm_principal_grants (
       contract_version text NOT NULL, assignment_version_id text NOT NULL, assignment_version bigint NOT NULL,
       assignment_id text NOT NULL, grant_kind text NOT NULL, delegation_id text,
       application_id text NOT NULL, principal_id text NOT NULL, employee_id text NOT NULL,
       subject_kind text NOT NULL, target_principal_id text, stable_role_id text NOT NULL,
       role_code text NOT NULL, catalog_version text NOT NULL, scope_kind text NOT NULL,
-      scope_key text, valid_from timestamptz NOT NULL, valid_until timestamptz, published_at timestamptz NOT NULL
+      scope_key text, valid_from timestamptz NOT NULL, valid_until timestamptz, published_at timestamptz NOT NULL,
+      source_assignment_id text, source_grant_id text, admin_catalog_sha256 text, role_definition_hash text
     );
-    CREATE VIEW orgmaster_contract.v_ai_pdm_principal_effective_grants_v4 AS
-      SELECT * FROM orgmaster_contract.test_ai_pdm_principal_grants;
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_principal_effective_grants_v6(target text,employee text)
+      RETURNS SETOF orgmaster_contract.test_ai_pdm_principal_grants LANGUAGE sql STABLE SECURITY DEFINER
+      SET search_path=pg_catalog AS $$ SELECT * FROM orgmaster_contract.test_ai_pdm_principal_grants
+      WHERE principal_id=target AND employee_id=employee $$;
     GRANT USAGE ON SCHEMA ai_pdm_core,platform_contract,orgmaster_contract TO jenfu_ai_pdm_runtime;
     GRANT SELECT ON ai_pdm_core.users,ai_pdm_core.principal_accounts,ai_pdm_core.principal_session_records,
       ai_pdm_core.preview_jobs,ai_pdm_core.drawing_recognition_sessions,
       ai_pdm_core.settings_secret_probe_jobs,ai_pdm_core.worker_capability_heartbeats TO jenfu_ai_pdm_runtime;
     GRANT SELECT,INSERT,UPDATE ON ai_pdm_core.employee_login_rate_limits TO jenfu_ai_pdm_runtime;
-    GRANT INSERT ON ai_pdm_core.audit_logs TO jenfu_ai_pdm_runtime;
-    GRANT SELECT ON orgmaster_contract.v_active_principal_accounts_v1,
-      orgmaster_contract.v_ai_pdm_principal_effective_grants_v4 TO jenfu_ai_pdm_runtime;
+    GRANT SELECT,INSERT ON ai_pdm_core.audit_logs TO jenfu_ai_pdm_runtime;
+    GRANT EXECUTE ON FUNCTION orgmaster_contract.read_ai_pdm_active_principal_accounts_v1(text),
+      orgmaster_contract.read_ai_pdm_principal_effective_grants_v6(text,text) TO jenfu_ai_pdm_runtime;
     GRANT EXECUTE ON FUNCTION platform_contract.read_principal_auth_state_v3(text) TO jenfu_ai_pdm_runtime;
     INSERT INTO ai_pdm_core.companies VALUES ('company-jenfu');
     INSERT INTO ai_pdm_core.users VALUES ('profile-rd','company-jenfu'),('profile-b','company-jenfu');
@@ -185,10 +190,10 @@ try {
       ('organization.active-principal.v1','https://accounts.google.com','subject-rd','principal-rd','employee-rd','active'),
       ('organization.active-principal.v1','https://accounts.google.com','subject-b','principal-b','employee-b','active');
     INSERT INTO orgmaster_contract.test_ai_pdm_principal_grants VALUES
-      ('jenfu.orgmaster.ai-pdm-principal-grants.v4','version-current',1,'assignment-rd','direct',NULL,
+      ('jenfu.orgmaster.ai-pdm-principal-grants.v6','version-current',1,'assignment-rd','direct',NULL,
        'ai-pdm','principal-rd','employee-rd','employee',NULL,'role-rd','rd',
        'ai-pdm.role-catalog.2026-09-03.v3','global',NULL,now()-interval '1 day',NULL,now()-interval '1 day'),
-      ('jenfu.orgmaster.ai-pdm-principal-grants.v4','version-current',1,'assignment-b','direct',NULL,
+      ('jenfu.orgmaster.ai-pdm-principal-grants.v6','version-current',1,'assignment-b','direct',NULL,
        'ai-pdm','principal-b','employee-b','employee',NULL,'role-production','production',
        'ai-pdm.role-catalog.2026-09-03.v3','global',NULL,now()-interval '1 day',NULL,now()-interval '1 day');
   `);
@@ -200,6 +205,7 @@ try {
     VALUES ($1,'company-jenfu','LEGACY-RD',$2,'active','0.0.9',1,'principal-rd')
   `, [legacyDeviceId, hash(token(20))]);
   await admin.query(fs.readFileSync(path.join(root, "db/postgres/090_dev125_windows_device_owner_principal.sql"), "utf8"));
+  await admin.query(fs.readFileSync(path.join(root, "db/postgres/111_dev131_shared_windows_cad_parser.sql"), "utf8"));
   await check("migration 090 backfills the permanent Principal owner without changing migration 089", async () => {
     const row = await admin.query("SELECT owner_principal_id FROM ai_pdm_core.windows_service_devices WHERE id=$1", [legacyDeviceId]);
     assert.equal(row.rows[0].owner_principal_id, "principal-rd");
@@ -345,7 +351,7 @@ try {
       `, [subject, principalId, employeeId]);
       await admin.query(`
         INSERT INTO orgmaster_contract.test_ai_pdm_principal_grants VALUES
-          ('jenfu.orgmaster.ai-pdm-principal-grants.v4','version-current',1,$1,'direct',NULL,
+          ('jenfu.orgmaster.ai-pdm-principal-grants.v6','version-current',1,$1,'direct',NULL,
            'ai-pdm',$2,$3,'employee',NULL,$4,$5,
            'ai-pdm.role-catalog.2026-09-03.v3','global',NULL,now()-interval '1 day',NULL,now()-interval '1 day')
       `, [`assignment-${principalId}`, principalId, employeeId, role.stableId, role.code]);
@@ -444,7 +450,7 @@ try {
     await expectCode(() => repository.findAuthorizedByCredentialHash(hash(deviceToken)), "permission_not_granted");
     await admin.query(`
       INSERT INTO orgmaster_contract.test_ai_pdm_principal_grants VALUES
-        ('jenfu.orgmaster.ai-pdm-principal-grants.v4','version-current',1,'assignment-rd','direct',NULL,
+        ('jenfu.orgmaster.ai-pdm-principal-grants.v6','version-current',1,'assignment-rd','direct',NULL,
          'ai-pdm','principal-rd','employee-rd','employee',NULL,'role-rd','rd',
          'ai-pdm.role-catalog.2026-09-03.v3','global',NULL,now()-interval '1 day',NULL,now()-interval '1 day')
     `);
@@ -478,6 +484,22 @@ try {
       AND column_name ~ '(token|plain|code)$'
   `);
   assert.equal(plaintext.rows[0].count, 0);
+  await check("revoking the shared station stops new dispatch and fences its prior generation", async () => {
+    const id = uuid(), deviceCredential = hash(token(91));
+    await admin.query(`INSERT INTO ai_pdm_core.windows_service_devices
+      (id,company_id,name,credential_hash,status,service_version,protocol_version,owner_principal_id,registered_by,is_company_parser)
+      VALUES($1,'company-jenfu','TEST-SHARED',$2,'active','test',1,'principal-rd','principal-rd',true)`, [id,deviceCredential]);
+    await admin.query("INSERT INTO ai_pdm_core.windows_service_company_dispatch(company_id,device_id,enabled) VALUES('company-jenfu',$1,true)", [id]);
+    const linked = await repository.findAuthorizedByCredentialHash(deviceCredential);
+    assert.equal(linked.device.id, id);
+    assert.equal(linked.owner, null);
+    await expectCode(() => repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:1,actorPrincipalId:"principal-rd",canManageAll:false }), "WINDOWS_SERVICE_DEVICE_FORBIDDEN");
+    await repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:1,actorPrincipalId:"principal-rd",canManageAll:true });
+    assert.equal(await repository.findAuthorizedByCredentialHash(deviceCredential), null);
+    const dispatch = await repository.getCompanyDispatch("company-jenfu");
+    assert.equal(dispatch.enabled, false);
+    assert.equal((await admin.query("SELECT generation::integer FROM ai_pdm_core.windows_service_company_dispatch WHERE device_id=$1", [id])).rows[0].generation, 2);
+  });
   process.stdout.write(`${JSON.stringify({ status: "PASS", checks: checks.length, taskRoot, productionWrites: false })}\n`);
 } finally {
   if (runtime) await runtime.close().catch(() => undefined);

@@ -25,7 +25,7 @@ const credentialHash = createHash("sha256").update(token).digest("hex");
 const device: WindowsServiceDevice = { id: "device-one", companyId: "company-one", name: "Native PC",
   status: "active", instanceId: "instance-one", serviceVersion: "test", protocolVersion: 1,
   ownerPrincipalId: "principal-one", registeredBy: "principal-one", registeredAt: "2026-10-28T00:00:00.000Z",
-  lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1 };
+  lastSeenAt: null, revokedAt: null, revokedBy: null, rowVersion: 1, isCompanyParser: false };
 const owner = { principalId: device.ownerPrincipalId, employeeId: "employee-one", pdmUserId: "profile-one",
   companyId: device.companyId, identityIssuer: "https://accounts.google.com", identitySubject: "subject-one" };
 const found = { device, owner, credentialHash };
@@ -53,6 +53,19 @@ beforeEach(() => {
   mocks.configured.mockResolvedValue(true);
 });
 describe("Document Manager credential is bound to a current native job", () => {
+  it.each(["preview", "recognition"] as const)("uses shared device authority for %s and rechecks it after the key read", async kind => {
+    const station = { ...found, device: { ...device, isCompanyParser: true }, owner: null };
+    mocks.authorize.mockResolvedValue(station);
+    expect((await GET(request(kind))).status).toBe(200);
+    const guard = kind === "preview" ? mocks.preview : mocks.recognition;
+    const scope = expect.objectContaining({ ownerPrincipalId: undefined,
+      companyParser: { companyId: device.companyId, deviceId: device.id, instanceId: device.instanceId, credentialHash } });
+    expect(guard.mock.calls.map(args => args.at(-1))).toEqual([scope, scope]);
+    mocks.authorize.mockResolvedValueOnce(station).mockResolvedValueOnce(null);
+    const denied = await GET(request(kind));
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(await denied.json())).not.toContain("synthetic-licensed-key");
+  });
   it.each([true, false])("returns only non-secret readiness metadata (%s) before a job is claimed", async available => {
     mocks.configured.mockResolvedValue(available);
     const incoming = request();

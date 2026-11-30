@@ -41,6 +41,7 @@ export async function POST(request: Request) {
       workerId,
       companyId: actor.companyId,
       ownerPrincipalId: actor.ownerPrincipalId,
+      companyParser: actor.companyParser,
       supportedKinds: supportedPreviewKinds,
       supportedExtensions: extensions
     });

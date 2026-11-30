@@ -10,7 +10,7 @@ const targetPath = join(root, 'config/access-control/jenfu-route-permission-map.
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 // Full reviewed v2 entries, including the Principal history read and retired
 // cross-owner mutations. An unreviewed route or permission change must fail.
-const approvedV2EntriesSha256 = "ff8df8a2855044206c2d3b0e101a50e0f647b6464d074ba9f6491ce6aa593035"
+const approvedV2EntriesSha256 = "ce18cb560fb018726c9c29383e3de5b47a05d12c9d17b905bd42c00960092856"
 
 export function buildPrincipalRouteMapV2(source, reviewedV2) {
   assert.deepEqual(source.denominator, { uniqueFiles: 77, uniqueMethods: 94, policyEntries: 103 })
@@ -26,7 +26,7 @@ export function buildPrincipalRouteMapV2(source, reviewedV2) {
     uniqueMethods: new Set(entries.map((entry) => `${entry.path}\0${entry.method}`)).size,
     policyEntries: entries.length
   }
-  assert.deepEqual(denominator, { uniqueFiles: 167, uniqueMethods: 192, policyEntries: 202 })
+  assert.deepEqual(denominator, { uniqueFiles: 167, uniqueMethods: 193, policyEntries: 203 })
   return {
     contractVersion: source.contractVersion,
     applicationId: source.applicationId,
