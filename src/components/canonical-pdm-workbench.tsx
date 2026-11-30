@@ -527,7 +527,10 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       setPreviewByRowKey(cached.previewByRowKey ?? {});
       // Commands obtain their authority through the existing action flow.
       setNextCursor(cached.nextCursor); setPreviousCursor(cached.previousCursor); setContractToken("");
-      if (snapshot?.fresh) {
+      // In-flight drawing work can become the available revision while the user
+      // is away. Refresh those rows before reusing action hints or version data.
+      const hasInProgressVersion = cached.groups.some((group) => group.rows.some((row) => row.drawingVersions?.inProgress));
+      if (snapshot?.fresh && !hasInProgressVersion) {
         setLoading(false);
         listAbortRef.current = null;
         return;
@@ -751,12 +754,16 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     }
   }, [config.detailEndpoint]);
 
-  const selectDetail = useCallback((rowKey: string) => {
+  const selectDetail = useCallback((rowKey: string, revisionId: string | null = null) => {
     syncFilterLocation();
     const historyMode = detailKey ? "replace" : "push";
-    setHistoryRevisionId(null);
-    setSelectedRowKey(rowKey); setDetailKey(rowKey); replaceLocation({ detail: rowKey, historyRevision: null, historyMode });
-  }, [detailKey, syncFilterLocation]);
+    const row = groups.flatMap(group => group.rows).find(entry => entry.rowKey === rowKey);
+    const sourceRowKey = row?.versionView?.sourceRowKey ?? rowKey;
+    const selectedRevision = revisionId ?? row?.versionView?.revisionId ?? null;
+    setHistoryRevisionId(selectedRevision);
+    setSelectedRowKey(rowKey); setDetailKey(sourceRowKey);
+    replaceLocation({ detail: sourceRowKey, historyRevision: selectedRevision, historyMode });
+  }, [detailKey, groups, syncFilterLocation]);
 
   useEffect(() => { if (detailKey) void openDetail(detailKey); }, [detailKey, openDetail]);
   const changeLayout = useCallback((next: CanonicalWorkbenchLayout) => {
@@ -816,24 +823,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       return next;
     });
   }, [flatRows]);
-  const handleListSelect = useCallback((row: CanonicalWorkbenchRowDto, options: { openDetail: boolean }) => {
-    setSelectedRowKey(row.rowKey);
-    if (options.openDetail) selectDetail(row.rowKey);
-  }, [selectDetail]);
-  const handleListOpen = useCallback((row: CanonicalWorkbenchRowDto) => selectDetail(row.rowKey), [selectDetail]);
-  const listKeyboard = useListKeyboardShortcuts({
-    items: flatRows,
-    selectedKey: selectedRowKey,
-    listRef,
-    rowSelector: "[data-canonical-workbench-row='true']",
-    getKey: (row) => row.rowKey,
-    getCopyText: (row) => row.code,
-    onSelect: handleListSelect,
-    onOpenDetail: handleListOpen,
-    onCloseDetail: closeDetail,
-    isDetailOpen: Boolean(detailKey || detailLoading)
-  });
-
   // The drawer keeps its own controls focusable. When focus is inside the
   // drawer, route the same list navigation to the next/previous row so the
   // user can inspect consecutive records without closing the drawer first.
@@ -961,6 +950,32 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     }
   }, [busy, command, loadObsoleteImpact, router, selectDetail, syncFilterLocation]);
 
+  const openVersionRow = useCallback((row: CanonicalWorkbenchRowDto) => {
+    if (row.versionView?.kind === "work") {
+      const action = row.actions.find(entry => entry.key === "edit" || entry.key === "review");
+      if (action) { void onAction(row, action); return; }
+    }
+    selectDetail(row.rowKey);
+  }, [onAction, selectDetail]);
+
+  const handleListSelect = useCallback((row: CanonicalWorkbenchRowDto, options: { openDetail: boolean }) => {
+    setSelectedRowKey(row.rowKey);
+    if (options.openDetail) openVersionRow(row);
+  }, [openVersionRow]);
+  const handleListOpen = openVersionRow;
+  const listKeyboard = useListKeyboardShortcuts({
+    items: flatRows,
+    selectedKey: selectedRowKey,
+    listRef,
+    rowSelector: "[data-canonical-workbench-row='true']",
+    getKey: (row) => row.rowKey,
+    getCopyText: (row) => row.code,
+    onSelect: handleListSelect,
+    onOpenDetail: handleListOpen,
+    onCloseDetail: closeDetail,
+    isDetailOpen: Boolean(detailKey || detailLoading)
+  });
+
   const deleteWork = useCallback(async (row: CanonicalWorkbenchRowDto, href: string) => {
     if (busy) return "目前有其他操作進行中，請稍後再試。";
     let failure: string | null = null;
@@ -1036,11 +1051,16 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         selectedKey={selectedRowKey}
         loading={loading}
         onSelect={(row) => setSelectedRowKey(row.rowKey)}
-        onOpen={(row) => selectDetail(row.rowKey)}
+        onOpen={openVersionRow}
         onCloseDetail={closeDetail}
       /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr><th aria-sort={sortBy === "code" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="編號" direction={sort} active={sortBy === "code"} onToggle={() => { if (sortBy === "code") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "code", () => { setSortBy("code"); setSort("asc"); }) }} /></th><th aria-sort={sortBy === "name" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="品名" direction={sort} active={sortBy === "name"} onToggle={() => { if (sortBy === "name") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "name", () => { setSortBy("name"); setSort("asc"); }) }} /></th><th>版本</th><th>資料狀態</th><th>處理</th></tr></thead><tbody>
-         {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => selectDetail(row.rowKey)}>
-           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); selectDetail(row.rowKey); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
+         {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => openVersionRow(row)}>
+           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); openVersionRow(row); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><button type="button" className={`canonical-layer canonical-version-button is-${row.layer}`}
+             aria-label={`${row.versionView?.kind === "approved" ? "最新核准版" : row.versionView?.kind === "work" ? "最新編輯版" : "版本"} ${row.layerLabel}`}
+             onKeyDown={event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
+             onClick={event => { event.stopPropagation(); openVersionRow(row); }}>{row.layerLabel}</button>
+           </td>
+           <td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
         </tr>))}
         {!loading && !groups.length && !error ? <tr><td colSpan={5} className="canonical-empty">沒有符合條件的資料</td></tr> : null}
       </tbody></table></div>}

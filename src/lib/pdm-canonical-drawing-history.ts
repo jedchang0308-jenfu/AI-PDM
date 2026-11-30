@@ -1,5 +1,6 @@
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
+import { PdmCanonicalWorkbenchService } from "@/lib/pdm-canonical-workbench";
 
 export class CanonicalDrawingHistoryError extends Error {
   constructor(public readonly code: "HISTORY_DRAWING_NOT_FOUND" | "HISTORY_REVISION_NOT_FOUND" | "HISTORY_REVISION_NOT_READABLE" | "HISTORY_REVISION_FILE_UNAVAILABLE", message: string) {
@@ -8,7 +9,7 @@ export class CanonicalDrawingHistoryError extends Error {
   }
 }
 
-export async function readCanonicalDrawingHistoryRevision(input: { companyId: string; drawingId: string; revisionId: string; client?: AsyncDatabaseClient }) {
+export async function readCanonicalDrawingHistoryRevision(input: { companyId: string; drawingId: string; revisionId: string; client?: AsyncDatabaseClient; includePreviews?: boolean }) {
   const client = input.client ?? getAsyncDatabaseClient();
   const drawing = await client.queryOne<{ id: string; drawing_number: string | null; purpose_code: string | null; purpose_description: string | null }>(
     `SELECT id, drawing_number, purpose_code, purpose_description
@@ -60,6 +61,9 @@ export async function readCanonicalDrawingHistoryRevision(input: { companyId: st
       revisionId: revision.id,
       identity: { code: drawing.drawing_number, purpose: drawing.purpose_code, purposeDescription: drawing.purpose_description },
       revision: { revision: revision.revision, lifecycleState: revision.lifecycle_state },
+      ...(input.includePreviews ? { previews: await new PdmCanonicalWorkbenchService(client).drawingRevisionPreviewSlots({
+        companyId: input.companyId, revisionId: revision.id, readContext: "drawing_revision"
+      }) } : {}),
       files: files.map((file) => ({
         id: String(file.id),
         role: String(file.role ?? ""),

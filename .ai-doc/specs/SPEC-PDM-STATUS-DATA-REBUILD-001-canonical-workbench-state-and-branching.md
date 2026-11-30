@@ -120,7 +120,7 @@ A0044-M01 work `c65d1134-44d1-49d1-a689-74d83e75174a`在依序上傳`A0044.SLDAS
 成功結果：
 
 - 人類第一層只回答「這是什麼、哪個資料層／版次、目前是哪個角色處理」。
-- 圖號同一群組顯示一列量產版，加上每個 current RD branch 各一列最新版；同一圖號最多三個 open RD branches，因此最多顯示四列。
+- 圖號同一群組顯示一列量產版。每個開放研發分支的最新核准版與最新編輯版各自呈現一筆，最多三個開放分支，因此最多七筆。
 - 料號沒有版本或分支，只各有一份正式資料及最多一份 current work；圖料根號不再建立 workbench current row，關聯只由 `drawing_part_links` 正式矩陣提供。
 - list、drawer、filter、editor/reviewer entry 都讀同一 canonical state，不再 client-side 合成。
 - Drawing／Part核准後自動更新正式；Relation矩陣由DEV-090單次儲存即正式生效。任何失敗時既有正式資料持續有效。
@@ -149,13 +149,13 @@ Drawing group：
 
 ```text
 量產版：目前唯一 production-effective revision（若存在）
-研發版：每個 open branch 的 latest revision 各一列（0..3）
+研發版：每個 open branch 的最新核准版與最新編輯版各一筆（合計 0..6）
 ```
 
 不變量：
 
-1. 同一 `company+drawing` 可有 0/1 列量產與 0..3 列研發；`open` branch hard cap=`3`。
-2. 每個 branch 只顯示自己的 latest revision；branch 內舊版進歷史。
+1. 同一 `company+drawing` 可有 0/1 列量產與 0..6 列研發；`open` branch hard cap=`3`。
+2. 每個研發分支的「最新核准版」與「最新編輯版」分別呈現獨立資料列及預覽卡片。可用版只取自該開放分支的 `latest_approved_revision_id`，初次核准前只顯示編輯版。進行中版沿用目前工作列及其狀態、操作權限。編輯、送審及等待生效都不會替換可用版。核准完成生效後才更新核准版，原編輯列合併為該版的一筆核准列，舊核准版移入歷史。核准列只讀指定版次，編輯列依原工作權限開啟。
 3. production 固定第一列；其後為可處理 RD，再來是 idle RD；各區以 revision comparator 排序。
 4. 整個 drawing group 是單一 pagination unit，不得跨頁拆分。
 5. row-level filter 先執行；只保留符合列，不自動帶出 companion production 或整組。
@@ -413,7 +413,7 @@ stateDiagram-v2
 
 Drawing／Part drawer固定唯讀順序：`主識別／品名／處理狀態` → `主要內容／預覽` → `直接關聯` → `受阻資訊（條件式）` → `歷史版次（Drawing only）` → `動作區`；Relation drawer以`關聯矩陣`取代`直接關聯`。
 
-- Drawing：顯示 exact revision 預覽、受控檔、直接關聯、歷史版次；歷史每列只顯示 revision/lane 並可唯讀開啟 exact artifact，source/branch/predecessor 不顯示。
+- Drawing：顯示 exact revision 預覽、受控檔、直接關聯、歷史版次。可用版及歷史版次各可唯讀開啟指定版次的預覽和受控檔。點選進行中版依既有權限進入工作區或查看明細。
 - Part：顯示主資料、獨立 live attachments、直接關聯；沒有 Part version/history。
 - Relation：顯示關聯樹與關聯矩陣；沒有 root version/history/files，也不顯示直接關聯。
 - `system_admin`只顯示`請系統管理員處理`，不提供假恢復 CTA；`blocked`無操作。

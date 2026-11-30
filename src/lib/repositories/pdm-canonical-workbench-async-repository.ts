@@ -21,6 +21,8 @@ type StateRow = {
   branch_id: string | null;
   revision_id: string | null;
   revision: string | null;
+  approved_revision_id: string | null;
+  approved_revision: string | null;
   data_state: CanonicalDataState;
   work_id: string | null;
   work_owner_id: string | null;
@@ -158,6 +160,8 @@ function domainSql(entityType: WorkbenchEntityType) {
     workJoin: "LEFT JOIN drawing_revision_works drawing_work ON drawing_work.id = state.work_id AND drawing_work.company_id = state.company_id",
     revisionJoin: "LEFT JOIN drawing_revisions revision ON revision.id = state.revision_id AND revision.company_id = state.company_id",
     branchJoin: "LEFT JOIN drawing_rd_branches branch ON branch.id = state.branch_id AND branch.company_id = state.company_id",
+    approvedRevisionJoin: "LEFT JOIN drawing_revisions approved ON state.data_layer = 'drawing_rd' AND branch.status = 'open' AND approved.id = branch.latest_approved_revision_id AND approved.company_id = state.company_id AND approved.drawing_id = state.canonical_entity_id",
+    approvedRevisionColumns: "approved.id AS approved_revision_id, approved.revision AS approved_revision",
     currentProduction: "(SELECT production.revision_id FROM canonical_workbench_states production WHERE production.company_id = state.company_id AND production.entity_type = 'drawing' AND production.canonical_entity_id = state.canonical_entity_id AND production.data_layer = 'drawing_production' LIMIT 1)",
     currentProductionRow: "(SELECT production.id FROM canonical_workbench_states production WHERE production.company_id = state.company_id AND production.entity_type = 'drawing' AND production.canonical_entity_id = state.canonical_entity_id AND production.data_layer = 'drawing_production' LIMIT 1)"
   };
@@ -168,6 +172,8 @@ function domainSql(entityType: WorkbenchEntityType) {
     workJoin: "LEFT JOIN part_change_works part_work ON part_work.id = state.work_id AND part_work.company_id = state.company_id",
     revisionJoin: "LEFT JOIN drawing_revisions revision ON 1 = 0",
     branchJoin: "LEFT JOIN drawing_rd_branches branch ON 1 = 0",
+    approvedRevisionJoin: "",
+    approvedRevisionColumns: "NULL AS approved_revision_id, NULL AS approved_revision",
     currentProduction: "NULL",
     currentProductionRow: "NULL"
   };
@@ -205,6 +211,8 @@ function toRecord(row: StateRow): CanonicalWorkbenchStateRecord {
     branchId: row.branch_id,
     revisionId: row.revision_id,
     revision: row.revision,
+    approvedBranchRevision: row.approved_revision_id && row.approved_revision
+      ? { id: row.approved_revision_id, revision: row.approved_revision } : null,
     dataState: row.data_state,
     workId: row.work_id,
     workOwnerId: row.work_owner_id,
@@ -317,7 +325,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
       const rows = await client.query<StateRow>(
         `SELECT state.id, aggregate.id AS aggregate_id, state.company_id, state.entity_type, state.canonical_entity_id,
                 ${domain.code} AS code, ${domain.name} AS name, state.data_layer, state.branch_id, state.revision_id,
-                revision.revision, ${canonicalDataStateSql} AS data_state, ${domain.recordStatus} AS record_status, state.work_id, ${domain.workOwner} AS work_owner_id,
+                revision.revision, ${domain.approvedRevisionColumns}, ${canonicalDataStateSql} AS data_state, ${domain.recordStatus} AS record_status, state.work_id, ${domain.workOwner} AS work_owner_id,
                 request.id AS review_request_id, request.reviewer_user_id, state.handling, state.blocker_reason,
                  state.row_version, aggregate.open_branch_count, branch.status AS branch_status,
                  branch.base_production_revision_id, ${domain.currentProduction} AS current_production_revision_id,
@@ -326,7 +334,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
            JOIN pdm_workbench_aggregates aggregate
              ON aggregate.company_id = state.company_id AND aggregate.entity_type = state.entity_type AND aggregate.canonical_entity_id = state.canonical_entity_id
            JOIN ${domain.table} entity ON entity.id = state.canonical_entity_id AND entity.company_id = state.company_id
-           ${domain.joins} ${domain.workJoin} ${domain.revisionJoin} ${domain.branchJoin}
+           ${domain.joins} ${domain.workJoin} ${domain.revisionJoin} ${domain.branchJoin} ${domain.approvedRevisionJoin}
            LEFT JOIN pdm_work_review_requests request
              ON request.company_id = state.company_id AND (request.work_id = state.work_id OR (request.request_kind = 'drawing_rd_void' AND request.branch_id = state.branch_id))
           WHERE ${match} AND state.canonical_entity_id IN (${entityList.sql})
@@ -337,10 +345,11 @@ export class PdmCanonicalWorkbenchAsyncRepository {
         ? await this.readDrawingPreviews(client, input.companyId, rows)
         : { previewSources: [], previewDerivativeJobs: [] };
       const count = input.includeTotals !== false ? await client.queryOne<{ total_groups: number | string; total_rows: number | string }>(
-        `SELECT COUNT(DISTINCT state.canonical_entity_id) AS total_groups, COUNT(*) AS total_rows
+        `SELECT COUNT(DISTINCT state.canonical_entity_id) AS total_groups,
+                COUNT(*) ${input.entityType === "drawing" ? "+ COALESCE(SUM(CASE WHEN state.work_id IS NOT NULL AND approved.id IS NOT NULL AND approved.id <> state.revision_id THEN 1 ELSE 0 END), 0)" : ""} AS total_rows
            FROM canonical_workbench_states state
            JOIN ${domain.table} entity ON entity.id = state.canonical_entity_id AND entity.company_id = state.company_id
-           ${domain.joins}
+           ${domain.joins} ${domain.branchJoin} ${domain.approvedRevisionJoin}
           WHERE ${match}`,
         commonParams
       ) : null;
@@ -363,13 +372,15 @@ export class PdmCanonicalWorkbenchAsyncRepository {
       };
   }
 
-  async readDrawingPreviews(client: AsyncDatabaseClient, companyId: string, rows: { id: string }[]) {
+  async readDrawingPreviews(client: AsyncDatabaseClient, companyId: string, rows: { id: string }[], approved = false) {
       let previewSources: CanonicalPreviewSourceRow[] = [];
       let previewDerivativeJobs: CanonicalPreviewDerivativeJobRow[] = [];
       if (rows.length) {
         const rowList = namedList("previewRow", rows.map((row) => row.id));
         const sources = await client.query<PreviewSourceDbRow>(
-          `SELECT state.id AS row_id, state.revision_id, state.data_layer,
+          `SELECT ${approved ? "state.id || '_approved'" : "state.id"} AS row_id,
+                  ${approved ? "branch.latest_approved_revision_id" : "state.revision_id"} AS revision_id,
+                  ${approved ? "'drawing_production'" : "state.data_layer"} AS data_layer,
                   (SELECT request.id FROM pdm_work_review_requests request
                     WHERE request.company_id = state.company_id
                       AND (request.work_id = state.work_id OR (request.request_kind = 'drawing_rd_void' AND request.branch_id = state.branch_id))
@@ -378,9 +389,10 @@ export class PdmCanonicalWorkbenchAsyncRepository {
                   asset.file_name, asset.file_ext, asset.mime_type, asset.content_hash,
                   binding.is_primary, binding.sort_order
              FROM canonical_workbench_states state
+             ${approved ? "JOIN drawing_rd_branches branch ON branch.id = state.branch_id AND branch.company_id = state.company_id AND branch.drawing_id = state.canonical_entity_id AND branch.status = 'open'" : ""}
              JOIN drawing_revision_files binding
                ON binding.company_id = state.company_id
-              AND binding.drawing_revision_id = state.revision_id
+              AND binding.drawing_revision_id = ${approved ? "branch.latest_approved_revision_id" : "state.revision_id"}
               AND binding.removed_at IS NULL
              JOIN file_assets asset
                ON asset.id = binding.source_file_asset_id
@@ -395,7 +407,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
           rowId: row.row_id,
           revisionId: row.revision_id,
           dataLayer: row.data_layer,
-          reviewRequestId: row.review_request_id,
+          reviewRequestId: approved ? null : row.review_request_id,
           bindingId: row.binding_id,
           assetId: row.asset_id,
           role: row.role,
@@ -447,11 +459,13 @@ export class PdmCanonicalWorkbenchAsyncRepository {
 
   async getPreviewRows(companyId: string, entityType: WorkbenchEntityType, rowIds: string[]) {
     const ids = namedList("previewId", rowIds);
-    return this.client.query<{ id: string; revisionId: string | null; canonicalEntityId: string; dataLayer: string }>(
-      `SELECT id, revision_id AS "revisionId", canonical_entity_id AS "canonicalEntityId",
-              data_layer AS "dataLayer"
-       FROM canonical_workbench_states
-       WHERE company_id = :companyId AND entity_type = :entityType AND id IN (${ids.sql})`,
+    return this.client.query<{ id: string; revisionId: string | null; canonicalEntityId: string; dataLayer: string; approvedRevisionId: string | null }>(
+      `SELECT state.id, state.revision_id AS "revisionId", state.canonical_entity_id AS "canonicalEntityId",
+              state.data_layer AS "dataLayer", branch.latest_approved_revision_id AS "approvedRevisionId"
+       FROM canonical_workbench_states state
+       LEFT JOIN drawing_rd_branches branch ON branch.id = state.branch_id
+         AND branch.company_id = state.company_id AND branch.drawing_id = state.canonical_entity_id AND branch.status = 'open'
+       WHERE state.company_id = :companyId AND state.entity_type = :entityType AND state.id IN (${ids.sql})`,
       { companyId, entityType, ...ids.params });
   }
 
@@ -465,7 +479,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
     const row = await this.client.queryOne<StateRow>(
       `SELECT state.id, aggregate.id AS aggregate_id, state.company_id, state.entity_type, state.canonical_entity_id,
               ${domain.code} AS code, ${domain.name} AS name, state.data_layer, state.branch_id, state.revision_id,
-              revision.revision, ${canonicalDataStateSql} AS data_state, ${domain.recordStatus} AS record_status, state.work_id, ${domain.workOwner} AS work_owner_id,
+              revision.revision, ${domain.approvedRevisionColumns}, ${canonicalDataStateSql} AS data_state, ${domain.recordStatus} AS record_status, state.work_id, ${domain.workOwner} AS work_owner_id,
               request.id AS review_request_id, request.reviewer_user_id, state.handling, state.blocker_reason,
                state.row_version, aggregate.open_branch_count, branch.status AS branch_status,
                branch.base_production_revision_id, ${domain.currentProduction} AS current_production_revision_id,
@@ -473,7 +487,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
        FROM canonical_workbench_states state
        JOIN pdm_workbench_aggregates aggregate ON aggregate.company_id = state.company_id AND aggregate.entity_type = state.entity_type AND aggregate.canonical_entity_id = state.canonical_entity_id
        JOIN ${domain.table} entity ON entity.id = state.canonical_entity_id AND entity.company_id = state.company_id
-       ${domain.joins} ${domain.workJoin} ${domain.revisionJoin} ${domain.branchJoin}
+       ${domain.joins} ${domain.workJoin} ${domain.revisionJoin} ${domain.branchJoin} ${domain.approvedRevisionJoin}
        LEFT JOIN pdm_work_review_requests request ON request.company_id = state.company_id AND (request.work_id = state.work_id OR (request.request_kind = 'drawing_rd_void' AND request.branch_id = state.branch_id))
        WHERE state.id = :rowId AND state.company_id = :companyId`, input
     );

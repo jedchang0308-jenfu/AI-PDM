@@ -27,7 +27,7 @@ describe("Principal drawing revision history", () => {
     expect(response.status).toBe(200);
     expect(mocks.principalRead).toHaveBeenCalledWith(request, "numbering.drawings.view", expect.any(Function));
     expect(mocks.history).toHaveBeenCalledWith({
-      client: snapshot, companyId: "company-one", drawingId: "drawing-one", revisionId: "revision-one"
+      client: snapshot, companyId: "company-one", drawingId: "drawing-one", revisionId: "revision-one", includePreviews: true
     });
   });
 

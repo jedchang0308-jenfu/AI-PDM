@@ -22,6 +22,7 @@ type Detail = CanonicalWorkbenchDetailDto;
 type HistoryRevisionDetail = {
   data: {
     revision: { revision: string; lifecycleState: string };
+    previews?: [DrawingPreviewSlotModel, DrawingPreviewSlotModel];
     files: Array<{ id: string; role: string; displayName: string; fileName: string; mimeType: string; fileSize: number; contentHash: string; downloadHref: string; isPrimary: boolean }>;
   };
   meta: { readOnly: true };
@@ -85,7 +86,7 @@ export function DrawingCanonicalPreview({ previews }: { previews: [DrawingPrevie
   return <DrawingDetailPreview cards={cards} title={null} showHeader={false} dataSection="canonical-drawing-preview" />;
 }
 
-function DrawingHistoryRevision({ drawingId, revisionId, onBack }: { drawingId: string; revisionId: string; onBack: () => void }) {
+function DrawingHistoryRevision({ drawingId, revisionId, available, onBack }: { drawingId: string; revisionId: string; available: boolean; onBack: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [data, setData] = useState<HistoryRevisionDetail | null>(null);
@@ -99,13 +100,20 @@ function DrawingHistoryRevision({ drawingId, revisionId, onBack }: { drawingId: 
         setData(body as HistoryRevisionDetail);
       })
       .catch((requestError: unknown) => { if (!(requestError instanceof Error && requestError.name === "AbortError")) setError(requestError instanceof Error ? requestError.message : "歷史版次載入失敗"); })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [drawingId, revisionId]);
-  return <section className="canonical-history-detail" aria-label="歷史版次明細">
-    {data && <DrawingAssemblyPackagePanel key={revisionId} frozen base={`/api/numbering/drawings/${encodeURIComponent(drawingId)}/history/${encodeURIComponent(revisionId)}/assembly-package`}/>}
-    <div className="canonical-drawer-section-heading"><h3>歷史版次明細</h3><button type="button" className="secondary-button" onClick={onBack}>返回版次清單</button></div>
-    {loading ? <p className="canonical-drawer-message"><LoadingIndicator>正在載入指定版次…</LoadingIndicator></p> : error ? <p className="canonical-error" role="alert">{error}</p> : data ? <><p className="canonical-history-readonly">唯讀 · {data.data.revision.revision} · {data.data.revision.lifecycleState}</p><ul className="canonical-record-list">{data.data.files.map((file) => <li className="canonical-record" key={file.id}><div><strong>{file.displayName || file.fileName}</strong><small>{file.role} · {file.fileSize} bytes · {file.contentHash || "無雜湊"}</small></div><a className="secondary-button" href={file.downloadHref}>下載</a></li>)}</ul>{!data.data.files.length ? <p className="canonical-empty">此版次沒有可讀檔案。</p> : null}</> : null}
+  const title = available ? "目前可用版" : "歷史版次明細";
+  return <section className="canonical-history-detail" aria-label={title}>
+    <div className="canonical-drawer-section-heading"><h3>{title}</h3><button type="button" className="secondary-button" onClick={onBack}>返回版次清單</button></div>
+    {loading ? <p className="canonical-drawer-message"><LoadingIndicator>正在載入指定版次…</LoadingIndicator></p> : error ? <p className="canonical-error" role="alert">{error}</p> : data ? <>
+      <p className="canonical-history-readonly">唯讀 · {data.data.revision.revision}</p>
+      {data.data.previews ? <DrawingCanonicalPreview previews={data.data.previews} /> : null}
+      <h3>圖面檔案</h3>
+      <ul className="canonical-record-list">{data.data.files.map((file) => <li className="canonical-record" key={file.id}><div><strong>{file.displayName || file.fileName}</strong><small>{file.role} · {file.fileSize} bytes · {file.contentHash || "無雜湊"}</small></div><a className="secondary-button" href={file.downloadHref}>下載</a></li>)}</ul>
+      {!data.data.files.length ? <p className="canonical-empty">此版次沒有可讀檔案。</p> : null}
+      <DrawingAssemblyPackagePanel frozen base={`/api/numbering/drawings/${encodeURIComponent(drawingId)}/history/${encodeURIComponent(revisionId)}/assembly-package`} />
+    </> : null}
   </section>;
 }
 
@@ -136,6 +144,13 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
   const relationMatrix = presentation?.relationMatrix;
   useEffect(() => { setSubmitting(false); }, [detail?.data.row.rowKey]);
   const row = detail?.data.row;
+  const available = row?.drawingVersions?.available;
+  const selectedAvailable = Boolean(historyRevisionId && available?.id === historyRevisionId);
+  const selectedVersionLabel = selectedAvailable ? available?.label : presentation?.kind === "drawing"
+    ? presentation.history.find((version) => version.id === historyRevisionId)?.revision : undefined;
+  const history = presentation?.kind === "drawing"
+    ? presentation.history.filter((version) => version.id !== available?.id)
+    : [];
   const submitAction = row?.entityType === "drawing" && !historyRevisionId ? row.actions.find(action => action.key === "submit_work") : null;
   const footerActions = row?.actions.filter((action) => action.key !== "edit_relation_matrix" && action.key !== "cancel_work" && action.key !== "submit_work") ?? [];
   const partPrimaryActions = footerActions.filter((action) => action.key === "edit" || action.key === "create_change" || action.key === "review");
@@ -145,20 +160,19 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
     className={action.key === "void_rd" || action.key === "edit" && submitAction ? "secondary-button" : "primary-button"}
     onClick={() => { if (row) onAction(row, action); }}>{action.key === "edit" ? "編輯" : action.label}</button>;
   const cancelHref = row?.actions.find((action) => action.key === "cancel_work")?.href;
-  const historicalReason = historyRevisionId ? "歷史版次為唯讀，請回到目前資料。" : null;
-  const workBlockedReason = historicalReason ?? (cancelHref ? null : row?.handling === "owner"
+  const workBlockedReason = cancelHref ? null : row?.handling === "owner"
     ? "只有具備取消權限的負責人或授權人員可以捨棄此版的修改。"
     : row?.dataState === "reviewing" ? "此版正在審核中，無法捨棄未核准的修改。"
     : row?.dataState === "publishing" ? "此版正在發行，無法捨棄未核准的修改。"
     : row?.handling === "none" ? "此版沒有可捨棄的未核准修改。"
-    : row?.blockerReason || "此版目前的工作狀態不允許捨棄修改。");
+    : row?.blockerReason || "此版目前的工作狀態不允許捨棄修改。";
   const rootCode = relationMatrix?.rootCode || null;
   const deleteAction = row && (row.entityType === "drawing" || row.entityType === "part")
     ? <WorkbenchDeleteAction key={row.rowKey + ":" + (rootCode ?? "") + ":" + (historyRevisionId ?? "")}
       code={row.code} entityType={row.entityType} version={row.layerLabel} rootCode={rootCode}
       disabled={submitting}
       workBlockedReason={workBlockedReason}
-      permanentBlockedReason={historicalReason ?? (rootCode ? null : "找不到圖料根號，無法確認永久刪除範圍。")}
+      permanentBlockedReason={rootCode ? null : "找不到圖料根號，無法確認永久刪除範圍。"}
       onBeforeDelete={onBeforeCreate}
       onDeleteWork={() => cancelHref ? onDeleteWork(row, cancelHref) : Promise.resolve("目前無法捨棄此版的修改。")}
       onPermanentDeleted={onDraftBundleDeleted} />
@@ -179,8 +193,8 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
     ariaLabel="工作台明細"
     title={detail?.data.row.code ?? "明細"}
     subtitle={detail?.data.row.name || undefined}
-    status={detail ? <span className="canonical-status-pair"><span className={`canonical-layer is-${detail.data.row.layer}`}>{detail.data.row.layerLabel}</span><span className={`canonical-handling is-${detail.data.row.handling}`}>{detail.data.row.handlingLabel}</span></span> : undefined}
-    footer={footer}
+    status={historyRevisionId ? selectedVersionLabel : detail ? <span className="canonical-status-pair"><span className={`canonical-layer is-${detail.data.row.layer}`}>{detail.data.row.layerLabel}</span><span className={`canonical-handling is-${detail.data.row.handling}`}>{detail.data.row.handlingLabel}</span></span> : undefined}
+    footer={historyRevisionId ? undefined : footer}
     entityType={detail?.data.row.entityType}
     entityCode={detail?.data.row.code}
     sourceContext="canonical-workbench"
@@ -192,6 +206,13 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
     onClose={onClose}
   >
     {loading ? <p className="canonical-drawer-message"><LoadingIndicator>正在載入明細…</LoadingIndicator></p> : error ? <p className="canonical-error" role="alert">{error}</p> : detail && presentation ? <div className="pdm-entity-drawer-body canonical-drawer-body" inert={submitting}>
+      {historyRevisionId && presentation.kind === "drawing" ? <DrawingHistoryRevision
+        key={historyRevisionId}
+        drawingId={presentation.history.find((version) => version.id === historyRevisionId)?.drawingId ?? detail.data.row.entityId}
+        revisionId={historyRevisionId}
+        available={selectedAvailable}
+        onBack={() => onHistoryRevisionChange(null)}
+      /> : <>
        <section><h3>目前資料</h3><DetailFields fields={presentation.fields} /></section>
        {detail.data.sectionsPending ? <p role="status"><LoadingIndicator>補充資料載入中…</LoadingIndicator></p> : null}
        {detail.data.sectionsError ? <p role="alert">{detail.data.sectionsError}</p> : null}
@@ -214,7 +235,17 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
         onOpenPart={onOpenMatrixPart}
       /></> : null}
       {detail.data.row.handling === "blocked" ? <section className="canonical-blocker"><h3>受阻資訊</h3><p>{detail.data.row.blockerReason || "請系統管理員處理"}</p></section> : null}
-      {!detail.data.sectionsPending && !detail.data.sectionsError && presentation.kind === "drawing" ? historyRevisionId ? <DrawingHistoryRevision drawingId={presentation.history.find((history) => history.id === historyRevisionId)?.drawingId ?? detail.data.row.entityId} revisionId={historyRevisionId} onBack={() => onHistoryRevisionChange(null)} /> : <section><h3>歷史版次清單</h3>{presentation.history.length ? <ul className="canonical-record-list">{presentation.history.map((history) => <li className="canonical-record" key={history.id}><button type="button" className="canonical-history-open" onClick={() => onHistoryRevisionChange(history.id)}><strong>{history.layerLabel} {history.revision}</strong><span>開啟指定版次</span></button></li>)}</ul> : <p className="canonical-empty">目前沒有歷史版次</p>}</section> : null}
+      {!detail.data.sectionsPending && !detail.data.sectionsError && presentation.kind === "drawing" ? <section>
+        <h3>歷史版次清單</h3>
+        {history.length ? <ul className="canonical-record-list">{history.map((version) =>
+          <li className="canonical-record" key={version.id}>
+            <button type="button" className="canonical-history-open" onClick={() => onHistoryRevisionChange(version.id)}>
+              <strong>{version.layerLabel} {version.revision}</strong><span>開啟指定版次</span>
+            </button>
+          </li>
+        )}</ul> : <p className="canonical-empty">目前沒有歷史版次</p>}
+      </section> : null}
+      </>}
     </div> : null}
   </PdmEntityDetailDrawer>;
 }

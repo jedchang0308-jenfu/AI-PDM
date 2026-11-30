@@ -16031,6 +16031,9 @@ select.dropdown-select:focus-visible,
 .canonical-preview-card-source { overflow: hidden; color: #607083; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .canonical-preview-card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .canonical-preview-card-meta .canonical-layer, .canonical-preview-card-meta .canonical-data-state, .canonical-preview-card-meta .canonical-handling { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.canonical-version-button { cursor: pointer; }
+.canonical-version-button:hover { text-decoration: underline; }
+.canonical-version-button:focus-visible { outline: 2px solid currentcolor; outline-offset: 2px; }
 .canonical-preview-panel[data-preview-layout="single"] .drawing-preview-grid { grid-template-columns: minmax(0, 1fr); }
 .canonical-drawer-body > .canonical-preview-panel { margin: 0; }
 .part-preview-source-control { display: grid; gap: 8px; min-width: 0; }
