@@ -91,11 +91,12 @@ record("SLICE-022 void route continues to use change-control service", voidRoute
 record("SLICE-023 recycle route continues to use change-control service", recycleRoute.includes("recyclePartNumberDraft"));
 record("SLICE-024 void/recycle domain uses existing controlled-boundary predicate", changeControlDomain.includes("async assertPartNumberDraftIsRecyclable") && changeControlDomain.includes("const boundary = await this.assertPartNumberDraftIsRecyclable(input.draftId, input.actor);"));
 const reviewedDraftBundleDelete = String.raw`{ method: "DELETE", pattern: /^\/api\/numbering\/records\/[^/]+\/draft$/u },`;
-record("SLICE-025 only reviewed Principal transfer items, Part attachments, current work files or eligible draft bundles may be deleted", allowedMutationLines
+const cancelAssemblyUpload = String.raw`{ method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/upload$/u },`;
+record("SLICE-025 only reviewed deletion routes and unfinished assembly upload cancellation are open", allowedMutationLines
   .filter((line) => line.includes('method: "DELETE"'))
   .every((line) => reviewedPrincipalTransferLines.has(line) || reviewedPartAttachmentLines.has(line) ||
     line === String.raw`{ method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^\/]+\/files\/[^\/]+$/u },` ||
-    line === reviewedDraftBundleDelete)
+    line === reviewedDraftBundleDelete || line === cancelAssemblyUpload)
   && allowedMutationLines.filter(line => line === reviewedDraftBundleDelete).length === 1
   && ["withVerifiedJenfuPrincipalRequest", "checkDraftNumberingDelete", "confirmDelete", '"serializable"',
     "deleteVerifiedDraftNumberingBundleInClient"].every(guard => deleteBundleRoute.includes(guard)), allowedSection);
