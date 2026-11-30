@@ -1,6 +1,8 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], effects: [] as Array<() => void>, index: 0 }));
-vi.mock("react", () => ({
+vi.mock("react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("react")>(),
   useState: (initial: unknown) => {
     const index = hooks.index++;
     if (!(index in hooks.values)) hooks.values[index] = initial;
@@ -49,5 +51,25 @@ describe("Windows installer browser self-link login handoff; captured hooks, not
     await load(503, { error: "WINDOWS_SERVICE_DEPENDENCY_UNAVAILABLE" });
     await vi.waitFor(() => expect(hooks.values).toContain("error"));
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("connected computer administration", () => {
+  const device = { id: "test-device", name: "NB-RD-JED", status: "active", connection: "online",
+    serviceVersion: "test", capabilities: [], lastSeenAt: null, rowVersion: 1, ownedByCurrentUser: true };
+  it.each([
+    { manager: true, status: "active", shared: false, promote: true, check: false },
+    { manager: false, status: "active", shared: false, promote: false, check: false },
+    { manager: true, status: "revoked", shared: false, promote: false, check: false },
+    { manager: true, status: "active", shared: true, promote: false, check: true },
+  ])("shows actions for $manager / $status / shared=$shared", async ({ manager, status, shared, promote, check }) => {
+    vi.stubGlobal("window", { location: { search: "", replace } });
+    await load(200, { devices: [{ ...device, status, isCompanyParser: shared }], canManageAll: manager });
+    await vi.waitFor(() => expect(hooks.values).toContain("ready"));
+    hooks.index = 0;
+    const html = renderToStaticMarkup(WindowsServiceSettings());
+    expect(html.includes(">設為共用解析機</button>")).toBe(promote);
+    expect(html.includes(">執行主機預檢</button>")).toBe(check);
+    expect(html).not.toContain(">啟用共用派工</button>");
   });
 });

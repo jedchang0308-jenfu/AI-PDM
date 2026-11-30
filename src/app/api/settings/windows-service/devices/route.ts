@@ -44,14 +44,19 @@ export async function POST(request: Request) {
     if (!canManageAll) throw new WindowsServiceHttpError("WINDOWS_SERVICE_COMPANY_PARSER_FORBIDDEN", 403);
     assertWindowsServiceKeys(body, ["deviceId", "action"]);
     const { action, deviceId } = body;
-    if (typeof deviceId !== "string" || (action !== "check" && action !== "enable" && action !== "pause")) {
+    if (typeof deviceId !== "string" || (action !== "promote" && action !== "check" && action !== "enable" && action !== "pause")) {
       throw new WindowsServiceHttpError("WINDOWS_SERVICE_COMPANY_PARSER_INPUT_INVALID", 422);
+    }
+    const repository = new WindowsServiceDeviceRepository(client);
+    if (action === "promote") {
+      await repository.promoteToCompanyParser({ companyId: company.companyId, deviceId, actorPrincipalId: verified.session.principalId });
+      return Response.json({ ok: true }, { headers });
     }
     const keyIdentity = action === "enable" ? await getActiveSolidWorksDocumentManagerKeyIdentity(client) : null;
     if (action === "enable" && !keyIdentity) {
       throw new WindowsServiceHttpError("WINDOWS_SERVICE_COMPANY_PARSER_KEY_UNAVAILABLE", 409);
     }
-    await new WindowsServiceDeviceRepository(client).configureCompanyParser({ deviceId, action,
+    await repository.configureCompanyParser({ deviceId, action,
       companyId: company.companyId, actorPrincipalId: verified.session.principalId,
       ...(action === "enable" ? { keyVersion: keyIdentity!.version, keyFingerprint: keyIdentity!.fingerprint } : {}) });
     return Response.json({ ok: true }, { headers });

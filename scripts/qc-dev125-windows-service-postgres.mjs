@@ -484,17 +484,39 @@ try {
       AND column_name ~ '(token|plain|code)$'
   `);
   assert.equal(plaintext.rows[0].count, 0);
-  await check("revoking the shared station stops new dispatch and fences its prior generation", async () => {
-    const id = uuid(), deviceCredential = hash(token(91));
+  const sharedId = uuid(), sharedCredential = hash(token(91)), otherId = uuid();
+  await check("promoting a linked personal station preserves its credential and instance and requires a fresh check", async () => {
     await admin.query(`INSERT INTO ai_pdm_core.windows_service_devices
-      (id,company_id,name,credential_hash,status,service_version,protocol_version,owner_principal_id,registered_by,is_company_parser)
-      VALUES($1,'company-jenfu','TEST-SHARED',$2,'active','test',1,'principal-rd','principal-rd',true)`, [id,deviceCredential]);
+      (id,company_id,name,credential_hash,status,instance_id,last_seen_at,service_version,protocol_version,owner_principal_id,registered_by)
+      VALUES($1,'company-jenfu','NB-RD-JED',$2,'active',$3,now(),'test',1,'principal-rd','principal-rd'),
+            ($4,'company-jenfu','OTHER',$5,'active',NULL,NULL,'test',1,'principal-rd','principal-rd')`,
+      [sharedId, sharedCredential, instanceId, otherId, hash(token(92))]);
+    const input = { companyId: "company-jenfu", deviceId: sharedId, actorPrincipalId: "principal-rd" };
+    await expectCode(() => repository.promoteToCompanyParser({ ...input, companyId: "another-company" }), "WINDOWS_SERVICE_DEVICE_NOT_FOUND");
+    await expectCode(() => repository.promoteToCompanyParser({ ...input, deviceId }), "WINDOWS_SERVICE_VERSION_CONFLICT");
+    await repository.promoteToCompanyParser(input);
+    await repository.promoteToCompanyParser(input);
+    const linked = await repository.findAuthorizedByCredentialHash(sharedCredential);
+    assert.equal(linked.device.id, sharedId);
+    assert.equal(linked.device.instanceId, instanceId);
+    assert.equal(linked.device.rowVersion, 2);
+    assert.equal(linked.owner, null);
+    assert.equal(linked.device.isCompanyParser, true);
+    assert.equal(await repository.getCompanyDispatch(input.companyId), null);
+    await expectCode(() => repository.configureCompanyParser({ ...input, action: "enable" }), "WINDOWS_SERVICE_COMPANY_PARSER_CHECK_REQUIRED");
+    await expectCode(() => repository.promoteToCompanyParser({ ...input, deviceId: otherId }), "WINDOWS_SERVICE_DEVICE_CONFLICT");
+    await repository.configureCompanyParser({ ...input, action: "check" });
+    assert.equal((await repository.list(input.companyId)).find(row => row.id === sharedId).companyCheck, "pending");
+  });
+
+  await check("revoking the shared station stops new dispatch and fences its prior generation", async () => {
+    const id = sharedId, deviceCredential = sharedCredential;
     await admin.query("INSERT INTO ai_pdm_core.windows_service_company_dispatch(company_id,device_id,enabled) VALUES('company-jenfu',$1,true)", [id]);
     const linked = await repository.findAuthorizedByCredentialHash(deviceCredential);
     assert.equal(linked.device.id, id);
     assert.equal(linked.owner, null);
-    await expectCode(() => repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:1,actorPrincipalId:"principal-rd",canManageAll:false }), "WINDOWS_SERVICE_DEVICE_FORBIDDEN");
-    await repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:1,actorPrincipalId:"principal-rd",canManageAll:true });
+    await expectCode(() => repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:2,actorPrincipalId:"principal-rd",canManageAll:false }), "WINDOWS_SERVICE_DEVICE_FORBIDDEN");
+    await repository.revoke({ companyId:"company-jenfu",deviceId:id,expectedRowVersion:2,actorPrincipalId:"principal-rd",canManageAll:true });
     assert.equal(await repository.findAuthorizedByCredentialHash(deviceCredential), null);
     const dispatch = await repository.getCompanyDispatch("company-jenfu");
     assert.equal(dispatch.enabled, false);
