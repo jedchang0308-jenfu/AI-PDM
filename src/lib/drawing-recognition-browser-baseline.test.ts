@@ -9,10 +9,28 @@ const client = { kind: "postgres" } as AsyncDatabaseClient;
 afterEach(() => vi.restoreAllMocks());
 
 describe("DEV-122 browser recognition baseline", () => {
-  it("claims only the requested mixed session and records native metadata as unavailable", async () => {
+  it("leaves company-dispatched mixed work for the native parser", async () => {
+    const projection = {
+      id: "recognition-company-mixed", status: "queued", attemptCount: 0,
+      sharedNativeWorkPending: true, pendingClientAdapters: [{ sourceId: "source-pdf" }]
+    };
+    vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue(projection as never);
+    const claim = vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "claimJob");
+    const complete = vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "completeJob");
+
+    await expect(prepareDrawingRecognitionBrowserBaseline({
+      sessionId: "recognition-company-mixed", companyId: "company-one", client
+    })).resolves.toBe(projection);
+    expect(claim).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(projection).toMatchObject({ status: "queued", attemptCount: 0 });
+  });
+
+  it("keeps the existing personal mixed-source baseline behavior", async () => {
     vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue({
       id: "recognition-one",
       status: "queued",
+      sharedNativeWorkPending: false,
       pendingClientAdapters: [{ sourceId: "source-pdf" }]
     } as never);
     const claim = vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "claimJob").mockResolvedValue({
@@ -59,6 +77,36 @@ describe("DEV-122 browser recognition baseline", () => {
       ["source-cad", SOLIDWORKS_NATIVE_ADAPTER_CODE, "unsupported"],
       ["source-pdf", "filename.v1", "succeeded"]
     ]);
+  });
+
+  it("keeps the company PDF-only baseline behavior", async () => {
+    vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue({
+      id: "recognition-company-pdf", status: "queued", sharedNativeWorkPending: false,
+      pendingClientAdapters: [{ sourceId: "source-pdf" }]
+    } as never);
+    const claim = vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "claimJob").mockResolvedValue({
+      sessionId: "recognition-company-pdf",
+      companyId: "company-one",
+      initiatorPrincipalId: "principal-one",
+      sourceSetFingerprint: "fingerprint-one",
+      attemptCount: 1,
+      lockedAt: "2026-10-23T00:00:00.000Z",
+      targetContext: { drawingId: null, drawingNumber: null, drawingRevisionId: null, revision: null, parts: [] },
+      sources: [{
+        id: "source-pdf", fileAssetId: "asset-pdf", contentHash: "b".repeat(64), fileName: "drawing.pdf",
+        fileExt: "pdf", fileSize: 2048, mimeType: "application/pdf", sourceRole: "drawing_pdf",
+        sortOrder: 0, storageGeneration: null, adapterPlan: ["filename.v1", BROWSER_PDF_OCR_ADAPTER_CODE],
+        originalPath: null, storageProvider: "gcs", storageKey: "drawings/drawing.pdf"
+      }]
+    } as never);
+    const complete = vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "completeJob")
+      .mockResolvedValue({ id: "recognition-company-pdf", status: "review_ready" } as never);
+
+    await expect(prepareDrawingRecognitionBrowserBaseline({
+      sessionId: "recognition-company-pdf", companyId: "company-one", client
+    })).resolves.toMatchObject({ status: "review_ready" });
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0]?.[0].results.some(result => result.adapterCode === SOLIDWORKS_NATIVE_ADAPTER_CODE)).toBe(false);
   });
 
   it("leaves a CAD-only queued session for the existing worker flow", async () => {

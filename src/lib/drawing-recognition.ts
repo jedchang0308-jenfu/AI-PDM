@@ -128,6 +128,7 @@ export async function prepareDrawingRecognitionBrowserBaseline(input: {
   const sessionId = requireSafeRecognitionId(input.sessionId, "RECOGNITION_SESSION_ID_INVALID");
   const companyId = requireSafeRecognitionId(input.companyId, "RECOGNITION_COMPANY_ID_INVALID");
   const current = await repository.getProjection(sessionId, companyId);
+  if (current.sharedNativeWorkPending) return current;
   if (current.status !== "queued" || current.pendingClientAdapters.length === 0) return current;
 
   const workerId = `browser-baseline-${crypto.randomUUID()}`;
@@ -141,9 +142,9 @@ export async function prepareDrawingRecognitionBrowserBaseline(input: {
   });
   if (!job) return repository.getProjection(sessionId, companyId);
 
-  // This is a terminal browser baseline for this exact session. Native sources stay
-  // explicitly unsupported; once a native worker is available, the authorized rerun
-  // route creates a fresh session instead of rewriting this recorded result.
+  // Personal mixed-source baseline behavior remains unchanged. Company-dispatched
+  // mixed work is excluded before claim and its PDF adapter result is appended
+  // without taking over the native worker's lease.
   const results = job.sources.flatMap((source) => [
     buildFilenameAdapterResult(source),
     ...(source.adapterPlan.includes(SOLIDWORKS_NATIVE_ADAPTER_CODE)

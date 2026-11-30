@@ -6,6 +6,7 @@ import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-stat
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch } from "lucide-react";
 import {
+  SharedNativePdfOcrStatus,
   useDrawingRecognitionBrowserOcr,
   type DrawingRecognitionBrowserOcrSession
 } from "@/components/drawing-recognition-pdf-ocr";
@@ -95,6 +96,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   sourceContextType?: string;
   sourceContextId?: string;
   rowVersion: number;
+  sharedNativeWorkPending?: boolean;
   warningCount: number;
   conflictCount: number;
   errorSummary: string | null;
@@ -199,8 +201,16 @@ function sameSourceSet(expected: string[], actual: string[]) {
   return left.length > 0 && left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
-export function needsQueuedBrowserBaselineResume(session: { status: string; pendingClientAdapters?: readonly unknown[] }) {
-  return session.status === "queued" && (session.pendingClientAdapters?.length ?? 0) > 0;
+export function needsQueuedBrowserBaselineResume(session: { status: string; sharedNativeWorkPending?: boolean; pendingClientAdapters?: readonly unknown[] }) {
+  return session.status === "queued" && session.sharedNativeWorkPending !== true && (session.pendingClientAdapters?.length ?? 0) > 0;
+}
+
+export function shouldAcceptRecognitionProjection(current: Pick<Session, "id" | "rowVersion"> | null, next: Pick<Session, "id" | "rowVersion">) {
+  return !current || current.id !== next.id || next.rowVersion >= current.rowVersion;
+}
+
+export function shouldShowSharedNativePdfOcrStatus(session: Pick<Session, "sharedNativeWorkPending"> | null): session is Session {
+  return session?.sharedNativeWorkPending === true;
 }
 
 function isHiddenCandidate(candidate: Candidate) {
@@ -377,6 +387,7 @@ export function DrawingRecognitionWorkspacePanel({
   const snapshotMode = snapshotProjection !== undefined;
   const immutableSession = useMemo(() => snapshotProjection ? immutableSessionFromProjection(snapshotProjection) : null, [snapshotProjection]);
   const [session, setSession] = useState<Session | null>(() => immutableSession);
+  const sessionProjectionRef = useRef<Session | null>(immutableSession);
   const [loading, setLoading] = useState(!snapshotMode);
   const [busy, setBusy] = useState(false);
   const [cancelArmed, setCancelArmed] = useState(false);
@@ -440,6 +451,8 @@ export function DrawingRecognitionWorkspacePanel({
   });
 
   const setProjection = useCallback((next: Session) => {
+    if (!shouldAcceptRecognitionProjection(sessionProjectionRef.current, next)) return;
+    sessionProjectionRef.current = next;
     setSession(next);
     setDrafts(Object.fromEntries(next.candidates.map((candidate) => [candidate.id, candidate.proposedValue ?? ""])));
     setHandoffCommonDraft({});
@@ -448,12 +461,15 @@ export function DrawingRecognitionWorkspacePanel({
   }, []);
 
   const mergeProjection = useCallback((next: Session) => {
+    if (!shouldAcceptRecognitionProjection(sessionProjectionRef.current, next)) return;
+    sessionProjectionRef.current = next;
     setSession(next);
     setDrafts((current) => Object.fromEntries(next.candidates.map((candidate) => [candidate.id, current[candidate.id] ?? candidate.proposedValue ?? ""])));
   }, []);
 
   useEffect(() => {
     if (!snapshotMode) return;
+    sessionProjectionRef.current = immutableSession;
     setSession(immutableSession);
     setDrafts(Object.fromEntries((immutableSession?.candidates ?? []).map((candidate) => [candidate.id, candidate.proposedValue ?? ""])));
     setHandoffCommonDraft({});
@@ -462,7 +478,7 @@ export function DrawingRecognitionWorkspacePanel({
     setError("");
   }, [immutableSession, snapshotMode]);
 
-  useDrawingRecognitionBrowserOcr({
+  const pdfOcr = useDrawingRecognitionBrowserOcr({
     session: snapshotMode ? null : session,
     onProjection: mergeProjection,
     onError: setError,
@@ -479,6 +495,7 @@ export function DrawingRecognitionWorkspacePanel({
         const body = await response.json().catch(() => ({}));
         if (response.status === 403) {
           setRestricted(recognitionAccessFailure(body, "review"));
+          sessionProjectionRef.current = null;
           setSession(null);
           return;
         }
@@ -493,7 +510,8 @@ export function DrawingRecognitionWorkspacePanel({
             && observation.geometry?.coordinateSpace === "normalized_page"
             && observation.geometry?.origin === "top_left";
         });
-        const needsPdfPlanUpgrade = next.sourceContextType === "candidate_revision"
+        const needsPdfPlanUpgrade = next.sharedNativeWorkPending !== true
+          && next.sourceContextType === "candidate_revision"
           && next.sources.some((source) => /\.pdf$/iu.test(source.fileName))
           && (next.pdfOcrSources?.length ?? 0) === 0
           && !hasLocatablePdfEvidence
@@ -540,6 +558,7 @@ export function DrawingRecognitionWorkspacePanel({
       if (controller.signal.aborted) return;
       if (response.status === 403) {
         setRestricted(recognitionAccessFailure(body, "review"));
+        sessionProjectionRef.current = null;
         setSession(null);
         return;
       }
@@ -548,6 +567,7 @@ export function DrawingRecognitionWorkspacePanel({
       const enabled = body?.feature?.enabled !== false;
       setFeatureEnabled(enabled);
       if (!enabled) {
+        sessionProjectionRef.current = null;
         setSession(null);
         return;
       }
@@ -565,12 +585,14 @@ export function DrawingRecognitionWorkspacePanel({
         if (controller.signal.aborted) return;
         if (startResponse.status === 403) {
           setRestricted(recognitionAccessFailure(startBody, "run"));
+          sessionProjectionRef.current = null;
           setSession(null);
           return;
         }
         if (!startResponse.ok || !startBody.session?.id) throw new Error(messageFrom(startBody, "自動辨識工作目前無法建立。"));
         await loadSession(String(startBody.session.id), true);
       } else {
+        sessionProjectionRef.current = null;
         setSession(null);
       }
     } catch (cause) {
@@ -928,6 +950,13 @@ export function DrawingRecognitionWorkspacePanel({
       {recognitionProcessing && session?.parserStatus
         ? <CompanyParserWorkNotice status={session.parserStatus} onRefresh={() => void loadSession(session.id, true)} />
         : recognitionProcessing && <div className="dev079-recognition-state" role="status"><LoaderCircle className="spin" size={18} /><strong>智慧辨識處理中</strong><span>完成後會自動顯示辨識結果。</span></div>}
+
+      {shouldShowSharedNativePdfOcrStatus(session) ? <SharedNativePdfOcrStatus
+        session={session}
+        activity={pdfOcr.activity}
+        pendingFailure={pdfOcr.pendingFailure}
+        onRetryPending={pdfOcr.retryPending}
+      /> : null}
 
       {session && !recognitionProcessing ? <div className="dev130-recognition-source-summary" role="status">
         {!hasPdfSource ? <><strong>{session.adapterHealth?.nativeMetadata && !["ready", "empty"].includes(session.adapterHealth.nativeMetadata.state) ? "原生檔屬性辨識未完整完成" : "已完成原生檔屬性辨識"}</strong><span>未提供 PDF，因此未辨識圖框與圖面文字。</span></>
