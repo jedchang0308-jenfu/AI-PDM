@@ -2015,9 +2015,9 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 <a id="dev-131-shared-windows-cad-parser"></a>
 
-- ◇ DEV-131 [開發契約完成／實作中／待實機驗收] 公司共用 Windows 解析機與故障引導
-  - 現況與證據：使用者定案使用一台現有公司 Windows 電腦常開，背景處理原生預覽、屬性辨識及組立包分析。已完成[開發契約](specs/DEV-131-shared-windows-cad-parser.md)，包含逐情境除錯、裝置／派工授權及實機驗收。
-  - 試用進度：NB-RD-JED 已在登入狀態通過 A0007 原生預覽、屬性及 A0054 組立分析自查。已授權正式環境使用測試副本。待完成發布、安裝與約定時段的無人登入／跨機送件驗收；詳見開發契約。
+- DEV-131 [已發布／已結案] 公司共用 Windows 解析機與故障引導
+  - 2026-12-01 結案。NB-RD-JED 維持正式共用派工。3D 與 2D 預覽、原生屬性、組立參照與 BOM 四項主機預檢通過，重開機後服務已自動連回正式站。
+  - 跨機送件、離線復原兩項正式實機驗收均為「決議不驗證」。先前取消的 Windows 登出後解析實測亦未執行。[結案決議](specs/DEV-131-shared-windows-cad-parser.md#結案決議)
 
 <a id="dev-130-png-preview-optional-pdf-formal-file-gate"></a>
 
