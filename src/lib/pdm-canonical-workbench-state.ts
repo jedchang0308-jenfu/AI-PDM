@@ -35,6 +35,7 @@ export type CanonicalWorkbenchStateRecord = {
   branchId: string | null;
   revisionId: string | null;
   revision: string | null;
+  approvedBranchRevision?: { id: string; revision: string } | null;
   dataState: CanonicalDataState;
   workId: string | null;
   workOwnerId: string | null;
@@ -146,6 +147,10 @@ export function projectCanonicalWorkbenchRow(record: CanonicalWorkbenchStateReco
   const detailHref = record.entityType === "drawing"
     ? `/numbering/drawings?detail=${encodeURIComponent(canonicalRowKey(record.id))}`
     : `/parts?detail=${encodeURIComponent(canonicalRowKey(record.id))}`;
+  const availableRevision = record.dataLayer === "drawing_rd" ? record.approvedBranchRevision
+    : record.dataLayer === "drawing_production" && record.revisionId && record.revision
+      ? { id: record.revisionId, revision: record.revision }
+      : null;
   return {
     rowKey: canonicalRowKey(record.id),
     entityType: record.entityType,
@@ -155,6 +160,15 @@ export function projectCanonicalWorkbenchRow(record: CanonicalWorkbenchStateReco
     layer: canonicalDataLayerToLayer(record.dataLayer),
     layerLabel: canonicalLayerLabel({ dataLayer: record.dataLayer, revision: record.revision, recordStatus: record.recordStatus }),
     revision: record.entityType === "drawing" ? record.revision : null,
+    ...(record.entityType === "drawing" ? {
+      drawingVersions: {
+        available: availableRevision ? {
+          id: availableRevision.id,
+          label: canonicalLayerLabel({ dataLayer: record.dataLayer, revision: availableRevision.revision, recordStatus: record.recordStatus })
+        } : null,
+        inProgress: Boolean(record.workId && record.revision && record.revisionId !== availableRevision?.id)
+      }
+    } : {}),
     dataState: record.dataState,
     dataStateLabel: canonicalDataStateLabel({ entityType: record.entityType, dataState: record.dataState }),
     handling: record.handling,
@@ -175,6 +189,35 @@ const handlingOrder: Record<CanonicalHandling, number> = {
   blocked: 4,
   none: 5
 };
+
+export function projectCanonicalWorkbenchRows(record: CanonicalWorkbenchStateRecord, actor: CanonicalWorkbenchActor): CanonicalWorkbenchRowDto[] {
+  const row = projectCanonicalWorkbenchRow(record, actor);
+  if (record.dataLayer !== "drawing_rd") return [row];
+  const available = row.drawingVersions?.available;
+  const current = {
+    ...row,
+    versionView: {
+      kind: row.drawingVersions?.inProgress ? "work" as const : "approved" as const,
+      sourceRowKey: row.rowKey,
+      revisionId: row.drawingVersions?.inProgress ? null : available?.id ?? null
+    }
+  };
+  if (!available || !row.drawingVersions?.inProgress) return [current];
+  return [{
+    ...row,
+    rowKey: `${row.rowKey}_approved`,
+    revision: record.approvedBranchRevision!.revision,
+    layerLabel: available.label,
+    dataState: "available",
+    dataStateLabel: "可使用",
+    handling: "none",
+    handlingLabel: "無須處理",
+    blockerReason: null,
+    actions: [],
+    detailHref: `${row.detailHref}&historyRevision=${encodeURIComponent(available.id)}`,
+    versionView: { kind: "approved", sourceRowKey: row.rowKey, revisionId: available.id }
+  }, current];
+}
 
 export function sortCanonicalGroupRows(rows: CanonicalWorkbenchStateRecord[]) {
   return [...rows].sort((left, right) => {

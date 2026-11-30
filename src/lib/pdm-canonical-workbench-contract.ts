@@ -38,6 +38,11 @@ export type CanonicalWorkbenchRowDto = {
   layer: CanonicalLayer;
   layerLabel: string;
   revision: string | null;
+  versionView?: { kind: "approved" | "work"; sourceRowKey: string; revisionId: string | null };
+  drawingVersions?: {
+    available: { id: string; label: string } | null;
+    inProgress: boolean;
+  };
   dataState: CanonicalDataState;
   dataStateLabel: "編輯中" | "審核中" | "發布中" | "可使用" | "資料可見";
   handling: CanonicalHandling;

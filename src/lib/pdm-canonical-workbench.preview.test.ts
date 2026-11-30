@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalPreviewSlot, PdmCanonicalWorkbenchService } from "./pdm-canonical-workbench";
 import Database from "better-sqlite3";
 import { createAsyncDatabaseClient } from "./db-async-provider";
@@ -31,6 +31,24 @@ describe("canonical 2D preview projection", () => {
       const jobs = await (service as unknown as { previewJobs(company: string, assets: string[]): Promise<Array<{sourceFileAssetId:string;sourceContentHash:string;status:string;lastHeartbeatAt:string}>> }).previewJobs("company", ["asset"]);
       expect(canonicalPreviewSlot("two-d", "2D", source, [], jobs, "candidate_revision", null).state).toBe("running");
     } finally { database.close(); }
+  });
+  it("keeps the detail preview readable in one snapshot query before migration 111", async () => {
+    const query = vi.fn().mockResolvedValueOnce([{
+      source_file_asset_id: "asset", source_content_hash: "hash", status: "queued",
+      error_code: null, last_heartbeat_at: "2026-01-01T00:00:00Z", company_dispatch: false
+    }]);
+    const service = new PdmCanonicalWorkbenchService({ kind: "postgres", query } as never);
+    const jobs = await (service as unknown as { previewJobs(company: string, assets: string[]): Promise<Array<{sourceFileAssetId:string;companyDispatch:boolean}>> }).previewJobs("company", ["asset"]);
+    expect(jobs).toEqual([{ sourceFileAssetId: "asset", sourceContentHash: "hash", status: "queued", lastHeartbeatAt: "2026-01-01T00:00:00Z", errorCode: null, companyDispatch: false }]);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(String(query.mock.calls[0][0])).toContain("to_jsonb(job)");
+    expect(String(query.mock.calls[0][0])).not.toContain("last_heartbeat_at, company_dispatch");
+  });
+  it("does not downgrade unrelated preview job query failures", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("connection terminated"));
+    const service = new PdmCanonicalWorkbenchService({ kind: "postgres", query } as never);
+    await expect((service as unknown as { previewJobs(company: string, assets: string[]): Promise<unknown> }).previewJobs("company", ["asset"])).rejects.toThrow("connection terminated");
+    expect(query).toHaveBeenCalledTimes(1);
   });
   it.each(["three-d", "two-d"] as const)("shows unclaimed and interrupted work consistently for %s without claiming the service is offline", kind => {
     const current = { ...source, role: kind === "three-d" ? "cad_3d" : "drawing_2d", fileExt: kind === "three-d" ? "sldprt" : "slddrw" };

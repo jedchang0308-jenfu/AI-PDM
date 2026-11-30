@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { assertCanonicalDtoHasNoRetiredFields, CanonicalWorkbenchError, normalizeCanonicalWorkbenchQuery, parseCanonicalRowKey, type CanonicalDetailDisclosure, type CanonicalDetailField, type CanonicalDetailFile, type CanonicalDetailRecognitionProjection, type CanonicalDetailReadModelRow, type CanonicalDrawingHistory, type CanonicalRelationMatrixProjection, type CanonicalWorkbenchDetailDto, type CanonicalWorkbenchDetailPresentation, type CanonicalWorkbenchListDto, type WorkbenchEntityType } from "@/lib/pdm-canonical-workbench-contract";
-import { projectCanonicalWorkbenchRow, sortCanonicalGroupRows, type CanonicalWorkbenchActor, type CanonicalWorkbenchStateRecord } from "@/lib/pdm-canonical-workbench-state";
+import { projectCanonicalWorkbenchRow, projectCanonicalWorkbenchRows, sortCanonicalGroupRows, type CanonicalWorkbenchActor, type CanonicalWorkbenchStateRecord } from "@/lib/pdm-canonical-workbench-state";
 import { issueCanonicalWorkbenchContract } from "@/lib/pdm-workbench-authority-control";
 import { PdmCanonicalWorkbenchAsyncRepository } from "@/lib/repositories/pdm-canonical-workbench-async-repository";
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
@@ -63,7 +63,7 @@ export class PdmCanonicalWorkbenchService {
           visibleRows.filter((row) => row.canonicalEntityId === partId).map((row) => `cw_${row.id}`)
         ])
       ) : {};
-      const previewByRowKey = drawingPreviewEnabled
+      let previewByRowKey = drawingPreviewEnabled
         ? buildCanonicalDrawingPreviewMap({
             rows: visibleRows,
             sources: result.previewSources,
@@ -76,11 +76,22 @@ export class PdmCanonicalWorkbenchService {
               rowKeysByPartId
             })
           : undefined;
+      if (drawingPreviewEnabled) {
+        const approvedRows = visibleRows.filter(row => row.workId && row.approvedBranchRevision && row.revisionId !== row.approvedBranchRevision.id);
+        const previews = await repository.readDrawingPreviews(snapshot, actor.companyId, approvedRows, true);
+        previewByRowKey = { ...previewByRowKey, ...buildCanonicalDrawingPreviewMap({
+          rows: approvedRows.map(row => ({
+            ...row, id: `${row.id}_approved`,
+            revisionId: row.approvedBranchRevision!.id, revision: row.approvedBranchRevision!.revision
+          })),
+          sources: previews.previewSources, derivativeJobs: previews.previewDerivativeJobs
+        }) };
+      }
       return { result, previewByRowKey };
     });
     const response: CanonicalWorkbenchListDto = {
       data: {
-        groups: result.groups.map((group) => ({ groupKey: group.groupKey, rows: sortCanonicalGroupRows(group.rows).map((row) => projectCanonicalWorkbenchRow(row, actor)) })),
+        groups: result.groups.map((group) => ({ groupKey: group.groupKey, rows: sortCanonicalGroupRows(group.rows).flatMap((row) => projectCanonicalWorkbenchRows(row, actor)) })),
         nextCursor: result.nextCursor,
         previousCursor: result.previousCursor,
         totalGroups: result.totalGroups,
@@ -103,12 +114,19 @@ export class PdmCanonicalWorkbenchService {
     const enabled = entityType === "drawing" ? isDrawingWorkbenchPreviewGalleryV1Enabled() : isPartWorkbenchPreviewGalleryV1Enabled();
     if (!enabled) return { data: { previewByRowKey: {} } };
     const repository = new PdmCanonicalWorkbenchAsyncRepository(this.client);
-    const rows = await repository.getPreviewRows(actor.companyId, entityType, keys.map(parseCanonicalRowKey));
+    const rows = await repository.getPreviewRows(actor.companyId, entityType, keys.map(key =>
+      parseCanonicalRowKey(entityType === "drawing" ? key.replace(/_approved$/u, "") : key)));
     if (entityType === "drawing") {
       const { previewSources, previewDerivativeJobs } = await repository.readDrawingPreviews(this.client, actor.companyId, rows);
-      return { data: { previewByRowKey: buildCanonicalDrawingPreviewMap({
+      const approved = rows.filter(row => keys.includes(`cw_${row.id}_approved`) && row.approvedRevisionId);
+      const approvedPreviews = await repository.readDrawingPreviews(this.client, actor.companyId, approved, true);
+      const previewByRowKey = { ...buildCanonicalDrawingPreviewMap({
         rows, sources: previewSources, derivativeJobs: previewDerivativeJobs
-      }) } };
+      }), ...buildCanonicalDrawingPreviewMap({
+        rows: approved.map(row => ({ ...row, id: `${row.id}_approved`, revisionId: row.approvedRevisionId })),
+        sources: approvedPreviews.previewSources, derivativeJobs: approvedPreviews.previewDerivativeJobs
+      }) };
+      return { data: { previewByRowKey: Object.fromEntries(Object.entries(previewByRowKey).filter(([key]) => keys.includes(key))) } };
     }
     const rowKeysByPartId: Record<string, string[]> = {};
     for (const row of rows) (rowKeysByPartId[row.canonicalEntityId] ??= []).push(`cw_${row.id}`);
@@ -241,6 +259,17 @@ export class PdmCanonicalWorkbenchService {
       ? record.revisionId
       : await this.representativeDrawingRevisionId(record.entityType, actor.companyId, record.canonicalEntityId);
     if (!revisionId) return emptyPreviewSlots();
+    return this.drawingRevisionPreviewSlots({
+      companyId: actor.companyId, revisionId,
+      readContext: record.entityType === "drawing" && record.dataLayer === "drawing_rd" ? "candidate_revision" : "drawing_revision",
+      reviewRequestId: record.reviewRequestId
+    });
+  }
+
+  async drawingRevisionPreviewSlots({ companyId, revisionId, readContext, reviewRequestId = null }: {
+    companyId: string; revisionId: string;
+    readContext: "candidate_revision" | "drawing_revision"; reviewRequestId?: string | null;
+  }): Promise<[DrawingPreviewSlotModel, DrawingPreviewSlotModel]> {
     const rows = await this.client.query<Record<string, unknown>>(`SELECT binding.id AS binding_id, binding.drawing_revision_id,
         binding.role, binding.display_name, asset.id AS asset_id, asset.file_name, asset.file_ext,
         asset.mime_type, asset.content_hash, binding.is_primary, binding.sort_order
@@ -248,26 +277,23 @@ export class PdmCanonicalWorkbenchService {
       JOIN file_assets asset ON asset.id = binding.source_file_asset_id
       WHERE binding.company_id = :companyId AND binding.drawing_revision_id = :revisionId
         AND binding.removed_at IS NULL AND asset.deleted_at IS NULL
-      ORDER BY binding.sort_order, binding.id`, { companyId: actor.companyId, revisionId });
+      ORDER BY binding.sort_order, binding.id`, { companyId, revisionId });
     const sources = rows.map((row): CanonicalPreviewSource => ({
-      rowId: record.id,
+      rowId: revisionId,
       bindingId: String(row.binding_id), revisionId: String(row.drawing_revision_id), assetId: String(row.asset_id),
-      dataLayer: record.dataLayer === "drawing_rd" ? "drawing_rd" : "drawing_production",
+      dataLayer: readContext === "candidate_revision" ? "drawing_rd" : "drawing_production",
       role: textValue(row.role).toLowerCase(), displayName: textValue(row.display_name), fileName: textValue(row.file_name),
       fileExt: textValue(row.file_ext).replace(/^\./u, "").toLowerCase(), mimeType: textValue(row.mime_type).toLowerCase(),
       contentHash: textValue(row.content_hash), isPrimary: Number(row.is_primary ?? 0), sortOrder: Number(row.sort_order ?? 0),
-      reviewRequestId: record.reviewRequestId
+      reviewRequestId
     }));
     if (!sources.length) return emptyPreviewSlots();
     const assetIds = sources.map((source) => source.assetId);
-    const derivatives = await this.previewDerivatives(actor.companyId, assetIds);
-    const jobs = await this.previewJobs(actor.companyId, assetIds);
-    const readContext = record.entityType === "drawing" && record.dataLayer === "drawing_rd"
-      ? "candidate_revision" as const
-      : "drawing_revision" as const;
+    const derivatives = await this.previewDerivatives(companyId, assetIds);
+    const jobs = await this.previewJobs(companyId, assetIds);
     return [
-      canonicalPreviewSlot("three-d", "3D 模型", pickPreviewSource(sources, "three-d"), derivatives, jobs, readContext, record.reviewRequestId),
-      canonicalPreviewSlot("two-d", "2D 圖面", pickPreviewSource(sources, "two-d", derivatives), derivatives, jobs, readContext, record.reviewRequestId)
+      canonicalPreviewSlot("three-d", "3D 模型", pickPreviewSource(sources, "three-d"), derivatives, jobs, readContext, reviewRequestId),
+      canonicalPreviewSlot("two-d", "2D 圖面", pickPreviewSource(sources, "two-d", derivatives), derivatives, jobs, readContext, reviewRequestId)
     ];
   }
 
@@ -300,10 +326,18 @@ export class PdmCanonicalWorkbenchService {
 
   private async previewJobs(companyId: string, assetIds: string[]): Promise<CanonicalPreviewJob[]> {
     const list = namedSqlList("previewJobAsset", assetIds);
-    const rows = await this.client.query<Record<string, unknown>>(`SELECT source_file_asset_id, source_content_hash, status, error_code,
-        updated_at AS last_heartbeat_at, ${this.client.kind === "postgres" ? "company_dispatch" : "false"} AS company_dispatch
-      FROM preview_jobs WHERE company_id = :companyId AND source_file_asset_id IN (${list.sql})
-      ORDER BY updated_at DESC, created_at DESC`, { companyId, ...list.params });
+    // Migration 111 adds company_dispatch.  The canonical drawer is read in a
+    // PostgreSQL snapshot transaction, where probing a missing column and then
+    // retrying would leave the transaction aborted.  Reading the whole row as
+    // JSON keeps this a single non-failing statement across the compatibility
+    // window: a pre-111 row simply has no key and therefore resolves to false.
+    const companyDispatch = this.client.kind === "postgres"
+      ? "COALESCE((to_jsonb(job) ->> 'company_dispatch')::boolean, false)"
+      : "false";
+    const rows = await this.client.query<Record<string, unknown>>(`SELECT job.source_file_asset_id, job.source_content_hash, job.status, job.error_code,
+        job.updated_at AS last_heartbeat_at, ${companyDispatch} AS company_dispatch
+      FROM preview_jobs job WHERE job.company_id = :companyId AND job.source_file_asset_id IN (${list.sql})
+      ORDER BY job.updated_at DESC, job.created_at DESC`, { companyId, ...list.params });
     const seen = new Set<string>();
     return rows.filter((row) => {
       const id = String(row.source_file_asset_id);

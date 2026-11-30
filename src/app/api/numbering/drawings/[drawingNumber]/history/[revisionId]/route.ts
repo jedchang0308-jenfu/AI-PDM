@@ -24,7 +24,7 @@ async function readHistory(client: AsyncDatabaseClient, companyId: string,
   drawingNumber: string, revisionId: string) {
   try {
     return NextResponse.json(await readCanonicalDrawingHistoryRevision({
-      client, companyId, drawingId: drawingNumber, revisionId
+      client, companyId, drawingId: drawingNumber, revisionId, includePreviews: true
     }), { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
     if (error instanceof CanonicalDrawingHistoryError) {

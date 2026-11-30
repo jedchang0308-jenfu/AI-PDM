@@ -443,7 +443,7 @@ QA至少包含一個fail-seeking案例：故意讓current production在candidate
 ## 10. Acceptance Criteria
 
 1. 從正常圖號工作臺可發現並完成進版，沒有第二套submission／sandbox mutation入口。
-2. 同一Drawing同時正確投影0／1 production與0～3 open branch latest；舊revision只在history。
+2. 同一圖號投影 0～1 列量產。每個開放研發分支的最新核准版與最新編輯版分別獨立一筆，最多六筆研發列。編輯版核准生效後只保留該版的核准列，舊核准版進入歷史。
 3. server推薦由exact source與current state產生；manual mode只允許輸入server固定major下、嚴格向前且未占用的
    minor suffix。client不可提交完整revision或major。
 4. `1.2` stale branch在production 2時不會得到`1.3`或`2.3`，manual mode也不可用；idle時只能查看、作廢或從2另開。
