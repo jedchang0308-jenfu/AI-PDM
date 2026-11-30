@@ -157,6 +157,33 @@ export class WindowsServiceDeviceRepository {
     `, { companyId });
   }
 
+  async promoteToCompanyParser(input: { companyId: string; deviceId: string; actorPrincipalId: string }) {
+    if (!validUuid(input.deviceId)) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);
+    return this.client.transaction(async client => {
+      const device = await client.queryOne<Pick<DeviceRow, "status" | "is_company_parser">>(`
+        SELECT status,is_company_parser FROM ai_pdm_core.windows_service_devices
+        WHERE company_id=:companyId AND id=:deviceId FOR UPDATE
+      `, input);
+      if (!device) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);
+      if (device.status !== "active") throw new WindowsServiceDeviceError("WINDOWS_SERVICE_VERSION_CONFLICT", 409);
+      if (device.is_company_parser) return;
+
+      try {
+        await client.execute(`UPDATE ai_pdm_core.windows_service_devices SET is_company_parser=true,
+          company_check_id=NULL,company_check_instance_id=NULL,company_check_result=NULL,company_check_expires_at=NULL,
+          row_version=row_version+1,updated_at=CURRENT_TIMESTAMP WHERE company_id=:companyId AND id=:deviceId`, input);
+      } catch (error) {
+        if (error instanceof Error && "constraint" in error && error.constraint === "windows_service_one_active_company_parser") {
+          throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_CONFLICT", 409);
+        }
+        throw error;
+      }
+      await new AsyncAuditRepository(client).createAuditLog({ actorId: input.actorPrincipalId,
+        action: "settings.windows_service.company_parser.promote", companyId: input.companyId,
+        scopeKind: "tenant", detail: { deviceId: input.deviceId } });
+    }, { isolationLevel: "serializable" });
+  }
+
   async configureCompanyParser(input: { companyId: string; deviceId: string; actorPrincipalId: string;
     action: "check" | "enable" | "pause"; keyVersion?: number | null; keyFingerprint?: string | null }) {
     if (!validUuid(input.deviceId)) throw new WindowsServiceDeviceError("WINDOWS_SERVICE_DEVICE_NOT_FOUND", 404);

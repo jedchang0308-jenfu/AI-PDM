@@ -154,6 +154,7 @@ export function WindowsServiceSettings() {
     void loadDevices();
   }, [loadDevices]);
 
+  const hasActiveCompanyParser = devices.some(device => device.isCompanyParser && device.status === "active");
   const checkPending = devices.some(device => device.companyCheck === "pending");
   useEffect(() => {
     if (!checkPending) return;
@@ -190,7 +191,7 @@ export function WindowsServiceSettings() {
     }
   }
 
-  async function configureCompanyParser(device: Device, action: "check" | "enable" | "pause") {
+  async function configureCompanyParser(device: Device, action: "promote" | "check" | "enable" | "pause") {
     setBusy(true);
     setMessage(null);
     try {
@@ -199,7 +200,8 @@ export function WindowsServiceSettings() {
         body: JSON.stringify({ deviceId: device.id, action })
       });
       if (!response.ok) throw new Error(errorMessage(await response.json().catch(() => null), "共用解析機設定未完成。"));
-      await loadDevices(true);
+      if (action === "promote") setMessage({ type: "success", text: `${device.name} 已設為共用解析機。請在主機在線時執行主機預檢。` });
+      await loadDevices(action !== "promote");
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "共用解析機設定未完成。" });
     } finally { setBusy(false); }
@@ -286,7 +288,7 @@ export function WindowsServiceSettings() {
                 : companyCheckReady(device) && device.connection === "online" ? <button className="primary-button" type="button"
                   disabled={busy} onClick={() => void configureCompanyParser(device, "enable")}>啟用共用派工</button> : null}
             </div>
-          )) : <p>在指定主機安裝解析服務，從 Windows 開始功能表開啟「解析服務設定」，再選「設定共用解析機」。</p>}
+          )) : <p>已連結的主機可在下方電腦清單選「設為共用解析機」。新主機請先安裝解析服務並連結。</p>}
         <details>
           <summary>查看主機檢查步驟</summary>
           <ol>
@@ -318,7 +320,10 @@ export function WindowsServiceSettings() {
                 <td><span className={`windows-service-status is-${device.connection}`}>{device.connection === "online" ? "在線" : device.connection === "offline" ? "離線" : "已解除"}</span></td>
                 <td><div className="windows-service-capabilities">{device.capabilities.length ? device.capabilities.map((capability) => <span className={`is-${capability.status}`} key={capability.code}>{capabilityLabels[capability.code] ?? capability.code}</span>) : <span className="is-blocked">尚未就緒</span>}</div></td>
                 <td>{formatTime(device.lastSeenAt)}</td>
-                <td>{device.status === "active" && (device.ownedByCurrentUser || canManageAll) ? <button className="danger-button" type="button" disabled={busy} onClick={() => void revoke(device)}><ShieldOff size={15} aria-hidden="true" />解除連結</button> : null}</td>
+                <td>{canManageAll && device.status === "active" && !device.isCompanyParser && !hasActiveCompanyParser ? (
+                  <button className="secondary-button" type="button" disabled={busy} onClick={() => void configureCompanyParser(device, "promote")}>設為共用解析機</button>
+                ) : null}
+                {device.status === "active" && (device.ownedByCurrentUser || canManageAll) ? <button className="danger-button" type="button" disabled={busy} onClick={() => void revoke(device)}><ShieldOff size={15} aria-hidden="true" />解除連結</button> : null}</td>
               </tr>) : null}
             </tbody>
           </table>
