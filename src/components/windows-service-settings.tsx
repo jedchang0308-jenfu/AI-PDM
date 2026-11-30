@@ -229,7 +229,7 @@ export function WindowsServiceSettings() {
       <header className="page-header windows-service-heading">
         <div>
           <h1>Windows 解析程式</h1>
-          <p>個人模式由使用者在自己的 Windows 電腦安裝並連結；公司共用模式由管理員設定一台共用解析機，同公司使用者無須各自安裝。</p>
+          <p>使用公司 Google 帳號登入。使用個人解析機時，在自己的 Windows 電腦按「連結這台電腦」。公司使用共用解析機時，由管理員連結指定主機，其他電腦可直接從網頁送件。</p>
           {!pairing ? <p>已安裝時，請從 Windows 開始功能表開啟「AI-PDM → 解析服務設定」，再於自動開啟的網頁按「連結這台電腦」。</p> : null}
         </div>
         {!pairing ? <a className="primary-button" href="/api/settings/windows-service/installer">
