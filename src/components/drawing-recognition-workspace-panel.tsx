@@ -6,7 +6,7 @@ import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-stat
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch } from "lucide-react";
 import {
-  DrawingRecognitionPdfOcrStatus,
+  SharedNativePdfOcrStatus,
   useDrawingRecognitionBrowserOcr,
   type DrawingRecognitionBrowserOcrSession
 } from "@/components/drawing-recognition-pdf-ocr";
@@ -207,6 +207,10 @@ export function needsQueuedBrowserBaselineResume(session: { status: string; shar
 
 export function shouldAcceptRecognitionProjection(current: Pick<Session, "id" | "rowVersion"> | null, next: Pick<Session, "id" | "rowVersion">) {
   return !current || current.id !== next.id || next.rowVersion >= current.rowVersion;
+}
+
+export function shouldShowSharedNativePdfOcrStatus(session: Pick<Session, "sharedNativeWorkPending"> | null): session is Session {
+  return session?.sharedNativeWorkPending === true;
 }
 
 function isHiddenCandidate(candidate: Candidate) {
@@ -947,7 +951,7 @@ export function DrawingRecognitionWorkspacePanel({
         ? <CompanyParserWorkNotice status={session.parserStatus} onRefresh={() => void loadSession(session.id, true)} />
         : recognitionProcessing && <div className="dev079-recognition-state" role="status"><LoaderCircle className="spin" size={18} /><strong>智慧辨識處理中</strong><span>完成後會自動顯示辨識結果。</span></div>}
 
-      {session?.sharedNativeWorkPending ? <DrawingRecognitionPdfOcrStatus
+      {shouldShowSharedNativePdfOcrStatus(session) ? <SharedNativePdfOcrStatus
         session={session}
         activity={pdfOcr.activity}
         pendingFailure={pdfOcr.pendingFailure}

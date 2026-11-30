@@ -329,3 +329,31 @@ export function DrawingRecognitionPdfOcrStatus({
     </section>
   );
 }
+
+export function SharedNativePdfOcrStatus({
+  session,
+  activity,
+  pendingFailure,
+  onRetryPending
+}: {
+  session: DrawingRecognitionBrowserOcrSession;
+  activity: OcrActivity | null;
+  pendingFailure: PendingFailure | null;
+  onRetryPending: () => void;
+}) {
+  if (session.sharedNativeWorkPending !== true || (session.pdfOcrSources?.length ?? 0) === 0) return null;
+  if (pendingFailure) {
+    return <div className="drawing-pdf-ocr-error" role="alert">
+      <AlertTriangle size={15} aria-hidden="true" />
+      <span><strong>{pendingFailure.fileName}</strong>{pendingFailure.message}</span>
+      <button type="button" className="secondary-button" onClick={onRetryPending}><RefreshCcw size={14} />重試 PDF</button>
+    </div>;
+  }
+  return <div className="drawing-pdf-ocr-progress" role="status" aria-live="polite">
+    {activity ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FileSearch size={16} aria-hidden="true" />}
+    <span>
+      <strong>{activity ? activity.fileName : "PDF 圖面辨識"}</strong>
+      {activity ? `${progressLabel(activity.progress)}；共用解析機完成後會整合原生資料。` : "PDF 辨識會在背景執行；原生 CAD 由共用解析機接續。"}
+    </span>
+  </div>;
+}
