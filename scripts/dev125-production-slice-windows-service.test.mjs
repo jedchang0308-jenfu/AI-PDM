@@ -11,6 +11,7 @@ test('DEV-125 Windows production-slice route tests run in the required worker gr
     'node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.ts', '--configLoader', 'runner', '--no-cache',
     'src/lib/production-slice.windows-service.test.ts',
     'src/components/windows-service-settings.self-link.test.tsx',
+    'src/lib/windows-service-company-check.test.ts',
     'src/lib/windows-service-caller-revocation.test.ts',
     'src/lib/windows-service-key-lease.test.ts',
     'src/lib/preview-worker-source.principal.test.ts',
@@ -27,7 +28,8 @@ test('DEV-125 installed worker claims an authorized job before requesting its cr
   // A nested node:test process must start its own runner rather than inherit
   // the parent's child-worker mode and exit without collecting these cases.
   delete env.NODE_TEST_CONTEXT
-  const result = spawnSync(process.execPath, ['--test', 'windows-service/tests/worker.test.mjs'], {
+  const result = spawnSync(process.execPath, ['--test', 'windows-service/tests/worker.test.mjs',
+    'windows-service/tests/company-parser-check.test.mjs'], {
     cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024, env,
   })
   assert.equal(result.status, 0, `${result.stdout ?? ''}\n${result.stderr ?? ''}`)
