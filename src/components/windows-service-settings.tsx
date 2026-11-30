@@ -275,6 +275,7 @@ export function WindowsServiceSettings() {
                   {device.companyCheckEvidence.capabilities.map(capability => <li key={capability.code}>
                     <strong>{companyCheckCapabilityLabels[capability.code] ?? capability.code}</strong>：
                     {capability.status === "ready" ? "通過" : companyCheckIssueMessage[capability.issueCode ?? ""] ?? "未通過"}
+                    {` · 樣本 ${capability.fixture}`}
                     {capability.output ? ` · ${capability.output.width} × ${capability.output.height} px` : ""}
                     {capability.sourceSha256 ? <span title={capability.sourceSha256}> · 樣本 SHA-256 {capability.sourceSha256.slice(0, 12)}…</span> : null}
                   </li>)}
