@@ -96,6 +96,15 @@ const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }
   { method: "POST", pattern: /^\/api\/pdm\/review-requests\/[^\/]+\/decisions$/u },
   { method: "POST", pattern: /^\/api\/pdm\/drawing-revision-works\/[^\/]+\/files$/u },
   { method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^\/]+\/files\/[^\/]+$/u },
+  // Assembly uploads and configuration selection use the work's workspace permission.
+  { method: "POST", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages$/u },
+  { method: "PUT", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/content$/u },
+  { method: "POST", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/finalize$/u },
+  { method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/upload$/u },
+  { method: "PATCH", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+$/u },
+  // The worker routes authenticate the device and validate the lease on job updates.
+  { method: "POST", pattern: /^\/api\/assembly-analysis-jobs\/claim$/u },
+  { method: "POST", pattern: /^\/api\/assembly-analysis-jobs\/[^/]+\/(?:heartbeat|complete)$/u },
   // Normal Part attachment management still requires the verified Principal,
   // published manage capability and company-scoped transactional owner.
   { method: "POST", pattern: /^\/api\/parts\/[^/]+\/attachments$/u },
