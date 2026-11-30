@@ -486,13 +486,13 @@ function assertContentBundle(bundle, sourceRevision) {
         entry.sourceSha256 !== 'e95fb98d58de872226e328b431b879b3e2b8e8cf70e304a1457d88d94ad011fb' ||
         entry.appliedSha256 !== 'b7c9153f3e007cf5e03f8715f97e57d7b10fe6e7717a8e5cf164c94999f1a63c') fail('ARCHIVE_BUNDLE_INVALID')
   }
-  if(bundle.entries.length===50) {
+  if(bundle.entries.length>=50) {
     const entry=bundle.entries[49]
     if(entry.path!=='db/postgres/109_dev129_assembly_packages.sql' || entry.version!=='ai-pdm-109' || entry.name!=='dev129_assembly_packages' ||
        entry.sourceSha256!=='eb785318dc49e76579d75079e1e10d80997b8bf0f9828393438cc7d51f2c0800' ||
        entry.appliedSha256!=='7f02f75081c263ed639e95661de32fa042d72c9b7dd1a670cc0dc6c606da3c75') fail('ARCHIVE_BUNDLE_INVALID')
   }
-  if(bundle.entries.length===51) {
+  if(bundle.entries.length>=51) {
     const entry=bundle.entries[50]
     if(entry.path!=='db/postgres/111_dev131_shared_windows_cad_parser.sql' || entry.version!=='ai-pdm-111' || entry.name!=='dev131_shared_windows_cad_parser' ||
        entry.sourceSha256!=='d7a789b1a295f9674dd115cb3f271e79edca0f4e0ba84cf2cc3fc3be75ae6113' ||
