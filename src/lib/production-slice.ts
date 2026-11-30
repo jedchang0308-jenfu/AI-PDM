@@ -72,6 +72,7 @@ const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }
   // DEV-125 dispatch only. Page/API owners retain current Principal/device
   // authorization, self-service ownership, tenant and lease fences.
   { method: "POST", pattern: /^\/api\/settings\/windows-service\/enrollments$/u },
+  { method: "POST", pattern: /^\/api\/settings\/windows-service\/devices$/u },
   { method: "POST", pattern: /^\/api\/settings\/windows-service\/devices\/[^/]+\/revoke$/u },
   { method: "POST", pattern: /^\/api\/windows-service\/(?:enroll|start|heartbeat)$/u },
   { method: "POST", pattern: /^\/api\/preview-workers\/heartbeat$/u },
