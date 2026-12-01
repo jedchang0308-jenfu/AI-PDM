@@ -34,6 +34,7 @@ class PolicyError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message) }
 }
 function errorText(code?: string) {
+  if (code === 'auth_session_invalid' || code === 'auth_epoch_stale') return '登入或權限已變更，請重新登入。'
   if(code==='ROLE_POLICY_SEMANTIC_DIFF_REQUIRED'||code==='ROLE_POLICY_SEMANTIC_DIFF_UNAVAILABLE')return '請重新預覽完整權限差異後再套用；目前生效權限未變。'
   if (code?.includes('CONFLICT')) return '版本或登入身分已變更，請重新讀取；未保存修改仍保留。'
   if (code?.includes('MANAGER') || code?.includes('denied')) return '目前帳號沒有這項管理權限。'
@@ -205,7 +206,7 @@ export function RoleCapabilitySettings() {
   }
   function requestLeave(action: () => Promise<void>) {
     if (locked) return
-    if (!dirty) { void action(); return }
+    if (!dirty) { void action().catch(() => undefined); return }
     const active = document.activeElement
     leaveRestoreFocus.current = active instanceof HTMLElement ? active : null
     setLeave(() => action)

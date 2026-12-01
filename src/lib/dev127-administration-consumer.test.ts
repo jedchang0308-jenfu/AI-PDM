@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { applicationAdministratorRole, applyRolePolicyDraftChanges, upgradeRolePolicyCandidate, rebuildRolePolicyCandidate } from '@/lib/role-policy-editor'
 import { AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256, AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION,
+  AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256, AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION,
   AI_PDM_ADMINISTRATIVE_PROFILE_ID, aiPdmAdministrativeRole } from '@/lib/administrative-capability-definition'
 import * as legacy from '@/lib/role-policy-editor-legacy-v1'
 import { JenfuEntitlementRepository } from '@/lib/repositories/jenfu-entitlement-repository'
@@ -40,8 +41,8 @@ function permission(repository: JenfuEntitlementRepository, code: string, kind: 
 
 describe('DEV-127 exact application administrator authority', () => {
   it('pins the independent administrative capability definition version and hash', () => {
-    expect(AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION).toBe('ai-pdm.administration.2026-11-08.v1')
-    expect(AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256).toBe('a1f299753dc62591eafef37d49db692ab75bda808211bb3389d1a8933a5c6959')
+    expect(AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION).toBe('ai-pdm.administration.2026-12-01.v2')
+    expect(AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256).toBe('cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4')
     expect(aiPdmAdministrativeRole.stableRoleId).toBe(AI_PDM_ADMINISTRATIVE_PROFILE_ID)
     expect(aiPdmAdministrativeRole.roleDefinitionHash).toBe(AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256)
   })
@@ -49,27 +50,37 @@ describe('DEV-127 exact application administrator authority', () => {
     const f = fixture()
     await expect(permission(f.repository, 'settings.admin_matrix')).resolves.toMatchObject({ decisionCode: 'allowed' })
     await expect(permission(f.repository, 'pdm.drawing.view')).resolves.toMatchObject({ decisionCode: 'allowed' })
-    await expect(permission(f.repository, 'pdm.drawing.edit')).rejects.toMatchObject({ code: 'permission_not_granted' })
+    await expect(permission(f.repository, 'pdm.drawing.edit')).resolves.toMatchObject({ decisionCode: 'allowed' })
     expect(f.queries.some(sql => sql.includes('read_ai_pdm_principal_effective_grants_v6'))).toBe(true)
     expect(f.queries.some(sql => sql.includes('read_ai_pdm_principal_effective_grants_v5'))).toBe(false)
     expect(f.queries.some(sql => sql.includes('v_role_policy_publications_v1'))).toBe(false)
     expect(f.queryOne).not.toHaveBeenCalled()
   })
-  it('accepts the fixed definition even when the active business role catalog is independent', async () => {
+  it('grants existing and future operations with the fixed v2 definition independent of the business catalog', async () => {
     const f = fixture()
     for (const code of ['settings.admin_matrix', 'pdm.drawing.view', 'pdm.shared_model.view', 'handoff.published.view']) {
       await expect(permission(f.repository, code)).resolves.toMatchObject({ decisionCode: 'allowed' })
     }
     await expect(permission(f.repository, 'numbering.drawings.view', 'page')).resolves.toMatchObject({ decisionCode: 'allowed' })
-    for (const code of ['pdm.drawing.edit', 'pdm.drawing.download', 'pdm.drawing.review', 'pdm.drawing.publish', 'numbering.create']) {
-      await expect(permission(f.repository, code)).rejects.toMatchObject({ code: 'permission_not_granted' })
+    for (const code of ['pdm.drawing.edit', 'pdm.drawing.download', 'pdm.drawing.review', 'pdm.drawing.publish', 'numbering.create', 'future.application.action']) {
+      await expect(permission(f.repository, code)).resolves.toMatchObject({ decisionCode: 'allowed' })
     }
+    await expect(f.repository.evaluatePermission({ actor, permissionKind: 'action', permissionCode: 'future.application.action',
+      workspaceCode: 'company-other', rolePriority: [] }))
+      .rejects.toMatchObject({ code: 'entitlement_scope_mismatch' })
+  })
+  it('retains the old definition-bound grant with only its original capabilities', async () => {
+    const old = fixture({ catalog_version: AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION,
+      admin_catalog_sha256: AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256,
+      role_definition_hash: AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256 })
+    await expect(permission(old.repository, 'settings.admin_matrix')).resolves.toMatchObject({ decisionCode: 'allowed' })
+    await expect(permission(old.repository, 'pdm.drawing.edit')).rejects.toMatchObject({ code: 'permission_not_granted' })
   })
   it.each([
     { principal_id: 'same-employee-other-principal' }, { employee_id: 'other-employee' }, { application_id: 'financial-management-system' },
     { target_principal_id: 'other-principal' }, { subject_kind: 'employee' }, { grant_kind: 'delegated', delegation_id: 'delegation-a' },
     { source_grant_id: 'not-a-uuid' }, { source_assignment_id: 'other' },
-    { catalog_version: 'ai-pdm.administration.2026-11-07.v1' }, { admin_catalog_sha256: 'f'.repeat(64) },
+    { catalog_version: 'ai-pdm.administration.2026-11-08.v1' }, { admin_catalog_sha256: 'f'.repeat(64) },
     { role_definition_hash: 'e'.repeat(64) }, { scope_kind: 'workspace', scope_key: 'current' },
     { valid_until: '2026-01-02T00:00:00Z' }, { role_code: 'platform_super_admin' }
   ])('rejects incompatible authority %j', async changes => {

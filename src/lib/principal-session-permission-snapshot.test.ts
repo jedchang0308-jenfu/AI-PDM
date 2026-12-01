@@ -92,3 +92,68 @@ it("retains same-scope candidates and resolves the effective capability as a rol
     [{ permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "drawing" }], {});
   expect(decision).toMatchObject({ allowed: true, roleCode: "allow-role", assignmentId: "allow-assignment" });
 });
+
+it("keeps v2 administrator capability within the validated global company scope", async () => {
+  const client = {
+    kind: "postgres", queryOne: vi.fn().mockResolvedValue({ locked: true })
+  } as unknown as AsyncDatabaseClient;
+  const administrator = {
+    ...assignment("admin-grant", "application_system_admin", "role-application-system-admin"),
+    scopeKind: "global" as const, scopeKey: null, subjectKind: "principal" as const,
+    targetPrincipalId: actor.principalId, sourceGrantId: "admin-grant",
+    catalogVersion: "ai-pdm.administration.2026-12-01.v2"
+  };
+  const adminRole = {
+    ...role("role-application-system-admin", "application_system_admin", true),
+    permissions: [{ kind: "action" as const, code: "settings.admin_matrix", allowed: true }]
+  };
+  mocks.readAssignments.mockResolvedValue({
+    assignments: [administrator], sourceVersion: "source", nextBoundary: "2026-12-02T00:00:00Z",
+    evaluatedAt: "2026-12-01T00:00:00Z"
+  });
+  mocks.preparePermissions.mockReturnValue({
+    publication: { assignmentVersion: 2, assignmentVersionId: "version-two" },
+    preparedAssignments: [{ assignment: administrator, role: adminRole }],
+    evaluatedRoles: ["application_system_admin"]
+  });
+  const { snapshot, nextExpiry } = await createPrincipalSessionPermissions(
+    client, actor, "human_personal", undefined, "session-hash");
+  expect(nextExpiry).toBe(Date.parse("2026-12-02T00:00:00Z"));
+  const requested = [{ permissionKind: "action" as const, permissionCode: "future.application.action" }];
+  expect(resolvePrincipalSessionPermissions(snapshot, actor, requested, {})
+    [0]).toMatchObject({ allowed: true, assignmentId: "admin-grant" });
+  expect(resolvePrincipalSessionPermissions(snapshot, actor, requested, { workspaceCode: "company-other" })
+    [0]).toMatchObject({ allowed: false, decisionCode: "entitlement_scope_mismatch" });
+  expect(resolvePrincipalSessionPermissions(snapshot, actor,
+    [{ ...requested[0], resourceGroups: [] }], {})[0]).toMatchObject({ allowed: false });
+});
+
+it("does not turn an existing v1 administrator session into v2 full access", async () => {
+  const client = {
+    kind: "postgres", queryOne: vi.fn().mockResolvedValue({ locked: true })
+  } as unknown as AsyncDatabaseClient;
+  const old = {
+    ...assignment("old-grant", "application_system_admin", "role-application-system-admin"),
+    scopeKind: "global" as const, scopeKey: null, subjectKind: "principal" as const,
+    targetPrincipalId: actor.principalId, sourceGrantId: "old-grant",
+    catalogVersion: "ai-pdm.administration.2026-11-08.v1"
+  };
+  mocks.readAssignments.mockResolvedValue({
+    assignments: [old], sourceVersion: "source", nextBoundary: null,
+    evaluatedAt: "2026-12-01T00:00:00Z"
+  });
+  mocks.preparePermissions.mockReturnValue({
+    publication: { assignmentVersion: 1, assignmentVersionId: "version-one" },
+    preparedAssignments: [{ assignment: old, role: {
+      ...role("role-application-system-admin", "application_system_admin", true),
+      permissions: [{ kind: "action" as const, code: "settings.admin_matrix", allowed: true }]
+    }}],
+    evaluatedRoles: ["application_system_admin"]
+  });
+  const { snapshot } = await createPrincipalSessionPermissions(
+    client, actor, "human_personal", undefined, "session-hash");
+  expect(snapshot.applicationAdministrator).toBeUndefined();
+  const [decision] = resolvePrincipalSessionPermissions(snapshot, actor,
+    [{ permissionKind: "action", permissionCode: "future.application.action" }], {});
+  expect(decision).toMatchObject({ allowed: false, decisionCode: "permission_not_granted" });
+});

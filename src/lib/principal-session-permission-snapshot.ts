@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION } from "@/lib/administrative-capability-definition";
 import type { JenfuVerifiedAuthorizationActor } from "@/lib/jenfu-entitlement-contract";
 import type { PrincipalResourceScope, PrincipalWorkspacePermission } from "@/lib/jenfu-principal-permission-service";
 import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
@@ -24,6 +25,7 @@ export type PrincipalSessionPermissions = {
   catalogVersion: string;
   employeeName: string | null;
   canManageRolePolicy?: boolean;
+  applicationAdministrator?: Candidate;
   scopes: Scope[];
   permissions: Record<string, Candidate[]>;
 };
@@ -107,11 +109,21 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     ((assignment.stableRoleId === "role-application-system-admin" && assignment.sourceGrantId !== null) ||
       (assignment.stableRoleId === "role-system-admin" && assignment.roleCode === "system_admin" &&
         accountType === "human_privileged")));
+  // preparePermissions already verified the exact Principal, grant source and
+  // fixed definition. Keep the grant as a normal global-scope candidate.
+  const administrator = preparedAssignments.find(({ assignment }) =>
+    assignment.stableRoleId === "role-application-system-admin" &&
+    assignment.catalogVersion === AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION);
+  const administratorScope = administrator
+    ? scopes.findIndex(([kind, key]) => kind === "global" && key === null) : -1;
+  if (administrator && administratorScope < 0) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
   const snapshot: PrincipalSessionPermissions = {
     version: 1, resolutionVersion: 2, sourceVersion, assignmentVersion: publication.assignmentVersion,
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
     canManageRolePolicy: manager,
+    applicationAdministrator: administrator
+      ? [administratorScope, true, "application_system_admin", administrator.assignment.assignmentId] : undefined,
     scopes, permissions
   };
   return { snapshot, nextExpiry };
@@ -124,8 +136,9 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
     // Single-group and multi-group operations share the registry's group filter.
     const selected = resourceGroups ?? (resourceGroup ? [resourceGroup] : undefined);
     const mask = selected?.reduce((bits, group) => bits | (1 << groups.indexOf(group)), 0);
-    const candidates = mask === undefined || (mask > 0 && mask < 16)
-      ? snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? []
+    const candidates: Candidate[] = mask === undefined || (mask > 0 && mask < 16)
+      ? [...(snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? []),
+        ...(snapshot.applicationAdministrator ? [snapshot.applicationAdministrator] : [])]
       : [];
     const sameCompany = (resource.workspaceCode ?? actor.companyId) === actor.companyId;
     const unboundSharedDrawing = resource.projectCode == null && sameCompany &&

@@ -2,7 +2,9 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import roleCatalog from "../../../config/access-control/jenfu-role-catalog.v1.json" with { type: "json" };
 import {rolePolicyPermissionDecision} from '@/lib/role-policy-permission-mapping';
 import { AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256, AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION,
-  AI_PDM_ADMINISTRATIVE_PROFILE_ID, aiPdmAdministrativeRole } from '@/lib/administrative-capability-definition'
+  AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256, AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION,
+  AI_PDM_ADMINISTRATIVE_PROFILE_ID, aiPdmAdministrativeRole, aiPdmAdministrativeRoleV1
+} from '@/lib/administrative-capability-definition'
 import {
   JENFU_AI_PDM_APPLICATION_ID,
   JENFU_PRINCIPAL_GRANTS_CONTRACT_VERSION,
@@ -192,10 +194,14 @@ export class JenfuEntitlementRepository {
         throw new JenfuEntitlementRepositoryError("entitlement_contract_mismatch");
       }
       grantKeys.add(grantKey);
+      const currentAdministrator = row.catalog_version === AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION
+        && row.admin_catalog_sha256 === AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256
+        && row.role_definition_hash === AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256;
+      const legacyAdministrator = row.catalog_version === AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION
+        && row.admin_catalog_sha256 === AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256
+        && row.role_definition_hash === AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256;
       if (row.stable_role_id === AI_PDM_ADMINISTRATIVE_PROFILE_ID
-        && (row.catalog_version !== AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION
-          || row.admin_catalog_sha256 !== AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256
-          || row.role_definition_hash !== AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256)) {
+        && !currentAdministrator && !legacyAdministrator) {
         throw new JenfuEntitlementRepositoryError('entitlement_contract_mismatch')
       }
       assignments.push({
@@ -247,8 +253,13 @@ export class JenfuEntitlementRepository {
       let inScopeDeny = false;
       for (const { assignment, role } of preparedAssignments) {
         const dynamicPolicy = this.activeCatalog.catalogVersion?.startsWith("ai-pdm.role-policy.") === true;
-        const permissionDecision = rolePolicyPermissionDecision(role, candidate.permissionKind, candidate.permissionCode,
-          dynamicPolicy, candidate.resourceGroup, candidate.resourceGroups);
+        // The exact v2 app grant was validated by preparePermissions. Only its
+        // capability result is unconditional; the scope check below still runs.
+        const permissionDecision = assignment.stableRoleId === AI_PDM_ADMINISTRATIVE_PROFILE_ID &&
+          assignment.catalogVersion === AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION
+          ? 'allowed'
+          : rolePolicyPermissionDecision(role, candidate.permissionKind, candidate.permissionCode,
+            dynamicPolicy, candidate.resourceGroup, candidate.resourceGroups);
         if (permissionDecision === "not_granted") continue;
         const workspaceKey = assignment.scopeKind === "workspace" && assignment.scopeKey
           ? resolveJenfuWorkspaceScopeKey(candidate.actor.companyId, assignment.scopeKey, candidate.workspaceCode ?? "")
@@ -315,7 +326,10 @@ export class JenfuEntitlementRepository {
     for (const assignment of assignments) {
       if (!priorityRank.has(assignment.roleCode)) throw new JenfuEntitlementRepositoryError("entitlement_contract_mismatch");
       const administrator = assignment.stableRoleId === AI_PDM_ADMINISTRATIVE_PROFILE_ID;
-      const role = administrator ? aiPdmAdministrativeRole
+      const legacyAdministrator = administrator &&
+        assignment.catalogVersion === AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION;
+      const role = administrator
+        ? legacyAdministrator ? aiPdmAdministrativeRoleV1 : aiPdmAdministrativeRole
         : this.activeCatalog.roles.find((candidate) => candidate.stableRoleId === assignment.stableRoleId);
       if (!role) throw new JenfuEntitlementRepositoryError("entitlement_role_inactive");
       const privilegedPolicyMatches = assignment.stableRoleId !== "role-system-admin"
@@ -341,8 +355,10 @@ export class JenfuEntitlementRepository {
           assignment.scopeKind !== 'global' || assignment.scopeKey !== null ||
           !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(assignment.sourceGrantId ?? '') ||
           assignment.sourceGrantId !== assignment.sourceAssignmentId || assignment.assignmentId !== assignment.sourceGrantId ||
-          assignment.catalogVersion !== AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION ||
-          assignment.adminCatalogSha256 !== AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256 ||
+          assignment.catalogVersion !== (legacyAdministrator
+            ? AI_PDM_ADMINISTRATIVE_DEFINITION_V1_VERSION : AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION) ||
+          assignment.adminCatalogSha256 !== (legacyAdministrator
+            ? AI_PDM_ADMINISTRATIVE_DEFINITION_V1_SHA256 : AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256) ||
           assignment.roleDefinitionHash !== role.roleDefinitionHash || role.roleStatus === 'inactive'
         )) throw new JenfuEntitlementRepositoryError('entitlement_contract_mismatch');
       if (role.roleCode !== assignment.roleCode || role.subjectKind !== assignment.subjectKind || (!role.assignable && !administrator) || !role.allowedScopeKinds.includes(assignment.scopeKind) || !privilegedPolicyMatches) throw new JenfuEntitlementRepositoryError("entitlement_contract_mismatch");
