@@ -5724,7 +5724,11 @@ QC 要求保留的 Supabase stop wording：
 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`)；
 只有 OrgMaster 精確 v2 app-admin grant 可取得 AI-PDM 全部應用能力。舊 v1 grant 沿原
 11 項能力相容，其他身分、scope、session/epoch、狀態和資料 guard 保留。
-本機 focused 7 檔 74/74、typecheck、ESLint、隔離 build PASS；未執行 provider
+本機原切片 focused 7 檔 75/75、typecheck、ESLint、隔離 build PASS；
+後續補正常矩陣 DOM 與同一 session 撤權 smoke：6 檔 76/76 PASS。
+撤權後矩陣清除並提示重新登入；DEV-127 disposable PostgreSQL 原 native
+session/expiry fence 14 項 PASS，producer 為 SYNTHETIC_CONTRACT、未觸及 persistent DB。
+未執行 provider
 definition 發布/readback、grant 換發、真人 UI 或正式發布。見
 [DEV-127 當日修訂](specs/DEV-127-platform-super-admin-consumer-contract.md#2026-12-01-管理員全能力-consumer-修訂本機-rd)。
 

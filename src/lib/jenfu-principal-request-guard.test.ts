@@ -70,6 +70,38 @@ it("reads only the PDM session and resolves its scoped permission without upstre
   }
 });
 
+it("rejects the same v2 administrator token after its local session is revoked", async () => {
+  vi.stubEnv("PDM_SESSION_REVOCATION_ENABLED", "1");
+  vi.stubEnv("PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED", "1");
+  let revoked = false;
+  const permissions: PrincipalSessionPermissions = {
+    version: 1, resolutionVersion: 2, sourceVersion: "v2", assignmentVersion: 2,
+    assignmentVersionId: "publication-two", catalogVersion: "catalog-current",
+    employeeName: null, scopes: [["global", null]],
+    applicationAdministrator: [0, true, "application_system_admin", "grant-v2"],
+    permissions: {}
+  };
+  const queryOne = vi.fn(async (_sql: string) => revoked ? null
+    : { pdm_user_id: "profile-one", permission_snapshot: permissions });
+  const dbClient = { kind: "postgres", queryOne, execute: vi.fn(), query: vi.fn() };
+  const input = { token, keyRing: ring, identityIssuer: claims.identityIssuer, trustPolicy,
+    database: { kind: "postgres", transaction: async (callback: (transactionClient: typeof dbClient) => unknown) =>
+      callback(dbClient) } as unknown as AsyncDatabaseClient, nowSeconds: now };
+  try {
+    await expect(withVerifiedJenfuPrincipalRequest(input, async (_snapshot, verified) =>
+      evaluatePrincipalResourcePermissionsInSnapshot(_snapshot, verified,
+        [{ permissionKind: "action", permissionCode: "settings.admin_matrix" }], {})))
+      .resolves.toMatchObject([{ allowed: true, assignmentId: "grant-v2" }]);
+    revoked = true;
+    await expect(withVerifiedJenfuPrincipalRequest(input, async () => "should-not-run"))
+      .rejects.toMatchObject({ code: "auth_session_invalid" });
+    expect(queryOne.mock.calls[1][0]).toContain("session.revoked_at IS NULL");
+    expect(dbClient.query).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 function database(overrides: Record<string, unknown> = {}) {
   const currentClaims = (overrides.claims ?? claims) as typeof claims;
   const observed: { queries: string[]; options?: AsyncDatabaseTransactionOptions; inTransaction: boolean } = { queries: [], inTransaction: false };

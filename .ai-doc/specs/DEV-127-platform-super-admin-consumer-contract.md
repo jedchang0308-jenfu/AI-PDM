@@ -12,6 +12,14 @@ consumer 仍透過現有 v6 app-scoped typed reader、exact Principal/Employee�
 有效期與 session/epoch fence，能力候選仍經同公司 scope，單據狀態、資料檢核和稽核仍由各操作執行。
 一般業務角色或其名稱不能取得新版全權。
 
+後續正常矩陣入口 smoke 覆蓋 `/settings/workflow` 所掛的角色能力矩陣：
+workspace GET 先驗 `settings.admin_matrix`，`admission.edit/apply` 仍由管理員資格判定；
+同一 session 被撤權後，重新讀取清除矩陣並提示重新登入。隔離 UI/API 測試不代替真人登入。
+既有 native PostgreSQL session guard 將 grant 有效期綁入 token expiry，revocation prepare
+則標記本機 session revoked；此修訂不增加額外來源或放寬 fence。
+原 DEV-127 disposable PostgreSQL consumer runner 實跑 14 項 PASS，含 native apply 等待中的
+同 session 撤權與到期；producer 是 SYNTHETIC_CONTRACT，未觸及 persistent database。
+
 此修訂只完成 AI-PDM source 與本機 RD 自查。OrgMaster producer 必須維持 v1 相容 row，
 並在發布新版 definition 且完成 hash/readback 後才以正常命令明示換發 v2 grant。
 正式 provider、資料、真人 UI 與跨 owner 驗收仍須各自完成。
