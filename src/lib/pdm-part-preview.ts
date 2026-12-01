@@ -20,6 +20,7 @@ import {
 } from "@/lib/part-preview-image";
 import { replayCanonicalTerminalReceipt, runCanonicalIdempotentCommand } from "@/lib/pdm-canonical-command";
 import {
+  groupPreviewRows,
   resolveCanonicalDrawingPreview,
   selectCanonicalThreeDSource,
   type CanonicalPreviewDerivativeJobRow,
@@ -190,7 +191,7 @@ function comparePreviewCandidates(left: PartDrawingPreviewCandidate, right: Part
 function resolveAutomaticPartPreview(input: {
   part: PartPreviewSettingAssetRow;
   rows: readonly PartPreviewDrawingSourceRow[];
-  jobs: readonly CanonicalPreviewDerivativeJobRow[];
+  jobsByAsset: ReadonlyMap<string, CanonicalPreviewDerivativeJobRow[]>;
 }): CanonicalPreviewProjection {
   const drawingIds = [...new Set(input.rows.map((row) => row.drawing_id))];
   const linkedIdentity = input.rows[0] ?? null;
@@ -198,25 +199,25 @@ function resolveAutomaticPartPreview(input: {
   if (drawingIds.length !== 1) {
     return resolveCanonicalDrawingPreview({
       source: null,
-      derivativeJobs: input.jobs,
+      derivativeJobs: [],
       identity: { alt }
     });
   }
 
-  const rowsByRevision = new Map<string, PartPreviewDrawingSourceRow[]>();
-  for (const row of input.rows) {
-    if (!row.row_id || !row.revision_id || !row.data_layer || !row.revision) continue;
-    rowsByRevision.set(row.revision_id, [...(rowsByRevision.get(row.revision_id) ?? []), row]);
-  }
+  const rowsByRevision = groupPreviewRows(
+    input.rows.filter(row => row.row_id && row.revision_id && row.data_layer && row.revision),
+    row => row.revision_id!
+  );
 
   const candidates = [...rowsByRevision.values()].map((rows): PartDrawingPreviewCandidate => {
     const identity = rows[0];
     const sources = rows.map(drawingSource).filter((value): value is CanonicalPreviewSourceRow => Boolean(value));
     const source = selectCanonicalThreeDSource(sources, identity.revision_id!);
+    const jobs = source ? input.jobsByAsset.get(source.assetId) ?? [] : [];
     const sourceLabel = identity.data_layer === "drawing_production" ? "量產預覽" : "研發預覽";
     const projection = resolveCanonicalDrawingPreview({
       source,
-      derivativeJobs: input.jobs,
+      derivativeJobs: jobs,
       identity: {
         drawingNumber: identity.drawing_number,
         revision: identity.revision,
@@ -230,7 +231,7 @@ function resolveAutomaticPartPreview(input: {
         timestamp(row.revision_updated_at),
         timestamp(row.state_updated_at)
       ]),
-      readyDerivativeTimestamp(source, input.jobs)
+      readyDerivativeTimestamp(source, jobs)
     );
     return {
       rowId: identity.row_id!,
@@ -250,20 +251,16 @@ function resolveAutomaticPartPreview(input: {
   const activeRd = candidates
     .filter((candidate) => candidate.dataLayer === "drawing_rd")
     .sort(comparePreviewCandidates);
-  return production.find((candidate) => candidate.projection.state === "ready")?.projection
+  const selected = production.find((candidate) => candidate.projection.state === "ready")?.projection
     ?? activeRd.find((candidate) => candidate.projection.state === "ready")?.projection
     ?? production[0]?.projection
-    ?? activeRd[0]?.projection
-    ?? resolveCanonicalDrawingPreview({
-      source: null,
-      derivativeJobs: input.jobs,
-      identity: {
-        drawingNumber: linkedIdentity?.drawing_number ?? null,
-        revision: null,
-        sourceLabel: "主要製造圖",
-        alt
-      }
-    });
+    ?? activeRd[0]?.projection;
+  if (selected && selected.sourceType !== "none") return selected;
+  return {
+    state: "missing", media: null, sourceType: "primary_manufacturing_drawing",
+    sourceDrawingNumber: linkedIdentity?.drawing_number ?? null,
+    sourceRevision: selected?.sourceRevision ?? null, sourceLabel: "主要製造圖", alt
+  };
 }
 
 function derivativeJob(row: Awaited<ReturnType<PdmPartPreviewAsyncRepository["listDerivativeJobs"]>>[number]): CanonicalPreviewDerivativeJobRow {
@@ -302,10 +299,8 @@ export async function resolvePartPreviewsAsync(
   const assetIds = [...new Set(drawingRows.map((row) => row.asset_id).filter((value): value is string => Boolean(value)))];
   const jobs = (await repository.listDerivativeJobs({ companyId: input.companyId, assetIds })).map(derivativeJob);
   const storageForPointer = dependencies.storageForPointer ?? ((pointer) => createFileStorageServiceForPointer(pointer));
-  const drawingRowsByPart = new Map<string, PartPreviewDrawingSourceRow[]>();
-  for (const row of drawingRows) {
-    drawingRowsByPart.set(row.part_id, [...(drawingRowsByPart.get(row.part_id) ?? []), row]);
-  }
+  const drawingRowsByPart = groupPreviewRows(drawingRows, row => row.part_id);
+  const jobsByAsset = groupPreviewRows(jobs, job => job.sourceFileAssetId);
 
   const result: Record<string, CanonicalPreviewProjection> = {};
   for (const part of parts) {
@@ -316,7 +311,7 @@ export async function resolvePartPreviewsAsync(
       preview = resolveAutomaticPartPreview({
         part,
         rows: drawingRowsByPart.get(part.part_id) ?? [],
-        jobs
+        jobsByAsset
       });
     }
     preview = {

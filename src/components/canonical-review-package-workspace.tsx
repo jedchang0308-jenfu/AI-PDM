@@ -1,5 +1,6 @@
 "use client";
 
+import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,10 +26,6 @@ type TargetApiData = { snapshot: ReviewPackageTarget; drift: Target["drift"] };
 type ComparisonData = { snapshot: ReviewPackageWorkspaceSnapshot; current: ReviewPackageWorkspaceSnapshot | null; comparison: Target["drift"] };
 type ApiResult<T> = { data: T; meta: { contractToken: string; correlationId?: string } };
 
-function apiMessage(body: unknown, fallback: string) {
-  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  return error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string" ? String((error as { message: string }).message) : fallback;
-}
 
 export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialShell, initialContractToken = "" }: { requestId: string; returnTo?: string | null; initialShell?: CanonicalReviewPackageShell | null; initialContractToken?: string }) {
   const router = useRouter();
@@ -54,7 +51,7 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     try {
       const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}?includePrimary=true`, { cache: "no-store" });
       const body = await response.json().catch(() => null) as ApiResult<CanonicalReviewPackageShell> | { error?: unknown } | null;
-      if (!response.ok || !body || !("data" in body)) throw new Error(apiMessage(body, "審核包目前無法載入。"));
+      if (!response.ok || !body || !("data" in body)) throw new Error(nestedErrorMessage(body, "審核包目前無法載入。"));
       setShell(body.data); setContractToken(body.meta.contractToken); setLoading(false);
     } catch (caught) { setLoading(false); setError(caught instanceof Error ? caught.message : "審核包目前無法載入。"); }
   }, [requestId]);
@@ -94,7 +91,7 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     try {
       const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/targets/${entityType}/${encodeURIComponent(entityId)}`, { cache: "no-store" });
       const body = await response.json().catch(() => null) as ApiResult<TargetApiData> | { error?: unknown } | null;
-      if (!response.ok || !body || !("data" in body)) throw new Error(apiMessage(body, "審核對象目前無法載入。"));
+      if (!response.ok || !body || !("data" in body)) throw new Error(nestedErrorMessage(body, "審核對象目前無法載入。"));
       if (requestSequence !== targetRequestRef.current) return;
       setTarget({ ...body.data.snapshot, drift: body.data.drift }); setContractToken(body.meta.contractToken); setTargetLoading(false);
     } catch (caught) {
@@ -110,7 +107,7 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     const { entityType, targetId } = splitReviewPackageTargetKey(target.targetKey);
     const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/targets/${entityType}/${encodeURIComponent(targetId)}/comparison`, { cache: "no-store" });
     const body = await response.json().catch(() => null) as { data?: ComparisonData; error?: unknown };
-    if (!response.ok) { setError(apiMessage(body, "無法檢查審核包差異。")); return; }
+    if (!response.ok) { setError(nestedErrorMessage(body, "無法檢查審核包差異。")); return; }
     if (!body.data) { setError("差異證據不完整，請重新整理後再試。"); return; }
     const status = body.data.comparison.status;
     setComparison(status === "unchanged" ? null : body.data);
@@ -130,7 +127,7 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     if (!response.ok) {
       setError(body?.error === "permission_not_granted"
         ? "目前帳號沒有此審核的決策權限。請公司管理員確認有效的工作區指派與 approval.request.decide 權限；權限更新後重新整理本頁。"
-        : apiMessage(body, "審核決策未完成。"));
+        : nestedErrorMessage(body, "審核決策未完成。"));
       return;
     }
     router.push(safeReturn);

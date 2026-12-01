@@ -1,3 +1,4 @@
+import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-error";
 import type { GoogleWorkspaceMfaTrustPolicy } from "@/lib/auth-config";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
@@ -15,11 +16,7 @@ import { isLocalTestAdminRequestInput, withVerifiedLocalTestAdminRequest } from 
 import { principalPermissionSnapshotsEnabled, type PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 import type { JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 
-export class JenfuPrincipalRequestError extends Error {
-  constructor(readonly code: "auth_session_invalid" | "auth_epoch_stale" | "principal_dependency_unavailable") {
-    super(code);
-  }
-}
+export { JenfuPrincipalRequestError };
 
 function knownInactivePrincipal(error: unknown): boolean {
   return (error instanceof JenfuPrincipalAccountError && error.code === "principal_account_inactive") ||

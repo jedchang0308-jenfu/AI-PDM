@@ -469,13 +469,12 @@ export class PdmCanonicalWorkbenchAsyncRepository {
       { companyId, entityType, ...ids.params });
   }
 
-  async getByRowId(input: { companyId: string; rowId: string }): Promise<CanonicalWorkbenchStateRecord | null> {
-    const state = await this.client.queryOne<{ entity_type: HistoricalWorkbenchEntityType }>(
+  async getByRowId(input: { companyId: string; rowId: string; entityType?: WorkbenchEntityType }): Promise<CanonicalWorkbenchStateRecord | null> {
+    const entityType = input.entityType ?? (await this.client.queryOne<{ entity_type: HistoricalWorkbenchEntityType }>(
       `SELECT entity_type FROM canonical_workbench_states WHERE id = :rowId AND company_id = :companyId`, input
-    );
-    if (!state) return null;
-    if (state.entity_type === "relation") return null;
-    const domain = domainSql(state.entity_type);
+    ))?.entity_type;
+    if (!entityType || entityType === "relation") return null;
+    const domain = domainSql(entityType);
     const row = await this.client.queryOne<StateRow>(
       `SELECT state.id, aggregate.id AS aggregate_id, state.company_id, state.entity_type, state.canonical_entity_id,
               ${domain.code} AS code, ${domain.name} AS name, state.data_layer, state.branch_id, state.revision_id,
@@ -489,7 +488,7 @@ export class PdmCanonicalWorkbenchAsyncRepository {
        JOIN ${domain.table} entity ON entity.id = state.canonical_entity_id AND entity.company_id = state.company_id
        ${domain.joins} ${domain.workJoin} ${domain.revisionJoin} ${domain.branchJoin} ${domain.approvedRevisionJoin}
        LEFT JOIN pdm_work_review_requests request ON request.company_id = state.company_id AND (request.work_id = state.work_id OR (request.request_kind = 'drawing_rd_void' AND request.branch_id = state.branch_id))
-       WHERE state.id = :rowId AND state.company_id = :companyId`, input
+       WHERE state.id = :rowId AND state.company_id = :companyId AND state.entity_type = :entityType`, { ...input, entityType }
     );
     return row ? toRecord(row) : null;
   }

@@ -1,7 +1,7 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { AssemblyAnalysisResult } from "@/lib/assembly-analysis-result";
 import { assemblyResultDigest } from "@/lib/assembly-analysis-result";
-import { assemblyJson,readAssemblyAnalysis,type AssemblyPackageRow,type AssemblyAnalysisRow } from "@/lib/drawing-assembly-package";
+import { assemblyJson,readAssemblyAnalysis,type AssemblyPackageRow,type AssemblyAnalysisRow } from "@/lib/drawing-assembly-records";
 import { projectAssemblyAnalysisResult } from "@/lib/drawing-assembly-bom";
 import { isSupportedAssemblyParserVersion } from "@/lib/assembly-parser-version";
 export type AssemblyRawCache = {parserVersion:string|null;mainEntryKey:string|null;configurationNames:string[];configurations:AssemblyAnalysisResult["configurations"]};

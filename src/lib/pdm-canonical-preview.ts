@@ -233,17 +233,34 @@ export function resolveCanonicalDrawingPreview(input: {
   return { state: rejectedDerivative || (hasAnyArtifactOrJob && !latestJob) ? "unavailable" : "missing", media: null, ...base };
 }
 
+export function groupPreviewRows<T>(rows: readonly T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
 export function buildCanonicalDrawingPreviewMap(input: {
   rows: readonly { id: string; revisionId: string | null; revision?: string | null; dataLayer: string; code?: string }[];
   sources: readonly CanonicalPreviewSourceRow[];
   derivativeJobs: readonly CanonicalPreviewDerivativeJobRow[];
 }) {
   const result: Record<string, CanonicalPreviewProjection> = {};
+  if (!input.rows.length) return result;
+  const sourcesByRevision = groupPreviewRows(input.sources, source => source.revisionId);
+  const jobsByAsset = groupPreviewRows(input.derivativeJobs, job => job.sourceFileAssetId);
   for (const row of input.rows) {
     if (row.dataLayer !== "drawing_production" && row.dataLayer !== "drawing_rd") continue;
+    const source = row.revisionId
+      ? selectCanonicalThreeDSource(sourcesByRevision.get(row.revisionId) ?? [], row.revisionId)
+      : null;
     result[`cw_${row.id}`] = resolveCanonicalDrawingPreview({
-      source: row.revisionId ? selectCanonicalThreeDSource(input.sources, row.revisionId) : null,
-      derivativeJobs: input.derivativeJobs,
+      source,
+      derivativeJobs: source ? jobsByAsset.get(source.assetId) ?? [] : [],
       identity: {
         drawingNumber: row.code,
         revision: row.revision,

@@ -1,5 +1,6 @@
 "use client";
 
+import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -78,12 +79,6 @@ type ResponseShape = { data: DrawingWorkspacePayload; meta: { contractToken: str
 type ChangeImpactState = "no_impact" | "suspected_impact" | "confirmed_impact";
 type DrawingWorkspaceView = DrawingDetailPreviewKind | "relations";
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
-function apiMessage(body: unknown, fallback: string) {
-  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  return error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string"
-    ? String((error as { message: string }).message)
-    : fallback;
-}
 function apiCode(body: unknown) {
   const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
   return error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string" ? String((error as { code: string }).code) : null;
@@ -209,7 +204,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
 
   function handleMutationFailure(body: unknown, fallback: string) {
     if (apiCode(body) === "DRAWING_PRODUCTION_BASE_STALE") transitionToStale();
-    setError(apiMessage(body, fallback));
+    setError(nestedErrorMessage(body, fallback));
   }
 
   const load = useCallback(async () => {
@@ -236,7 +231,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         setLoading(false);
         setError(code === "DRAWING_WORK_FILE_SNAPSHOT_INVALID"
           ? "圖面工作檔案資料讀取失敗，已暫停所有操作。請交由系統管理員修復後重新載入。"
-          : apiMessage(body, "圖號工作資料目前無法載入。"));
+          : nestedErrorMessage(body, "圖號工作資料目前無法載入。"));
         setReloadAvailable(true);
         return;
       }
@@ -382,7 +377,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       const response = await fetch(`${base}/${kind}`, { method: "POST", headers: headers(rowVersion), body: "{}" });
       const body = await response.json().catch(() => null);
       if (!localDraft.isCurrent()) return "身分已變更，請重新開啟工作資料。";
-      if (!response.ok) { setTerminalTransition(false); setBusy(false); commandPending.current = false; handleMutationFailure(body, "操作未完成，請重新整理後再試。"); return apiMessage(body, "操作未完成，請重新整理後再試。"); }
+      if (!response.ok) { setTerminalTransition(false); setBusy(false); commandPending.current = false; handleMutationFailure(body, "操作未完成，請重新整理後再試。"); return nestedErrorMessage(body, "操作未完成，請重新整理後再試。"); }
       // Keep the workspace inert until navigation commits. Re-enabling it for
       // one render after a terminal command can restart recognition or reload a
       // reviewer-only preview whose authorization was just consumed.
