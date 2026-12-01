@@ -12,11 +12,10 @@ import { buildCanonicalDrawingPreviewMap, previewJobWaitingState, resolveCanonic
 import { canonicalNumberingItemKindLabel } from "@/lib/numbering-item-kind";
 import { isDrawingWorkbenchPreviewGalleryV1Enabled, isPartWorkbenchPreviewGalleryV1Enabled } from "@/lib/number-state-flow-feature";
 import { resolvePartPreviewsAsync } from "@/lib/pdm-part-preview";
-import { PdmPartPreviewAsyncRepository } from "@/lib/repositories/pdm-part-preview-async-repository";
 import { withPdmWorkbenchReadSnapshot } from "@/lib/repositories/pdm-workbench-read-snapshot";
 import { ensureAutomaticPreviewJobsForSourceAssetsAsync, isRecoverableUnavailablePreviewJob } from "@/lib/preview-derivatives";
 import { isPdfMediaCandidate, normalizeMediaType } from "@/lib/media-type";
-import { nativePreviewFailureGuidance } from "./windows-service-company-status";
+import { nativePreviewFailureGuidance } from "@/lib/windows-service-company-status";
 
 type CanonicalPreviewSource = CanonicalPreviewSourceRow;
 
@@ -41,6 +40,12 @@ type CanonicalPreviewJob = {
   errorCode?: string | null;
 };
 
+function partRowKeys(rows: readonly { canonicalEntityId: string; id: string }[]) {
+  const keys: Record<string, string[]> = Object.create(null);
+  for (const row of rows) (keys[row.canonicalEntityId] ??= []).push(`cw_${row.id}`);
+  return keys;
+}
+
 export class PdmCanonicalWorkbenchService {
   constructor(
     private readonly client: AsyncDatabaseClient = getAsyncDatabaseClient(),
@@ -57,12 +62,6 @@ export class PdmCanonicalWorkbenchService {
       const result = await repository.listWithinSnapshot(snapshot, { companyId: actor.companyId, entityType, query,
         includeTotals: url.searchParams.get("includeTotals") !== "false", includePreviews });
       const visibleRows = result.groups.flatMap((group) => group.rows);
-      const rowKeysByPartId = partPreviewEnabled ? Object.fromEntries(
-        [...new Set(visibleRows.map((row) => row.canonicalEntityId))].map((partId) => [
-          partId,
-          visibleRows.filter((row) => row.canonicalEntityId === partId).map((row) => `cw_${row.id}`)
-        ])
-      ) : {};
       let previewByRowKey = drawingPreviewEnabled
         ? buildCanonicalDrawingPreviewMap({
             rows: visibleRows,
@@ -73,7 +72,7 @@ export class PdmCanonicalWorkbenchService {
           ? await resolvePartPreviewsAsync(snapshot, {
               companyId: actor.companyId,
               partIds: visibleRows.map((row) => row.canonicalEntityId),
-              rowKeysByPartId
+              rowKeysByPartId: partRowKeys(visibleRows)
             })
           : undefined;
       if (drawingPreviewEnabled) {
@@ -128,8 +127,7 @@ export class PdmCanonicalWorkbenchService {
       }) };
       return { data: { previewByRowKey: Object.fromEntries(Object.entries(previewByRowKey).filter(([key]) => keys.includes(key))) } };
     }
-    const rowKeysByPartId: Record<string, string[]> = {};
-    for (const row of rows) (rowKeysByPartId[row.canonicalEntityId] ??= []).push(`cw_${row.id}`);
+    const rowKeysByPartId = partRowKeys(rows);
     return { data: { previewByRowKey: await resolvePartPreviewsAsync(this.client, {
       companyId: actor.companyId, partIds: Object.keys(rowKeysByPartId), rowKeysByPartId
     }) } };
@@ -138,7 +136,7 @@ export class PdmCanonicalWorkbenchService {
   async detail(rowKey: string, entityType: WorkbenchEntityType, actor: CanonicalWorkbenchActor, primaryOnly = false): Promise<CanonicalWorkbenchDetailDto> {
     const rowId = parseCanonicalRowKey(rowKey);
     const repository = new PdmCanonicalWorkbenchAsyncRepository(this.client);
-    const record = await repository.getByRowId({ companyId: actor.companyId, rowId });
+    const record = await repository.getByRowId({ companyId: actor.companyId, rowId, entityType });
     if (!record) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
     if (record.entityType === "relation") throw new CanonicalWorkbenchError("WORKBENCH_COMMAND_CONTRACT_RETIRED", "此工作台已退役，請使用編號搜尋", 410);
     if (record.entityType !== entityType) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
@@ -157,7 +155,7 @@ export class PdmCanonicalWorkbenchService {
 
   async detailSections(rowKey: string, entityType: WorkbenchEntityType, actor: CanonicalWorkbenchActor) {
     const record = await new PdmCanonicalWorkbenchAsyncRepository(this.client).getByRowId({
-      companyId: actor.companyId, rowId: parseCanonicalRowKey(rowKey)
+      companyId: actor.companyId, rowId: parseCanonicalRowKey(rowKey), entityType
     });
     if (!record || record.entityType !== entityType) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
     const typed = record as CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType };
@@ -169,10 +167,12 @@ export class PdmCanonicalWorkbenchService {
   }
 
   private async presentation(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, actor: CanonicalWorkbenchActor, primaryOnly = false): Promise<CanonicalWorkbenchDetailPresentation> {
-    const [fields, files, matrix, recognition] = await Promise.all([
-      this.fields(record.entityType, actor.companyId, record.canonicalEntityId),
+    const partPreviewEnabled = record.entityType === "part" && isPartWorkbenchPreviewGalleryV1Enabled();
+    const details = this.entityDetails(record.entityType, actor.companyId, record.canonicalEntityId, partPreviewEnabled);
+    const [{ fields, settingRowVersion }, files, matrix, recognition] = await Promise.all([
+      details,
       this.files(record, actor.companyId),
-      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : this.matrixForRecord(record, actor.companyId),
+      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : details.then(({ rootId }) => this.matrixForRecord(record, actor.companyId, rootId)),
       primaryOnly ? Promise.resolve({ partAttributes: [], revisionMetadata: [], controlledNotes: [], engineeringEvidence: [] }) : this.recognitionProjection(record, actor.companyId)
     ]);
     const base = { surface: "drawer_minimal" as const, fields, files, recognition };
@@ -191,15 +191,12 @@ export class PdmCanonicalWorkbenchService {
       };
     }
     if (record.entityType === "part") {
-      if (!isPartWorkbenchPreviewGalleryV1Enabled()) return { kind: "part", ...base, relationMatrix: matrix };
-      const [previewMap, setting] = await Promise.all([
-        resolvePartPreviewsAsync(this.client, {
-          companyId: actor.companyId,
-          partIds: [record.canonicalEntityId],
-          rowKeysByPartId: { [record.canonicalEntityId]: [record.id] }
-        }),
-        new PdmPartPreviewAsyncRepository(this.client).getSetting({ companyId: actor.companyId, partId: record.canonicalEntityId })
-      ]);
+      if (!partPreviewEnabled) return { kind: "part", ...base, relationMatrix: matrix };
+      const previewMap = await resolvePartPreviewsAsync(this.client, {
+        companyId: actor.companyId,
+        partIds: [record.canonicalEntityId],
+        rowKeysByPartId: { [record.canonicalEntityId]: [record.id] }
+      });
       const preview = previewMap[record.id];
       if (!preview) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號預覽資料不存在", 404);
       return {
@@ -208,7 +205,7 @@ export class PdmCanonicalWorkbenchService {
         relationMatrix: matrix,
         preview,
         previewSourceControl: {
-          settingRowVersion: Number(setting?.row_version ?? 0),
+          settingRowVersion,
           canManage: actor.permissions.manageAttachments === true,
           hasPrimaryManufacturingDrawing: preview.hasPrimaryManufacturingDrawing === true,
           disabledReason: actor.permissions.manageAttachments === true ? null : "沒有管理附件權限"
@@ -218,9 +215,9 @@ export class PdmCanonicalWorkbenchService {
     throw new CanonicalWorkbenchError("WORKBENCH_COMMAND_CONTRACT_RETIRED", "此工作台已退役，請使用編號搜尋", 410);
   }
 
-  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string): Promise<CanonicalRelationMatrixProjection> {
+  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string, knownRootId?: string | null): Promise<CanonicalRelationMatrixProjection> {
     const repository = new RelationFormalAuthorityRepository(this.client);
-    const rootId = await repository.rootForEntity({ companyId, entityType: record.entityType, entityId: record.canonicalEntityId });
+    const rootId = knownRootId !== undefined ? knownRootId : await repository.rootForEntity({ companyId, entityType: record.entityType, entityId: record.canonicalEntityId });
     if (rootId) {
       try {
         return await repository.getMatrix({ companyId, rootId });
@@ -347,25 +344,31 @@ export class PdmCanonicalWorkbenchService {
     }).map((row) => ({ sourceFileAssetId: String(row.source_file_asset_id), sourceContentHash: textValue(row.source_content_hash), status: textValue(row.status), lastHeartbeatAt: textValue(row.last_heartbeat_at), errorCode: textValue(row.error_code) || null, companyDispatch: row.company_dispatch === true }));
   }
 
-  private async fields(entityType: WorkbenchEntityType, companyId: string, entityId: string): Promise<CanonicalDetailField[]> {
+  private async entityDetails(entityType: WorkbenchEntityType, companyId: string, entityId: string, includePartSetting: boolean) {
     if (entityType === "drawing") {
-      const drawing = await this.client.queryOne<Record<string, unknown>>(`SELECT drawing_number AS code, purpose_code, purpose_description FROM drawings WHERE id = :entityId AND company_id = :companyId`, { companyId, entityId });
-      return compactFields([
+      const drawing = await this.client.queryOne<Record<string, unknown>>(`SELECT drawing_number AS code, purpose_code, purpose_description, part_root_id FROM drawings WHERE id = :entityId AND company_id = :companyId`, { companyId, entityId });
+      const fields = compactFields([
         field("code", "圖號", drawing?.code),
         field("purpose", "圖面用途", drawing?.purpose_code),
         field("purposeDescription", "用途說明", drawing?.purpose_description)
       ]);
+      return { fields, rootId: typeof drawing?.part_root_id === "string" ? drawing.part_root_id : null, settingRowVersion: 0 };
     }
     if (entityType === "part") {
-      const part = await this.client.queryOne<Record<string, unknown>>(`SELECT part_number AS code, part_name, item_kind, is_universal, custom_specification, series_code FROM part_numbers WHERE id = :entityId AND company_id = :companyId`, { companyId, entityId });
+      const part = await this.client.queryOne<Record<string, unknown>>(`SELECT part.part_number AS code, part.part_name, part.item_kind, part.is_universal, part.custom_specification, part.series_code, part.part_root_id,
+          ${includePartSetting ? "setting.row_version" : "NULL"} AS setting_version
+        FROM part_numbers part
+        ${includePartSetting ? "LEFT JOIN part_preview_settings setting ON setting.company_id = part.company_id AND setting.part_number_id = part.id" : ""}
+        WHERE part.id = :entityId AND part.company_id = :companyId`, { companyId, entityId });
       const kind = canonicalNumberingItemKindLabel(part?.item_kind);
       const universal = Number(part?.is_universal ?? 0) === 1;
-      return compactFields([
+      const fields = compactFields([
         field("code", "料號", part?.code), field("name", "品名", part?.part_name),
         field("kind", "料件類型", kind), field("universal", "共用件", universal ? "是" : "否"),
         field("specification", "規格", part?.custom_specification),
         field("series", "系列代號", part?.series_code)
       ]);
+      return { fields, rootId: typeof part?.part_root_id === "string" ? part.part_root_id : null, settingRowVersion: Number(part?.setting_version ?? 0) };
     }
     throw new CanonicalWorkbenchError("WORKBENCH_COMMAND_CONTRACT_RETIRED", "此工作台已退役，請使用編號搜尋", 410);
   }

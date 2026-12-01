@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import type { AsyncDatabaseClient, AsyncDatabaseTransactionOptions } from "@/lib/db-async-provider";
 import type { PrincipalRequestInput, VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
-import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
+import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-error";
 import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession, type JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import { JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import { JenfuPrincipalAccountError, JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";

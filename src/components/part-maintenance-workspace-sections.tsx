@@ -1,5 +1,6 @@
 "use client";
 
+import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanonicalPartPreviewSection } from "@/components/canonical-part-preview-section";
 import { CanonicalRelationMatrixSection } from "@/components/canonical-relation-matrix-section";
@@ -9,12 +10,6 @@ import type { CanonicalWorkbenchDetailDto, CanonicalPartDetailPresentation } fro
 
 type DetailResponse = CanonicalWorkbenchDetailDto;
 
-function responseMessage(body: unknown, fallback: string) {
-  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  return error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string"
-    ? String((error as { message: string }).message)
-    : fallback;
-}
 
 export function PartMaintenanceWorkspaceSections({
   partId,
@@ -51,7 +46,7 @@ export function PartMaintenanceWorkspaceSections({
       const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
       const body = await response.json().catch(() => null) as DetailResponse | { error?: unknown } | null;
       if (requestId !== requestRef.current) return false;
-      if (!response.ok) throw new Error(responseMessage(body, "料號維護資料目前無法載入。"));
+      if (!response.ok) throw new Error(nestedErrorMessage(body, "料號維護資料目前無法載入。"));
       const result = body as DetailResponse;
       if (result.data.row.entityType !== "part" || result.data.row.entityId !== partId || result.data.presentation.kind !== "part") throw new Error("料號明細範圍已變更，請重新載入工作台。");
       setDetail(result); setStatus("ready");

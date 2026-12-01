@@ -1,6 +1,6 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { JenfuApplicationRole } from "@/lib/jenfu-entitlement-contract";
-import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
+import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-error";
 import { baselineRoleIdentityHash, protectedPolicyHash, rebuildRolePolicyCandidate,
   ROLE_POLICY_CANONICALIZATION, ROLE_POLICY_PUBLICATION_FORMAT, rolePolicyRegistry,
   rolePolicyRegistryHash, rolePolicyMappedDenyActions, type RolePolicyProfile, type RolePolicyRole } from "@/lib/role-policy-editor-legacy-v1";

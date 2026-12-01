@@ -1,5 +1,6 @@
 "use client";
 
+import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RelationMatrixTable, type RelationMatrixCell, type RelationMatrixIdentity } from "@/components/relation-matrix-table";
 import type { CanonicalRelationMatrixProjection } from "@/lib/pdm-canonical-workbench-contract";
@@ -20,12 +21,6 @@ type PendingCommand = {
   changes: RelationMatrixChange[];
 };
 
-function errorMessage(body: unknown, fallback: string) {
-  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  return error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string"
-    ? String((error as { message: string }).message)
-    : fallback;
-}
 
 async function readJson(response: Response) {
   return response.json().catch(() => null) as Promise<unknown>;
@@ -72,7 +67,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 async function fetchMatrix(rootId: string) {
   const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix`, { cache: "no-store" });
   const body = await readJson(response);
-  if (!response.ok) throw new Error(errorMessage(body, "關聯矩陣目前無法重新載入。"));
+  if (!response.ok) throw new Error(nestedErrorMessage(body, "關聯矩陣目前無法重新載入。"));
   const matrix = matrixFromResponse(body);
   if (!matrix) throw new Error("關聯矩陣回應格式無法確認。");
   return matrix;
@@ -203,7 +198,7 @@ export function CanonicalRelationMatrixSection({
       });
       const body = await readJson(response);
       if (!response.ok) {
-        const message = errorMessage(body, "關聯矩陣儲存失敗。");
+        const message = nestedErrorMessage(body, "關聯矩陣儲存失敗。");
         if (response.status === 409 || response.status === 412) {
           setSaveState("stale");
           setError("關聯矩陣已被其他人修改，草稿仍保留。");

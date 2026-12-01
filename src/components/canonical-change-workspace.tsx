@@ -1,5 +1,6 @@
 "use client";
 
+import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Download, Save, Send, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -30,10 +31,6 @@ type PartRecognitionTransfer = {
   acceptedFieldCount: number; fieldLabels: string[]; pendingCount: number;
 };
 
-function apiMessage(body: unknown, fallback: string) {
-  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  return error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string" ? String((error as { message: string }).message) : fallback;
-}
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
 function bool(value: unknown) { return Boolean(value); }
 function visibleItemKind(value: unknown) { return projectCanonicalNumberingItemKind(value) ?? ""; }
@@ -83,7 +80,7 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
     const response = await fetch(endpoint, { cache: "no-store" }); const body = await response.json().catch(() => null);
     if (response.status === 403) { setStatus("restricted"); return; }
     if (response.status === 404) { setStatus("not_found"); return; }
-    if (!response.ok) { setError(apiMessage(body, "工作資料目前無法載入。")); setStatus("error"); return; }
+    if (!response.ok) { setError(nestedErrorMessage(body, "工作資料目前無法載入。")); setStatus("error"); return; }
     const result = body as ResponseShape;
     const nextPayload = result.data.entityType === "part"
       ? { ...(result.data.payload ?? {}), itemKind: visibleItemKind(result.data.payload?.itemKind) }
@@ -109,7 +106,7 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
     const url = kind === "save" ? base : `${base}/${kind}`; const method = kind === "save" ? "PATCH" : "POST";
     setBusy(true); setError("");
     const response = await fetch(url, { method, headers: commandHeaders(), body: kind === "save" ? JSON.stringify(payload) : "{}" }); const body = await response.json().catch(() => null); setBusy(false);
-    if (!response.ok) { setError(apiMessage(body, "操作未完成，請重新整理後再試。")); return; }
+    if (!response.ok) { setError(nestedErrorMessage(body, "操作未完成，請重新整理後再試。")); return; }
     if (kind === "save") { setNotice("工作資料已儲存。"); await load(); return; }
     router.push(safeReturn);
   }
@@ -117,7 +114,7 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
     if (!reviewRequestId || busy) return;
     setBusy(true); setError("");
     const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/decisions`, { method: "POST", headers: commandHeaders(), body: JSON.stringify({ decision }) }); const body = await response.json().catch(() => null); setBusy(false);
-    if (!response.ok) { setError(apiMessage(body, "審核決策未完成。")); return; }
+    if (!response.ok) { setError(nestedErrorMessage(body, "審核決策未完成。")); return; }
     router.push(safeReturn || "/approvals");
   }
 
