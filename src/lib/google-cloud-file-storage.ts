@@ -18,6 +18,8 @@ function keyOf(key:string) {
   return key;
 }
 const hash=(bytes:Buffer)=>crypto.createHash("sha256").update(bytes).digest("hex");
+const verifiedDigests = new WeakMap<GcsTransport, Map<string, Promise<string>>>();
+const maxVerifiedGenerations = 256;
 
 /** Private immutable blobs; human authorization remains in the Principal API.
  * Creation is ifGenerationMatch=0. Replays verify bytes, never overwrite or delete.
@@ -49,12 +51,20 @@ export class GoogleCloudFileStorageAdapter implements FileStorageService {
     if (value.name!==key || value.bucket!==this.config.bucket || !/^[1-9][0-9]*$/u.test(value.generation??"") || !/^[0-9]+$/u.test(value.size??"") || !Number.isSafeInteger(Number(value.size)) || (generation && generation!==value.generation)) throw new Error("GCS_OBJECT_READBACK_MISMATCH");
     return value;
   }
-  private async bytes(key:string,metadata:ObjectMetadata) {
+  private async download(key:string,metadata:ObjectMetadata) {
     const response=await this.request(`${this.url(key)}?alt=media&generation=${metadata.generation}`);
     if (!response.ok) throw new Error(`GCS_OBJECT_READ_FAILED:${response.status}`);
     const bytes=Buffer.from(await response.arrayBuffer());
-    if (bytes.length!==Number(metadata.size) || (metadata.metadata?.sha256 && hash(bytes)!==metadata.metadata.sha256)) throw new Error("GCS_OBJECT_CONTENT_MISMATCH");
+    if (bytes.length!==Number(metadata.size)) throw new Error("GCS_OBJECT_CONTENT_MISMATCH");
     return bytes;
+  }
+  private contentDigest(bytes:Buffer,metadata:ObjectMetadata) {
+    const digest = hash(bytes);
+    if (metadata.metadata?.sha256 && digest !== metadata.metadata.sha256) throw new Error("GCS_OBJECT_CONTENT_MISMATCH");
+    return digest;
+  }
+  private async downloadDigest(key:string,metadata:ObjectMetadata) {
+    return this.contentDigest(await this.download(key,metadata),metadata);
   }
   private stored(key:string,bytes:Buffer,metadata:ObjectMetadata):StoredObject {
     return {provider:this.provider,bucket:this.config.bucket,key,localPath:this.pointer(key,metadata.generation),bytes:bytes.length,sha256:hash(bytes),generation:metadata.generation,metageneration:metadata.metageneration};
@@ -64,7 +74,7 @@ export class GoogleCloudFileStorageAdapter implements FileStorageService {
     const digest=hash(input.bytes);
     const before=await this.metadata(key,null);
     if (before) {
-      if (hash(await this.bytes(key,before))!==digest) throw new Error("GCS_IMMUTABLE_OBJECT_CONFLICT");
+      if (await this.downloadDigest(key,before)!==digest) throw new Error("GCS_IMMUTABLE_OBJECT_CONFLICT");
       return this.stored(key,input.bytes,before);
     }
     const boundary="pdm-"+crypto.randomUUID();
@@ -76,7 +86,7 @@ export class GoogleCloudFileStorageAdapter implements FileStorageService {
     // 412 means another attempt created this immutable key. Read back instead
     // of overwriting; an unknown write outcome is recovered by the same replay.
     const after=await this.metadata(key,null);
-    if (!after || hash(await this.bytes(key,after))!==digest) throw new Error("GCS_IMMUTABLE_OBJECT_CONFLICT");
+    if (!after || await this.downloadDigest(key,after)!==digest) throw new Error("GCS_IMMUTABLE_OBJECT_CONFLICT");
     return this.stored(key,input.bytes,after);
   }
   async getObjectMetadata(key:string):Promise<StorageObjectMetadata|null> {
@@ -86,10 +96,36 @@ export class GoogleCloudFileStorageAdapter implements FileStorageService {
   async readObject(key:string) {
     const value=await this.metadata(key);
     if (!value) throw new Error("GCS_OBJECT_NOT_FOUND");
-    return this.bytes(key,value);
+    const bytes = await this.download(key,value);
+    if (value.metadata?.sha256) this.contentDigest(bytes,value);
+    return bytes;
   }
-  async verifyObjectHash(key:string,expected:string) {
-    return hash(await this.readObject(key))===expected.toLowerCase();
+  async verifyObjectHash(key:string,expected:string,options?:{ reuseVerifiedGeneration?: boolean }) {
+    // Even on a hit, require a fresh authorized read of this exact generation.
+    const meta = await this.metadata(key);
+    if (!meta) throw new Error("GCS_OBJECT_NOT_FOUND");
+    if (!options?.reuseVerifiedGeneration || !this.config.generation ||
+        typeof meta.metageneration !== "string" || !/^[1-9][0-9]*$/u.test(meta.metageneration)) {
+      return await this.downloadDigest(key,meta) === expected.toLowerCase();
+    }
+    const cacheKey = JSON.stringify([this.config.projectId,meta.bucket,key,meta.generation,meta.metageneration,meta.size,meta.metadata?.sha256]);
+    let cache = verifiedDigests.get(this.transport);
+    if (!cache) {
+      cache = new Map();
+      verifiedDigests.set(this.transport,cache);
+    }
+    let digest = cache.get(cacheKey);
+    if (!digest) {
+      if (cache.size >= maxVerifiedGenerations) cache.delete(cache.keys().next().value!);
+      digest = this.downloadDigest(key,meta);
+      cache.set(cacheKey,digest);
+    }
+    try {
+      return await digest === expected.toLowerCase();
+    } catch (error) {
+      if (cache.get(cacheKey) === digest) cache.delete(cacheKey);
+      throw error;
+    }
   }
   async createDownloadUrl(input:CreateDownloadUrlInput):Promise<DownloadUrl> {
     keyOf(input.key);

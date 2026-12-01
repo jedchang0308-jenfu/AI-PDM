@@ -69,7 +69,7 @@ try {
   );
   record(
     "Runtime defaults retire v1 and default new master rows to v2",
-    fileIncludes("src/lib/db.ts", [
+    fileIncludes("src/lib/sqlite-runtime.ts", [
       "status = 'retired'",
       "status = 'active'",
       "DEFAULT 'numbering-rule-v2'"

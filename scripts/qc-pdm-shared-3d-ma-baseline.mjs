@@ -25,7 +25,7 @@ try {
   const schema = readProjectFile(root, "db/schema.sql");
   const postgresSchema = readProjectFile(root, "db/postgres/001_initial_schema.sql");
   const rlsPlan = readProjectFile(root, "db/postgres/002_supabase_rls_plan.sql");
-  const dbRuntime = readProjectFile(root, "src/lib/db.ts");
+  const dbRuntime = readProjectFile(root, "src/lib/sqlite-runtime.ts");
   const repository = readProjectFile(root, "src/lib/repositories/shared-3d-baseline-async-repository.ts");
   const service = readProjectFile(root, "src/lib/shared-3d-baseline.ts");
   const releaseWorkflow = readProjectFile(root, "src/lib/submission-release-workflow.ts");

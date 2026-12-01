@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 import type { NotificationItem, NotificationSummary } from "@/lib/types";
 
 type NotificationUser = {

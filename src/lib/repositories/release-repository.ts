@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
 import type { ProcurementSyncRun, ReadonlyShare, ReleasePackage, SupplierPortalResponse } from "@/lib/types";
 
 export function getReleasePackageBySubmissionId(submissionId: string) {

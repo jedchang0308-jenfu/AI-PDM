@@ -25,7 +25,7 @@ try {
   const schema = readProjectFile(root, "db/schema.sql");
   const postgresSchema = readProjectFile(root, "db/postgres/001_initial_schema.sql");
   const rlsPlan = readProjectFile(root, "db/postgres/002_supabase_rls_plan.sql");
-  const dbRuntime = readProjectFile(root, "src/lib/db.ts");
+  const dbRuntime = readProjectFile(root, "src/lib/sqlite-runtime.ts");
   const repository = readProjectFile(root, "src/lib/repositories/settings-secret-async-repository.ts");
   const lifecycle = readProjectFile(root, "src/lib/settings-secret-lifecycle.ts");
   const settingsRoute = readProjectFile(root, "src/app/api/settings/route.ts");

@@ -6,7 +6,7 @@ const config={projectId:"jenfu-platform-prod",bucket:"jenfu-platform-prod-aipdm-
 const bytes=Buffer.from("synthetic immutable Principal file");
 const digest=crypto.createHash("sha256").update(bytes).digest("hex");
 const key="master-attachments/company-one/part-one/upload-one/file.txt";
-function fixture(options:{race?:boolean;unknownOutcome?:boolean;corrupt?:boolean;wrongBucket?:boolean}={}) {
+function fixture(options:{race?:boolean;unknownOutcome?:boolean;corrupt?:boolean;wrongBucket?:boolean;metageneration?:string;forbidden?:boolean}={}) {
   const objects=new Map<string,{bytes:Buffer;generation:string}>();
   let creates=0;
   const request=vi.fn(async (target: string|URL|Request,init?:RequestInit) => {
@@ -24,16 +24,55 @@ function fixture(options:{race?:boolean;unknownOutcome?:boolean;corrupt?:boolean
     }
     const objectKey=decodeURIComponent(url.pathname.split("/o/")[1]);
     const row=objects.get(objectKey);
+    if (options.forbidden) return new Response("{}",{status:403});
     const generation=url.searchParams.get("generation");
     if (!row || (generation && generation!==row.generation)) return new Response("{}",{status:404});
     if (url.searchParams.get("alt")==="media") return new Response(new Uint8Array(options.corrupt?Buffer.from("corrupt"):row.bytes));
     return Response.json({name:objectKey,bucket:options.wrongBucket?"sibling-private-bucket":config.bucket,
-      size:String(row.bytes.length),generation:row.generation,metageneration:"1",metadata:{sha256:digest}});
+      size:String(row.bytes.length),generation:row.generation,metageneration:options.metageneration ?? "1",metadata:{sha256:digest}});
   });
   const transport={request:request as typeof fetch,accessToken:async()=>"synthetic-test-token"} satisfies GcsTransport;
   return {objects,request,transport,creates:()=>creates,adapter:new GoogleCloudFileStorageAdapter(config,transport)};
 }
 describe("private immutable GCS storage",()=> {
+  it("reuses a byte-verified preview digest across adapters only after fresh authorized metadata",async()=> {
+    const state = {metageneration:"1",forbidden:false,corrupt:false};
+    const f = fixture(state);
+    f.objects.set(key,{bytes,generation:"10"});
+    const check = (expected = digest, generation = "10") =>
+      new GoogleCloudFileStorageAdapter({...config,generation},f.transport)
+        .verifyObjectHash(key,expected,{reuseVerifiedGeneration:true});
+    const mediaReads = () => f.request.mock.calls.filter(([url]) => String(url).includes("alt=media")).length;
+
+    for (let i=0; i<10; i++) expect(await check()).toBe(true);
+    expect(mediaReads()).toBe(1);
+    expect(f.request).toHaveBeenCalledTimes(11);
+    expect(await check("0".repeat(64))).toBe(false);
+    state.forbidden = true;
+    await expect(check()).rejects.toThrow("GCS_METADATA_READ_FAILED:403");
+    state.forbidden = false;
+    state.metageneration = "2";
+    state.corrupt = true;
+    await expect(check()).rejects.toThrow("GCS_OBJECT_CONTENT_MISMATCH");
+    state.corrupt = false;
+    expect(await Promise.all([check(),check(),check()])).toEqual([true,true,true]);
+    expect(mediaReads()).toBe(3);
+    f.objects.set(key,{bytes,generation:"11"});
+    await expect(check()).rejects.toThrow("GCS_OBJECT_NOT_FOUND");
+    expect(await check(digest,"11")).toBe(true);
+    expect(mediaReads()).toBe(4);
+  });
+  it("downloads each time without opt-in, a pinned generation or a usable metageneration",async()=> {
+    const state = {metageneration:"1"};
+    const f = fixture(state);
+    f.objects.set(key,{bytes,generation:"10"});
+    const pinned = new GoogleCloudFileStorageAdapter({...config,generation:"10"},f.transport);
+    for (let i=0; i<10; i++) expect(await pinned.verifyObjectHash(key,digest)).toBe(true);
+    for (let i=0; i<2; i++) expect(await f.adapter.verifyObjectHash(key,digest,{reuseVerifiedGeneration:true})).toBe(true);
+    state.metageneration = "";
+    for (let i=0; i<2; i++) expect(await pinned.verifyObjectHash(key,digest,{reuseVerifiedGeneration:true})).toBe(true);
+    expect(f.request.mock.calls.filter(([url]) => String(url).includes("alt=media"))).toHaveLength(14);
+  });
   it("creates once, verifies content and replays with a pinned generation",async()=> {
     const f=fixture();
     const first=await f.adapter.putObject({key,bytes,contentType:"text/plain"});

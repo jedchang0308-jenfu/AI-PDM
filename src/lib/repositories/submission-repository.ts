@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
 import { findOrCreateItem } from "@/lib/repositories/item-repository";
 import { getActiveItemLock } from "@/lib/repositories/item-lock-repository";
 import { getReleasePackageBySubmissionId } from "@/lib/repositories/release-repository";

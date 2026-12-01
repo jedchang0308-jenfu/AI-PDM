@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 
 export function getSystemSetting(key: string): string | null {
   const row = getDb()

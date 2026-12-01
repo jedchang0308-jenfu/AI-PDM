@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { NumberingStructureType, StoredPartStructureType } from "@/lib/numbering-structure-type";
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 import type { SqliteDatabase } from "@/lib/db-provider";
 import { buildApprovalRuleSummary, withPredictedApprovalControls } from "@/lib/approval-rule-summary";
 import {

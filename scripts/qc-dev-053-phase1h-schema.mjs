@@ -14,7 +14,7 @@ const sqlite = read("db/schema.sql");
 const postgres = read("db/postgres/026_drawing_revision_lifecycle_authority.sql");
 const feature = read("src/lib/number-state-flow-feature.ts");
 const envExample = read(".env.example");
-const dbSource = read("src/lib/db.ts");
+const dbSource = read("src/lib/sqlite-runtime.ts");
 
 const tables = [
   "drawing_revision_package_part_scopes",

@@ -103,8 +103,8 @@ function collectRegisteredQcTargets() {
   const targets = new Set();
   for (const [scriptName, command] of Object.entries(packageJson.scripts ?? {})) {
     if (!scriptName.startsWith("qc:")) continue;
-    for (const match of String(command).matchAll(/scripts\/[A-Za-z0-9._-]+\.mjs/g)) {
-      targets.add(path.join(root, ...match[0].split("/")));
+    for (const match of String(command).matchAll(/(?:^|\s)["']?(?:\.\/)?(scripts\/[A-Za-z0-9._-]+\.mjs)\b/g)) {
+      targets.add(path.join(root, ...match[1].split("/")));
     }
   }
   return [...targets];
@@ -248,6 +248,10 @@ try {
   const { getDb } = await import("../src/lib/db.ts");
   runtimeDatabase = getDb();
 
+  assert.equal(runtimeDatabase.pragma("legacy_alter_table", { simple: true }), 0);
+  assert.equal(runtimeDatabase.pragma("foreign_keys", { simple: true }), 1);
+  // Preparing the insert also compiles its validation triggers against the rebuilt tables.
+  runtimeDatabase.prepare("EXPLAIN INSERT INTO part_preview_settings DEFAULT VALUES");
   const stableEvidenceAfter = readStableLegacyEvidence(runtimeDatabase);
   assert.deepEqual(stableEvidenceAfter.master, stableEvidenceBefore.master, "stable IDs, relations, revision, and record statuses must survive migration");
   assert.equal(stableEvidenceAfter.masterDigest, stableEvidenceBefore.masterDigest, "stable master evidence digest must survive migration");
@@ -316,7 +320,7 @@ try {
 
   const forbiddenActiveTokens = /development_phase|developmentPhase|formatDevelopmentPhase|EVTDisabled|dvt_promotion|dvt_missing|numbering\.dvt|phase_gate_checks|PhaseGate|phaseGate|phase-gates|phase_gate_required|PLM 階段關卡|Concept Gate|Design Gate|Verification Gate|Release Gate|專案 \/ 圖料|\bEVT\b|\bDVT\b|\bPVT\b/u;
   const activeViolations = collectSourceFiles(path.join(root, "src"))
-    .filter((filePath) => filePath !== path.join(root, "src", "lib", "db.ts"))
+    .filter((filePath) => filePath !== path.join(root, "src", "lib", "sqlite-runtime.ts"))
     .filter((filePath) => forbiddenActiveTokens.test(fs.readFileSync(filePath, "utf8")))
     .map((filePath) => path.relative(root, filePath).replaceAll(path.sep, "/"));
   assert.deepEqual(activeViolations, [], `active source still contains project-status authority: ${activeViolations.join(", ")}`);

@@ -47,7 +47,7 @@ let fixture;
 try {
   const runtimeSources = sourceFiles(path.join(root, "src"));
   const sourceText = runtimeSources
-    .filter((file) => file !== path.join(root, "src", "lib", "db.ts"))
+    .filter((file) => file !== path.join(root, "src", "lib", "sqlite-runtime.ts"))
     .map((file) => fs.readFileSync(file, "utf8"))
     .join("\n");
   const allSourceText = runtimeSources.map((file) => fs.readFileSync(file, "utf8")).join("\n");
@@ -97,7 +97,7 @@ try {
   record("SQLite migration deletes only retired permission family", retiredCount === 0 && ledgerCount === 1, JSON.stringify({ retiredCount, ledgerCount }));
   record("SQLite migration preserves foreign-key integrity", fixture.pragma("foreign_key_check").length === 0);
 
-  const postgresMigration = read("db/postgres/050_retire_standalone_manufacturing_impact.sql");
+  const postgresMigration = read("db/postgres/049_retire_standalone_manufacturing_impact.sql");
   record(
     "PostgreSQL migration is bounded to the three retired permissions",
     (postgresMigration.match(/DELETE FROM public\.role_permissions/gu) ?? []).length === 1 &&

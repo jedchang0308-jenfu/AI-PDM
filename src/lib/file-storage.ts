@@ -86,7 +86,7 @@ export interface FileStorageService {
   createDownloadUrl(input: CreateDownloadUrlInput): Promise<DownloadUrl>;
   readObject(key: string): Promise<Buffer>;
   deleteObject(key: string): Promise<void>;
-  verifyObjectHash(key: string, expectedSha256: string): Promise<boolean>;
+  verifyObjectHash(key: string, expectedSha256: string, options?: { reuseVerifiedGeneration?: boolean }): Promise<boolean>;
 }
 
 export class LocalRepositoryStorageAdapter implements FileStorageService {

@@ -54,7 +54,7 @@ const contextRoute = read("src/app/api/numbering/drawings/[drawingNumber]/submis
 const createRoute = read("src/app/api/numbering/drawings/[drawingNumber]/submissions/route.ts");
 const asyncWriter = read("src/lib/repositories/submission-write-async-repository.ts");
 const schema = read("db/schema.sql");
-const db = read("src/lib/db.ts");
+const db = read("src/lib/sqlite-runtime.ts");
 
 record("DRS-QC-001",
   drawingPage.includes('CanonicalPdmWorkbench entityType="drawing"') &&

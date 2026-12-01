@@ -14,7 +14,7 @@ const check = (name, condition) => {
 
 const migration = read("db/postgres/052_retired_workbench_residue_cleanup.sql");
 const sqliteSchema = read("db/schema.sql");
-const sqliteRuntime = read("src/lib/db.ts");
+const sqliteRuntime = read("src/lib/sqlite-runtime.ts");
 const mapper = read("scripts/migrate-dev-087-canonical-workbench.mjs");
 const postgresMapper = read("scripts/migrate-dev-087-postgres.mjs");
 const coverage = read("scripts/qc-production-snapshot-canonical-coverage.mjs");

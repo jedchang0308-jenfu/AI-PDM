@@ -14,7 +14,7 @@ function sourceFiles(directory) {
   return result;
 }
 const runtimeSource = sourceFiles("src")
-  .filter((file) => !file.endsWith(path.join("lib", "pdm-canonical-workbench-contract.ts")) && !file.endsWith(path.join("lib", "db.ts")))
+  .filter((file) => !file.endsWith(path.join("lib", "pdm-canonical-workbench-contract.ts")) && !file.endsWith(path.join("lib", "sqlite-runtime.ts")))
   .map((file) => ({ file, text: read(file) }));
 const forbiddenRuntimeTerms = [
   "/numbering/relations",

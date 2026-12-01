@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb, getSubmission } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
+import { getSubmission } from "@/lib/repositories/submission-repository";
 import type { FileReference, SandboxBranch, SubmissionFile } from "@/lib/types";
 
 function sandboxBranchSelectSql() {

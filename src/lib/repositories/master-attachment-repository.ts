@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb, getSystemSetting } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
+import { getSystemSetting } from "@/lib/repositories/system-repository";
 import type { SqliteDatabase } from "@/lib/db-provider";
 import {
   buildStorageKey,

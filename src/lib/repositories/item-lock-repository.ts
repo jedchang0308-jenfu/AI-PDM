@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
 import type { ItemLock } from "@/lib/types";
 
 type SubmissionItemRow = {

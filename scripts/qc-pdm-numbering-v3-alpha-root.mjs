@@ -76,7 +76,7 @@ try {
   );
   record(
     "Runtime and schema seeds make v3 active while preserving v2",
-    fileIncludes("src/lib/db.ts", ["numbering-rule-v3-alpha-root", "PDM-NUMBERING-V3", ".run(\"numbering-rule-v3-alpha-root\")"]) &&
+    fileIncludes("src/lib/sqlite-runtime.ts", ["numbering-rule-v3-alpha-root", "PDM-NUMBERING-V3", ".run(\"numbering-rule-v3-alpha-root\")"]) &&
       fileIncludes("db/schema.sql", ["'numbering-rule-v3-alpha-root'", "'PDM-NUMBERING-V3'", "DEFAULT 'numbering-rule-v3-alpha-root'"]) &&
       fileIncludes("db/postgres/001_initial_schema.sql", ["'numbering-rule-v3-alpha-root'", "'PDM-NUMBERING-V3'", "DEFAULT 'numbering-rule-v3-alpha-root'"])
   );
