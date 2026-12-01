@@ -13,7 +13,7 @@ const has = (source, fragments) => fragments.every((fragment) => source.includes
 const sqlite = read("db/schema.sql");
 const postgres = read("db/postgres/022_unified_drawing_workbench.sql");
 const feature = read("src/lib/number-state-flow-feature.ts");
-const dbSource = read("src/lib/db.ts");
+const dbSource = read("src/lib/sqlite-runtime.ts");
 const columns = ["source_drawing_number_id", "source_part_number_id", "source_link_type"];
 
 record("DEV053-SCHEMA-001 SQLite source-context columns are nullable and indexed",

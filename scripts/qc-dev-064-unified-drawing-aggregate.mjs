@@ -259,7 +259,7 @@ try {
   const entityDetailSource = fs.readFileSync(path.join(root, "src/lib/pdm-entity-detail.ts"), "utf8");
   const lifecycleProjectionSource = fs.readFileSync(path.join(root, "src/lib/number-lifecycle-user-view.ts"), "utf8");
   const postgresMigration = fs.readFileSync(path.join(root, "db/postgres/030_unified_drawing_aggregate.sql"), "utf8");
-  const dbSource = fs.readFileSync(path.join(root, "src/lib/db.ts"), "utf8");
+  const dbSource = fs.readFileSync(path.join(root, "src/lib/sqlite-runtime.ts"), "utf8");
   record(
     "DEV064-CONTRACT-001 workbench identity authority and shared detail frame use the canonical aggregate",
     repositorySource.includes("FROM drawings canonical") &&

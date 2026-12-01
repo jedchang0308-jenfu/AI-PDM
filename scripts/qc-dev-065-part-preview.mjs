@@ -181,6 +181,7 @@ check("PPC-CONTRACT-002 resolver uses bulk repositories and no per-card fetch", 
 class MemoryStorage {
   provider = "local_repository";
   objects = new Map();
+  verificationOptions = [];
   puts = 0;
   deletes = [];
   async putObject(input) {
@@ -192,7 +193,11 @@ class MemoryStorage {
   async createDownloadUrl(input) { return { provider: this.provider, key: input.key, mode: "server_stream", url: null, expiresInSeconds: 0, expiresAt: null, auditRequired: true, authorizationHeaderRequired: true }; }
   async readObject(key) { const bytes = this.objects.get(key); if (!bytes) throw new Error("MEMORY_OBJECT_NOT_FOUND"); return Buffer.from(bytes); }
   async deleteObject(key) { this.objects.delete(key); this.deletes.push(key); }
-  async verifyObjectHash(key, expected) { const bytes = this.objects.get(key); return Boolean(bytes) && crypto.createHash("sha256").update(bytes).digest("hex") === expected; }
+  async verifyObjectHash(key, expected, options) {
+    this.verificationOptions.push(options);
+    const bytes = this.objects.get(key);
+    return Boolean(bytes) && crypto.createHash("sha256").update(bytes).digest("hex") === expected;
+  }
 }
 
 const commandDb = new Database(":memory:");
@@ -218,6 +223,7 @@ const commandInput = (overrides = {}) => ({
 let firstResult;
 await checkAsync("PPC-CMD-001 set custom is atomic and returns resolver projection", async () => {
   firstResult = await previewService.setCustom(commandInput());
+  assert.deepEqual(memoryStorage.verificationOptions.at(-1), { reuseVerifiedGeneration: true });
   assert.equal(firstResult.settingRowVersion, 1); assert.equal(firstResult.preview.state, "ready"); assert.equal(firstResult.preview.sourceType, "custom_image");
   assert.equal(commandDb.prepare("SELECT COUNT(*) count FROM file_assets WHERE document_category = 'part_preview_image'").get().count, 1);
   assert.equal(commandDb.prepare("SELECT source_mode FROM part_preview_settings WHERE part_number_id = 'dev065-command-part'").get().source_mode, "custom_image");

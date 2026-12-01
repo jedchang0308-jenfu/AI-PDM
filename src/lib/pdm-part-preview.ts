@@ -96,7 +96,7 @@ async function resolveCustomPreview(
 
   try {
     const pointer = storagePointerFromRecord(part);
-    const validHash = await storageForPointer(pointer).verifyObjectHash(pointer.key, part.content_hash);
+    const validHash = await storageForPointer(pointer).verifyObjectHash(pointer.key, part.content_hash, { reuseVerifiedGeneration: true });
     if (!validHash) return unavailableCustom(part);
     return {
       state: "ready",

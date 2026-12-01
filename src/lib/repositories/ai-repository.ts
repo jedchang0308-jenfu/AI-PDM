@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 
 export type LlmConversation = {
   id: string;

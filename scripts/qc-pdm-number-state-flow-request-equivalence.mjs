@@ -14,7 +14,7 @@ function includesAll(source, needles) {
 }
 
 const workspace = readProjectFile(root, "src/components/number-state-workspace.tsx");
-const runtimeDb = readProjectFile(root, "src/lib/db.ts");
+const runtimeDb = readProjectFile(root, "src/lib/sqlite-runtime.ts");
 const partsPage = readProjectFile(root, "src/components/part-detail-content.tsx");
 const drawingsPage = readProjectFile(root, "src/app/numbering/drawings/page.tsx");
 const searchPage = readProjectFile(root, "src/app/numbering/search/page.tsx");

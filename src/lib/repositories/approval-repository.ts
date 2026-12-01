@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
 import type { ApprovalMatrixRequirement } from "@/lib/types";
 
 export function addApproval(input: { submissionId: string; reviewerId: string; decision: "Approved" | "Rejected"; comment?: string }) {

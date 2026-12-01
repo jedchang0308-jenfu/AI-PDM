@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAuditLog, getDb } from "@/lib/db";
+import { createAuditLog, getDb } from "@/lib/sqlite-runtime";
 import type { ChangeRequest, DiscussionComment, PdfMarkup, ReviewIssue } from "@/lib/types";
 
 export function listDiscussionComments(submissionId: string) {

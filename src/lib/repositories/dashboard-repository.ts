@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 
 export function getDashboardMetrics(submittedBy?: string) {
   const database = getDb();

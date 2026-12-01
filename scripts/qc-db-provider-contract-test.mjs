@@ -15,7 +15,7 @@ function contains(source, text) {
 
 const provider = readProjectFile(root, "src/lib/db-provider.ts");
 const asyncProvider = readProjectFile(root, "src/lib/db-async-provider.ts");
-const db = readProjectFile(root, "src/lib/db.ts");
+const db = readProjectFile(root, "src/lib/sqlite-runtime.ts");
 const contracts = readProjectFile(root, "src/lib/repositories/contracts.ts");
 const envExample = readProjectFile(root, ".env.example");
 const packageJson = readProjectJson(root, "package.json");
@@ -32,8 +32,8 @@ record("DB-005D SQLite async adapter exists", contains(asyncProvider, "export cl
 record("DB-005E Postgres async adapter exists", contains(asyncProvider, "export class PostgresAsyncDatabaseClient"), "src/lib/db-async-provider.ts");
 record(
   "DB-005F SQLite async transaction supports awaited callbacks",
-  contains(asyncProvider, "this.database.exec(\"BEGIN\")") &&
-    contains(asyncProvider, "await fn(this)") &&
+  contains(asyncProvider, "this.database.exec(\"BEGIN IMMEDIATE\")") &&
+    contains(asyncProvider, "await fn(new SQLiteTransactionClient(this.database))") &&
     contains(asyncProvider, "this.database.exec(\"COMMIT\")") &&
     contains(asyncProvider, "this.database.exec(\"ROLLBACK\")"),
   "src/lib/db-async-provider.ts"
@@ -68,15 +68,15 @@ record(
 );
 record(
   "DB-005M async runtime client exposes close hook",
-  contains(asyncProvider, "export async function closeAsyncDatabaseClient") && contains(asyncProvider, "await runtimeClient?.close()"),
+  ["export async function closeAsyncDatabaseClient", "clients.add(runtimeClient)", "clients].map(client => client.close())", "await drain"].every(text => contains(asyncProvider,text)),
   "src/lib/db-async-provider.ts"
 );
 
-record("DB-006 db.ts imports provider boundary", contains(db, "@/lib/db-provider"), "src/lib/db.ts");
-record("DB-007 db.ts uses provider factory", contains(db, "createDefaultDatabaseProvider({"), "src/lib/db.ts");
-record("DB-008 db.ts returns provider connection", contains(db, "dbProvider.getConnection()"), "src/lib/db.ts");
-record("DB-009 db.ts does not instantiate better-sqlite3 directly", !/new\s+Database\s*\(/u.test(db), "src/lib/db.ts");
-record("DB-010 db.ts does not import better-sqlite3 directly", !contains(db, "from \"better-sqlite3\""), "src/lib/db.ts");
+record("DB-006 SQLite runtime imports provider boundary", contains(db, "@/lib/db-provider"), "src/lib/sqlite-runtime.ts");
+record("DB-007 SQLite runtime uses provider factory", contains(db, "createDefaultDatabaseProvider({"), "src/lib/sqlite-runtime.ts");
+record("DB-008 SQLite runtime returns provider connection", contains(db, "dbProvider.getConnection()"), "src/lib/sqlite-runtime.ts");
+record("DB-009 SQLite runtime does not instantiate better-sqlite3 directly", !/new\s+Database\s*\(/u.test(db), "src/lib/sqlite-runtime.ts");
+record("DB-010 SQLite runtime does not import better-sqlite3 directly", !contains(db, "from \"better-sqlite3\""), "src/lib/sqlite-runtime.ts");
 
 for (const name of [
   "SubmissionRepository",

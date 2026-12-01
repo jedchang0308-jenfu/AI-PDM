@@ -17,7 +17,7 @@ try {
   assert.ok(columns.includes("evidence_origin_session_id"), "SQLite evidence origin column");
   assert.equal(database.pragma("foreign_key_check").length, 0, "fresh schema foreign keys");
   database.close();
-  const dbRuntime = fs.readFileSync(path.join(root, "src/lib/db.ts"), "utf8");
+  const dbRuntime = fs.readFileSync(path.join(root, "src/lib/sqlite-runtime.ts"), "utf8");
   assert.match(dbRuntime, /idx_drawing_recognition_open_amendment/u, "SQLite initializer creates one-open amendment index");
   const migration = fs.readFileSync(path.join(root, "db/postgres/053_drawing_recognition_amendment_lineage.sql"), "utf8");
   assert.match(migration, /BEGIN;[\s\S]*COMMIT;/u);

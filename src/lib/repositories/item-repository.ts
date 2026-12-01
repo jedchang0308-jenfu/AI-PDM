@@ -1,43 +1,8 @@
 import crypto from "node:crypto";
-import { type SqliteDatabase } from "@/lib/db-provider";
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 import type { ItemRevisionHistoryEntry } from "@/lib/types";
 
-export function reconcileItemCurrentRevisions(database: SqliteDatabase) {
-  database.exec(`
-    UPDATE items
-    SET current_revision = (
-          SELECT s.revision
-          FROM submissions s
-          WHERE (
-              s.item_id = items.id
-              OR EXISTS (
-                SELECT 1 FROM submission_part_scopes scope
-                WHERE scope.submission_id = s.id AND scope.item_id = items.id
-              )
-            )
-            AND s.status = 'Released'
-          ORDER BY datetime(COALESCE(s.released_at, s.updated_at, s.created_at)) DESC
-          LIMIT 1
-        ),
-        updated_at = CASE
-          WHEN EXISTS (
-            SELECT 1
-            FROM submissions s
-            WHERE (
-                s.item_id = items.id
-                OR EXISTS (
-                  SELECT 1 FROM submission_part_scopes scope
-                  WHERE scope.submission_id = s.id AND scope.item_id = items.id
-                )
-              )
-              AND s.status = 'Released'
-          )
-          THEN updated_at
-          ELSE updated_at
-        END
-  `);
-}
+export { reconcileItemCurrentRevisions } from "@/lib/sqlite-runtime";
 
 export function listItemRevisionHistory(input: { partNumber: string; submittedBy?: string; companyId?: string }) {
   const filters = ["i.part_number = ?"];

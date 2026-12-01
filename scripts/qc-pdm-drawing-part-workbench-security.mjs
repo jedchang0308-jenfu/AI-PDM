@@ -35,7 +35,7 @@ assertContains("db/schema.sql", "UNIQUE (submission_id, part_number_id)", "multi
 assertContains("db/schema.sql", "UNIQUE (company_id, actor_id, idempotency_key)", "attempt idempotency uniqueness");
 assertContains("db/schema.sql", "UNIQUE (submission_id, file_role, original_filename)", "duplicate filename DB guard");
 
-assertContains("src/lib/db.ts", "ensureSubmissionSnapshotAndAttemptSchema", "runtime schema migration");
+assertContains("src/lib/sqlite-runtime.ts", "ensureSubmissionSnapshotAndAttemptSchema", "runtime schema migration");
 assertContains("src/lib/repositories/submission-write-async-repository.ts", "submission.snapshot.created", "snapshot audit trail");
 assertContains("src/lib/repositories/submission-write-async-repository.ts", "canonicalJsonStringify", "canonical snapshot hash");
 

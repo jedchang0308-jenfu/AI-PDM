@@ -6,7 +6,7 @@ import * as ts from "typescript";
 
 const root = process.cwd();
 const srcRoot = path.join(root, "src");
-const BASELINE_MAX_CYCLE_COUNT = 1;
+const BASELINE_MAX_CYCLE_COUNT = 0;
 const results = [];
 
 function record(id, passed, detail = "") {

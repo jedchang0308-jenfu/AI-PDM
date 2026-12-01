@@ -1,4 +1,4 @@
-import { getDb } from "@/lib/db";
+import { getDb } from "@/lib/sqlite-runtime";
 import type { SubmissionFile } from "@/lib/types";
 
 export function getSubmissionFile(input: { submissionId: string; fileId: string }) {

@@ -14,7 +14,7 @@ const legacy = read("src/app/numbering/recognition/[sessionId]/page.tsx");
 const legacyResolver = read("src/lib/drawing-recognition-legacy-redirect.ts");
 const schema = read("db/schema.sql");
 const migration = read("db/postgres/053_drawing_recognition_amendment_lineage.sql");
-const dbRuntime = read("src/lib/db.ts");
+const dbRuntime = read("src/lib/sqlite-runtime.ts");
 
 assert.match(panel, /\/commit["'`]/u, "embedded panel has one commit endpoint");
 assert.match(panel, /確認寫入 PDM/u, "positive commit CTA");

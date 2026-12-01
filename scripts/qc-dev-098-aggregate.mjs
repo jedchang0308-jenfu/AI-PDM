@@ -72,7 +72,7 @@ function schemaBoundary() {
   const postgresFiles = fs.existsSync(postgresDir)
     ? fs.readdirSync(postgresDir).filter((name) => name.endsWith(".sql")).sort().map((name) => `db/postgres/${name}`)
     : [];
-  const files = ["db/schema.sql", "src/lib/db.ts", ...postgresFiles];
+  const files = ["db/schema.sql", "src/lib/sqlite-runtime.ts", ...postgresFiles];
   return { classification: "none", dev098OwnedSchemaFiles: [], files: fileInventory(files), hash: inventoryHash(files) };
 }
 
