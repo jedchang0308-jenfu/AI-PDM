@@ -1,5 +1,22 @@
 # DEV-127：平台與 AI-PDM 管理資格 consumer contract
 
+## 2026-12-01 管理員全能力 consumer 修訂（本機 RD）
+
+依 OrgMaster/DEV-070 當日產品規則，AI-PDM 的新版固定行政定義為
+`ai-pdm.administration.2026-12-01.v2`，canonical SHA-256
+`cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`；
+`allApplicationCapabilities=true` 表示經 OrgMaster 明示換發、精確綁定此 definition 的
+`application_system_admin(ai-pdm)` 對 AI-PDM 現有及後續新增的應用能力皆可判為允許。
+原 v1 definition/hash 與其 11 項能力另存並保留；舊 grant 不因 consumer 更新而自動升權。
+consumer 仍透過現有 v6 app-scoped typed reader、exact Principal/Employee、grant source、
+有效期與 session/epoch fence，能力候選仍經同公司 scope，單據狀態、資料檢核和稽核仍由各操作執行。
+一般業務角色或其名稱不能取得新版全權。
+
+此修訂只完成 AI-PDM source 與本機 RD 自查。OrgMaster producer 必須維持 v1 相容 row，
+並在發布新版 definition 且完成 hash/readback 後才以正常命令明示換發 v2 grant。
+正式 provider、資料、真人 UI 與跨 owner 驗收仍須各自完成。
+
+
 ## 0. 行政權限 v2 consumer 契約（2026-11-08；優先於本文舊流程）
 
 AI-PDM 不再以 dynamic role catalog 內的 system_admin profile 作為行政授權真相。PDM 擁有固定、版本化、不可由一般角色編輯器修改的 AdministrativeCapabilityDefinition；其 definition version/hash 由 PDM release 發布／安裝，但不授予任何人。OrgMaster 是 application_system_admin(ai-pdm) 唯一 grant producer。

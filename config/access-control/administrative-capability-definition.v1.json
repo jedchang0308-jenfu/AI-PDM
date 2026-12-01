@@ -1,7 +1,8 @@
 {
   "schemaVersion": "jenfu.administrative-capability-definition.v1",
   "applicationId": "ai-pdm",
-  "definitionVersion": "ai-pdm.administration.2026-11-08.v1",
+  "definitionVersion": "ai-pdm.administration.2026-12-01.v2",
+  "allApplicationCapabilities": true,
   "profileId": "role-application-system-admin",
   "displayName": "系統管理員",
   "minimumAssuranceLevel": "aal1",

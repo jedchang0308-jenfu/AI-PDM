@@ -49,7 +49,7 @@ export async function authorizePrincipalSubmissionListInSnapshot(
   }
   if (!decision.allowed) return denied(decision.decisionCode);
   const role = decision.roleCode;
-  if (role !== "rd" && role !== "rd_manager" && role !== "pdm_admin" && role !== "system_admin") {
+  if (role !== "rd" && role !== "rd_manager" && role !== "pdm_admin" && role !== "system_admin" && role !== "application_system_admin") {
     return Response.json({ code: "principal_route_policy_unavailable" },
       { status: 503, headers: { "cache-control": "no-store" } });
   }
@@ -112,7 +112,7 @@ export async function authorizePrincipalSubmissionReadInSnapshot(
       { status: 503, headers: { "cache-control": "no-store" } });
   }
   if (!decision.allowed) return denied(decision.decisionCode);
-  if (!["rd", "rd_manager", "pdm_admin", "system_admin", "external_specialist"].includes(decision.roleCode ?? "")) {
+  if (!["rd", "rd_manager", "pdm_admin", "system_admin", "application_system_admin", "external_specialist"].includes(decision.roleCode ?? "")) {
     return Response.json({ code: "principal_route_policy_unavailable" },
       { status: 503, headers: { "cache-control": "no-store" } });
   }

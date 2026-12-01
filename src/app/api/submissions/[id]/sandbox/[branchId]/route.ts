@@ -41,7 +41,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!branch || (branch.source_submission_id !== id && branch.sandbox_submission_id !== id)) {
     return NextResponse.json({ error: "Sandbox branch not found" }, { status: 404 });
   }
-  if (!(["pdm_admin", "system_admin"] as const).includes(auth.authorizationRoleCode as "pdm_admin" | "system_admin") && branch.created_by !== auth.user.id) {
+  if (!(["pdm_admin", "system_admin", "application_system_admin"] as const).includes(
+    auth.authorizationRoleCode as "pdm_admin" | "system_admin" | "application_system_admin") && branch.created_by !== auth.user.id) {
     return forbidden();
   }
 

@@ -75,7 +75,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   const result = await releaseItemLockAsync({
     submissionId: id,
     userId: auth.user.id,
-    force: auth.authorizationRoleCode === "pdm_admin" || auth.authorizationRoleCode === "system_admin"
+    force: auth.authorizationRoleCode === "pdm_admin" || auth.authorizationRoleCode === "system_admin" ||
+      auth.authorizationRoleCode === "application_system_admin"
   });
 
   if (!result.ok) {
