@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { SearchHighlight } from "@/components/search-highlight";
 import { ReviewTargetMarkerSlots } from "@/components/review-target-marker-slots";
 import type { ReviewPackageMarkerFacts } from "@/lib/pdm-review-package-contract";
@@ -60,7 +60,10 @@ export function RelationMatrixTable({
     active?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeTarget?.entityType, activeTarget?.targetId]);
 
-  const cellByPair = new Map(matrix.map((cell) => [`${cell.partNumber}:${cell.drawingNumber}`, cell]));
+  const cellByPair = useMemo(
+    () => new Map(matrix.map(cell => [`${cell.partNumber}:${cell.drawingNumber}`, cell])),
+    [matrix]
+  );
   const identity = (item: RelationMatrixIdentity, onOpen: (() => void) | undefined, active = false) => <span key={item.id} className="pdm-relation-matrix-identity-wrap">
     {onOpen ? <button className={`pdm-relation-matrix-identity${active ? " is-active" : ""}`} type="button" aria-label={item.number} aria-current={active ? "true" : undefined} onClick={onOpen}><SearchHighlight value={item.number} query={query} /></button>
       : <span className="pdm-relation-matrix-identity"><SearchHighlight value={item.number} query={query} /></span>}
@@ -110,7 +113,7 @@ export function RelationMatrixTable({
 }
 
 function cellLabel(cell: RelationMatrixCell | undefined) {
-  if (!cell) return "—";
+  if (!cell?.relationType) return "—";
   if (cell.relationType === "manufacturing_basis") return "製造";
   return "參考";
 }
