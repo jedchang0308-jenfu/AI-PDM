@@ -408,3 +408,6 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 | 自查 | 本輪 affected ESLint 與 db-boundary 通過。隔離建置首次發現 client 帶入 `node:crypto`，已把共用比較移到無伺服器依賴的純函式；後次編譯通過、型別檢查指出原文欄位缺型別，已補 `Observation.rawValue`。失敗建置均保住主資料並清理暫存，修正後完整建置另記結果。 |
 
 **仍待完成。** 第 13 節維持原 25 項分母。上述局部證據不代替正常 Next API＋Principal 的完整圖料發布操作、受控舊圖版晚綁料號後的按需移交驗收、事件進入實際送審包的逐值比對，以及本切片必要 provider CI。主工作樹另有既有未提交修改，本輪未納入提交或發布。未操作正式環境、正式 migration、Secret、IAM 或流量。
+
+- 提交 `763b24914` 完成上述修復。修正後 TypeScript、affected ESLint、db-boundary 及隔離建置通過；建置回報 `artifact=true; primary=true; cleanup=true`，主 SQLite 指紋仍為 `37eb1dba3d34a63bed3f68c96b5b1c311b4545722bb35d58e21ba352bff360d7`。此建置來源是當時工作副本，包含尚未提交的其他畫面調整，不作正式來源產物證明。
+- 該提交依既有 planner 選定 FULL，全部 32 組本機契約檢查通過，證據為 `output/qa/dev132-recognition-handoff/production-slice-763b24914ddf-41000-1796215624276.json`。此為 LOCAL 證據，provider CI 與完整產品 API 驗收仍依前述缺口續辦。臨時 PostgreSQL、無視窗 Edge、loopback listener 及建置目錄均由各 runner 清理；建置容量租約已釋放。
