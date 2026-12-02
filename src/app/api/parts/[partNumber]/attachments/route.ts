@@ -22,7 +22,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
       companyId: company.companyId, deleted
     });
     if (!result) return NextResponse.json({ error: "PART_NUMBER_NOT_FOUND" }, { status: 404, headers: noStoreHeaders });
-    if ((surface === "work" || deleted) && result.attachments.length) {
+    if (surface === "work" || deleted) {
       const [view] = await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified, [
         { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }
       ]);
@@ -30,7 +30,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
         "SELECT proposed_payload FROM part_change_works WHERE company_id = :companyId AND part_id = :partId AND owner_user_id = :actorId",
         { companyId: company.companyId, partId: result.entity.id, actorId: verified.profile.pdmUserId }) : null;
       const changes = work && splitPartWorkPayload(work.proposed_payload);
-      return NextResponse.json({ ...result, ...(deleted
+      return NextResponse.json({ ...result, pendingAdditions: changes?.additions.map(({ id, name }) => ({ id, name })) ?? [], ...(deleted
         ? { surface: "deleted_data", pendingRestorationIds: changes?.restorations.map(file => file.id) ?? [] }
         : { pendingRemovalIds: changes?.removals.map(file => file.id) ?? [] }) },
         { headers: noStoreHeaders });

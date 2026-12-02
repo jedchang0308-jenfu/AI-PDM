@@ -58,6 +58,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
     : []);
   const pendingRemovals = pendingIds(snapshot.payload.attachmentRemovals);
   const pendingRestorations = pendingIds(snapshot.payload.attachmentRestorations);
+  const pendingAdditions = pendingIds(snapshot.payload.attachmentAdditions);
   return <CanonicalChangeWorkspace
     entityType="part"
     entityId={snapshot.entityId}
@@ -80,6 +81,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
         role: file.role,
         pending_removal: pendingRemovals.has(file.id),
         pending_restoration: pendingRestorations.has(file.id),
+        pending_addition: pendingAdditions.has(file.id),
         mime_type: file.mimeType,
         file_size: file.fileSize
       })),

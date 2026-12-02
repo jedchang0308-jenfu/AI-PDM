@@ -31,8 +31,9 @@ type DeletedAttachment = {
   };
 };
 
-type AttachmentResponse = { attachments?: PartAttachment[]; pendingRemovalIds?: string[]; error?: unknown };
-type DeletedAttachmentResponse = { attachments?: DeletedAttachment[]; pendingRestorationIds?: string[]; error?: unknown };
+type PendingAddition = { id: string; name: string };
+type AttachmentResponse = { attachments?: PartAttachment[]; pendingRemovalIds?: string[]; pendingAdditions?: PendingAddition[]; error?: unknown };
+type DeletedAttachmentResponse = { attachments?: DeletedAttachment[]; pendingRestorationIds?: string[]; pendingAdditions?: PendingAddition[]; error?: unknown };
 
 function responseMessage(body: unknown, fallback: string) {
   if (!body || typeof body !== "object") return fallback;
@@ -86,6 +87,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   const [status, setStatus] = useState<PdmEditPageStatus>("loading");
   const [attachments, setAttachments] = useState<PartAttachment[]>([]);
   const [pendingRemovalIds, setPendingRemovalIds] = useState<string[]>([]);
+  const [pendingAdditions, setPendingAdditions] = useState<PendingAddition[]>([]);
   const [pendingRestorationIds, setPendingRestorationIds] = useState<string[]>([]);
   const [deletedAttachments, setDeletedAttachments] = useState<DeletedAttachment[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -112,13 +114,15 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       if (!activeResponse.ok) throw new Error(responseMessage(activeBody, "附件清單目前無法載入。"));
       setAttachments(activeBody?.attachments ?? []);
       setPendingRemovalIds(activeBody?.pendingRemovalIds ?? []);
-    } else { setAttachments([]); setPreviewAttachment(null); }
+      setPendingAdditions(activeBody?.pendingAdditions ?? []);
+    } else { setAttachments([]); setPendingAdditions([]); setPreviewAttachment(null); }
     if (!includeDeleted) { setDeletedAttachments([]); return; }
     const deletedResponse = await fetch(`${endpoint}?surface=deleted_data`, { cache: "no-store" });
     const deletedBody = await deletedResponse.json().catch(() => null) as DeletedAttachmentResponse | null;
     if (deletedResponse.status === 404) throw new Error("PART_NUMBER_NOT_FOUND");
     if (!deletedResponse.ok) throw new Error(responseMessage(deletedBody, "已刪除附件目前無法載入。"));
     setDeletedAttachments(deletedBody?.attachments ?? []);
+    if (!includeActive) setPendingAdditions(deletedBody?.pendingAdditions ?? []);
     setPendingRestorationIds(deletedBody?.pendingRestorationIds ?? []);
   }, [endpoint]);
 
@@ -147,6 +151,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
     if (busy || !selectedFiles.length) return;
     const pendingFiles = [...selectedFiles];
     let uploadedCount = 0;
+    let stagedCount = 0;
     setBusy(true);
     setError("");
     setNotice("");
@@ -165,6 +170,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
           throw new Error(responseMessage(body, `「${file.name}」上傳失敗。`));
         }
         uploadKeys.current.delete(file);
+        if (body?.attachment?.staged) stagedCount += 1;
         uploadedCount += 1;
       }
       setSelectedFiles([]);
@@ -177,7 +183,8 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
     } finally {
       try {
         await refreshAttachments(canManageAttachments, canReadAttachments);
-        if (uploadedCount === pendingFiles.length) setNotice(canReadAttachments
+        if (uploadedCount === pendingFiles.length) setNotice(stagedCount
+          ? `已上傳 ${uploadedCount} 個附件，其中 ${stagedCount} 個待核准新增。` : canReadAttachments
           ? `已上傳 ${uploadedCount} 個附件。`
           : "上傳已接收；目前沒有查看有效附件的權限，請公司管理員確認有效指派後重新整理。");
       } catch {
@@ -300,6 +307,8 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
         <div className="part-attachment-actions">{previewable(attachment) ? <button className="secondary-button" type="button" onClick={() => setPreviewAttachment((current) => current?.id === attachment.id ? null : attachment)}><Eye size={15} aria-hidden="true" />{previewAttachment?.id === attachment.id ? "關閉預覽" : "預覽"}</button> : null}<a className="secondary-button" href={attachmentDownloadHref(attachment)} download={attachment.fileName} aria-label={`下載 ${attachment.fileName}`} title={`下載 ${attachment.fileName}`}><Download size={15} aria-hidden="true" />下載</a>{canManageAttachments ? <button className="danger-button" type="button" disabled={busy || pendingRemovalIds.includes(attachment.id)} onClick={() => void deleteAttachment(attachment)}><Trash2 size={15} aria-hidden="true" />{pendingRemovalIds.includes(attachment.id) ? "待核准移除" : "刪除"}</button> : null}</div>
         {previewAttachment?.id === attachment.id ? <div className="part-attachment-preview" role="region" aria-label={`${attachment.fileName} 預覽`}>{attachment.fileExt.toLowerCase().replace(/^\./u, "") === "pdf" ? <iframe src={attachmentPreviewHref(attachment)} title={`${attachment.fileName} PDF 預覽`} /> : <img src={attachmentPreviewHref(attachment)} alt={attachment.displayName || attachment.fileName} />}</div> : null}
       </li>)}</ul> : <p className="canonical-empty">尚無附件</p>}
+      {pendingAdditions.length ? <ul className="part-attachment-list" aria-label="待核准新增附件">{pendingAdditions.map(file =>
+        <li key={file.id}><strong>{file.name}</strong><span>待核准新增</span></li>)}</ul> : null}
     </section>
 
     {canManageAttachments ? <details className="pdm-edit-page-card part-attachment-deleted">

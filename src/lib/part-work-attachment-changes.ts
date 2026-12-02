@@ -3,7 +3,15 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 
 export type PartAttachmentRemoval = { id: string; name: string; hash: string; reason: string };
 export type PartAttachmentRestoration = PartAttachmentRemoval & { deletedAt: string; category: string };
-export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[] };
+export type PartAttachmentAddition = { id: string; name: string; hash: string; category: string; fileName: string; revision: string };
+export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[]; additions: PartAttachmentAddition[] };
+
+/** Resolve a staged upload only inside its owning review, with its frozen file identity. */
+export const proposedAttachmentPartIdSql = `(SELECT upload_work.part_id FROM part_change_works upload_work
+  WHERE asset.linked_entity_type = 'part_change_work' AND asset.deleted_at IS NULL
+    AND upload_work.id = asset.linked_entity_id AND upload_work.id = :uploadWorkId AND upload_work.company_id = :companyId
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(upload_work.proposed_payload->'attachmentAdditions') addition
+      WHERE addition->>'id' = asset.id AND addition->>'hash' = asset.content_hash AND addition->>'category' = asset.document_category))`;
 
 /** The same exact work binding selects deleted files for a review and its protected downloads. */
 export const partAttachmentRestorationBindingSql = `EXISTS (
@@ -21,21 +29,57 @@ export function splitPartWorkPayload(value: unknown) {
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號工作資料格式無效，請重新載入", 409);
   }
-  const { attachmentRemovals = [], attachmentRestorations = [], ...fields } = stored as Record<string, unknown>;
+  const { attachmentRemovals = [], attachmentRestorations = [], attachmentAdditions = [], ...fields } = stored as Record<string, unknown>;
   const validChanges = (entries: unknown): entries is PartAttachmentRemoval[] => Array.isArray(entries) && entries.every(file =>
     file && typeof file.id === "string" && typeof file.name === "string" &&
     /^[0-9a-f]{64}$/i.test(file.hash) && typeof file.reason === "string");
-  if (!validChanges(attachmentRemovals) || !validChanges(attachmentRestorations) ||
+  if (!Array.isArray(attachmentAdditions) || !attachmentAdditions.every(file => file && typeof file.id === "string" &&
+      typeof file.name === "string" && typeof file.category === "string" && typeof file.fileName === "string" &&
+      typeof file.revision === "string" && /^[0-9a-f]{64}$/i.test(file.hash)) ||
+    !validChanges(attachmentRemovals) || !validChanges(attachmentRestorations) ||
     !attachmentRestorations.every(file => "deletedAt" in file && typeof file.deletedAt === "string" &&
       "category" in file && typeof file.category === "string")) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號附件變更資料無效，請重新載入", 409);
   }
-  return { fields, removals: attachmentRemovals, restorations: attachmentRestorations as PartAttachmentRestoration[] };
+  return { fields, removals: attachmentRemovals, restorations: attachmentRestorations as PartAttachmentRestoration[], additions: attachmentAdditions as PartAttachmentAddition[] };
 }
 
-export function withPartAttachmentChanges<T>(fields: T, { removals, restorations }: PartAttachmentChanges) {
+export function withPartAttachmentChanges<T>(fields: T, { removals, restorations, additions }: PartAttachmentChanges) {
   return { ...fields, ...(removals.length ? { attachmentRemovals: removals } : {}),
-    ...(restorations.length ? { attachmentRestorations: restorations } : {}) };
+    ...(restorations.length ? { attachmentRestorations: restorations } : {}),
+    ...(additions.length ? { attachmentAdditions: additions } : {}) };
+}
+
+/** A newly uploaded file belongs to this work until the approval transaction publishes it. */
+export async function readProposedPartAttachment(tx: AsyncDatabaseClient, companyId: string, partId: string, workId: string, id: string) {
+  const row = await tx.queryOne<PartAttachmentAddition & { duplicate: boolean }>(
+    `SELECT asset.id, COALESCE(NULLIF(asset.display_name, ''), asset.file_name) AS name, asset.file_name AS "fileName",
+      COALESCE(asset.revision, '') AS revision, asset.content_hash AS hash, asset.document_category AS category,
+      EXISTS (SELECT 1 FROM file_assets other WHERE other.id <> asset.id
+        AND other.document_category = asset.document_category AND lower(other.file_name) = lower(asset.file_name)
+        AND COALESCE(other.revision, '') = COALESCE(asset.revision, '')
+        AND ((other.linked_entity_type = 'part_change_work' AND other.linked_entity_id = work.id AND other.deleted_at IS NULL)
+          OR (other.linked_entity_type = 'part_number' AND other.linked_entity_id = work.part_id AND
+            (other.deleted_at IS NULL OR EXISTS (SELECT 1 FROM jsonb_array_elements(work.proposed_payload->'attachmentRestorations') pending
+                WHERE pending->>'id' = other.id))))) AS duplicate
+      FROM part_change_works work JOIN file_assets asset ON asset.linked_entity_type = 'part_change_work' AND asset.linked_entity_id = work.id
+      WHERE work.id = :workId AND work.company_id = :companyId AND work.part_id = :partId AND asset.id = :id
+        AND asset.deleted_at IS NULL FOR UPDATE OF asset`, { companyId, partId, workId, id });
+  if (!row || !/^[0-9a-f]{64}$/i.test(row.hash)) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "找不到待新增的附件，請重新載入", 409);
+  const { duplicate, ...file } = row;
+  if (duplicate) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "相同分類與版次已有同名附件", 409);
+  return file;
+}
+
+export async function validatePartAttachmentAdditions(tx: AsyncDatabaseClient, companyId: string, partId: string,
+  workId: string, additions: PartAttachmentAddition[]) {
+  for (const change of additions) {
+    const file = await readProposedPartAttachment(tx, companyId, partId, workId, change.id);
+    if (file.hash !== change.hash || file.fileName !== change.fileName || file.revision !== change.revision ||
+      file.name !== change.name || file.category !== change.category) {
+      throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "待新增附件已變更，請退回修改", 409);
+    }
+  }
 }
 
 export async function readRemovablePartAttachment(tx: AsyncDatabaseClient, companyId: string, partId: string, id: string) {
@@ -71,13 +115,13 @@ export async function readRestorablePartAttachment(tx: AsyncDatabaseClient, comp
   const file = await tx.queryOne<{ id: string; name: string; hash: string; category: string; deletedAt: string; duplicate: boolean }>(
     `SELECT asset.id, COALESCE(NULLIF(asset.display_name, ''), asset.file_name) AS name, asset.content_hash AS hash,
             asset.document_category AS category, extract(epoch FROM asset.deleted_at)::text AS "deletedAt",
-            EXISTS (SELECT 1 FROM file_assets other WHERE other.linked_entity_type = 'part_number'
-              AND other.linked_entity_id = part.id AND other.document_category = asset.document_category
+            EXISTS (SELECT 1 FROM file_assets other WHERE other.document_category = asset.document_category
               AND COALESCE(other.revision, '') = COALESCE(asset.revision, '') AND lower(other.file_name) = lower(asset.file_name)
-              AND other.id <> asset.id AND (other.deleted_at IS NULL OR EXISTS (
+              AND other.id <> asset.id AND ((other.linked_entity_type = 'part_change_work' AND other.linked_entity_id = :workId AND other.deleted_at IS NULL)
+                OR (other.linked_entity_type = 'part_number' AND other.linked_entity_id = part.id AND (other.deleted_at IS NULL OR EXISTS (
                 SELECT 1 FROM part_change_works work CROSS JOIN LATERAL jsonb_array_elements(work.proposed_payload->'attachmentRestorations') pending
                 WHERE work.id = :workId AND work.company_id = :companyId AND work.part_id = part.id
-                  AND pending->>'id' = other.id))) AS duplicate
+                  AND pending->>'id' = other.id))))) AS duplicate
        FROM file_assets asset JOIN part_numbers part ON part.id = asset.linked_entity_id
       WHERE part.company_id = :companyId AND part.id = :partId AND asset.id = :id
         AND asset.linked_entity_type = 'part_number' AND asset.deleted_at IS NOT NULL FOR UPDATE OF asset`, { companyId, partId, id, workId });

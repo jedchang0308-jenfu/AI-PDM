@@ -187,7 +187,7 @@ function SimpleFiles({ records, attachmentContext, context = "part_attachment" }
       contextId: attachmentContext.entityId, bindingId, reviewRequestId: attachmentContext.reviewRequestId }) : null;
     return <li key={id || String(index)}><div>
       <strong>{text(row.display_name) || fileName}</strong>
-      <span>{[text(row.role) || text(row.mime_type), row.pending_removal && "核准後移除", row.pending_restoration && "核准後還原"].filter(Boolean).join(" · ")}</span>
+      <span>{[text(row.role) || text(row.mime_type), row.pending_removal && "核准後移除", row.pending_restoration && "核准後還原", row.pending_addition && "核准後新增"].filter(Boolean).join(" · ")}</span>
     </div>{href ? <a className="canonical-file-download" href={href} download={fileName} aria-label={`下載 ${fileName}`}>
       <Download size={15} aria-hidden="true" />下載</a> : null}</li>;
   })}</ul>;

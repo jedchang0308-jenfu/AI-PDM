@@ -647,6 +647,7 @@ export class AsyncMasterAttachmentRepository {
     uploadedBy: string;
     attachmentId?: string;
     deferDriveSync?: boolean;
+    workId?: string;
   }) {
     this.assertActorProfile(input.uploadedBy);
     const entity = await this.resolveEntity(input.entityType, input.entityCode);
@@ -658,6 +659,20 @@ export class AsyncMasterAttachmentRepository {
         { id: entity.id }
       ))?.company_id;
     if (!companyId) throw new Error("MASTER_ATTACHMENT_ENTITY_NOT_FOUND");
+    if (this.client.kind === "postgres" && entity.type === "part_number") {
+      const part = await this.client.queryOne<{ record_status: string }>(
+        "SELECT record_status FROM part_numbers WHERE company_id = :companyId AND id = :id FOR UPDATE", { companyId, id: entity.id });
+      if (!part || ["Released", "Active"].includes(part.record_status) !== Boolean(input.workId)) {
+        throw new Error("MASTER_ATTACHMENT_PART_WORK_REQUIRED");
+      }
+      if (input.workId) {
+        const editable = await this.client.queryOne(`SELECT 1 FROM part_change_works work JOIN canonical_workbench_states state
+          ON state.company_id = work.company_id AND state.work_id = work.id AND state.handling = 'owner'
+          WHERE work.id = :workId AND work.part_id = :partId AND work.company_id = :companyId AND work.owner_user_id = :actorId`,
+          { workId: input.workId, partId: entity.id, companyId, actorId: input.uploadedBy });
+        if (!editable || !input.deferDriveSync) throw new Error("MASTER_ATTACHMENT_PART_WORK_REQUIRED");
+      }
+    }
     await assertPdmEntityWriteAllowedAsync(this.client, {
       companyId,
       targetIds: [entity.id],
@@ -698,8 +713,8 @@ export class AsyncMasterAttachmentRepository {
       fileSize: fileBuffer.byteLength,
       contentHash,
       hashAlgorithm: "SHA-256",
-      entityType: entity.type,
-      entityId: entity.id,
+      entityType: input.workId ? "part_change_work" : entity.type,
+      entityId: input.workId ?? entity.id,
       documentCategory: category,
       displayName: normalizeDisplayName(input.displayName, originalFilename),
       description: normalizeNullableText(input.description) ?? "",
@@ -728,6 +743,11 @@ export class AsyncMasterAttachmentRepository {
       await this.syncMasterAttachmentToDrive({ attachmentId: id, actorId: input.uploadedBy });
     }
 
+    if (input.workId) {
+      const row = await this.client.queryOne<MasterAttachmentRow>(SELECT_ASYNC_MASTER_ATTACHMENT_ANY_SQL,
+        { attachmentId: id, entityType: "part_change_work", entityId: input.workId });
+      return row ? mapMasterAttachment({ ...row, linked_entity_type: entity.type, linked_entity_id: entity.id }, entity.code) : null;
+    }
     return this.getMasterAttachment({ entityType: entity.type, entityCode: entity.code, attachmentId: id });
   }
 

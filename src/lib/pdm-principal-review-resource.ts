@@ -1,5 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { partAttachmentRestorationBindingSql } from "@/lib/part-work-attachment-changes";
+import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql } from "@/lib/part-work-attachment-changes";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
@@ -130,19 +130,19 @@ async function readCanonicalFiles(client: AsyncDatabaseClient, input: ReviewReso
   }
   return client.query<CanonicalReviewFile>(`
     SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
-      asset.content_hash, asset.hash_algorithm, asset.linked_entity_type,
-      asset.linked_entity_id, asset.document_category,
+      asset.content_hash, asset.hash_algorithm, 'part_number' AS linked_entity_type,
+      part.id AS linked_entity_id, asset.document_category,
       part.id AS binding_entity_id, part.id AS parent_entity_id,
       (asset.deleted_at IS NOT NULL AND NOT ${partAttachmentRestorationBindingSql}) AS inactive
     FROM part_change_works work
     JOIN part_numbers part ON part.id = work.part_id AND part.company_id = work.company_id
-    JOIN file_assets asset ON asset.linked_entity_type = 'part_number'
-      AND asset.linked_entity_id = part.id
+    JOIN file_assets asset ON (asset.linked_entity_type = 'part_number' AND asset.linked_entity_id = part.id)
+      OR ${proposedAttachmentPartIdSql} = part.id
     WHERE work.id = :workId AND work.company_id = :companyId
       AND work.part_id = :entityId
       AND (:includeInactive OR asset.deleted_at IS NULL OR ${partAttachmentRestorationBindingSql})
     ORDER BY asset.created_at DESC, asset.id DESC
-  `, { companyId: input.companyId, entityId: input.entityId, workId: input.workId, restorationWorkId: input.workId, includeInactive });
+  `, { companyId: input.companyId, entityId: input.entityId, workId: input.workId, restorationWorkId: input.workId, uploadWorkId: input.workId, includeInactive });
 }
 
 function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPackageFile[],

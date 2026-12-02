@@ -1,6 +1,6 @@
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
-import { splitPartWorkPayload, validatePartAttachmentRestorations } from "@/lib/part-work-attachment-changes";
+import { splitPartWorkPayload, validatePartAttachmentAdditions, validatePartAttachmentRestorations } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { runDev087IdempotentCommand, dev087RequestHash, replayDev087TerminalReceipt } from "@/lib/pdm-canonical-command";
@@ -57,6 +57,12 @@ export class PartChangeWorkService {
 
   /** Runs inside the authenticated attachment command and its receipt transaction. */
   async changeReleasedPartAttachment(verified: VerifiedPrincipalRequest, kind: "delete" | "restore", partNumber: string, attachmentId: string, reason: string) {
+    const work = await this.prepareReleasedPartAttachmentWork(verified, partNumber, attachmentId);
+    if (!work) return null;
+    return new PartChangeWorkAsyncRepository(this.client).stageAttachmentChange(this.client, { ...work, attachmentId, reason, kind });
+  }
+
+  async prepareReleasedPartAttachmentWork(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId: string) {
     const companyId = verified.profile.companyId;
     const part = await this.client.queryOne<{ id: string; record_status: string }>(
       "SELECT id, record_status FROM part_numbers WHERE company_id = :companyId AND part_number = :partNumber FOR UPDATE",
@@ -80,7 +86,14 @@ export class PartChangeWorkService {
       const created = await repo.create(this.client, { companyId, partId: part.id, ownerUserId: actorId, expectedFormalRowVersion: Number(formal.row_version) });
       workId = created.workId;
     }
-    return repo.stageAttachmentChange(this.client, { companyId, workId, actorId, attachmentId, reason, kind });
+    const editable = await this.client.queryOne<{ owner_user_id: string; handling: string }>(
+      `SELECT work.owner_user_id, state.handling FROM part_change_works work JOIN canonical_workbench_states state
+         ON state.work_id = work.id AND state.company_id = work.company_id
+       WHERE work.id = :workId AND work.part_id = :partId AND work.company_id = :companyId FOR UPDATE OF work, state`,
+      { workId, partId: part.id, companyId });
+    if (!editable || editable.owner_user_id !== actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
+    if (editable.handling !== "owner") throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "目前資料不可編輯", 409);
+    return { workId, actorId, companyId };
   }
 
   async read(workId: string, actor: PartChangeActor) {
@@ -243,7 +256,9 @@ export class PartChangeWorkService {
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const snapshotPayload = typeof locked.proposed_payload === "string"
       ? JSON.parse(locked.proposed_payload) as PartChangePayload : locked.proposed_payload;
-    await validatePartAttachmentRestorations(tx, companyId, locked.part_id, locked.id, splitPartWorkPayload(snapshotPayload).restorations);
+    const { restorations, additions } = splitPartWorkPayload(snapshotPayload);
+    await validatePartAttachmentRestorations(tx, companyId, locked.part_id, locked.id, restorations);
+    await validatePartAttachmentAdditions(tx, companyId, locked.part_id, locked.id, additions);
     const workRowVersion = principalOnly ? Number(locked.row_version) : undefined;
     const snapshotHash = reviewDecisionBasisHash({ payload: snapshotPayload, lifecycle, workRowVersion });
     const packagePayload = principalOnly || reviewPackageV2WriteEnabled()

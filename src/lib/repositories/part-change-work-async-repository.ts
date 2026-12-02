@@ -3,7 +3,7 @@ import type { ReviewPackageLifecycleBasis } from "@/lib/pdm-review-package-contr
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { dev087RequestHash } from "@/lib/pdm-canonical-command";
-import { applyPartAttachmentRemovals, applyPartAttachmentRestorations, readRemovablePartAttachment, readRestorablePartAttachment, splitPartWorkPayload, withPartAttachmentChanges, type PartAttachmentChanges } from "@/lib/part-work-attachment-changes";
+import { applyPartAttachmentRemovals, applyPartAttachmentRestorations, readProposedPartAttachment, readRemovablePartAttachment, readRestorablePartAttachment, splitPartWorkPayload, validatePartAttachmentAdditions, withPartAttachmentChanges, type PartAttachmentChanges } from "@/lib/part-work-attachment-changes";
 
 export type PartChangePayload = {
   partName: string;
@@ -188,15 +188,17 @@ export class PartChangeWorkAsyncRepository {
     return { workId, rowId: stateId, rowVersion: 1, payload };
   }
 
-  async stageAttachmentChange(tx: AsyncDatabaseClient, input: { companyId: string; workId: string; actorId: string; attachmentId: string; reason: string; kind: "delete" | "restore" }) {
+  async stageAttachmentChange(tx: AsyncDatabaseClient, input: { companyId: string; workId: string; actorId: string; attachmentId: string; reason: string; kind: "delete" | "restore" | "add" }) {
     const work = await this.readWork(tx, input.companyId, input.workId, true);
     if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
     const part = await this.readPart(tx, input.companyId, work.part_id, true);
     if (!part || !["Active", "Released"].includes(part.record_status)) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號狀態已變更", 409);
-    const { fields, removals, restorations } = splitPartWorkPayload(work.proposed_payload);
-    const next = { removals: removals.filter(entry => entry.id !== input.attachmentId),
+    const { fields, removals, restorations, additions } = splitPartWorkPayload(work.proposed_payload);
+    const next = { additions: additions.filter(entry => entry.id !== input.attachmentId), removals: removals.filter(entry => entry.id !== input.attachmentId),
       restorations: restorations.filter(entry => entry.id !== input.attachmentId) };
-    if (input.kind === "delete") {
+    if (input.kind === "add") {
+      next.additions.push(await readProposedPartAttachment(tx, input.companyId, work.part_id, work.id, input.attachmentId));
+    } else if (input.kind === "delete") {
       const file = await readRemovablePartAttachment(tx, input.companyId, work.part_id, input.attachmentId);
       next.removals.push({ ...file, reason: input.reason });
     } else {
@@ -240,6 +242,10 @@ export class PartChangeWorkAsyncRepository {
     if (!work || Number(work.row_version) !== input.expectedRowVersion) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
     const state = await tx.queryOne<{ handling: string }>(`SELECT handling FROM canonical_workbench_states WHERE company_id = :companyId AND work_id = :workId${tx.kind === "postgres" ? " FOR UPDATE" : ""}`, input);
     if (state?.handling !== "owner") throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "目前資料不可取消", 409);
+    if (tx.kind === "postgres" && splitPartWorkPayload(work.proposed_payload).additions.length) {
+      await tx.execute(`UPDATE file_assets SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE linked_entity_type = 'part_change_work' AND linked_entity_id = :workId AND deleted_at IS NULL`, input);
+    }
     await tx.execute(`DELETE FROM canonical_workbench_states WHERE company_id = :companyId AND work_id = :workId`, input);
     await tx.execute(`DELETE FROM part_change_works WHERE company_id = :companyId AND id = :workId`, input);
     return { cancelled: true };
@@ -291,16 +297,22 @@ export class PartChangeWorkAsyncRepository {
       }
     }
     const before = rowPayload(part);
-    const { fields, removals, restorations } = splitPartWorkPayload(input.work.proposed_payload);
+    const { fields, removals, restorations, additions } = splitPartWorkPayload(input.work.proposed_payload);
     const after = validatePartChangePayload(fields);
-    if (removals.length || restorations.length) {
+    if (removals.length || restorations.length || additions.length) {
       if (!input.approval || input.lifecycle?.intent !== "edit" || tx.kind !== "postgres") {
         throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "缺少附件變更的核准紀錄", 409);
       }
       await applyPartAttachmentRemovals(tx, input.companyId, input.work.part_id, input.work.owner_user_id, removals);
       await applyPartAttachmentRestorations(tx, input.companyId, input.work.part_id, input.work.id, restorations);
+      await validatePartAttachmentAdditions(tx, input.companyId, input.work.part_id, input.work.id, additions);
+      for (const file of additions) {
+        await tx.execute(`UPDATE file_assets SET linked_entity_type = 'part_number', linked_entity_id = :partId, updated_at = CURRENT_TIMESTAMP
+          WHERE id = :id AND linked_entity_type = 'part_change_work' AND linked_entity_id = :workId AND deleted_at IS NULL`,
+          { id: file.id, workId: input.work.id, partId: input.work.part_id });
+      }
     }
-    const approvedPayload = withPartAttachmentChanges(after, { removals, restorations });
+    const approvedPayload = withPartAttachmentChanges(after, { removals, restorations, additions });
     const snapshotId = crypto.randomUUID();
     const approvalContext = input.lifecycle ? { version: 1, reviewCycleId: input.reviewCycleId,
       ...input.approval, lifecycle: input.lifecycle,

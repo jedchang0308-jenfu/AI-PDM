@@ -13,6 +13,7 @@ import {
 } from "@/lib/preview-derivatives";
 import { AsyncMasterAttachmentRepository } from "@/lib/repositories/master-attachment-async-repository";
 import { PartChangeWorkService } from "@/lib/part-change-work";
+import { PartChangeWorkAsyncRepository } from "@/lib/repositories/part-change-work-async-repository";
 import type { MasterAttachmentEntityType, MasterAttachmentRecord } from "@/lib/repositories/master-attachment-repository";
 import { principalJobInitiatorFromVerifiedRequest, type PrincipalJobInitiator } from "@/lib/principal-job-authority";
 
@@ -263,11 +264,18 @@ export async function executeMasterAttachmentUploadAsync(input: {
         companyId:verified.profile.companyId,profileId:verified.profile.pdmUserId,
         principalId:verified.session.principalId,profileVersion:verified.session.profileVersion
       });
-      const attachment = await repository.createMasterAttachment({...input,attachmentId,
+      const work = input.entityType === "part_number"
+        ? await new PartChangeWorkService(snapshot).prepareReleasedPartAttachmentWork(verified, input.entityCode, attachmentId) : null;
+      const attachment = await repository.createMasterAttachment({...input,attachmentId, workId: work?.workId,
         documentCategory,
         file:new File([new Uint8Array(bytes)],input.file.name,{type:input.file.type}),
         uploadedBy:verified.profile.pdmUserId,deferDriveSync:true});
       if (!attachment) throw new Error("MASTER_ATTACHMENT_CREATE_FAILED");
+      if (work) {
+        const staged = await new PartChangeWorkAsyncRepository(snapshot).stageAttachmentChange(snapshot,
+          { ...work, attachmentId, reason: "", kind: "add" });
+        return { ...attachment, ...staged };
+      }
       if (isNativeSolidWorksPreviewSource(attachment.fileExt)) {
         await enqueuePreviewJobForAttachmentAsync(snapshot,{entityType:input.entityType,
           entityCode:input.entityCode,attachmentId,companyId:verified.profile.companyId,
@@ -279,7 +287,7 @@ export async function executeMasterAttachmentUploadAsync(input: {
       return decorated[0] ?? attachment;
     },
     event:attachment => ({aggregateType:"master_attachment",aggregateId:attachment.id,
-      eventType:"pdm.master_attachment.upload",payload:{...payload,documentCategory:attachment.documentCategory,
+      eventType:"staged" in attachment ? "pdm.master_attachment.addition_proposed" : "pdm.master_attachment.upload",payload:{...payload,documentCategory:attachment.documentCategory,
         attachmentId:attachment.id}})
   });
   return executed.result;

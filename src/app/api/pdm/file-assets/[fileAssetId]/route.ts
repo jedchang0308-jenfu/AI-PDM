@@ -1,5 +1,5 @@
 import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
-import { partAttachmentRestorationBindingSql, splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
+import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql, splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 import { auditStorageAccess } from "@/lib/storage-access-audit";
 import { readApprovalEvidenceFileSource } from "@/lib/pdm-approval-evidence-file-source";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -71,6 +71,9 @@ async function resolveSource(input: {
   restorationDeletedAt?: string;
   restorationHash?: string;
   restorationCategory?: string;
+  uploadWorkId?: string;
+  uploadHash?: string;
+  uploadCategory?: string;
 }) {
   if (input.context === "candidate_revision") {
     return input.client.queryOne<CanonicalFileSource>(
@@ -148,9 +151,9 @@ async function resolveSource(input: {
               part.company_id, 'part_number' AS linked_entity_type,
               part.id AS linked_entity_id, NULL AS workspace_id, NULL AS drawing_number_id,
               part.part_root_id, NULL AS source_submission_id, NULL AS owner_user_id, NULL AS work_id
-         FROM file_assets asset JOIN part_numbers part ON part.id = asset.linked_entity_id
+         FROM file_assets asset JOIN part_numbers part ON ${input.uploadWorkId ? `part.id = ${proposedAttachmentPartIdSql}` : "part.id = asset.linked_entity_id"}
         WHERE asset.id = :fileAssetId AND asset.id = :bindingId
-          AND asset.linked_entity_type = 'part_number' AND part.id = :contextId
+          AND ${input.uploadWorkId ? "asset.content_hash = :uploadHash AND asset.document_category = :uploadCategory" : "asset.linked_entity_type = 'part_number'"} AND part.id = :contextId
           AND part.company_id = :companyId AND (asset.deleted_at IS NULL
             ${input.restorationWorkId ? `OR (extract(epoch FROM asset.deleted_at)::text = :restorationDeletedAt
               AND asset.content_hash = :restorationHash AND asset.document_category = :restorationCategory
@@ -539,11 +542,14 @@ async function principalFileRead(request: Request, token: string, input: {
         if (decisions.length !== 2 || decisions.some(decision => !decision.allowed)) return null;
         const reviewedPart = review.requestKind === "part_change" && review.workId && review.canonicalEntityId === input.contextId
           ? verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash) : null;
-        const restoration = reviewedPart && splitPartWorkPayload(reviewedPart.decisionBasis.payload).restorations
-          .find(file => file.id === input.bindingId && file.id === input.fileAssetId);
+        const changes = reviewedPart && splitPartWorkPayload(reviewedPart.decisionBasis.payload);
+        const restoration = changes?.restorations.find(file => file.id === input.bindingId && file.id === input.fileAssetId);
+        const addition = changes?.additions.find(file => file.id === input.bindingId && file.id === input.fileAssetId);
         const found = await resolveSource({ client: tx, context: "review_package",
           contextId: input.contextId, bindingId: input.bindingId,
-          fileAssetId: input.fileAssetId, companyId, ...(restoration && review.workId ? {
+          fileAssetId: input.fileAssetId, companyId, ...(addition && review.workId ? {
+            uploadWorkId: review.workId, uploadHash: addition.hash, uploadCategory: addition.category
+          } : {}), ...(restoration && review.workId ? {
             restorationWorkId: review.workId, restorationDeletedAt: restoration.deletedAt,
             restorationHash: restoration.hash, restorationCategory: restoration.category
           } : {}) });

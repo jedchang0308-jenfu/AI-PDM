@@ -123,23 +123,47 @@ const attachment = (id: string) => ({ id, entityId: "part-one", displayName: `${
 describe("accepted attachment lifecycle commands followed by list refresh", () => {
   it("shows exactly which file the submitted Part revision will remove", async () => {
     const { CanonicalReviewTargetWorkspace } = await vi.importActual<typeof import("./canonical-review-target-workspace")>("./canonical-review-target-workspace");
-    const files = ["old", "keep", "archived"].map((id, ordinal) => ({ id, bindingId: id, sourceFileAssetId: id,
+    const files = ["old", "keep", "archived", "new"].map((id, ordinal) => ({ id, bindingId: id, sourceFileAssetId: id,
       fileName: id + ".pdf", displayName: null, role: "spec_sheet", mimeType: "application/pdf",
       fileSize: 120, contentHash: "a".repeat(64), isPrimary: false, currentRevisionUpload: false, ordinal }));
     const part: ReviewPackageTarget = { ...target, targetKey: "part:part-one", axisId: "part-one",
       workspace: { ...target.workspace, kind: "part", entityId: "part-one", revisionId: null,
-        payload: { attachmentRemovals: [{ id: "old" }], attachmentRestorations: [{ id: "archived" }] }, attachments: files } };
+        payload: { attachmentRemovals: [{ id: "old" }], attachmentRestorations: [{ id: "archived" }], attachmentAdditions: [{ id: "new" }] }, attachments: files } };
     fetchMock.mockImplementation(async () => json({ pages: {}, actions: {} }));
     await act(async () => root.render(<PdmPermissionProvider><CanonicalReviewTargetWorkspace target={part}
       requestId="review-one" rowVersion={1} returnTo="/approvals" actions={[]} /></PdmPermissionProvider>));
-    const [remove, keep, restore] = container.querySelectorAll(".canonical-file-list li");
+    const [remove, keep, restore, added] = container.querySelectorAll(".canonical-file-list li");
     expect(remove.textContent).toContain("old.pdf");
     expect(remove.textContent).toContain("核准後移除");
     expect(keep.textContent).toContain("keep.pdf");
     expect(keep.textContent).not.toContain("核准後移除");
     expect(restore.textContent).toContain("核准後還原");
+    expect(added.textContent).toContain("核准後新增");
+    expect(added.querySelector("a")?.getAttribute("href")).toContain("review-one");
     expect(restore.querySelector("a")?.getAttribute("href")).toContain("review-one");
     expect(remove.querySelector("a")?.getAttribute("href")).toContain("review-one");
+  });
+  it.each([true, false])("keeps newly uploaded files pending across reload with active list permission %s", async canRead => {
+    let staged = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === "/api/numbering/permissions") return json({ pages: { "numbering.search": canRead }, actions: { "numbering.attachments.manage": true } });
+      if (init?.method === "POST") {
+        staged = true;
+        return json({ attachment: { ...attachment("new"), staged, workId: "work-one" } }, 201);
+      }
+      if (!canRead && !String(url).endsWith("?surface=deleted_data")) throw new Error("invalid active list read");
+      return json({ attachments: [], pendingAdditions: staged ? [{ id: "new", name: "new.png" }] : [] });
+    });
+    const render = (key: string) => act(async () => root.render(<PdmPermissionProvider key={key}><CanonicalPartAttachmentManager partNumber="A0002-P01" returnTo="/numbering/parts" embedded /></PdmPermissionProvider>));
+    await render("start");
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["bytes"], "new.png", { type: "image/png" })] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await act(async () => button("上傳 1 個附件").click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("1 個待核准新增");
+    await render("reopened");
+    expect(container.querySelector('[aria-label="待核准新增附件"]')?.textContent).toContain("new.png");
+    expect(container.querySelector('a[download="new.png"]')).toBeNull();
   });
   it("keeps an attachment visible and marks a proposed removal across reload", async () => {
     let staged = false;

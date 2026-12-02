@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { partAttachmentRestorationBindingSql } from "@/lib/part-work-attachment-changes";
+import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { sanitizeDrawingRevisionWorkPayload } from "@/lib/drawing-revision-work-payload";
 import { hydrateDrawingChangeImpactForWork } from "@/lib/drawing-change-impact";
@@ -141,7 +141,8 @@ async function partAttachments(client: AsyncDatabaseClient, input: { companyId: 
     WHERE asset.linked_entity_type = 'part_number'
       AND asset.linked_entity_id = :partId AND (asset.deleted_at IS NULL
         ${client.kind === "postgres" && input.restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
-    ORDER BY asset.created_at DESC, asset.id DESC`, input);
+      ${client.kind === "postgres" && input.restorationWorkId ? `OR ${proposedAttachmentPartIdSql} = :partId` : ""}
+    ORDER BY asset.created_at DESC, asset.id DESC`, input.restorationWorkId ? { ...input, uploadWorkId: input.restorationWorkId } : input);
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
@@ -380,13 +381,16 @@ async function readPartTargetsBatch(client: AsyncDatabaseClient, input: { compan
         attributes.surface_treatment, attributes.variant_note
       FROM part_numbers part LEFT JOIN part_variant_attributes attributes ON attributes.part_number_id = part.id
       WHERE part.company_id = :companyId AND part.id IN (${inClause("part", ids)})`, params),
-    client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id, asset.linked_entity_id,
+    client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
+        ${restorationWorkId ? "CASE WHEN asset.linked_entity_type = 'part_change_work' THEN :primaryPartId ELSE asset.linked_entity_id END" : "asset.linked_entity_id"} AS linked_entity_id,
         asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
         asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
       FROM file_assets asset WHERE asset.linked_entity_type = 'part_number'
         AND asset.linked_entity_id IN (${inClause("part", ids)}) AND (asset.deleted_at IS NULL
           ${restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
-      ORDER BY asset.linked_entity_id, asset.created_at DESC, asset.id DESC`, restorationWorkId ? { ...params, restorationWorkId } : params),
+        ${restorationWorkId ? `OR ${proposedAttachmentPartIdSql} = :primaryPartId` : ""}
+      ORDER BY linked_entity_id, asset.created_at DESC, asset.id DESC`, restorationWorkId ? { ...params, restorationWorkId,
+        uploadWorkId: restorationWorkId, primaryPartId: input.primary.canonicalEntityId } : params),
     input.primary.entityType === "part" && input.primary.workId
       ? client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId AND part_id = :partId`, { companyId: input.companyId, workId: input.primary.workId, partId: input.primary.canonicalEntityId })
       : Promise.resolve(null)

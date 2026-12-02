@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
+import { AsyncMasterAttachmentRepository, UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
 import { readCurrentReviewTarget } from '../../src/lib/pdm-review-package.ts'
 import { PartChangeWorkService } from '../../src/lib/part-change-work.ts'
 import { PartChangeWorkAsyncRepository } from '../../src/lib/repositories/part-change-work-async-repository.ts'
@@ -164,6 +164,41 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.deepEqual(await attachmentState(), {deleted_at: null, deleted_reason: null})
     assert.equal(await parts.readWork(database, companyId, proposed.workId), null)
     assert.deepEqual((await readCurrentReviewTarget(database, partView)).attachments.map(file => file.id), [attachmentId])
+    const upload = (attachmentId, fileName, prepare = true) => database.transaction(async tx => {
+      const work = prepare && await new PartChangeWorkService(tx).prepareReleasedPartAttachmentWork(editor, partNumber, attachmentId)
+      const attachments = new AsyncMasterAttachmentRepository(tx, undefined, undefined, {
+        companyId, principalId: editor.session.principalId, profileId: userId, profileVersion: 1
+      })
+      const file = await attachments.createMasterAttachment({attachmentId, entityType:'part_number', entityCode:partNumber,
+        workId:work?.workId, uploadedBy:userId, documentCategory:'other', deferDriveSync:true,
+        file:new File(['DEV-132 work-only contents'],fileName,{type:'text/plain'})})
+      assert.equal(file.fileName, fileName)
+      return parts.stageAttachmentChange(tx, {...work, kind:'add', attachmentId, reason:''})
+    },{isolationLevel:'serializable'})
+    const uploadId = 'dev132-pending-upload'
+    const currentIds = async workId => (await readCurrentReviewTarget(database,{...partView,workId})).attachments.map(file=>file.id).sort()
+    await assert.rejects(upload(uploadId,'tolerance.txt',false),/MASTER_ATTACHMENT_PART_WORK_REQUIRED/)
+    const added = await upload(uploadId,'tolerance.txt')
+    await assert.rejects(upload('dev132-upload-duplicate','Tolerance.txt'),{code:'WORKBENCH_SNAPSHOT_DRIFT'})
+    assert.deepEqual(await currentIds(null),[attachmentId])
+    assert.deepEqual(await currentIds(added.workId),[attachmentId,uploadId].sort())
+    const submitAddition = (key,version) => transact(service=>service.submitPrincipal(added.workId,editor,command(key,version)))
+    const queued = await submitAddition('upload-submit',added.rowVersion)
+    const uploadReview = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id',{id:queued.requestId})
+    const uploadTarget = uploadReview.snapshot_payload.targets.find(t=>t.targetKey===uploadReview.snapshot_payload.primaryTargetKey)
+    assert.ok(uploadTarget.workspace.attachments.some(f=>f.id===uploadId && f.contentHash===uploadTarget.workspace.payload.attachmentAdditions[0].hash))
+    await transact(service=>service.decidePrincipal(queued.requestId,'return_for_correction',reviewer,command('upload-return',queued.rowVersion,reviewToken)))
+    assert.deepEqual(await currentIds(null),[attachmentId])
+    const returnedUpload = await parts.readWork(database,companyId,added.workId)
+    const resent = await submitAddition('upload-resubmit',Number(returnedUpload.row_version))
+    const approveUpload = () => transact(service=>service.decidePrincipal(resent.requestId,'approve',reviewer,
+      command('upload-approve',resent.rowVersion,reviewToken)))
+    const appliedUpload = await approveUpload()
+    assert.deepEqual(await approveUpload(),appliedUpload)
+    assert.deepEqual(await currentIds(null),[attachmentId,uploadId].sort())
+    const abandoned = await upload('dev132-cancelled-upload','cancel.txt')
+    await transact(service=>service.cancelPrincipal(abandoned.workId,editor,command('upload-cancel',abandoned.rowVersion)))
+    assert.deepEqual(await currentIds(null),[attachmentId,uploadId].sort())
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared
