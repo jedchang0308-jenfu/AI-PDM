@@ -2021,16 +2021,14 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 <a id="dev-132-rd-part-number-batch-formal-release"></a>
 
-- ◇ DEV-132 [交付點] [UI Baseline Approved／Implementation In Progress] [P1] 研發提前領料號與正式圖料同批發布
-  - 目標：研發圖號可無料號；自願提前領正常 Part Draft 並自動製造關聯，草稿持續留用。正式送審將全部直接製造關聯 Draft Part 納入同批；已發布料號所有業務修改審核後才生效。
-  - 定案：1A、2A＋用途非阻擋警示、3A、4A、5B、6B；6B 已取代早先 6A。用途警示不放寬原有授權與正式發行必要集合。
-  - 現況：已實作研發獨立建圖、提前領號、研發 FFF 分界與正式送審製造料號門檻。隔離 PostgreSQL、元件與無視窗畫面驗證範圍見 DEV-132 第 14 節。
-  - 下一步：完成正式批次的不可變基準、一次核准／退回、已發布料號修改與辨識雙向同步，再依 25 項條件執行整體驗收。
-  - 2026-12-02 UI 修訂：研發／正式版沿同一工作區與送審邏輯，只由目標版次決定必要步驟；可見文案使用「審核／核准範圍」，不新增正式發行準備或同批審核分頁。產品尚未實作。
-  - UI 回饋收斂：編輯頁沿用現有刪除按鈕與範圍確認；正式版只由進版建立；智慧辨識料號唯一有效匹配直接帶入，人工修改後與圖料關聯立即雙向同步，不另按連結確認；保留原始證據，不自動領號／改寫正式屬性。
-  - UI 定案：2026-12-02 使用者明確回覆同意此版；[定案基準與交接](specs/DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)已納入共用料號欄位、固定版面、編輯操作列及審核範圍。沿用 23 項原型互動證據，25 項產品驗收仍待實作，不須重問已定案選項。
-  - 契約：[DEV-132 開發文件](specs/DEV-132-rd-part-number-batch-formal-release.md)。直接修訂 DEV-101 snapshot、DEV-090 relation、原 Drawing／Part workbench 及 contextual numbering；保留 DEV-130 檔案門檻、DEV-098 版次、DEV-121 權限與 shared review。
-  - 文件交付不計產品完成；尚未實作／驗收／發布。
+- ◇ DEV-132 [交付點] [Implementation／Local Evidence Complete in Selected Layers; Provider CI Pending] [P1] 研發提前領料號與正式圖料同批發布
+  - 目標及定案維持 1A、2A＋用途非阻擋警示、3A、4A、5B、6B；正式版只由進版建立，已發布料號所有業務修改核准後生效。
+  - 已實作：研發無料號建圖、圖中提前領號、正式圖面及全部直接製造 Draft 料號的不可變審核包、整批核准／退回／回滾、已發布料號欄位／附件／預覽／關聯的工作暫存與核准生效。
+  - UI 沿用研發／正式共用三分頁、儲存／刪除／送審及核准範圍；辨識與矩陣雙向同步。辨識移交保留來源、指定歸屬與異值選擇、按需 amendment、工作漂移拒絕及審核事件指紋均已有對應回歸。
+  - 證據：原 25 項驗收分母不變。第 14 節分別記錄真實簽署本機 Principal／Next API、native PostgreSQL 18 組、實際元件瀏覽器、乾淨來源建置與 FULL 32 組。這些不是正式使用者或原生 CAD 擷取驗收；未把 API fixture 或容量阻擋的重跑記成通過。
+  - 交付：同一 PR #657；必要 provider CI 與候選部署仍待完成。依新增授權只部署正式 inactive candidate，不切一般流量；DEV-133 後續另建工作樹，僅地端完成、不部署。
+  - 發布控制：固定 candidate_only 模式沿用受保護 owner 流程，執行器拒絕 activation stages 與流量方法；637be70b8 的 planner 28 案及 release-core 294 案通過。
+  - 契約：[DEV-132 開發文件](specs/DEV-132-rd-part-number-batch-formal-release.md)。直接沿用 DEV-101 snapshot、DEV-090 relation、DEV-130 檔案門檻、DEV-098 版次及 DEV-121 權限；各證據層與未完成項見第 14 節。
 
 <a id="dev-131-shared-windows-cad-parser"></a>
 
