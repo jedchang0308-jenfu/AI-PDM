@@ -217,7 +217,7 @@ function projectionFor(
       observations: (observationsByCandidate.get(candidate.id) ?? []).map((observation) => mapObservation(observation, candidate.id, sourceById.get(observation.source_id)))
     };
   });
-  const fields = projectDrawingRecognitionReviewFields(reviewScopes(candidateDecisions), candidateDecisions, { partOwnerTargets });
+  let fields = projectDrawingRecognitionReviewFields(reviewScopes(candidateDecisions), candidateDecisions, { partOwnerTargets });
   let handoff: DrawingRecognitionPartWorkHandoffProjection | null = null;
   if (handoffEvent) {
     try {
@@ -233,6 +233,14 @@ function projectionFor(
           workMutationCount: Number(parsed.workMutationCount ?? 0),
           unchangedCount: Number(parsed.unchangedCount ?? 0),
           eventId: handoffEvent.id,
+          ...(Array.isArray(fingerprints.ownerAssignments) ? {ownerAssignments:fingerprints.ownerAssignments.map(value=>{
+            const assignment = value && typeof value === "object" ? value as Record<string,unknown> : {};
+            const partId = typeof assignment.partId === "string" ? assignment.partId : "";
+            const target = targets.find(value=>value && typeof value === "object" && value.partId===partId) as Record<string,unknown> | undefined;
+            const part = Array.isArray(fingerprints.parts) ? fingerprints.parts.find(value=>value && typeof value === "object" && value.id===partId) as Record<string,unknown> | undefined : undefined;
+            return {candidateId:typeof assignment.candidateId === "string" ? assignment.candidateId : "",partId,
+              partNumber:typeof target?.partNumber === "string" ? target.partNumber : "",recordStatus:typeof part?.recordStatus === "string" ? part.recordStatus : ""};
+          })} : {}),
           targets: targets.filter((target): target is Record<string, unknown> => Boolean(target && typeof target === "object")).map((target) => ({
             partId: String(target.partId ?? ""), partNumber: String(target.partNumber ?? ""),
             result: ["created", "updated", "already_current", "already_in_work"].includes(String(target.result)) ? String(target.result) as DrawingRecognitionPartWorkHandoffProjection["targets"][number]["result"] : "already_current",
@@ -241,6 +249,14 @@ function projectionFor(
         };
       }
     } catch { handoff = null; }
+  }
+  if (handoff?.ownerAssignments?.length) {
+    const assignments = new Map(handoff.ownerAssignments.map(entry=>[entry.candidateId,entry]));
+    const decisions = candidateDecisions.map(candidate=>assignments.has(candidate.id)
+      ? {...candidate,proposedOwnerType:"part_number",proposedOwnerId:assignments.get(candidate.id)!.partId} : candidate);
+    const frozenIds = new Set(handoff.ownerAssignments.map(entry=>entry.partId));
+    const frozenOwners: RecognitionPartOwnerTarget[] = handoff.ownerAssignments.map(entry=>({id:entry.partId,partNumber:entry.partNumber,recordStatus:entry.recordStatus,source:"context"}));
+    fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions),decisions,{partOwnerTargets:[...partOwnerTargets.filter(entry=>!frozenIds.has(entry.id)),...frozenOwners]});
   }
   return {
     schemaVersion: DRAWING_RECOGNITION_REVIEW_PROJECTION_SCHEMA,

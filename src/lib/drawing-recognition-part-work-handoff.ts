@@ -151,6 +151,12 @@ export async function deriveRecognitionPlan(input: {
   const projection = await new DrawingRecognitionAsyncRepository(input.client).getProjection(input.sessionId, input.companyId);
   const eligible = input.eligibleParts.map((part): HandoffEligiblePart => ({ id: part.id, partNumber: part.partNumber, partName: part.partName, partRootId: part.partRootId }));
   const partMap = new Map(input.eligibleParts.map((part) => [part.id, part]));
+  const assignments = new Map((input.draft.ownerAssignments ?? []).map(entry => [entry.candidateId, entry.partId]));
+  for (const [candidateId, partId] of assignments) {
+    const candidate = projection.candidates.find(entry => entry.id === candidateId);
+    if (!partMap.has(partId) || !candidate || candidate.category !== "part_attribute" || !normalizeHandoffFieldKey(candidate.fieldKey)
+      || ["ignored", "deferred"].includes(candidate.reviewState)) throw error("RECOGNITION_HANDOFF_PART_INVALID", "適用料號或來源不在目前可帶入範圍。", 422);
+  }
   const common = new Map<string, PlannedField>();
   const overrides = new Map<string, PlannedField>();
   const candidateLink = new Map<string, string>();
@@ -170,13 +176,14 @@ export async function deriveRecognitionPlan(input: {
     const value = text(candidate.proposedValue ?? candidate.normalizedValue);
     const candidateEntry = { fieldKey, intent: "value" as const, value };
     const observations = candidate.observations ?? [];
-    const resolutions = (observations.length ? observations : candidate.proposedOwnerId || candidate.applicabilityScope !== "overall" ? [{ rawText: null, configurationName: null }] : [])
+    const assignedPartId = assignments.get(candidate.id);
+    const resolutions = (observations.length ? observations : assignedPartId || candidate.proposedOwnerId || candidate.applicabilityScope !== "overall" ? [{ rawText: null, configurationName: null }] : [])
       .map((observation) => resolveHandoffEvidenceOwner({
           rawText: observation.rawText,
           configurationName: observation.configurationName,
           applicabilityScope: candidate.applicabilityScope,
-          candidateOwnerId: candidate.proposedOwnerId,
-          candidateOwnerVerified: candidate.proposedOwnerType === "part_number"
+          candidateOwnerId: assignedPartId ?? candidate.proposedOwnerId,
+          candidateOwnerVerified: Boolean(assignedPartId) || candidate.proposedOwnerType === "part_number"
             && ["accepted", "corrected", "mapped"].includes(candidate.reviewState)
             && partMap.has(candidate.proposedOwnerId ?? ""),
           eligibleParts: eligible
@@ -357,12 +364,15 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
       await input.faultInjector?.("before_event");
       await tx.execute(`INSERT INTO drawing_recognition_formalization_events (
         id, session_id, company_id, actor_id, idempotency_key, impact_fingerprint, target_fingerprints_json,
-        applied_changes_json, exclusions_json, result_json, created_at
+        applied_changes_json, exclusions_json, result_json, created_at${tx.kind === "postgres" ? ", actor_principal_id" : ""}
       ) VALUES (:id, :sessionId, :companyId, :actorId, :idempotencyKey, :impactFingerprint, :targetFingerprintsJson,
-        :appliedChangesJson, :exclusionsJson, :resultJson, CURRENT_TIMESTAMP)`, {
+        :appliedChangesJson, :exclusionsJson, :resultJson, CURRENT_TIMESTAMP${tx.kind === "postgres" ? ", :actorPrincipalId" : ""})`, {
         id: eventId, sessionId: input.sessionId, companyId: input.companyId, actorId: input.actorId,
+        actorPrincipalId: verified?.session.principalId ?? null,
         idempotencyKey: input.metadata.idempotencyKey, impactFingerprint: sha256Canonical({ sessionId: input.sessionId, draftHash, relation: scope.relationScopeFingerprint }),
-        targetFingerprintsJson: JSON.stringify({ sourceSetFingerprint: scope.session.source_set_fingerprint, relationScopeFingerprint: scope.relationScopeFingerprint, parts: scope.parts.map((part) => ({ id: part.id, formalRowVersion: part.formalRowVersion })) }),
+        targetFingerprintsJson: JSON.stringify({ sourceSetFingerprint: scope.session.source_set_fingerprint, relationScopeFingerprint: scope.relationScopeFingerprint,
+          ...(draft.ownerAssignments?.length ? {ownerAssignments:draft.ownerAssignments} : {}),
+          parts: scope.parts.map((part) => ({ id: part.id, formalRowVersion: part.formalRowVersion, recordStatus:part.recordStatus })) }),
         appliedChangesJson: JSON.stringify(appliedChanges), exclusionsJson: JSON.stringify([]), resultJson: JSON.stringify(eventResult)
       });
       await input.faultInjector?.("before_link");
@@ -381,12 +391,23 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
 }
 
 
-export async function getDrawingRecognitionPartWorkHandoffProjection(input: { sessionId: string; companyId: string; client?: AsyncDatabaseClient }) {
+export async function getDrawingRecognitionPartWorkHandoffProjection(input: { sessionId: string; companyId: string; client?: AsyncDatabaseClient; draft?: unknown;
+  expected?: { rowVersion: number; sourceSetFingerprint: string; relationScopeFingerprint: string; workScopeFingerprint: string } }) {
   const client = input.client ?? getAsyncDatabaseClient();
   const scope = await new DrawingRecognitionPartWorkHandoffAsyncRepository(client).readScope({ companyId: input.companyId, sessionId: input.sessionId });
   if (!scope.session) throw error("RECOGNITION_SESSION_NOT_FOUND", "找不到辨識工作。", 404);
   if (!scope.parts) throw error("RECOGNITION_HANDOFF_SCOPE_LIMIT", "關聯料號超過一次移交上限。", 422);
-  const plan = await deriveRecognitionPlan({ client, sessionId: input.sessionId, companyId: input.companyId, eligibleParts: scope.parts, draft: { commonValues: [], overrides: [] } });
+  if (input.expected) {
+    if (Number(scope.session.row_version) !== input.expected.rowVersion) throw error("RECOGNITION_SESSION_STALE", "辨識內容已更新，請重新載入。", 409);
+    const source = await new DrawingRecognitionAsyncRepository(client).readCurrentSourceBasis({companyId:input.companyId,sourceContextType:scope.session.source_context_type,sourceContextId:scope.session.source_context_id});
+    if (source.sourceSetFingerprint !== input.expected.sourceSetFingerprint || scope.session.source_set_fingerprint !== input.expected.sourceSetFingerprint) throw error("RECOGNITION_SOURCE_SET_STALE", "辨識來源已變更，請重新載入。", 409);
+    if (scope.relationScopeFingerprint !== input.expected.relationScopeFingerprint) throw error("RECOGNITION_RELATION_SCOPE_STALE", "製造關聯已變更，請重新載入。", 409);
+    if (scope.workScopeFingerprint !== input.expected.workScopeFingerprint) throw error("RECOGNITION_HANDOFF_WORK_CONFLICT", "料號工作已更新，請重新載入並確認工作值。", 409);
+  }
+  let draft: HandoffDraft;
+  try { draft = input.draft === undefined ? { commonValues: [], overrides: [] } : parseHandoffDraft(input.draft); }
+  catch { throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "帶入欄位設定無效，請重新確認。", 400); }
+  const plan = await deriveRecognitionPlan({ client, sessionId: input.sessionId, companyId: input.companyId, eligibleParts: scope.parts, draft });
   const labels: Record<string, string> = { material: "材質", color: "顏色", surface_finish: "表面處理", variant_note: "版本備註" };
   const commonFields = [...plan.common.entries()].map(([fieldKey, entry]) => ({ fieldKey, label: labels[fieldKey] ?? fieldKey, intent: entry.intent, value: entry.value, origin: entry.sourceCandidateId ? "recognition_overall" : "unset", exceptionCount: [...plan.overrides.keys()].filter((key) => key.endsWith(`:${fieldKey}`)).length }));
   const exceptions = [...plan.overrides.entries()].map(([key, entry]) => {

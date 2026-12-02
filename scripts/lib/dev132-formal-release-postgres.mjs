@@ -31,6 +31,11 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   const original = await matrixRepo.getMatrix(scope)
   const selected = original.cells[0]
   const workBefore = await drawings.readWork(database, companyId, formal.workId)
+  // Bind evidence while editable; the later handoff test reuses this exact controlled file.
+  await database.execute(`INSERT INTO file_assets(id,file_name,file_ext,content_hash,linked_entity_type,linked_entity_id)
+    VALUES ('dev132-handoff-source','A0054-M01.SLDDRW','SLDDRW',:hash,'drawing_revision',:revisionId)`,{hash:'a'.repeat(64),revisionId:workBefore.revision_id})
+  await database.execute(`INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,role_source,is_primary)
+    VALUES ('dev132-handoff-source-binding',:companyId,:revisionId,'dev132-handoff-source','drawing_2d','system',1)`,{companyId,revisionId:workBefore.revision_id})
   const verified = { profile: { companyId, pdmUserId: userId },
     session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal' },
     permissions: { scopes: [['global',null]], permissions: { 'action:numbering.workspace.update:1': [[0,true,'editor','fixture']] } } }

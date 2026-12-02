@@ -20,6 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       actorId: access.actor.pdmUserId,
       roles: recognitionRoles(access),
       expectedRowVersion,
+      ...(body.destination === "part_work" ? {destination:"part_work" as const} : {}),
       metadata: access.metadata
     });
     return NextResponse.json(result, { status: 201, headers: { "cache-control": "private, no-store" } });

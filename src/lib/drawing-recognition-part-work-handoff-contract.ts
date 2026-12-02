@@ -37,6 +37,8 @@ export type HandoffOverride = HandoffDraftValue & {
 export type HandoffDraft = {
   commonValues: HandoffDraftValue[];
   overrides: HandoffOverride[];
+  /** Per-transfer target choice; never rewrites the source candidate or observation. */
+  ownerAssignments?: Array<{ candidateId: string; partId: string }>;
 };
 
 export type HandoffEligiblePart = {
@@ -78,14 +80,23 @@ export function parseHandoffDraft(value: unknown): HandoffDraft {
   const raw = value as Record<string, unknown>;
   const commonRaw = raw.commonValues ?? raw.common_values;
   const overridesRaw = raw.overrides;
+  const ownersRaw = raw.ownerAssignments ?? [];
   if (!Array.isArray(commonRaw) || !Array.isArray(overridesRaw) || commonRaw.length > 4 || overridesRaw.length > 400) throw new Error("RECOGNITION_HANDOFF_DRAFT_INVALID");
   const commonValues = commonRaw.map((entry) => parseValue(entry, false) as HandoffDraftValue);
   const overrides = overridesRaw.map((entry) => parseValue(entry, true) as HandoffOverride);
+  if (!Array.isArray(ownersRaw) || ownersRaw.length > 400) throw new Error("RECOGNITION_HANDOFF_OWNER_INVALID");
+  const ownerAssignments = ownersRaw.map(entry => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("RECOGNITION_HANDOFF_OWNER_INVALID");
+    const { candidateId, partId } = entry as Record<string, unknown>;
+    if (![candidateId, partId].every(id => typeof id === "string" && /^[A-Za-z0-9._:/-]{1,200}$/u.test(id))) throw new Error("RECOGNITION_HANDOFF_OWNER_INVALID");
+    return { candidateId: candidateId as string, partId: partId as string };
+  });
+  if (new Set(ownerAssignments.map(entry => entry.candidateId)).size !== ownerAssignments.length) throw new Error("RECOGNITION_HANDOFF_DUPLICATE_OWNER");
   const seenCommon = new Set<string>();
   for (const entry of commonValues) { if (seenCommon.has(entry.fieldKey)) throw new Error("RECOGNITION_HANDOFF_DUPLICATE_FIELD"); seenCommon.add(entry.fieldKey); }
   const seenOverrides = new Set<string>();
   for (const entry of overrides) { const key = `${entry.partId}:${entry.fieldKey}`; if (seenOverrides.has(key)) throw new Error("RECOGNITION_HANDOFF_DUPLICATE_OVERRIDE"); seenOverrides.add(key); }
-  return { commonValues, overrides };
+  return { commonValues, overrides, ...(ownerAssignments.length ? { ownerAssignments } : {}) };
 }
 
 function parseValue(value: unknown, override: boolean): HandoffDraftValue | HandoffOverride {
@@ -106,6 +117,7 @@ function parseValue(value: unknown, override: boolean): HandoffDraftValue | Hand
 export function handoffDraftHash(draft: HandoffDraft) {
   return sha256Canonical({
     schemaVersion: DRAWING_RECOGNITION_HANDOFF_SCHEMA,
+    ...(draft.ownerAssignments?.length ? { ownerAssignments: [...draft.ownerAssignments].sort((a,b) => a.candidateId.localeCompare(b.candidateId)) } : {}),
     commonValues: [...draft.commonValues].sort((a, b) => a.fieldKey.localeCompare(b.fieldKey)),
     overrides: [...draft.overrides].sort((a, b) => `${a.partId}:${a.fieldKey}`.localeCompare(`${b.partId}:${b.fieldKey}`))
   });

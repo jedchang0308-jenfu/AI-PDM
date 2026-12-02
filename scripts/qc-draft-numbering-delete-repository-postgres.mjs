@@ -134,8 +134,10 @@ try {
     await admin.query(declaration)
   }
   await admin.query(fs.readFileSync(path.join(pgDir, '065_dev121_principal_security_subject.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '073_dev121_drawing_recognition_initiator_principal.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '079_dev122_canonical_review_lifecycle.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '082_dev122_openswx_auxiliary_jobs.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '088_dev123_recognition_job_authority.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '102_draft_numbering_delete_terminal_openswx.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '107_dev121_shared_work_review.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
@@ -209,9 +211,9 @@ try {
   await admin.query(`INSERT INTO ai_pdm_core.drawing_recognition_sessions
       (id,company_id,source_context_type,source_context_id,source_lineage_key,drawing_id,drawing_revision_id,
        source_set_fingerprint,deduplication_key,status,session_purpose,attempt_count,locked_by,locked_at,heartbeat_at,
-       row_version,created_by)
+       row_version,created_by,initiator_principal_id)
     VALUES ('qc-recognition-session',$1,'drawing_revision','qc-revision','qc-canonical-drawing:qc-revision',
-       'qc-canonical-drawing','qc-revision',$2,'qc-recognition-dedup','queued','recognition',0,NULL,NULL,NULL,7,$3)`,
+       'qc-canonical-drawing','qc-revision',$2,'qc-recognition-dedup','queued','recognition',0,NULL,NULL,NULL,7,$3,'qc-principal')`,
   [owner.companyId, 'b'.repeat(64), owner.userId])
   const openswxInitiator = JSON.stringify({ companyId: owner.companyId, principalId: 'qc-principal', pdmUserId: owner.userId,
     employeeId: 'qc-employee', identityIssuer: 'https://issuer.invalid', identitySubject: 'qc-subject',
@@ -296,9 +298,9 @@ try {
       formalized_by=:ownerId, row_version=row_version+1 WHERE id='qc-recognition-session'`, { ownerId: owner.userId })
     await tx.execute(`INSERT INTO ai_pdm_core.drawing_recognition_formalization_events
       (id,session_id,company_id,actor_id,idempotency_key,impact_fingerprint,target_fingerprints_json,
-       applied_changes_json,exclusions_json,result_json)
+       applied_changes_json,exclusions_json,result_json,actor_principal_id)
       VALUES ('qc-formalization-event','qc-recognition-session',:companyId,:ownerId,'qc-formalization',
-       :fingerprint,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb,'{}'::jsonb)`,
+       :fingerprint,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb,'{}'::jsonb,'qc-principal')`,
     { companyId: owner.companyId, ownerId: owner.userId, fingerprint: 'd'.repeat(64) })
   })
 

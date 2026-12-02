@@ -339,6 +339,7 @@ export async function createDrawingRecognitionAmendment(input: {
   actorId: string;
   roles: string[];
   expectedRowVersion?: number;
+  destination?: "part_work";
   metadata: PdmCommandMetadata;
   client?: AsyncDatabaseClient;
 }) {
@@ -357,7 +358,7 @@ export async function createDrawingRecognitionAmendment(input: {
     commandName: "drawing_recognition.amendment.create.v1",
     idempotencyKey: input.metadata.idempotencyKey,
     actor: input.metadata.actor,
-    payload: { sessionId: input.sessionId, expectedRowVersion }
+    payload: { sessionId: input.sessionId, expectedRowVersion, ...(input.destination ? {destination:input.destination} : {}) }
   });
   const execution = await executePdmCommandWithOutbox({
     client,
@@ -365,6 +366,7 @@ export async function createDrawingRecognitionAmendment(input: {
     idempotencyPayload: command.payload,
     principalRequest: input.metadata.principalRequest,
     principalAuthorization: input.metadata.principalAuthorization,
+    inVerifiedSnapshot: input.metadata.inVerifiedSnapshot,
     execute: async (transaction, primaryDecision, verified) => {
       const transactionalRepository = new DrawingRecognitionAsyncRepository(transaction);
       const current = await transactionalRepository.assertSessionScope({
@@ -376,7 +378,8 @@ export async function createDrawingRecognitionAmendment(input: {
       });
       if (current.status !== "formalized") throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_NOT_ALLOWED", "只有已寫入 PDM 的辨識結果可以建立編輯版本。", 409);
       if (Number(current.row_version) !== expectedRowVersion) throw new DrawingRecognitionError("RECOGNITION_SESSION_STALE", "辨識內容已被更新，請重新載入。", 409);
-      await transactionalRepository.assertRecognitionWriteLifecycle(current);
+      if (input.destination === "part_work") await transactionalRepository.assertPartWorkAmendmentLifecycle(current);
+      else await transactionalRepository.assertRecognitionWriteLifecycle(current);
       const projection = await transactionalRepository.getProjection(current.id, input.companyId);
       const successor = await transactionalRepository.createSession({
         companyId: input.companyId,
@@ -390,6 +393,7 @@ export async function createDrawingRecognitionAmendment(input: {
         drawingRevisionId: projection.drawingRevisionId,
         supersedesSessionId: current.id,
         sessionPurpose: "amendment",
+        ...(input.destination === "part_work" ? {partWorkOnly:true} : {}),
         evidenceOriginSessionId: current.evidence_origin_session_id ?? current.id
       });
       return { session: successor, parentSessionId: current.id };

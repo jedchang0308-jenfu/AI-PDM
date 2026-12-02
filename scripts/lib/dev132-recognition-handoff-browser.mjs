@@ -55,7 +55,8 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
         VALUES (?,?,?,'part_attribute','material','材質',?,?,'overall','changed','high','accepted',?)`)
         .run('candidate-' + index, sessionId, ids.company, value, value, 'group-' + index);
     }
-    if (mode === 'assign_owner') db.prepare("UPDATE drawing_recognition_candidates SET proposed_owner_type='part_number',proposed_owner_id=NULL,applicability_scope='per_part',review_state='proposed'").run();
+    if (['assign_owner','controlled_source'].includes(mode)) db.prepare("UPDATE drawing_recognition_candidates SET proposed_owner_type='part_number',proposed_owner_id=NULL,applicability_scope='per_part',review_state='proposed'").run();
+    if (mode === 'controlled_source') db.prepare("UPDATE drawing_revisions SET lifecycle_state='rd_controlled',controlled_at=CURRENT_TIMESTAMP WHERE id=?").run(revisionId);
     if (mode === 'zero_parts') db.prepare("UPDATE drawing_part_links SET link_type='reference' WHERE drawing_number_id=?").run(ids.drawingNumber);
     async function projection(id = sessionId) {
       return { session: { ...await new DrawingRecognitionAsyncRepository(client).getProjection(id, ids.company),
@@ -69,7 +70,8 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
         draft:{commonValues:[],overrides:[{partId:ids.part,fieldKey:'material',intent:'value',value:'SUS304',conflictResolution:'use_recognition'}]},
         metadata:{actor,idempotencyKey:'dev132-browser-initial'},access:{canCreate:true,canUpdate:true,canEditNonOwned:false},client});
     }
-    await page.route('**/api/pdm/drawing-revision-works/work', route => route.fulfill({ json: { data: { ...work, revisionId }, meta: { contractToken: 'fixture-contract' } } }));
+    await page.route('**/api/pdm/drawing-revision-works/work', route => route.fulfill({ json: { data: { ...work, revisionId,
+      ...(mode==='controlled_source'?{readonly:true,interaction:{mode:'owner_edit',basisState:'current',canMutateContent:false,canSubmit:false,canCancel:false,canApprove:false,canReturn:false,reasonCode:null}}:{}) }, meta: { contractToken: 'fixture-contract' } } }));
     await page.route('**/api/numbering/**/recognition-session', async route => {
       const body = await projection();
       // The summary endpoint carries the source IDs separately from full evidence.
@@ -92,10 +94,18 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     });
     await page.route('**/api/numbering/recognition-sessions/' + sessionId + '/handoff', async route => {
       const body = route.request().postDataJSON();
-      requests.push(body);
       try {
+        const draft = {commonValues:body.commonValues,overrides:body.overrides,ownerAssignments:body.ownerAssignments};
+        if (body.previewOnly) {
+          const preview = await getDrawingRecognitionPartWorkHandoffProjection({sessionId,companyId:ids.company,client,draft,
+            expected:{rowVersion:body.expectedRowVersion,sourceSetFingerprint:body.expectedSourceSetFingerprint,
+              relationScopeFingerprint:body.expectedRelationScopeFingerprint,workScopeFingerprint:body.expectedWorkScopeFingerprint}});
+          assert.equal(db.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count,0);
+          return await route.fulfill({json:{preview}});
+        }
+        requests.push(body);
         const handoff = await handoffDrawingRecognitionToPartWorks({ sessionId, companyId: ids.company, actorId: ids.owner,
-          ...body, draft: { commonValues: body.commonValues, overrides: body.overrides },
+          ...body, draft,
           metadata: { actor, idempotencyKey: route.request().headers()['idempotency-key'] },
           access: { canCreate: true, canUpdate: true, canEditNonOwned: false }, client });
         await route.fulfill({ json: { handoff } });
@@ -122,12 +132,13 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     }
     if (mode === 'zero_parts') await page.getByText('辨識原文已儲存',{exact:true}).waitFor();
     else await save.waitFor();
-    if (mode === 'assign_owner') {
+    if (['assign_owner','controlled_source'].includes(mode)) {
+      if(mode==='controlled_source') assert.equal(await page.getByRole('button',{name:'上傳 PDF 以辨識圖框與文字',exact:true}).count(),0);
       await page.getByLabel('材質 SUS304適用料號',{exact:true}).selectOption(ids.part);
       await page.getByLabel('A0002-P01 材質工作值衝突').waitFor();
       const owner = db.prepare("SELECT proposed_owner_id,review_state FROM drawing_recognition_candidates WHERE id='candidate-0'").get();
-      assert.equal(owner.proposed_owner_id,ids.part);
-      assert.equal(owner.review_state,'corrected');
+      assert.equal(owner.proposed_owner_id,null);
+      assert.equal(owner.review_state,'proposed');
     }
     if (mode === 'zero_parts') {
       assert.equal(await page.getByLabel('材質帶入值',{exact:true}).inputValue(),'SUS304 ／ TBD');
@@ -160,6 +171,10 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     assert.equal(stored.customSpecification, '保留規格');
     const override = requests[0].overrides.find(entry => entry.partId === ids.part && entry.fieldKey === 'material');
     assert.equal(override.conflictResolution, choice);
+    if (['assign_owner','controlled_source'].includes(mode)) {
+      assert.deepEqual(requests[0].ownerAssignments,[{candidateId:'candidate-0',partId:ids.part}]);
+      assert.equal(db.prepare("SELECT proposed_owner_id FROM drawing_recognition_candidates WHERE id='candidate-0'").get().proposed_owner_id,null);
+    }
     assert.ok(requests[0].expectedWorkScopeFingerprint);
     if (mode === 'stale_work') {
       assert.equal(failure?.code, 'RECOGNITION_HANDOFF_WORK_CONFLICT');

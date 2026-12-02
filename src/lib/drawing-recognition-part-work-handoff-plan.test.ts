@@ -50,6 +50,19 @@ it("requires a Part owner for unanchored per-part evidence instead of expanding 
   expect(plan.overrides.size).toBe(0);
   expect(plan.ownerConflicts).toEqual([{ candidateId: "candidate-0", fieldKey: "material", value: "SUS304" }]);
 });
+it("resolves a per-transfer owner without changing the source candidate decision", async () => {
+  candidates("material", [["proposed","SUS304"]], "展開 SUS304");
+  const plan = await deriveRecognitionPlan({...input,eligibleParts,draft:{commonValues:[],overrides:[],ownerAssignments:[{candidateId:"candidate-0",partId:"p1"}]}});
+  expect(plan.blockers).toEqual([]);
+  expect(plan.overrides.get("p1:material")).toMatchObject({value:"SUS304",sourceCandidateId:"candidate-0"});
+  expect(DrawingRecognitionAsyncRepository.prototype.getProjection).toHaveBeenCalledTimes(1);
+});
+it.each([{candidateId:"candidate-0",partId:"not-manufacturing"},{candidateId:"missing-source",partId:"p1"}])(
+  "rejects an owner assignment outside the verified source and manufacturing sets: %j", async assignment => {
+    candidates("material", [["proposed","SUS304"]], "展開 SUS304");
+    await expect(deriveRecognitionPlan({...input,eligibleParts,draft:{commonValues:[],overrides:[],ownerAssignments:[assignment]}}))
+      .rejects.toMatchObject({code:"RECOGNITION_HANDOFF_PART_INVALID"});
+  });
 it("accepts a human-reviewed eligible owner even when raw configuration text contains no Part code", async () => {
   vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue({ candidates: [{
     id: "mapped", category: "part_attribute", fieldKey: "material", proposedValue: "不鏽鋼SUS304",

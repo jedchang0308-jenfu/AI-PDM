@@ -98,7 +98,10 @@ try{
     results.push({scenario:'part-relation-sync',width,passed:true});
     await page.close();
   }
-  for (const width of [1440,390]) for (const mode of ['keep_work','use_recognition','source_choice','stale_work','zero_parts','assign_owner','reopen']) {
+  const handoffModes = ['keep_work','use_recognition','source_choice','stale_work','zero_parts','assign_owner','controlled_source','reopen'];
+  const selectedMode = process.env.DEV132_HANDOFF_MODE;
+  assert.ok(!selectedMode || handoffModes.includes(selectedMode),'unknown handoff scenario');
+  for (const width of [1440,390]) for (const mode of selectedMode ? [selectedMode] : handoffModes) {
     const page = await browser.newPage({viewport:{width,height:900}});
     page.on('pageerror',error=>errors.push(error.message));
     try {
@@ -108,7 +111,7 @@ try{
     finally { await page.close(); }
   }
   assert.deepEqual(errors,[]);
-  await fs.writeFile(path.join(output,process.env.DEV132_HANDOFF_ONLY?'result-handoff.json':'result.json'),JSON.stringify({scope:'UI fixtures; recognition-handoff adds real isolated SQLite domain transactions and persisted readback. Next route and Principal admission require separate evidence.',results,calls,errors},null,2));
+  await fs.writeFile(path.join(output,selectedMode?`result-handoff-${selectedMode}.json`:process.env.DEV132_HANDOFF_ONLY?'result-handoff.json':'result.json'),JSON.stringify({scope:'UI fixtures; recognition-handoff adds real isolated SQLite domain transactions and persisted readback. Next route and Principal admission require separate evidence.',results,calls,errors},null,2));
   console.log(JSON.stringify({passed:results.length,output}));
 }finally{
   await browser?.close();if(server?.listening)await new Promise(resolve=>server.close(resolve));

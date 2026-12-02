@@ -3,6 +3,7 @@ import { sha256Canonical } from "@/lib/drawing-recognition-hash";
 import { DRAWING_RECOGNITION_HANDOFF_MAX_PARTS, type HandoffEligiblePart } from "@/lib/drawing-recognition-part-work-handoff-contract";
 
 export type HandoffScopePart = HandoffEligiblePart & {
+  recordStatus: string;
   formalRowVersion: number;
   formalPayload: Record<string, unknown>;
   workId: string | null;
@@ -71,7 +72,7 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
       return { session, parts: null, relationScopeFingerprint: "limit-exceeded", relationId: session.drawing_id };
     }
     const parts = rows.map((row): HandoffScopePart => ({
-      id: row.id, partNumber: row.part_number, partName: row.part_name, partRootId: row.part_root_id,
+      id: row.id, partNumber: row.part_number, partName: row.part_name, partRootId: row.part_root_id, recordStatus: row.record_status,
       formalRowVersion: Number(row.formal_row_version ?? 1),
       formalPayload: {
         partName: row.part_name, itemKind: row.item_kind, customSpecification: row.custom_specification,

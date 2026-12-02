@@ -118,11 +118,22 @@ export type DrawingRecognitionPartWorkHandoffProjection = {
   unchangedCount: number;
   eventId: string | null;
   targets: Array<{ partId: string; partNumber: string; result: "created" | "updated" | "already_current" | "already_in_work"; workId?: string | null; rowVersion?: number | null }>;
+  ownerAssignments?: Array<{candidateId:string;partId:string;partNumber:string;recordStatus:string}>;
 };
 
 export function isDrawingRecognitionPartWorkHandoffProjection(value: unknown, options?: { allowHistoricalMissingFingerprint?: boolean }): value is DrawingRecognitionPartWorkHandoffProjection {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Record<string, unknown>;
+  if (candidate.ownerAssignments !== undefined) {
+    if (!Array.isArray(candidate.ownerAssignments) || !Array.isArray(candidate.targets)) return false;
+    const ids = new Set<string>();
+    for (const assignment of candidate.ownerAssignments) {
+      if (!assignment || typeof assignment !== "object" || ["candidateId","partId","partNumber","recordStatus"].some(key=>typeof assignment[key]!=="string" || !assignment[key].trim())
+        || ids.has(assignment.candidateId) || !candidate.targets.some(target=>target && typeof target === "object" && target.partId===assignment.partId && target.partNumber===assignment.partNumber)
+        || ["Obsolete","Merged","MainDrawingInvalid"].includes(assignment.recordStatus)) return false;
+      ids.add(assignment.candidateId);
+    }
+  }
   return candidate.schemaVersion === 2 && candidate.destination === "part_work" && typeof candidate.relationScopeFingerprint === "string"
     && (Boolean(candidate.relationScopeFingerprint.trim()) || options?.allowHistoricalMissingFingerprint === true)
     && Number.isInteger(candidate.eligiblePartCount);

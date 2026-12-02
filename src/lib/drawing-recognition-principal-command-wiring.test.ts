@@ -6,7 +6,7 @@ import { createPlatformActorContext, type PdmCommandMetadata } from "@/lib/platf
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(), assertSessionScope: vi.fn(), calculateImpact: vi.fn(),
   applyFormalization: vi.fn(), requirePostRelease: vi.fn(),
-  assertRecognitionWriteLifecycle: vi.fn(), getProjection: vi.fn(), createSession: vi.fn(),
+  assertRecognitionWriteLifecycle: vi.fn(), assertPartWorkAmendmentLifecycle: vi.fn(), getProjection: vi.fn(), createSession: vi.fn(),
   commit: vi.fn(), saveDecisions: vi.fn()
 }));
 vi.mock("@/lib/platform-command-service", () => ({ executePdmCommandWithOutbox: mocks.execute }));
@@ -16,6 +16,7 @@ vi.mock("@/lib/repositories/drawing-recognition-async-repository", () => ({
     calculateImpact = mocks.calculateImpact;
     applyFormalization = mocks.applyFormalization;
     assertRecognitionWriteLifecycle = mocks.assertRecognitionWriteLifecycle;
+    assertPartWorkAmendmentLifecycle = mocks.assertPartWorkAmendmentLifecycle;
     getProjection = mocks.getProjection;
     createSession = mocks.createSession;
     commit = mocks.commit;
@@ -155,6 +156,16 @@ describe("recognition commands retain the verified Principal context", () => {
       companyId, actorId: pdmUserId, initiatorPrincipalId: principalId,
       supersedesSessionId: sessionId, sessionPurpose: "amendment"
     }));
+  });
+
+  it("creates a Part-work-only successor without rewriting controlled source candidates", async () => {
+    mocks.assertSessionScope.mockResolvedValue({id:sessionId,status:"formalized",row_version:1,evidence_origin_session_id:null});
+    mocks.getProjection.mockResolvedValue({sourceContextType:"drawing_revision",sourceContextId:"revision",sources:[],drawingId:"drawing",drawingRevisionId:"revision"});
+    mocks.createSession.mockResolvedValue({id:"successor"});
+    mocks.execute.mockImplementationOnce(async input=>({result:await input.execute(snapshot,{allowed:true,roleCode:"rd"},verified),reusedFromCommandReceipt:false}));
+    await createDrawingRecognitionAmendment({sessionId,companyId,actorId:pdmUserId,roles:["rd"],expectedRowVersion:1,destination:"part_work",metadata,client:snapshot});
+    expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({partWorkOnly:true,sessionPurpose:"amendment",supersedesSessionId:sessionId}));
+    expect(mocks.saveDecisions).not.toHaveBeenCalled();
   });
 
   it("preserves the rerun initiator separately from the historical profile", async () => {

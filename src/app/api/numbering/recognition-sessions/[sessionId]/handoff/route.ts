@@ -5,7 +5,7 @@ import { recognitionJsonBody, recognitionErrorResponse } from "@/lib/drawing-rec
 import { DrawingRecognitionError, requireSafeRecognitionId } from "@/lib/drawing-recognition-contract";
 import { verifyCanonicalWorkbenchCommandContract } from "@/lib/pdm-workbench-authority-control";
 import { requireNumberingPlatformCommandAsync } from "@/lib/platform-command-context";
-import { handoffDrawingRecognitionToPartWorks } from "@/lib/drawing-recognition-part-work-handoff";
+import { getDrawingRecognitionPartWorkHandoffProjection, handoffDrawingRecognitionToPartWorks } from "@/lib/drawing-recognition-part-work-handoff";
 
 export const runtime = "nodejs";
 
@@ -30,6 +30,13 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
     if (!workFingerprint) throw inputError("缺少目前料號工作版本，請重新載入。");
     const { sessionId: rawSessionId } = await context.params;
     const sessionId = requireSafeRecognitionId(rawSessionId, "RECOGNITION_SESSION_ID_INVALID");
+    const draft = { commonValues: body.commonValues ?? body.common_values, overrides: body.overrides,
+      ...(body.ownerAssignments === undefined ? {} : {ownerAssignments:body.ownerAssignments}) };
+    if (body.previewOnly === true) {
+      const preview = await getDrawingRecognitionPartWorkHandoffProjection({ sessionId, companyId: access.company.companyId, draft,
+        expected: { rowVersion: expectedRowVersion, sourceSetFingerprint: sourceFingerprint, relationScopeFingerprint: relationFingerprint, workScopeFingerprint: workFingerprint } });
+      return NextResponse.json({ preview }, { headers: { "cache-control": "private, no-store" } });
+    }
     const result = await handoffDrawingRecognitionToPartWorks({
       sessionId,
       companyId: access.company.companyId,
@@ -38,7 +45,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       expectedSourceSetFingerprint: sourceFingerprint,
       expectedRelationScopeFingerprint: relationFingerprint,
       expectedWorkScopeFingerprint: workFingerprint,
-      draft: { commonValues: body.commonValues ?? body.common_values, overrides: body.overrides },
+      draft,
       metadata: access.metadata
     });
     return NextResponse.json({ handoff: result }, { headers: { "cache-control": "private, no-store" } });
