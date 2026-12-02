@@ -411,3 +411,11 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 
 - 提交 `763b24914` 完成上述修復。修正後 TypeScript、affected ESLint、db-boundary 及隔離建置通過；建置回報 `artifact=true; primary=true; cleanup=true`，主 SQLite 指紋仍為 `37eb1dba3d34a63bed3f68c96b5b1c311b4545722bb35d58e21ba352bff360d7`。此建置來源是當時工作副本，包含尚未提交的其他畫面調整，不作正式來源產物證明。
 - 該提交依既有 planner 選定 FULL，全部 32 組本機契約檢查通過，證據為 `output/qa/dev132-recognition-handoff/production-slice-763b24914ddf-41000-1796215624276.json`。此為 LOCAL 證據，provider CI 與完整產品 API 驗收仍依前述缺口續辦。臨時 PostgreSQL、無視窗 Edge、loopback listener 及建置目錄均由各 runner 清理；建置容量租約已釋放。
+
+### 2026-12-02 無料號研發的原文送審
+
+- 發現 Drawing-only RD 已保存的原文會因送審 reader 只取已移交 session 而未進入審核包。現在沒有有效製造對應料號時，可把已完成擷取的 Part-domain 原文封存為 `session.evidenceOnly`；仍按精確圖版與來源讀取，不建立 Part、不記載假移交，也不把原文當成正式料號屬性。
+- 新送審的 source-only 路徑須同時符合研發版、凍結矩陣沒有該圖的製造料號、沒有其他已確認卻未寫入的 Drawing-domain 欄位，以及可封存的辨識狀態。有製造對應料號或正式版不使用此例外；既有 handoff 的空指紋仍拒絕。原有封存包不改寫。
+- 無料號畫面與 source-only 審核快照直接顯示原文，沒有「需指定料號」警告；工作區顯示「辨識原文已儲存」，隱藏沒有目標的移交按鈕。普通 Part-write 審核快照仍保留歸屬警示。
+- SQLite R01–R27、native PostgreSQL 的 18 組（新增實際 Drawing-only 審核包子案例）、14 個辨識瀏覽器案例與 5 檔 74 個現行聚焦測試通過。TypeScript、affected ESLint、db-boundary 及隔離建置通過；建置 `artifact=true; primary=true; cleanup=true`，主資料指紋不變，容量租約已釋放。這些仍是本機／隔離證據，沒有把 API 身分替身記為真實 Principal 全鏈驗收。
+- 延伸測試曾誤選 `output/dev-122/...` 的三份歷史程式副本，產生 52 個與現行程式不一致的舊案例失敗。保留原始失敗紀錄；依現行 CI 已採用的產物邊界，Vitest 預設排除根目錄 `output/**`，沒有更改現行斷言、刪除歷史檔或略過現行負向案例。後續 74 案皆來自現行來源。此修正不代表整個測試套件或正式環境已驗收。

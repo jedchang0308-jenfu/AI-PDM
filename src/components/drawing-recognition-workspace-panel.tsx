@@ -355,6 +355,7 @@ function immutableSessionFromProjection(projection: DrawingRecognitionReviewProj
   });
   return {
     ...projection.session,
+    ...(projection.session.evidenceOnly ? { applicationScope: { eligibleParts: [], eligiblePartCount: 0, relationScopeFingerprint: "" } } : {}),
     sources: projection.sources.map((source) => ({ ...source })),
     candidates: projection.candidateDecisions.map((candidate) => ({ ...candidate, observations: candidate.observations.map(mapObservation) })),
     reviewGroups: projection.fields.flatMap((field) => field.scopes.map((scope) => ({ ...scope, observations: scope.observations.map(mapObservation) }))),
@@ -1216,11 +1217,11 @@ export function DrawingRecognitionWorkspacePanel({
                 <div className="dev079-recognition-save-status" role="status" aria-live="polite">
                   <CheckCircle2 size={19} aria-hidden="true" />
                   <div>
-                    <strong>{session.handoffControl?.state === "blocked" ? "有項目需要處理" : session.handoffControl?.state === "synchronized" && !hasHandoffDraftChanges ? "已儲存並帶入料號工作" : "待儲存並帶入料號工作"}</strong>
-                    <span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
-                    {session.handoffControl?.blockers.map((blocker) => <span key={blocker}>{blocker}</span>)}
+                    <strong>{eligibleParts.length === 0 ? "辨識原文已儲存" : session.handoffControl?.state === "blocked" ? "有項目需要處理" : session.handoffControl?.state === "synchronized" && !hasHandoffDraftChanges ? "已儲存並帶入料號工作" : "待儲存並帶入料號工作"}</strong>
+                    {eligibleParts.length > 0 ? <><span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
+                    {session.handoffControl?.blockers.map((blocker) => <span key={blocker}>{blocker}</span>)}</> : null}
                   </div>
-                  {session.status === "formalized" ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void openAmendment()}>編輯辨識</button> : <button type="button" className="primary-button" disabled={busy || eligibleParts.length === 0 || handoffBlocked || workConflictBlocked} onClick={() => void handoffPartWorks()}>
+                  {eligibleParts.length === 0 ? null : session.status === "formalized" ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void openAmendment()}>編輯辨識</button> : <button type="button" className="primary-button" disabled={busy || handoffBlocked || workConflictBlocked} onClick={() => void handoffPartWorks()}>
                     {busy ? "儲存並帶入中…" : "儲存並帶入料號工作"}
                   </button>}
                 </div>

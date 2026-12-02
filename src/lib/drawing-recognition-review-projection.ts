@@ -76,6 +76,8 @@ export type DrawingRecognitionReviewProjectionBody = {
     sessionPurpose?: "recognition" | "rerun" | "amendment";
     evidenceOriginSessionId?: string | null;
     status: string;
+    /** Preserved Part-domain source text, with no manufacturing Part write target. */
+    evidenceOnly?: true;
     rowVersion: number;
     warningCount: number;
     conflictCount: number;

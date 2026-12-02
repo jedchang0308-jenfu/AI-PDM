@@ -586,8 +586,8 @@ try {
   await checkReleasedPartEdit(database, allocationRepository, owner, published)
   mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
   const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
-  await checkRecognitionHandoffPostgres(database, owner, published)
-  mark('DEV-132 native recognition restores divergent work, keeps no-op unchanged, rejects stale work and rolls back late failure')
+  await checkRecognitionHandoffPostgres(database, owner, published, allocationRepository)
+  mark('DEV-132 native recognition restores divergent work, rejects drift, rolls back late failure and freezes source-only RD evidence')
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {

@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { readRecognitionManufacturingDrawingIds } from "@/lib/drawing-recognition-source-evidence";
 import {
   canonicalRecognitionFieldLabel,
   canonicalizeRecognitionSemantics,
@@ -185,7 +186,8 @@ function projectionFor(
   candidateRows: CandidateRow[],
   observations: ObservationRow[],
   partOwnerTargets: RecognitionPartOwnerTarget[],
-  handoffEvent?: HandoffEventRow | null
+  handoffEvent?: HandoffEventRow | null,
+  evidenceOnly = false
 ): DrawingRecognitionReviewProjectionBody {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const observationsByCandidate = new Map<string, ObservationRow[]>();
@@ -252,6 +254,7 @@ function projectionFor(
       sessionPurpose: session.session_purpose ?? "recognition",
       evidenceOriginSessionId: session.evidence_origin_session_id ?? null,
       status: session.status,
+      ...(evidenceOnly ? { evidenceOnly: true as const } : {}),
       rowVersion: Number(session.row_version),
       warningCount: Number(session.warning_count),
       conflictCount: fields.filter((field) => field.conflictState === "conflict").length,
@@ -284,7 +287,7 @@ function projectionFor(
 /** Batch, zero-write snapshot read. Sessions are matched to the exact Drawing revision, never latest-by-Drawing. */
 export async function readDrawingRecognitionReviewProjections(
   client: AsyncDatabaseClient,
-  input: { companyId: string; targets: Array<{ drawingId: string; revisionId: string }>; selection?: "current" | "formalized" }
+  input: { companyId: string; targets: Array<{ drawingId: string; revisionId: string }>; selection?: "current" | "formalized"; includeUnlinkedPartEvidence?: boolean }
 ) {
   const targets = [...new Map(input.targets.map((target) => [sessionKey(target.drawingId, target.revisionId), target])).values()];
   const result = new Map<string, DrawingRecognitionReviewProjectionBody>();
@@ -303,15 +306,18 @@ export async function readDrawingRecognitionReviewProjections(
   );
   const targetKeys = new Set(targets.map((target) => sessionKey(target.drawingId, target.revisionId)));
   const selected = new Map<string, SessionRow>();
+  const manufacturingDrawings = input.includeUnlinkedPartEvidence
+    ? await readRecognitionManufacturingDrawingIds(client, input.companyId, drawingIds) : null;
   for (const session of sessions) {
     if (!session.drawing_id || !session.drawing_revision_id) continue;
     const key = sessionKey(session.drawing_id, session.drawing_revision_id);
     if (!targetKeys.has(key) || selected.has(key)) continue;
-    // Embedded workbench reads the current open successor.  Review packages
-    // explicitly request the last formalized leaf, so an unsent amendment can
-    // never leak into an immutable submitted snapshot.
+    // Submitted Part changes use the last formalized leaf. Without a
+    // manufacturing Part, a review may freeze source text without claiming
+    // any Part mutation; the package readiness guard verifies that distinction.
     const eligibleStatuses = input.selection === "formalized"
-      ? ["formalized"]
+      ? input.includeUnlinkedPartEvidence && !manufacturingDrawings?.has(session.drawing_id)
+        ? ["review_ready", "extraction_partial", "ready_to_formalize", "formalized"] : ["formalized"]
       : ["queued", "extracting", "review_ready", "extraction_partial", "ready_to_formalize", "formalized"];
     if (eligibleStatuses.includes(session.status)) {
       selected.set(key, session);
@@ -371,7 +377,8 @@ export async function readDrawingRecognitionReviewProjections(
       sessionCandidates,
       observations.filter((observation) => observation.session_id === evidenceSessionId && candidateIds.has(observation.candidate_id)),
       session.drawing_id ? partOwnerTargetsByDrawing.get(session.drawing_id) ?? [] : [],
-      handoffBySession.get(session.id) ?? null
+      handoffBySession.get(session.id) ?? null,
+      Boolean(input.includeUnlinkedPartEvidence && !manufacturingDrawings?.has(session.drawing_id!))
     ));
   }
   return result;

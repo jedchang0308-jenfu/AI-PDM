@@ -120,7 +120,8 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
       if (screenshotPath) await page.locator('[data-recognition-field-key="material"]').screenshot({path:screenshotPath});
       return {mode,eventCount:1,newAmendment:true};
     }
-    await save.waitFor();
+    if (mode === 'zero_parts') await page.getByText('辨識原文已儲存',{exact:true}).waitFor();
+    else await save.waitFor();
     if (mode === 'assign_owner') {
       await page.getByLabel('材質 SUS304適用料號',{exact:true}).selectOption(ids.part);
       await page.getByLabel('A0002-P01 材質工作值衝突').waitFor();
@@ -130,9 +131,9 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     }
     if (mode === 'zero_parts') {
       assert.equal(await page.getByLabel('材質帶入值',{exact:true}).inputValue(),'SUS304 ／ TBD');
-      assert.equal(await save.isDisabled(),true);
+      assert.equal(await save.count(),0);
       await page.reload();
-      await save.waitFor();
+      await page.getByText('辨識原文已儲存',{exact:true}).waitFor();
       assert.equal(await page.getByLabel('材質帶入值',{exact:true}).inputValue(),'SUS304 ／ TBD');
       if (screenshotPath) await page.locator('[data-recognition-field-key="material"]').screenshot({path:screenshotPath});
       assert.equal(requests.length,0);

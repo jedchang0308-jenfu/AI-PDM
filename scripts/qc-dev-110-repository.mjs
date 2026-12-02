@@ -410,10 +410,26 @@ async function main() {
       && !isDrawingRecognitionPartWorkHandoffProjection({ ...missing, relationScopeFingerprint: "  " }), "missing historical basis remains readable, but blank/whitespace fails new submission integrity; immutable events are not rewritten");
   });
 
+  await withFixture("source-only-review", async ({ database, client }) => {
+    const session = "dev132-source-only-review"; insertSession(database, session);
+    database.prepare("UPDATE drawing_recognition_sessions SET source_context_type='drawing_revision',source_context_id=?,drawing_revision_id=? WHERE id=?").run(ids.rdRevision,ids.rdRevision,session);
+    database.prepare("UPDATE drawing_part_links SET link_type='reference' WHERE drawing_number_id=?").run(ids.drawingNumber);
+    insertCandidate(database,session,"dev132-source-only-304",{value:"不鏽鋼SUS304",scope:"per_part",reviewState:"proposed"});
+    insertCandidate(database,session,"dev132-source-only-tbd",{value:"TBD",scope:"per_part",reviewState:"proposed"});
+    const input = {companyId:ids.company,targets:[{drawingId:ids.drawing,revisionId:ids.rdRevision}],selection:"formalized",includeUnlinkedPartEvidence:true};
+    const key = `${ids.drawing}:${ids.rdRevision}`;
+    const projected = (await readDrawingRecognitionReviewProjections(client,input)).get(key);
+    assert.equal(projected.session.evidenceOnly,true);
+    assert.deepEqual(projected.candidateDecisions.map(candidate=>candidate.proposedValue).sort(),["TBD","不鏽鋼SUS304"].sort());
+    database.prepare("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE drawing_number_id=?").run(ids.drawingNumber);
+    check("R27", !(await readDrawingRecognitionReviewProjections(client,input)).has(key)
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count===0,
+      "unlinked RD preserves raw evidence in its review projection without pretending a Part write; adding a manufacturing Part restores the handoff requirement");
+  });
   if (failures.length) throw new Error(`DEV-110 repository failures: ${JSON.stringify(failures)}`);
-  const report = { runner: "repository", status: "PASS", denominator: 26, checks, runtimeDeclaration: { project: root, purpose: "DEV-110 isolated SQLite repository/transaction evidence", port: null, PDM_DATA_DIR: dataDir, PDM_REPOSITORY_DIR: repositoryDir, cleanupVerified: true } };
+  const report = { runner: "repository", status: "PASS", denominator: 27, checks, runtimeDeclaration: { project: root, purpose: "DEV-110 isolated SQLite repository/transaction evidence", port: null, PDM_DATA_DIR: dataDir, PDM_REPOSITORY_DIR: repositoryDir, cleanupVerified: true } };
   fs.writeFileSync(path.join(evidenceDir, "repository.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  console.log("DEV-110 repository QC PASS (R01-R26)");
+  console.log("DEV-110 repository QC PASS (R01-R27)");
 }
 
 try {

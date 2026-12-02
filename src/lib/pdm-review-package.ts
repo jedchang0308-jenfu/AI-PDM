@@ -8,6 +8,7 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
 import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-recognition-async-repository";
 import { readDrawingRecognitionReviewProjections } from "@/lib/drawing-recognition-review-snapshot";
+import { isRecognitionPartEvidenceOnly, readRecognitionManufacturingDrawingIds } from "@/lib/drawing-recognition-source-evidence";
 import type { DrawingRecognitionReviewProjectionBody } from "@/lib/drawing-recognition-review-projection";
 import type { PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import type {
@@ -187,7 +188,7 @@ async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId
   else delete payload.changeImpact;
   const files = await drawingFiles(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, workId });
   const recognitionProjection = revisionId
-    ? (await readDrawingRecognitionReviewProjections(client, { companyId: input.companyId, targets: [{ drawingId: drawing.id, revisionId }], selection: "formalized" })).get(`${drawing.id}:${revisionId}`) ?? null
+    ? (await readDrawingRecognitionReviewProjections(client, { companyId: input.companyId, targets: [{ drawingId: drawing.id, revisionId }], selection: "formalized", includeUnlinkedPartEvidence: true })).get(`${drawing.id}:${revisionId}`) ?? null
     : null;
   return {
     kind: "drawing",
@@ -320,7 +321,7 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
   const recognitionProjections = await readDrawingRecognitionReviewProjections(client, {
     companyId: input.companyId,
     targets: [...recognitionRevisionByDrawing].map(([drawingId, revisionId]) => ({ drawingId, revisionId })),
-    selection: "formalized"
+    selection: "formalized", includeUnlinkedPartEvidence: true
   });
   const filesByRevision = new Map<string, ReviewPackageFile[]>();
   for (const row of revisionFiles) {
@@ -561,11 +562,16 @@ export function assertReviewPackageRecognitionReady(value: ReviewPackageEnvelope
     if (!isReviewPackageRecognitionProjection(recognition)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_BASIS_INCOMPLETE", "辨識依據不是完整送審快照，請退回修改後重新送審", 409);
     }
-    if (recognition.session.status !== "formalized") {
-      throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_NOT_WRITTEN", "智慧辨識尚未寫入 PDM，請先按「確認寫入 PDM」後再送審", 409);
-    }
     if (recognition.handoff !== undefined && recognition.handoff !== null && !isDrawingRecognitionPartWorkHandoffProjection(recognition.handoff)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_BASIS_INCOMPLETE", "辨識移交快照格式無效，請重新載入後再送審", 409);
+    }
+    const evidenceOnly = recognition.session.evidenceOnly === true
+      && /^\d+\.[1-9]\d*$/.test(target.workspace.identity.revision ?? "")
+      && !value.matrix.cells.some(cell => cell.drawingNumber === target.workspace.identity.code && cell.relationType === "manufacturing_basis")
+      && isRecognitionPartEvidenceOnly(recognition.candidateDecisions);
+    if (evidenceOnly && ["review_ready", "extraction_partial", "ready_to_formalize", "formalized"].includes(recognition.session.status)) continue;
+    if (recognition.session.status !== "formalized") {
+      throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_NOT_WRITTEN", "智慧辨識尚未寫入 PDM，請先按「確認寫入 PDM」後再送審", 409);
     }
     if (recognition.fields.some((field) => field.blockingReason !== null)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_OWNER_UNRESOLVED", "辨識欄位仍有未完成的料號歸屬，請退回修改後重新送審", 409);
@@ -630,6 +636,13 @@ export async function assertDrawingRecognitionSubmissionReady(client: AsyncDatab
   );
   if (Number(intended?.count ?? 0) === 0) return;
   if (latest.status === "formalized") return;
+  const manufacturingDrawings = await readRecognitionManufacturingDrawingIds(client, input.companyId, [input.drawingId]);
+  if (!manufacturingDrawings.has(input.drawingId)) {
+    const candidates = await client.query<{ category: string; reviewState: string }>(
+      `SELECT category,review_state AS "reviewState" FROM drawing_recognition_candidates WHERE company_id=:companyId AND session_id=:sessionId`,
+      { companyId: input.companyId, sessionId: latest.id });
+    if (isRecognitionPartEvidenceOnly(candidates)) return;
+  }
 
   const blocker = await client.queryOne<{ count: number | string }>(
     `SELECT COUNT(*) AS count
