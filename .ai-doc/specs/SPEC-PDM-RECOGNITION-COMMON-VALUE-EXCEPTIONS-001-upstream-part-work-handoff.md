@@ -1,5 +1,7 @@
 # SPEC-PDM-RECOGNITION-COMMON-VALUE-EXCEPTIONS-001 — 智慧辨識共用值、料號例外與 Part Work 移交
 
+> 2026-12-02 **DEV-132 已同意 UI 目標修訂（尚未實作／啟用）**：[定案 UI](DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)及該文件第 6.2 節將料號欄位與矩陣改為同一份工作草稿、唯一有效匹配直接帶入及人工修改立即雙向同步，取消額外連結確認。這不取代本文件的 common／exception 屬性 handoff，也不授權用 UI 候選擴張 eligible targets：關聯須經既有 owner 持久化、重驗後才重建 scope。來源證據、Part work owner、正式值核准分界及下方歷史結果保留。
+
 - Status：`RD Implemented Locally / Human Confirmed / Full QC Passed 60/60 / Production Release Gated`
 - Date：2026-08-31
 - Owner：Dev PM

@@ -1,5 +1,7 @@
 # SPEC-PDM-DRAWING-RECOGNITION-001 - 圖面／CAD 全項辨識候選、人工審核與正式化
 
+> 2026-12-02 **DEV-132 已同意 UI 目標修訂（尚未實作／啟用）**：[定案 UI](DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)及該文件第 6.2 節規定料號唯一 exact 匹配到可操作的既有 identity 時，直接帶入關聯工作草稿；人工修正與矩陣即時雙向同步，不另按連結確認。只替換目前列，原證據保留；不自動建立 identity、不直接改寫正式屬性。server relation owner、範圍與版本重驗維持；其他辨識值仍沿用原人工核對與屬性 handoff。本註不改寫下方歷史完成紀錄。
+
 Status: DEV-082 RD Implemented / Local QA-QC Complete / OCR-082-001..044 PASS；DEV-107 RD Implemented Locally / Human Confirmed / Local QA-QC Complete 38/38 PASS / Production Release Gated；DEV-110 RD Implemented Locally / Human Confirmed / Full QC Passed 60/60 / Production Release Gated
 Authorization: 使用者已於 2026-08-20 要求把 A0002「右側版次已找到、左側卻顯示檔案屬性無法定位」缺陷寫回既有開發文件；2026-08-31 再確認取消獨立辨識核對頁、改為智慧辨識分頁內一鍵寫入，並補上送審前編輯入口，且連續要求升級開發文件。DEV-107的local產品／測試契約、SQLite schema／initializer與PostgreSQL 053 migration實作及隔離驗證已完成；同日使用者再確認DEV-110上游common＋exceptions與Part-work handoff方向並要求升級`RD Contract Ready`，後續已完成DEV-110本機實作與固定60/60工程QC。正式primary data repair、production migration、部署或 release仍未授權。
 Date: 2026-08-12; amended 2026-08-31

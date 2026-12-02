@@ -1,6 +1,6 @@
 # DEV-132：研發提前領料號與正式圖料同批發布
 
-Status: `Human Decisions Confirmed / RD Contract Ready / Not Implemented / Not Released`
+Status: `Human Decisions Confirmed / UI Baseline Approved / RD Contract Ready / Not Implemented / Not Released`
 Date: 2026-12-02
 Owner: Dev PM
 Source ID: `DEV-PDM-RD-PART-NUMBER-BATCH-FORMAL-RELEASE-001`
@@ -184,7 +184,27 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 | 已發布 Part 編輯 | 進頁建立／讀取 existing current work；所有欄位同一審核規則，操作列儲存／送審。查閱面仍開原正式資料。 |
 | 用途提醒 | 在受影響料號或使用動作旁簡短警示，可繼續；不新增說明卡、教學彈窗或第二個狀態權威。 |
 
-最新精簡互動示意為 `output/design/rd-part-release/quiet-ui/proposal.html`；畫面外的「展示情境」下拉選單只供提案瀏覽，不是產品分頁。初版 `output/design/rd-part-release/proposal.html` 留作設計演進參考，不覆蓋本節修訂。它只作版面參考，不作契約、正式 UI 或產品驗收證據；不可將示意中的自動填值當成新增人類決策。RD 必須按本節六項最終選擇實作，不能沿用原先的 5A 或 6A。
+最新精簡互動示意為 `output/design/rd-part-release/quiet-ui/proposal.html`；2026-12-02 使用者回覆「同意此版，請寫進開發文件」，確認上一輪即時雙向同步修訂後的設計。第 6.2、9.1～9.3 節為定案 UI 契約，六項業務選擇仍以第 2 節為準。示意中的模擬資料、自動填值及測試操作不構成新的產品規則或產品驗收證據。
+
+<a id="approved-ui-baseline"></a>
+
+### 9.3 已確認 UI 基準與實作交接（2026-12-02）
+
+本次確認沿用來源修訂 `27762999f` 已記錄的互動規則，不開另一份提案、不新增 DEV。RD 依下表及第 6.2 節實作，不再要求使用者重選已定案項目。
+
+| 定案項目 | 必須保留的行為／結構 |
+| --- | --- |
+| 工作區骨架 | 全頁工作區涵蓋原左側導覽；左側為主要內容，右側為目前物件欄位／檔案／辨識。頁首左側為返回與 `3D 模型｜2D 圖面｜圖料關聯`，右側為品名、圖號與版次。 |
+| 研發／正式一致 | 固定相同三分頁、元件及儲存／送審流程，只由目標版次決定必要步驟。正式版只由既有「進版」建立，不增加「正式發行準備」分頁或編輯頁底部的「建立正式版」。 |
+| 料號欄位共用 | 料號編輯與圖料關聯重用同一欄位 renderer、驗證及工作模型；同一筆料號在兩處操作應讀寫同一工作資料，不能複製成各自持久化的表單。審核以相同 renderer 的唯讀模式呈現。 |
+| 辨識立即雙向同步 | 唯一有效的既有料號直接帶入；人工修改、矩陣選用與領號後立即雙向同步，不加「連結料號」確認。替換／合併目前列，保留其他列與來源證據；工作草稿同步不等於正式值已發布。 |
+| 編輯操作列 | 沿用現有 `儲存／刪除／送審` 順序、紅框刪除鈕及範圍確認；不改藏到更多選單。料號內容仍按 Draft／Released 分界處理，並沿用未儲存離開保護。 |
+| 審核與範圍 | 使用 `審核工作台`、`核准範圍`、`核准圖面及 N 個料號`；送審前即能看見完整範圍。審核讀凍結快照，顯示核准／退回，不開另一套可編輯資料。 |
+| 介面降噪 | 以選取列、欄位狀態及就地回饋表達操作結果；不新增常駐教學、步驟條、摘要卡或沒有獨立狀態／互動的外框。研發無料號不警告，草稿超出用途僅警示。 |
+
+- **可由 RD 決定**：元件抽取、精確 DTO／schema、匹配與防競態實作、token／間距及窄版調整；須保留以上資訊順序、動作位置、同源資料與第 6.2 節語意。工程設計凍結依第 10、12 節執行，不把 UI 同意誤記為 schema／API 已完成。
+- **需回送的變更**：要改已確認的領號／審核效果、增加阻擋、改為第二次連結確認、取消雙向同步，或更動正式資料／外部系統責任時，只釐清受影響部分；不因工程細節要求重做整輪產品選擇。
+- **示意與證據邊界**：`output/design/rd-part-release/quiet-ui/` 是本機示意，未隨 Git 追蹤；接手時以本文件可獨立讀取的表格與互動契約為準。展示情境下拉選單不是產品分頁；示意中尚未接預檢的永久刪除選項不能替代實際 lifecycle 權限。初版 `output/design/rd-part-release/proposal.html` 僅留歷史參考，不得覆蓋本節。23 項原型檢查只證明模擬互動，產品驗收仍為第 13 節的 25 項條件。
 
 ## 10. 工程交接與相容性
 
@@ -222,6 +242,7 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 | [圖料工作台資料流](SPEC-PDM-DRAWING-PART-WORKBENCH-001-data-flow-security.md) | 正式發布的 Draft 製造料號改為全部納入，不再套用舊版可任意縮小子集的選項；domain ownership、不可變快照與原子發布保留。 |
 | [DEV-101 審核快照](SPEC-PDM-APPROVAL-CANONICAL-REVIEW-WORKSPACE-001-snapshot-package-and-shared-renderers.md) | 新正式批次可有多 submitted targets；原 primary-only writer 限制只留給相容舊請求。不得複製 JSX 或改讀 live 正式化。 |
 | [DEV-090 關聯權威](SPEC-PDM-INLINE-RELATION-MATRIX-001-direct-formal-edit.md) | 工程矩陣與現有元件保留；live 關聯不能改寫已發布使用基準，正式內容更新受 6B 審核約束。 |
+| [辨識候選與正式化](SPEC-PDM-DRAWING-RECOGNITION-001-candidate-review-and-formalization.md)、[DEV-110 屬性帶入料號工作](SPEC-PDM-RECOGNITION-COMMON-VALUE-EXCEPTIONS-001-upstream-part-work-handoff.md) | 第 6.2 節取代料號候選仍需另按連結確認的目標流程：唯一 exact 可用既有 identity 直接同步關聯工作草稿，不建立 identity、不改寫正式屬性。候選證據、共用值／例外與既有屬性 handoff 保留；新增關聯經 owner 持久化後才重建 eligible scope，不得把尚未儲存的 UI 料號文字當成伺服器屬性寫入授權。 |
 | [既有 lifecycle 刪除／作廢](SPEC-PDM-LIFECYCLE-ACTIONS-001-delete-restore-obsolete.md) | 保留稽核與合法 lifecycle 責任；本流程草稿持續留用，不新增自動作廢／回收，也不利用永久刪除實現轉配編號。 |
 | [DEV-130 檔案門檻](DEV-130-png-preview-optional-pdf-formal-file-gate.md) | 研發兩類原檔、正式四類必備、送審 gate 位置及不自動轉 PDF 均保留。 |
 | [DEV-098 圖號版次分支](SPEC-PDM-DRAWING-REVISION-BRANCH-LIFECYCLE-001-unified-revision-and-branch-flow.md) | branch／revision 唯一 authority、精確版次及既有可用版保持，沒有料號時不另建平行版次狀態。 |
@@ -230,7 +251,7 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 
 ## 12. 實作順序與完成判定
 
-1. **工程設計凍結**：逐 writer 與 schema 對照，確定 batch DTO、基準保存、鎖定順序及舊 reader／writer 相容矩陣；不需要再問已定案的六項產品選擇。涉及未授權外部系統或正式回填才回送受影響部分。
+1. **工程設計凍結**：逐 writer 與 schema 對照，確定 batch DTO、基準保存、鎖定順序及舊 reader／writer 相容矩陣；沿用第 9.3 節已同意的 UI，不需要再問六項產品選擇。涉及未授權外部系統或正式回填才回送受影響部分。
 2. **建立與草稿路徑**：Drawing-only、提前正常領號、自動關聯、空 Part／FFF、Draft 留用及用途警示。
 3. **批次與正式變更路徑**：同批 snapshot／review／formalize／return、精確發布基準及 6B 全部 writer。此切片必須端到端一起收斂，不先開 writer 只交 UI。
 4. **驗證與發布準備**：依實際變更由 `scripts/plan-production-slice.mjs` 選 gate，補聚焦 component／API／native PostgreSQL／正常 UI 證據；產品實作與正式發布各待後續授權。
@@ -264,7 +285,7 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 | AC-132-21 | 原正式圖版與發布基準在新 RD／live relation／preview 變化期間仍可精確查閱。 |
 | AC-132-22 | 舊 v1／v2 pending request 仍依原 single-target scope 決策，context Part 不被新規則自動發布。 |
 | AC-132-23 | 缺 Part 建立／關聯修改／任一 submitted target 發布權限、跨公司／根號與撤銷 session 的正反案例，拒絕時零業務寫入。 |
-| AC-132-24 | 研發／正式共用三分頁與儲存／送審，僅必要步驟不同；正式版只由進版建立，底部沿用現有刪除按鈕與範圍確認，可見名稱使用審核／核准範圍。辨識唯一有效匹配直接帶入，人工修正與矩陣立即雙向同步，無第二次連結確認；驗證替換／合併目前列、保留其他列、清空、連續輸入及焦點／組字、過期匹配回應、無匹配／衝突／跨範圍、領號後帶入及原始來源保留，審核快照不連動。從清單→領號→RD 審核→進版→正式送審→審核頁→圖號／料號查閱，桌面與窄版返回及鍵盤操作可用。 |
+| AC-132-24 | 研發／正式共用三分頁與儲存／送審，僅必要步驟不同；正式版只由進版建立，底部沿用現有刪除按鈕與範圍確認，可見名稱使用審核／核准範圍。料號編輯與圖料關聯共用欄位 renderer／工作模型，審核唯讀；辨識唯一有效匹配直接帶入，人工修正與矩陣立即雙向同步，無第二次連結確認；驗證替換／合併目前列、保留其他列、清空、連續輸入及焦點／組字、過期匹配回應、無匹配／衝突／跨範圍、領號後帶入及原始來源保留，審核快照不連動。從清單→領號→RD 審核→進版→正式送審→審核頁→圖號／料號查閱，桌面與窄版返回及鍵盤操作可用。 |
 | AC-132-25 | Native PostgreSQL 並發／唯一約束／snapshot／transaction 驗證，且選定切片、必要 CI 與 db-boundary 按變更通過；記錄來源、身份、資料及清理結果。 |
 
 驗證資料以 task-owned 隔離環境中的 A0054 型態案例為主，不直接改目前 A0054 業務資料。API／資料層使用真實 owner command；UI 可使用可追溯 fixture，但不能替代實際登入與原生交易證據。正式驗收未執行者須明列，不以 UI 示意或前一任務測試 PASS 代替。
@@ -272,6 +293,7 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 ## 14. 本次文件自查與下一步
 
 - 已將最終 1A、2A＋非阻擋警示、3A、4A、5B、6B 寫入同一契約；5A／6A 不作為現行決策。
+- 2026-12-02 使用者明確同意本版 UI；定案結構、共用元件與即時雙向同步已納入第 6.2、9.1～9.3 節及直接辨識契約。原型檢查證據仍適用，本輪純文件整理未重跑原型或產品測試。
 - 已對照建立型別、Part／Drawing formalize、single-primary review package、live relation 及 Part 工作入口，列出相容與來源差異。
 - 已驗證文件鏈接、25 項驗收編號、直接索引及 diff；2026-12-02 修訂後的精簡示意以 `output/design/rd-part-release/quiet-ui/check.mjs` 通過 23 項原型互動檢查，包含刪除範圍、入口收斂、辨識直接帶入與立即雙向同步、替換／合併目前列、連續輸入／組字及來源保留。此為模擬資料／動作，不是產品 API、權限或交易驗收；未執行產品測試、DB migration 或正式發布。
 - 下一步供 RD 審查工程設計與估工；產品實作、schema 凍結及後續驗收需依後續任務指示執行。
