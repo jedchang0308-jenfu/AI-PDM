@@ -88,7 +88,8 @@ export function CanonicalRelationMatrixSection({
   activeTarget,
   editAction,
   createAction,
-  className = ""
+  className = "",
+  heading
 }: {
   matrix: CanonicalRelationMatrixProjection;
   contractToken: string;
@@ -105,6 +106,7 @@ export function CanonicalRelationMatrixSection({
   editAction?: ReactNode;
   createAction?: ReactNode;
   className?: string;
+  heading?: string;
 }) {
   const editable = mode === "manage";
   const canManage = editable && Boolean(matrix.rootId) && matrix.drawings.length > 0 && matrix.parts.length > 0;
@@ -271,7 +273,7 @@ export function CanonicalRelationMatrixSection({
   }, [recoverStale, reloadCommitted, save, saveState]);
 
   return <section className={`canonical-drawer-matrix${className ? ` ${className}` : ""}`} data-relation-scope={matrix.rootCode} data-relation-state={saveState}>
-    <div className="canonical-drawer-section-heading"><h3>{matrix.rootCode} 全根號圖料關聯</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
+    <div className="canonical-drawer-section-heading"><h3>{heading ?? `${matrix.rootCode} 全根號圖料關聯`}</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
     {matrix.issue ? <p className="canonical-error" role="alert" data-anomaly-code={matrix.issue.code}>{matrix.issue.message}</p> : null}
     {error ? <p className="canonical-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p> : null}
     {matrix.rootId ? <RelationMatrixTable rootCode={matrix.rootCode} drawings={matrix.drawings.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} parts={matrix.parts.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} matrix={cells} editable={editReady && saveState === "idle"} dirtyKeys={dirtyKeys} onChange={handleChange} onOpenDrawing={onOpenDrawing} onOpenPart={onOpenPart} activeTarget={activeTarget} /> : matrix.issue ? null : <p className="pdm-relation-empty-line">目前尚未建立圖料根號，暫無可顯示的關聯矩陣。</p>}

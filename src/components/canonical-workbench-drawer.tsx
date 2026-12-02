@@ -246,6 +246,17 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
         )}</ul> : <p className="canonical-empty">目前沒有歷史版次</p>}
       </section> : null}
       </>}
+      {historyRevisionId && presentation.kind === "drawing" ? detail.data.sectionsPending
+        ? <p role="status"><LoadingIndicator>圖料關聯載入中…</LoadingIndicator></p>
+        : detail.data.sectionsError ? <p role="alert">{detail.data.sectionsError}</p>
+        : <CanonicalRelationMatrixSection
+          matrix={presentation.relationMatrix}
+          heading={`${presentation.relationMatrix.rootCode} 目前圖料關聯`}
+          contractToken={detail.meta.contractToken}
+          mode="readonly"
+          onOpenDrawing={onOpenMatrixDrawing}
+          onOpenPart={onOpenMatrixPart}
+        /> : null}
     </div> : null}
   </PdmEntityDetailDrawer>;
 }
