@@ -127,6 +127,8 @@ try {
   await admin.query(fs.readFileSync(path.join(pgDir, '079_dev122_canonical_review_lifecycle.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '082_dev122_openswx_auxiliary_jobs.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '102_draft_numbering_delete_terminal_openswx.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '107_dev121_shared_work_review.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
   await admin.query('SET search_path = ai_pdm_core, public')
   const { createAsyncDatabaseClient } = await import(pathToFileURL(path.join(root, 'src/lib/db-async-provider.ts')).href)
   const { AsyncNumberingRepository, readV3OccupiedRootCodes } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/numbering-async-repository.ts')).href)
@@ -568,8 +570,11 @@ try {
   mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
 
   const { checkFormalRelease } = await import('./lib/dev132-formal-release-postgres.mjs')
-  await checkFormalRelease(database, allocationRepository, bundleInput, owner)
+  const published = await checkFormalRelease(database, allocationRepository, bundleInput, owner)
   mark('DEV-132 native drawing plus three Parts return on drift, rollback on second Part failure, then publish one exact usage snapshot')
+  const { checkReleasedPartEdit } = await import('./lib/dev132-released-part-postgres.mjs')
+  await checkReleasedPartEdit(database, allocationRepository, owner, published)
+  mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {

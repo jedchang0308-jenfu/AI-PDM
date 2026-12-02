@@ -6386,6 +6386,7 @@ export function upsertPartVariantAttributes(input: UpsertPartVariantAttributesIn
   return database.transaction(() => {
     const partRow = selectPartNumberByNumber(database, input.partNumber.trim());
     if (!partRow) throw new Error(`PART_NUMBER_NOT_FOUND: ${input.partNumber}`);
+    assertDraftMutableStatus(partRow.record_status, "PART");
     const existing = database
       .prepare("SELECT * FROM part_variant_attributes WHERE part_number_id = ?")
       .get(partRow.id) as PartVariantAttributesRow | undefined;
@@ -6604,7 +6605,7 @@ export function updateDraftNumberingRecord(input: UpdateDraftNumberingRecordInpu
     const coreName = input.coreName?.trim();
     if (coreName) {
       database.prepare("UPDATE part_roots SET core_name = ?, updated_at = ? WHERE id = ?").run(coreName, now, rootRow.id);
-      database.prepare("UPDATE part_numbers SET part_name = ?, updated_at = ? WHERE part_root_id = ?").run(coreName, now, rootRow.id);
+      database.prepare("UPDATE part_numbers SET part_name = ?, updated_at = ? WHERE part_root_id = ? AND record_status IN ('Draft', 'NeedInfo')").run(coreName, now, rootRow.id);
     }
     const effectiveRootName = coreName || rootRow.core_name;
 

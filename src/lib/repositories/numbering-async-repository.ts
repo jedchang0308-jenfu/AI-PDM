@@ -2181,6 +2181,7 @@ export const UPDATE_ASYNC_ROOT_PART_NAMES_SQL = `
   SET part_name = :partName,
       updated_at = :updatedAt
   WHERE part_root_id = :rootId
+    AND record_status IN ('Draft', 'NeedInfo')
 `;
 
 export const UPDATE_ASYNC_DRAWING_PURPOSE_DESCRIPTION_SQL = `
@@ -4468,7 +4469,8 @@ export class AsyncNumberingRepository {
   async updateDraftNumberingRecord(input: UpdateDraftNumberingRecordInput): Promise<NumberingRootBundleRecord | null> {
     const run = async (client: AsyncDatabaseClient) => {
       const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
-      const rootRow = await client.queryOne<PartRootRow>(SELECT_ASYNC_PART_ROOT_BY_CODE_IN_COMPANY_SQL, { rootCode: input.rootCode, companyId });
+      const rowLock = client.kind === "postgres" ? " FOR UPDATE" : "";
+      const rootRow = await client.queryOne<PartRootRow>(SELECT_ASYNC_PART_ROOT_BY_CODE_IN_COMPANY_SQL + rowLock, { rootCode: input.rootCode, companyId });
       if (!rootRow) throw new Error(`PART_ROOT_NOT_FOUND: ${input.rootCode}`);
       assertDraftMutableStatus(rootRow.record_status, "ROOT");
       const before = await this.getNumberingRootBundleInClient(client, input.rootCode, companyId);
@@ -4482,11 +4484,11 @@ export class AsyncNumberingRepository {
 
       const partNumberText = input.partNumber?.trim();
       const partRow = partNumberText
-        ? await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL, {
+        ? await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL + rowLock, {
             partNumber: partNumberText,
             companyId
           })
-        : await client.queryOne<PartNumberRow>(SELECT_ASYNC_FIRST_PART_NUMBER_FOR_ROOT_SQL, { rootId: rootRow.id });
+        : await client.queryOne<PartNumberRow>(SELECT_ASYNC_FIRST_PART_NUMBER_FOR_ROOT_SQL + rowLock, { rootId: rootRow.id });
       if ((input.customSpecification !== undefined || input.universalReason !== undefined) && partRow) {
         if (partRow.part_root_id !== rootRow.id) throw new Error(`PART_NUMBER_ROOT_MISMATCH: ${partNumberText ?? partRow.part_number}`);
         assertDraftMutableStatus(partRow.record_status, "PART");
@@ -4529,8 +4531,7 @@ export class AsyncNumberingRepository {
       });
       return after;
     };
-    if (this.client.kind === "postgres") return this.client.transaction(run);
-    return run(this.client);
+    return this.client.transaction(run);
   }
 
   async obsoleteDraftNumberingRecord(input: ObsoleteDraftNumberingRecordInput): Promise<NumberingRootBundleRecord | null> {
@@ -6674,8 +6675,10 @@ export class AsyncNumberingRepository {
     const run = async (client: AsyncDatabaseClient) => {
       const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
       const partNumber = input.partNumber.trim();
-      const partRow = await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL, { partNumber, companyId });
+      const lockPart = client.kind === "postgres" ? " FOR UPDATE" : "";
+      const partRow = await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL + lockPart, { partNumber, companyId });
       if (!partRow) throw new Error(`PART_NUMBER_NOT_FOUND: ${input.partNumber}`);
+      assertDraftMutableStatus(partRow.record_status, "PART");
 
       const existing = await client.queryOne<PartVariantAttributesRow>(SELECT_ASYNC_PART_VARIANT_ATTRIBUTES_BY_PART_ID_SQL, {
         partNumberId: partRow.id
@@ -6720,8 +6723,7 @@ export class AsyncNumberingRepository {
       if (!part) throw new Error(`PART_NUMBER_NOT_FOUND: ${input.partNumber}`);
       return part;
     };
-    if (this.client.kind === "postgres") return this.client.transaction(run);
-    return run(this.client);
+    return this.client.transaction(run);
   }
 
   private async getPartModuleDetailWithClient(client: AsyncDatabaseClient, partNumber: string, companyId: string): Promise<PartModuleDetailRecord | null> {

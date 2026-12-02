@@ -131,4 +131,5 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   assert.equal(savedUsage.revision,'1')
   assert.equal(new URL(savedUsage.href, 'http://localhost').searchParams.get('historyRevision'),formal.revisionId)
   assert.deepEqual(await readPartApprovedDrawingUsage(database,'another-company',secondId),[])
+  return { rootCode:rd.root.rootCode, partId:secondId }
 }
