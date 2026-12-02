@@ -454,3 +454,4 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 必要 CI `46910778405` 在相依 audit 首敗：鎖檔的 websocket-driver 0.7.5 與 websocket-extensions 0.1.4 落入公告範圍。依 [上游修補紀錄](https://github.com/faye/websocket-driver-node/blob/main/CHANGELOG.md) 只更新鎖檔中這兩筆至 0.8.3／0.3.0，保留其餘套件與原 audit 門檻；修正後 audit 回報零漏洞。既有失敗紀錄保留於 `.tmp/dev132-provider-first-failure.log`。
 - 同時發現既有本機 node_modules 的 websocket-driver 為 0.8.0，與原鎖檔 0.7.5 不同。先前乾淨追蹤檔建置只能證明當時來源與已安裝相依，不作新鎖檔的精確相依建置證明。必要 CI 使用 npm ci 安裝本次鎖檔並重新建置，不把舊本機證據升格為正式產物證明。
 - 將既有 opt-in native／簽署 API／Edge 驗收接到必要 Production Slice QC 的 application＋database 範圍，使用 runner 已安裝的 PGBIN，在輸出記錄版本；每次新建獨立 cluster／profile，不使用 runner 的預設資料庫或正式環境。保存 log 與桌面／窄版截圖。既有本機 PostgreSQL 18 結果與 provider runner 版本分別記錄；新增 CI 尚待實際結果，不預記 PASS。此路徑不需要採用本機容量風險例外。
+- CI `46913735367` 通過 audit 後，lint 指出領號元件 render 讀取 ref。改由 state 驅動原因欄位／取消入口，保留同步送出鎖與不確定結果的原請求鍵；沿用既有 workId key，在切換工作時重建元件，避免把另一張圖的領號意圖帶過去。新增回覆遺失後同 key／body 重送、確定拒絕後取消及無權限不顯示的元件回歸，兩檔 6 案通過，保留該次 CI 原始失敗。

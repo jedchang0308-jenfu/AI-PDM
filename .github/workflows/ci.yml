@@ -268,7 +268,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          npm exec vitest run src/lib/drawing-assembly-bom.test.ts src/lib/drawing-assembly-bom.matching.test.ts src/components/drawing-assembly-bom-draft.test.tsx
+          npm exec vitest run src/lib/drawing-assembly-bom.test.ts src/lib/drawing-assembly-bom.matching.test.ts src/components/drawing-assembly-bom-draft.test.tsx src/components/drawing-early-part-action.test.tsx
           if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV132_NATIVE_POSTGRES_UNAVAILABLE" }
           $env:PDM_POSTGRES_BIN = $env:PGBIN
           & (Join-Path $env:PGBIN "postgres.exe") --version

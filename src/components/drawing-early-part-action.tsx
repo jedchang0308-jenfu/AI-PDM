@@ -19,7 +19,7 @@ export function DrawingEarlyPartAction({ rootCode, drawingCode, workId, disabled
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const attempt = useRef<{ key: string; body: string } | null>(null);
+  const [attempt, setAttempt] = useState<{ key: string; body: string } | null>(null);
   const base = `/api/numbering/roots/${encodeURIComponent(rootCode)}`;
   if (!allowsAction("numbering.create") || !allowsAction("numbering.link_variant")) return null;
 
@@ -28,6 +28,7 @@ export function DrawingEarlyPartAction({ rootCode, drawingCode, workId, disabled
     pending.current = true;
     setBusy(true);
     setError("");
+    let currentAttempt = attempt;
     try {
       if (!preview) {
         const response = await pdmPermissionFetch(`${base}/append-policy`, { cache: "no-store" });
@@ -41,21 +42,24 @@ export function DrawingEarlyPartAction({ rootCode, drawingCode, workId, disabled
       }
       const body = JSON.stringify({ sourceDrawingWorkId: workId, linkDrawingNumber: drawingCode,
         linkRelationType: "primary_manufacturing", sourceEntrypoint: "drawing_workspace", reason: reason.trim() });
-      if (!attempt.current) attempt.current = { key: crypto.randomUUID(), body };
+      if (!currentAttempt) {
+        currentAttempt = { key: crypto.randomUUID(), body };
+        setAttempt(currentAttempt);
+      }
       const response = await pdmPermissionFetch(`${base}/parts`, { method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current.key }, body: attempt.current.body });
+        headers: { "Content-Type": "application/json", "Idempotency-Key": currentAttempt.key }, body: currentAttempt.body });
       const result = await response.json();
       if (!response.ok) {
-        if (response.status < 500) attempt.current = null;
+        if (response.status < 500) setAttempt(null);
         setError(normalizeCreateError(response.status, result).message);
         return;
       }
       await onAllocated(result.partNumber.partNumber);
-      attempt.current = null;
+      setAttempt(null);
       setPreview(null);
       setReason("");
     } catch {
-      setError(attempt.current ? "領號結果尚待確認，請重試同一筆領號。" : "讀取預估料號失敗，請重試。");
+      setError(currentAttempt ? "領號結果尚待確認，請重試同一筆領號。" : "讀取預估料號失敗，請重試。");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -64,12 +68,12 @@ export function DrawingEarlyPartAction({ rootCode, drawingCode, workId, disabled
   return <div>
     {preview ? <div>
       <strong>{preview.number}</strong> 草稿 · 製造依據 {drawingCode}
-      {preview.reasonRequired ? <label>追加原因<input value={reason} disabled={busy || !!attempt.current} onChange={event => setReason(event.target.value)} /></label> : null}
+      {preview.reasonRequired ? <label>追加原因<input value={reason} disabled={busy || !!attempt} onChange={event => setReason(event.target.value)} /></label> : null}
     </div> : null}
     <button className="secondary-button" type="button" disabled={disabled || busy || Boolean(preview?.reasonRequired && !reason.trim())} onClick={() => void act()}>
       <Plus size={15} aria-hidden="true" />{preview ? "確認領號" : "領取料號"}
     </button>
-    {preview && !attempt.current ? <button className="link-button" type="button" disabled={busy} onClick={() => { setPreview(null); setReason(""); setError(""); }}>取消</button> : null}
+    {preview && !attempt ? <button className="link-button" type="button" disabled={busy} onClick={() => { setPreview(null); setReason(""); setError(""); }}>取消</button> : null}
     {error ? <span role="alert">{error}</span> : null}
   </div>;
 }
