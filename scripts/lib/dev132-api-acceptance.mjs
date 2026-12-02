@@ -9,6 +9,7 @@ import { installDev127ConsumerFixture } from './dev127-consumer-postgres-fixture
 import { contractDigest, LOCAL_FIXTURE_VERSION } from '../../contracts/local-principal-sandbox/v1/protocol.mjs';
 import { DrawingRecognitionAsyncRepository } from '../../src/lib/repositories/drawing-recognition-async-repository.ts';
 import { splitPartWorkPayload } from '../../src/lib/part-work-attachment-changes.ts';
+import { isDrawingRecognitionV1Enabled } from '../../src/lib/number-state-flow-feature.ts';
 
 // Real loopback Next routes and signed, target-bound local Principal admission.
 // Only the disposable PostgreSQL runner can supply this fresh marked database.
@@ -100,7 +101,9 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     PDM_LOCAL_PRINCIPAL_SANDBOX:'1',PDM_LOCAL_TEST_ADMIN:'1',JENFU_LOCAL_SANDBOX_ENABLED:'1',JENFU_LOCAL_SANDBOX_ID:sandboxId,
     JENFU_LOCAL_SANDBOX_ROOT:sandboxRoot,JENFU_LOCAL_SANDBOX_ORIGIN:origin,JENFU_LOCAL_SANDBOX_PLATFORM_ORIGIN:profile.platformOrigin,
     JENFU_LOCAL_SANDBOX_BIND_HOST:'127.0.0.1',JENFU_LOCAL_SANDBOX_DATABASE_URL:runtimeUrl.href,JENFU_LOCAL_SANDBOX_RUNTIME_ROLE:runtimeRole,
-    PDM_DRAWING_RECOGNITION_V1:'1',NEXT_TELEMETRY_DISABLED:'1'};
+    PDM_NUMBER_LIFECYCLE_V2:'true',PDM_UNIFIED_DRAWING_WORKBENCH_V1:'true',
+    PDM_DRAWING_RECOGNITION_V1:'true',NEXT_TELEMETRY_DISABLED:'1'};
+  assert.equal(isDrawingRecognitionV1Enabled(environment),true,'recognition fixture must explicitly enable its feature dependencies');
   for(const key of ['K_SERVICE','K_REVISION','FUNCTION_TARGET','FUNCTION_NAME','FIREBASE_CONFIG','JENFU_LOCAL_SANDBOX_MODE',
     'JENFU_FIREBASE_PROJECT_ID','JENFU_IDENTITY_ISSUER','JENFU_IDENTITY_AUDIENCE','PDM_FIREBASE_PROJECT_ID','PDM_FIREBASE_API_KEY',
     'PDM_FIREBASE_AUTH_DOMAIN','PDM_FIREBASE_APP_ID','PDM_JENFU_SSO_BROKER_ORIGIN','PDM_JENFU_SSO_HANDOFF_MODE']) environment[key]='';
