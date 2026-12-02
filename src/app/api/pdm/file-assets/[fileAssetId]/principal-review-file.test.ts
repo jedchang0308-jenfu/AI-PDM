@@ -190,13 +190,23 @@ describe("principal review package file read", () => {
     { partReview: true, frozenType: "drawing", status: 404 },
     { partReview: true, frozenType: "part", status: 200 }
   ])("checks the attachment's target in a formal drawing package ($partReview, $frozenType)", async test => {
-    const file = { bindingId: "binding-one", sourceFileAssetId: source.id, contentHash: source.content_hash };
+    const file: ReviewPackageWorkspaceSnapshot["attachments"][number] = {
+      id: source.id, bindingId: "binding-one", sourceFileAssetId: source.id, contentHash: source.content_hash,
+      fileName: "attachment.pdf", displayName: null, role: "other", mimeType: "application/pdf",
+      fileSize: 11, isPrimary: false, currentRevisionUpload: false, ordinal: 0
+    };
+    const workspace = (kind: "drawing" | "part", entityId: string, revisionId: string | null,
+      attachments: ReviewPackageWorkspaceSnapshot["attachments"]): ReviewPackageWorkspaceSnapshot => ({
+      kind, entityId, revisionId, identity: { code: kind === "drawing" ? "A0054-M01" : "A0054-P01",
+        name: "review fixture", revision: revisionId ? "1" : null, purposeCode: kind === "drawing" ? "M" : null, purposeDescription: null },
+      payload: {}, baselinePayload: null, recognition: null, files: [], attachments
+    });
     const basis={payload:{},revisionId:"revision-one",claimId:null};
     const matrix={rootId:"root-one",rootCode:"A0054",drawings:[],parts:[],cells:[]};
     const targets=[
-      {targetKey:"drawing:drawing-one",scope:"submitted",markers:{submitted:true},workspace:{kind:"drawing",entityId:"drawing-one",revisionId:"revision-one",attachments:[],files:[]}},
-      {targetKey:test.frozenType+":context-one",scope:"context_only",workspace:{kind:test.frozenType,entityId:"context-one",revisionId:null,files:[],attachments:[file]}}
-    ].map(target=>({...target,evidenceHash:reviewPackageWorkspaceEvidenceHash(target.workspace as ReviewPackageWorkspaceSnapshot)}));
+      {targetKey:"drawing:drawing-one",scope:"submitted",markers:{submitted:true},workspace:workspace("drawing","drawing-one","revision-one",[])},
+      {targetKey:test.frozenType+":context-one",scope:"context_only",workspace:workspace(test.frozenType === "drawing" ? "drawing" : "part","context-one",null,[file])}
+    ].map(target=>({...target,evidenceHash:reviewPackageWorkspaceEvidenceHash(target.workspace)}));
     const body = { schemaVersion: "pdm-review-package-v3", requestKind: "drawing_revision",root:{id:"root-one",code:"A0054"},
       primaryTargetKey: "drawing:drawing-one", decisionBasis: {...basis,hash:reviewDecisionBasisHash(basis)},
       matrix:{...matrix,evidenceHash:reviewPackageHash(matrix)},
