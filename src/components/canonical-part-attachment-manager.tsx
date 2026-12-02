@@ -31,7 +31,7 @@ type DeletedAttachment = {
   };
 };
 
-type AttachmentResponse = { attachments?: PartAttachment[]; error?: unknown };
+type AttachmentResponse = { attachments?: PartAttachment[]; pendingRemovalIds?: string[]; error?: unknown };
 type DeletedAttachmentResponse = { attachments?: DeletedAttachment[]; error?: unknown };
 
 function responseMessage(body: unknown, fallback: string) {
@@ -85,6 +85,7 @@ function previewable(attachment: PartAttachment) {
 export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded = false, onDirtyChange }: { partNumber: string; returnTo: string; embedded?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const [status, setStatus] = useState<PdmEditPageStatus>("loading");
   const [attachments, setAttachments] = useState<PartAttachment[]>([]);
+  const [pendingRemovalIds, setPendingRemovalIds] = useState<string[]>([]);
   const [deletedAttachments, setDeletedAttachments] = useState<DeletedAttachment[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -104,11 +105,12 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
 
   const refreshAttachments = useCallback(async (includeDeleted: boolean, includeActive: boolean) => {
     if (includeActive) {
-      const activeResponse = await fetch(endpoint, { cache: "no-store" });
+      const activeResponse = await fetch(includeDeleted ? `${endpoint}?surface=work` : endpoint, { cache: "no-store" });
       const activeBody = await activeResponse.json().catch(() => null) as AttachmentResponse | null;
       if (activeResponse.status === 404) throw new Error("PART_NUMBER_NOT_FOUND");
       if (!activeResponse.ok) throw new Error(responseMessage(activeBody, "附件清單目前無法載入。"));
       setAttachments(activeBody?.attachments ?? []);
+      setPendingRemovalIds(activeBody?.pendingRemovalIds ?? []);
     } else { setAttachments([]); setPreviewAttachment(null); }
     if (!includeDeleted) { setDeletedAttachments([]); return; }
     const deletedResponse = await fetch(`${endpoint}?surface=deleted_data`, { cache: "no-store" });
@@ -218,7 +220,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   }
 
   async function deleteAttachment(attachment: PartAttachment) {
-    if (busy || !window.confirm(`確定將「${attachment.displayName || attachment.fileName}」移至已刪除附件？之後仍可還原。`)) return;
+    if (busy || !window.confirm(`確定移除「${attachment.displayName || attachment.fileName}」？`)) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -231,6 +233,11 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(responseMessage(body, "附件刪除失敗。"));
       mutationKeys.current.delete(`delete:${attachment.id}`);
+      if (body?.staged === true) {
+        setPendingRemovalIds(current => [...new Set([...current, attachment.id])]);
+        setNotice(`「${attachment.displayName || attachment.fileName}」已列入料號變更，核准後移除。`);
+        return;
+      }
       await reloadAfterAcceptedMutation("附件已移至已刪除區，可於本頁還原。", "刪除已完成，但附件清單重新載入失敗，請重新載入確認。");
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "附件刪除失敗。");
@@ -283,7 +290,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       <div className="pdm-edit-page-card-heading"><div><h2 id="part-attachment-list-title">目前附件</h2></div></div>
       {!canReadAttachments ? <p className="canonical-empty">目前沒有查看有效附件的權限。</p> : attachments.length ? <ul className="part-attachment-list">{attachments.map((attachment) => <li key={attachment.id}>
         <div className="part-attachment-copy"><strong title={attachment.fileName}>{attachment.displayName || attachment.fileName}</strong><span>{formatBytes(attachment.fileSize)} · {formatDateTime(attachment.createdAt)}</span>{attachment.description ? <p>{attachment.description}</p> : null}</div>
-        <div className="part-attachment-actions">{previewable(attachment) ? <button className="secondary-button" type="button" onClick={() => setPreviewAttachment((current) => current?.id === attachment.id ? null : attachment)}><Eye size={15} aria-hidden="true" />{previewAttachment?.id === attachment.id ? "關閉預覽" : "預覽"}</button> : null}<a className="secondary-button" href={attachmentDownloadHref(attachment)} download={attachment.fileName} aria-label={`下載 ${attachment.fileName}`} title={`下載 ${attachment.fileName}`}><Download size={15} aria-hidden="true" />下載</a>{canManageAttachments ? <button className="danger-button" type="button" disabled={busy} onClick={() => void deleteAttachment(attachment)}><Trash2 size={15} aria-hidden="true" />刪除</button> : null}</div>
+        <div className="part-attachment-actions">{previewable(attachment) ? <button className="secondary-button" type="button" onClick={() => setPreviewAttachment((current) => current?.id === attachment.id ? null : attachment)}><Eye size={15} aria-hidden="true" />{previewAttachment?.id === attachment.id ? "關閉預覽" : "預覽"}</button> : null}<a className="secondary-button" href={attachmentDownloadHref(attachment)} download={attachment.fileName} aria-label={`下載 ${attachment.fileName}`} title={`下載 ${attachment.fileName}`}><Download size={15} aria-hidden="true" />下載</a>{canManageAttachments ? <button className="danger-button" type="button" disabled={busy || pendingRemovalIds.includes(attachment.id)} onClick={() => void deleteAttachment(attachment)}><Trash2 size={15} aria-hidden="true" />{pendingRemovalIds.includes(attachment.id) ? "待核准移除" : "刪除"}</button> : null}</div>
         {previewAttachment?.id === attachment.id ? <div className="part-attachment-preview" role="region" aria-label={`${attachment.fileName} 預覽`}>{attachment.fileExt.toLowerCase().replace(/^\./u, "") === "pdf" ? <iframe src={attachmentPreviewHref(attachment)} title={`${attachment.fileName} PDF 預覽`} /> : <img src={attachmentPreviewHref(attachment)} alt={attachment.displayName || attachment.fileName} />}</div> : null}
       </li>)}</ul> : <p className="canonical-empty">尚無附件</p>}
     </section>

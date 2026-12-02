@@ -56,12 +56,23 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
   const updateNote = {...revised,variantNote:'Awaiting review'}
   const second = await transact(service=>service.updatePrincipal(initial.workId,updateNote,editor,command('second',first.rowVersion)))
   assert.equal(first.workId,second.workId)
+  const attachmentId = 'dev132-approved-part-attachment'
+  await database.execute(`INSERT INTO file_assets
+    (id, file_name, file_ext, document_category, file_size, content_hash, linked_entity_type, linked_entity_id)
+    VALUES (:id, 'instructions.pdf', 'pdf', 'other', 120, :hash, 'part_number', :partId)`,
+    {id: attachmentId, partId, hash: 'e'.repeat(64)})
+  const attachmentState = () => database.queryOne('SELECT deleted_at, deleted_reason FROM file_assets WHERE id=:id', {id: attachmentId})
+  const removal = await transact(service => service.removeReleasedPartAttachment(editor, partNumber, attachmentId, 'Superseded'))
+  assert.equal(removal.workId, initial.workId)
+  assert.equal((await attachmentState()).deleted_at, null)
+  await assert.rejects(transact(service => service.updatePrincipal(initial.workId,
+    {...updateNote, attachmentRemovals: []}, editor, command('forged-removal-list', removal.rowVersion))), {status: 422})
   await before()
   const previousShared = process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
   process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED='1'
   try {
     const submit = (key,version) => transact(service=>service.submitPrincipal(initial.workId,editor,command(key,version)))
-    const firstReview = await submit('submit',second.rowVersion)
+    const firstReview = await submit('submit',removal.rowVersion)
     await before()
     await assert.rejects(transact(service=>service.decidePrincipal(firstReview.requestId,'approve',editor,
       command('forbidden',firstReview.rowVersion))),{status:403})
@@ -69,13 +80,26 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
       command('return',firstReview.rowVersion,reviewToken)))
     await before()
     const returned = await parts.readWork(database,companyId,initial.workId)
-    assert.deepEqual(returned.proposed_payload,updateNote)
+    const {attachmentRemovals, ...returnedFields} = returned.proposed_payload
+    assert.deepEqual(returnedFields,updateNote)
+    assert.deepEqual(attachmentRemovals, [{id: attachmentId, name: 'instructions.pdf', hash: 'e'.repeat(64), reason: 'Superseded'}])
     const corrected = {...updateNote,variantNote:'Reviewed note'}
     const ready = await transact(service=>service.updatePrincipal(initial.workId,corrected,editor,command('correct',Number(returned.row_version))))
     const finalReview = await submit('resubmit',ready.rowVersion)
+    const {snapshot_payload: reviewPackage} = await database.queryOne(
+      'SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id', {id: finalReview.requestId})
+    const submitted = reviewPackage.targets.find(target => target.targetKey === reviewPackage.primaryTargetKey)
+    assert.deepEqual(submitted.workspace.payload.attachmentRemovals, attachmentRemovals)
+    assert.ok(submitted.workspace.attachments.some(file => file.id === attachmentId))
+    assert.equal((await attachmentState()).deleted_at, null)
     await before()
     const approve = () => transact(service=>service.decidePrincipal(finalReview.requestId,'approve',reviewer,
       command('approve',finalReview.rowVersion,reviewToken)))
+    await database.execute("UPDATE file_assets SET display_name='Changed since review' WHERE id=:id", {id: attachmentId})
+    await assert.rejects(approve(), {code: 'WORKBENCH_SNAPSHOT_DRIFT'})
+    assert.equal((await attachmentState()).deleted_at, null)
+    await before()
+    await database.execute("UPDATE file_assets SET display_name='' WHERE id=:id", {id: attachmentId})
     const result = await approve()
     assert.deepEqual(await approve(),result)
     assert.deepEqual(await currentValues(),[corrected.partName,corrected.customSpecification,corrected.variantNote,'Released'])
@@ -84,12 +108,17 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
       {partId,id:finalReview.requestId})
     assert.equal(snapshots.length,1)
     assert.equal(snapshots[0].before_payload.partName,original.part_name)
-    assert.deepEqual(snapshots[0].after_payload,corrected)
+    assert.deepEqual(snapshots[0].after_payload,{...corrected, attachmentRemovals})
+    assert.ok((await attachmentState()).deleted_at)
+    assert.equal((await attachmentState()).deleted_reason, 'Superseded')
     const next = await transact(service=>service.createPrincipal(partId,editor,command('cancel-open',Number(formalVersion)+1),
       {...corrected,variantNote:'Cancel this edit'}))
     await transact(service=>service.cancelPrincipal(next.workId,editor,command('cancel',next.rowVersion)))
     assert.equal(await parts.readWork(database,companyId,next.workId),null)
     assert.deepEqual(await currentValues(),[corrected.partName,corrected.customSpecification,corrected.variantNote,'Released'])
+    await assert.rejects(transact(service => service.removeReleasedPartAttachment(editor, partNumber, 'missing-attachment', '')),
+      {code: 'WORKBENCH_SNAPSHOT_DRIFT'})
+    assert.equal(await database.queryOne('SELECT id FROM part_change_works WHERE part_id=:partId', {partId}), null)
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared

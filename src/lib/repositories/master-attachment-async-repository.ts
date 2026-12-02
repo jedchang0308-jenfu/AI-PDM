@@ -497,7 +497,11 @@ export const UPDATE_ASYNC_MASTER_ATTACHMENT_DELETE_SQL = `
       deleted_by = :deletedBy,
       deleted_reason = :deletedReason,
       updated_at = :updatedAt
-  WHERE id = :attachmentId
+  WHERE id = :attachmentId AND linked_entity_type = :entityType AND linked_entity_id = :entityId
+    AND deleted_at IS NULL AND NOT EXISTS (
+      SELECT 1 FROM part_numbers part WHERE file_assets.linked_entity_type = 'part_number'
+        AND part.id = file_assets.linked_entity_id AND part.record_status IN ('Released', 'Active'))
+  RETURNING id
 `;
 
 export const UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL = `
@@ -789,13 +793,14 @@ export class AsyncMasterAttachmentRepository {
     const row = await this.selectMasterAttachmentRow(entity, input.attachmentId);
     if (!row) throw new Error("MASTER_ATTACHMENT_NOT_FOUND");
     const now = this.clock();
-    await this.client.execute(UPDATE_ASYNC_MASTER_ATTACHMENT_DELETE_SQL, {
+    const removed = await this.client.queryOne(UPDATE_ASYNC_MASTER_ATTACHMENT_DELETE_SQL, {
       deletedAt: now,
       deletedBy: input.deletedBy,
       deletedReason: normalizeNullableText(input.reason),
       updatedAt: now,
-      attachmentId: input.attachmentId
+      attachmentId: input.attachmentId, entityType: entity.type, entityId: entity.id
     });
+    if (!removed) throw new Error("MASTER_ATTACHMENT_REVIEW_REQUIRED");
     await this.createAuditLog(input.deletedBy, "numbering.master_attachment.delete", {
       attachmentId: input.attachmentId,
       entityType: entity.type,

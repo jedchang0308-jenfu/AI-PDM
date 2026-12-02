@@ -50,7 +50,7 @@ const shell: CanonicalReviewPackageShell = {
   matrix: { rootId: "root-one", rootCode: "A0002", evidenceHash: "matrix-one", drawings: [], parts: [], cells: [] },
   targets: [{ targetKey: target.targetKey, targetId: "drawing-one", entityType: "drawing", number: "A0002-M01",
     identity: {}, revision: "0.1", scope: "submitted", markers, evidenceHash: "snapshot-one", fileCount: 0, attachmentCount: 0 }],
-  actions: [{ key: "approve", label: "核准" }]
+  actions: [{ key: "approve", label: "核准" }, { key: "return_for_correction", label: "退回修改" }]
 };
 
 beforeEach(() => {
@@ -121,6 +121,45 @@ const attachment = (id: string) => ({ id, entityId: "part-one", displayName: `${
   fileName: `${id}.png`, fileExt: "png", mimeType: "image/png", fileSize: 5,
   uploadedByName: null, createdAt: "2026-10-23T00:00:00Z" });
 describe("accepted attachment lifecycle commands followed by list refresh", () => {
+  it("shows exactly which file the submitted Part revision will remove", async () => {
+    const { CanonicalReviewTargetWorkspace } = await vi.importActual<typeof import("./canonical-review-target-workspace")>("./canonical-review-target-workspace");
+    const files = ["old", "keep"].map((id, ordinal) => ({ id, bindingId: id, sourceFileAssetId: id,
+      fileName: id + ".pdf", displayName: null, role: "spec_sheet", mimeType: "application/pdf",
+      fileSize: 120, contentHash: "a".repeat(64), isPrimary: false, currentRevisionUpload: false, ordinal }));
+    const part: ReviewPackageTarget = { ...target, targetKey: "part:part-one", axisId: "part-one",
+      workspace: { ...target.workspace, kind: "part", entityId: "part-one", revisionId: null,
+        payload: { attachmentRemovals: [{ id: "old" }] }, attachments: files } };
+    fetchMock.mockImplementation(async () => json({ pages: {}, actions: {} }));
+    await act(async () => root.render(<PdmPermissionProvider><CanonicalReviewTargetWorkspace target={part}
+      requestId="review-one" rowVersion={1} returnTo="/approvals" actions={[]} /></PdmPermissionProvider>));
+    const [remove, keep] = container.querySelectorAll(".canonical-file-list li");
+    expect(remove.textContent).toContain("old.pdf");
+    expect(remove.textContent).toContain("核准後移除");
+    expect(keep.textContent).toContain("keep.pdf");
+    expect(keep.textContent).not.toContain("核准後移除");
+    expect(remove.querySelector("a")?.getAttribute("href")).toContain("review-one");
+  });
+  it("keeps an attachment visible and marks a proposed removal across reload", async () => {
+    let staged = false;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === "/api/numbering/permissions") return json({ pages: { "numbering.search": true }, actions: { "numbering.attachments.manage": true } });
+      if (init?.method === "DELETE") {
+        staged = true;
+        return json({ staged, workId: "work-one", rowVersion: 2 });
+      }
+      if (String(input).endsWith("?surface=deleted_data")) return json({ attachments: [] });
+      return json({ attachments: [attachment("old")], pendingRemovalIds: staged ? ["old"] : [] });
+    });
+    const render = (key: string) => act(async () => root.render(<PdmPermissionProvider key={key}><CanonicalPartAttachmentManager partNumber="A0002-P01" returnTo="/numbering/parts" embedded /></PdmPermissionProvider>));
+    await render("first");
+    await act(async () => button("刪除").click());
+    expect(button("待核准移除").disabled).toBe(true);
+    expect(container.textContent).toContain("核准後移除");
+    await render("reopened");
+    expect(button("待核准移除").disabled).toBe(true);
+    expect(container.querySelector("a[download]")?.getAttribute("download")).toBe("old.png");
+  });
   it.each([
     ["delete", "success"], ["restore", "success"], ["delete", "denied"], ["restore", "denied"]
   ])("preserves a normal %s result and a genuine command rejection: %s", async (command, outcome) => {

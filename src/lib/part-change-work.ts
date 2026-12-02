@@ -1,5 +1,6 @@
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
+import { splitPartWorkPayload } from "@/lib/part-work-attachment-removals";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { runDev087IdempotentCommand, dev087RequestHash, replayDev087TerminalReceipt } from "@/lib/pdm-canonical-command";
@@ -7,7 +8,8 @@ import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-gua
 import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
-import { issueCanonicalWorkbenchContract, verifyCanonicalWorkbenchCommandContract } from "@/lib/pdm-workbench-authority-control";
+import { assertCanonicalWorkbenchAuthority, issueCanonicalWorkbenchContract, verifyCanonicalWorkbenchCommandContract } from "@/lib/pdm-workbench-authority-control";
+import { assertPdmEntityWriteAllowedAsync } from "@/lib/pdm-review-lock";
 import { beginDev087Approval, canAccessWorkReviewAssignment, dev087FaultHandling, recordDev087Fault, returnDev087WorkForCorrection, sharedWorkReviewWritesEnabled, type Dev087ReviewDecision } from "@/lib/pdm-work-review";
 import { PartChangeWorkAsyncRepository, validatePartChangePayload, type PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import { PdmWorkReviewAsyncRepository } from "@/lib/repositories/pdm-work-review-async-repository";
@@ -53,12 +55,40 @@ export class PartChangeWorkService {
     return verifyCanonicalWorkbenchCommandContract(this.client, { companyId: actor.companyId, actorId: actor.id, token });
   }
 
+  /** Runs inside the authenticated attachment command and its receipt transaction. */
+  async removeReleasedPartAttachment(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId: string, reason: string) {
+    const companyId = verified.profile.companyId;
+    const part = await this.client.queryOne<{ id: string; record_status: string }>(
+      "SELECT id, record_status FROM part_numbers WHERE company_id = :companyId AND part_number = :partNumber FOR UPDATE",
+      { companyId, partNumber: partNumber.trim() });
+    if (!part) throw new Error("MASTER_ATTACHMENT_ENTITY_NOT_FOUND");
+    if (!["Released", "Active"].includes(part.record_status)) return null;
+    const { actorId } = await this.requirePrincipalCapability(verified, "numbering.workspace.update");
+    await assertCanonicalWorkbenchAuthority(this.client);
+    await assertPdmEntityWriteAllowedAsync(this.client, { companyId, targetIds: [part.id, attachmentId],
+      targetRefs: [{ type: "part_number", id: part.id }, { type: "attachment", id: attachmentId }] });
+    const repo = new PartChangeWorkAsyncRepository(this.client);
+    const existing = await this.client.queryOne<{ id: string }>(
+      "SELECT id FROM part_change_works WHERE company_id = :companyId AND part_id = :partId", { companyId, partId: part.id });
+    let workId = existing?.id;
+    if (!workId) {
+      await this.requirePrincipalCapability(verified, "numbering.workspace.create");
+      const formal = await this.client.queryOne<{ row_version: number }>(
+        "SELECT row_version FROM canonical_workbench_states WHERE company_id = :companyId AND canonical_entity_id = :partId AND data_layer = 'part_formal'",
+        { companyId, partId: part.id });
+      if (!formal) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "找不到料號正式版，請重新載入", 409);
+      const created = await repo.create(this.client, { companyId, partId: part.id, ownerUserId: actorId, expectedFormalRowVersion: Number(formal.row_version) });
+      workId = created.workId;
+    }
+    return repo.stageAttachmentRemoval(this.client, { companyId, workId, actorId, attachmentId, reason });
+  }
+
   async read(workId: string, actor: PartChangeActor) {
     const repository = new PartChangeWorkAsyncRepository(this.client);
     const work = await repository.readWork(this.client, actor.companyId, workId);
     if (!work) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "修改資料不存在", 404);
     assertEditor(actor, work.owner_user_id);
-    const payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
+    const { fields: payload, removals: attachmentRemovals } = splitPartWorkPayload(work.proposed_payload);
     const [identity, attachments, formalAttributes] = await Promise.all([
       this.client.queryOne(`SELECT part_number AS code, part_name AS name FROM part_numbers WHERE id = :partId AND company_id = :companyId`, { partId: work.part_id, companyId: actor.companyId }),
       this.client.query(`SELECT asset.id, asset.file_name, asset.display_name, asset.document_category, asset.mime_type, asset.file_size
@@ -75,7 +105,7 @@ export class PartChangeWorkService {
         { partId: work.part_id, companyId: actor.companyId }
       )
     ]);
-    return { data: { entityType: "part" as const, entityId: work.part_id, workId: work.id, rowVersion: Number(work.row_version), payload, lifecycleIntent: work.lifecycle_intent ?? "edit", identity, attachments, formalAttributes, readonly: false }, meta: { contractToken: await issueCanonicalWorkbenchContract(this.client, { companyId: actor.companyId, actorId: actor.id }), correlationId: crypto.randomUUID() } };
+    return { data: { entityType: "part" as const, entityId: work.part_id, workId: work.id, rowVersion: Number(work.row_version), payload, attachmentRemovals, lifecycleIntent: work.lifecycle_intent ?? "edit", identity, attachments, formalAttributes, readonly: false }, meta: { contractToken: await issueCanonicalWorkbenchContract(this.client, { companyId: actor.companyId, actorId: actor.id }), correlationId: crypto.randomUUID() } };
   }
 
   async readPrincipal(workId: string, verified: VerifiedPrincipalRequest) {

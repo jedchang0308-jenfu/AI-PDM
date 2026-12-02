@@ -52,6 +52,10 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
     return <CanonicalDrawingChangeWorkspace initialData={initialData} reviewRequestId={requestId} returnTo={returnTo} snapshotMode suppressFooter contained relationView={relationView} headerActions={headerActions} fileReadContext="review_package" />;
   }
 
+  const pendingRemovals = new Set(Array.isArray(snapshot.payload.attachmentRemovals)
+    ? snapshot.payload.attachmentRemovals.flatMap(file =>
+      file && typeof file === "object" && !Array.isArray(file) && typeof file.id === "string" ? [file.id] : [])
+    : []);
   return <CanonicalChangeWorkspace
     entityType="part"
     entityId={snapshot.entityId}
@@ -72,6 +76,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
         file_name: file.fileName,
         display_name: file.displayName,
         role: file.role,
+        pending_removal: pendingRemovals.has(file.id),
         mime_type: file.mimeType,
         file_size: file.fileSize
       })),

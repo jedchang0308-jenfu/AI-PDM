@@ -12,6 +12,7 @@ import {
   recoverStalePreviewJobsAsync
 } from "@/lib/preview-derivatives";
 import { AsyncMasterAttachmentRepository } from "@/lib/repositories/master-attachment-async-repository";
+import { PartChangeWorkService } from "@/lib/part-change-work";
 import type { MasterAttachmentEntityType, MasterAttachmentRecord } from "@/lib/repositories/master-attachment-repository";
 import { principalJobInitiatorFromVerifiedRequest, type PrincipalJobInitiator } from "@/lib/principal-job-authority";
 
@@ -184,6 +185,11 @@ export async function executeMasterAttachmentCommandAsync(input: {
         profileId: verified.profile.pdmUserId, profileVersion: verified.session.profileVersion
       });
       if (input.kind === "delete") {
+        if (input.entityType === "part_number") {
+          const staged = await new PartChangeWorkService(snapshot).removeReleasedPartAttachment(verified,
+            input.entityCode, input.attachmentId, input.reason ?? "");
+          if (staged) return staged;
+        }
         await repository.softDeleteMasterAttachment({ ...input, deletedBy: verified.profile.pdmUserId });
         return { deleted: true };
       }
@@ -198,8 +204,8 @@ export async function executeMasterAttachmentCommandAsync(input: {
         principalInitiator: principalJobInitiatorFromVerifiedRequest(verified),
         generatorProfile: "windows_solidworks_preview_worker", runFakeWorker: false });
     },
-    event: () => ({ aggregateType: "master_attachment", aggregateId: input.attachmentId,
-      eventType: `pdm.master_attachment.${input.kind}`, payload: input })
+    event: result => ({ aggregateType: "master_attachment", aggregateId: input.attachmentId,
+      eventType: result && "staged" in result ? "pdm.master_attachment.removal_proposed" : `pdm.master_attachment.${input.kind}`, payload: input })
   });
   return executed.result;
 }

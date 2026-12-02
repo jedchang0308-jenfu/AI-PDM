@@ -170,12 +170,25 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
         </div>
         {extraFormalAttributes.length > 0 ? <div className={styles.formalAttributes}><h3>其他已確認屬性</h3><dl>{extraFormalAttributes.map((attribute) => <div key={attribute.key}><dt>{attribute.label}</dt><dd>{attribute.applicabilityState === "not_applicable" ? "無" : attribute.value || "—"}</dd></div>)}</dl></div> : null}
       </section>
-      <section className="pdm-edit-page-card"><div className="pdm-edit-page-card-heading"><div><h2>附件</h2>{data.readonly && fileReadContext !== "review_package" ? <p className="canonical-note">附件獨立維護，不屬於本次資料核准；此處顯示目前最新附件。</p> : null}</div>{!data.readonly && (canManageAttachments || permissionPending) && data.identity?.code ? <button className="secondary-button" type="button" disabled={!canManageAttachments} aria-busy={permissionState.kind === "loading" ? true : undefined} onClick={manageAttachments}>管理附件</button> : null}</div><SimpleFiles records={data.attachments} attachmentContext={{ entityId: data.entityId, reviewRequestId }} context={fileReadContext} /></section>
+      <section className="pdm-edit-page-card"><div className="pdm-edit-page-card-heading"><div><h2>附件</h2>{data.readonly && fileReadContext !== "review_package" ? <p className="canonical-note">此處顯示目前有效的附件。</p> : null}</div>{!data.readonly && (canManageAttachments || permissionPending) && data.identity?.code ? <button className="secondary-button" type="button" disabled={!canManageAttachments} aria-busy={permissionState.kind === "loading" ? true : undefined} onClick={manageAttachments}>管理附件</button> : null}</div><SimpleFiles records={data.attachments} attachmentContext={{ entityId: data.entityId, reviewRequestId }} context={fileReadContext} /></section>
     </> : null}
   </PdmEditPageFrame>;
 }
 
 function SimpleFiles({ records, attachmentContext, context = "part_attachment" }: { records?: unknown[]; attachmentContext?: { entityId: string; reviewRequestId?: string }; context?: PdmFileReadContext }) {
   if (!records?.length) return <p className="canonical-empty">目前沒有檔案</p>;
-  return <ul className="canonical-file-list">{records.map((record, index) => { const row = record as Record<string, unknown>; const id = String(row.id ?? ""); const fileName = text(row.file_name) || "檔案"; const sourceFileAssetId = String(row.source_file_asset_id ?? id); const bindingId = String(row.binding_id ?? id); const href = attachmentContext && id ? pdmFileReadHref({ fileAssetId: sourceFileAssetId, context, contextId: attachmentContext.entityId, bindingId, reviewRequestId: attachmentContext.reviewRequestId }) : null; const metadata = text(row.role) || text(row.mime_type); return <li key={id || String(index)}><div><strong>{text(row.display_name) || fileName}</strong><span>{metadata}</span></div>{href ? <a className="canonical-file-download" href={href} download={fileName} aria-label={`下載 ${fileName}`}><Download size={15} aria-hidden="true" />下載</a> : null}</li>; })}</ul>;
+  return <ul className="canonical-file-list">{records.map((record, index) => {
+    const row = record as Record<string, unknown>;
+    const id = String(row.id ?? "");
+    const fileName = text(row.file_name) || "檔案";
+    const sourceFileAssetId = String(row.source_file_asset_id ?? id);
+    const bindingId = String(row.binding_id ?? id);
+    const href = attachmentContext && id ? pdmFileReadHref({ fileAssetId: sourceFileAssetId, context,
+      contextId: attachmentContext.entityId, bindingId, reviewRequestId: attachmentContext.reviewRequestId }) : null;
+    return <li key={id || String(index)}><div>
+      <strong>{text(row.display_name) || fileName}</strong>
+      <span>{[text(row.role) || text(row.mime_type), row.pending_removal ? "核准後移除" : ""].filter(Boolean).join(" · ")}</span>
+    </div>{href ? <a className="canonical-file-download" href={href} download={fileName} aria-label={`下載 ${fileName}`}>
+      <Download size={15} aria-hidden="true" />下載</a> : null}</li>;
+  })}</ul>;
 }
