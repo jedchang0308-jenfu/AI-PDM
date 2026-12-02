@@ -150,6 +150,7 @@ jobs:
         run: node --test scripts/production-slice-plan.test.mjs
 
       - name: Install dependencies
+        id: dependencies
         if: steps.slice.outputs.docs_only != 'true'
         run: npm ci
 
@@ -261,7 +262,7 @@ jobs:
           npm run qc:pdm-production-slice-numbering-draft
 
       - name: Verify DEV-132 native transactions and signed API workspace
-        if: steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
+        if: always() && !cancelled() && steps.dependencies.outcome == 'success' && steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
         timeout-minutes: 10
         env:
           DEV132_API_ACCEPTANCE: "1"

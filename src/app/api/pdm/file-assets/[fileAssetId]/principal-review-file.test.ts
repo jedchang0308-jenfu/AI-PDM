@@ -67,6 +67,8 @@ vi.mock("@/lib/preview-derivatives", async (importOriginal) => ({
 }));
 import { GET } from "@/app/api/pdm/file-assets/[fileAssetId]/route";
 import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
+import {reviewDecisionBasisHash,reviewPackageHash,reviewPackageWorkspaceEvidenceHash} from "@/lib/pdm-review-package";
+import type {ReviewPackageWorkspaceSnapshot} from "@/lib/pdm-review-package-contract";
 
 function request(context = "review_package") {
   const header = Buffer.from(JSON.stringify({
@@ -189,19 +191,24 @@ describe("principal review package file read", () => {
     { partReview: true, frozenType: "part", status: 200 }
   ])("checks the attachment's target in a formal drawing package ($partReview, $frozenType)", async test => {
     const file = { bindingId: "binding-one", sourceFileAssetId: source.id, contentHash: source.content_hash };
-    const envelope = { schemaVersion: "pdm-review-package-v3", requestKind: "drawing_revision",
-      primaryTargetKey: "drawing:drawing-one", decisionBasis: {}, manufacturing: { members: [] },
-      targets: [
-        { targetKey: "drawing:drawing-one", scope: "submitted", markers: { submitted: true },
-          workspace: { kind: "drawing", entityId: "drawing-one", revisionId: "revision-one", attachments: [], files: [] } },
-        { targetKey: test.frozenType + ":context-one", scope: "context_only",
-          workspace: { files: [], attachments: [file] } }
-      ] };
-    mocks.parsePackage.mockReturnValue({ kind: "v3" });
+    const basis={payload:{},revisionId:"revision-one",claimId:null};
+    const matrix={rootId:"root-one",rootCode:"A0054",drawings:[],parts:[],cells:[]};
+    const targets=[
+      {targetKey:"drawing:drawing-one",scope:"submitted",markers:{submitted:true},workspace:{kind:"drawing",entityId:"drawing-one",revisionId:"revision-one",attachments:[],files:[]}},
+      {targetKey:test.frozenType+":context-one",scope:"context_only",workspace:{kind:test.frozenType,entityId:"context-one",revisionId:null,files:[],attachments:[file]}}
+    ].map(target=>({...target,evidenceHash:reviewPackageWorkspaceEvidenceHash(target.workspace as ReviewPackageWorkspaceSnapshot)}));
+    const body = { schemaVersion: "pdm-review-package-v3", requestKind: "drawing_revision",root:{id:"root-one",code:"A0054"},
+      primaryTargetKey: "drawing:drawing-one", decisionBasis: {...basis,hash:reviewDecisionBasisHash(basis)},
+      matrix:{...matrix,evidenceHash:reviewPackageHash(matrix)},
+      manufacturing:{members:[],scopeHash:reviewPackageHash({rootId:"root-one",drawing:"drawing:drawing-one",revisionId:basis.revisionId,drawingDecisionHash:reviewDecisionBasisHash(basis),members:[]})},targets};
+    const envelope={...body,packageHash:reviewPackageHash(body)};
+    /* The nested real resource reader verifies hashes too. Keep the parser
+       fixture complete instead of returning only a discriminant. */
+    mocks.parsePackage.mockReturnValue({ kind: "v3",value:envelope });
     mocks.verifyPackage.mockReturnValue(envelope);
     mocks.getReview.mockResolvedValue({ requestKind: "drawing_revision", reviewerUserId: "profile-one",
       canonicalEntityId: "drawing-one", workId: "work-one", requestStatus: "pending",
-      snapshotPayload: envelope, snapshotHash: "package-hash" });
+      snapshotPayload: envelope, snapshotHash: envelope.packageHash });
     tx.query.mockResolvedValue([]);
     mocks.queryOne.mockImplementation(async sql => String(sql).includes("JOIN part_numbers part")
       ? { ...source, linked_entity_type: "part_number", linked_entity_id: "context-one" } : null);

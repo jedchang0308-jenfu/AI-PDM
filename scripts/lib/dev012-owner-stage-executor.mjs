@@ -630,6 +630,44 @@ async function writeControl({ transport, paths, profile, intent, fingerprint, ca
   return transport.putJson(paths.control, value, { bucket: profile.artifact.releaseBucket, prefix: 'control', ifGenerationMatch: current ? String(current.metadata.generation) : '0' })
 }
 
+function assertCandidateControlBaseline(value, profile, intent) {
+  const { controlSha256, ...core } = value ?? {}
+  if (!H64.test(controlSha256 ?? '') || controlSha256 !== sha256(canonicalize(core))
+    || core.schemaVersion !== 'jenfu.dev012.owner-control-head.v1' || core.state !== 'FINALIZED' || core.result !== 'RELEASED'
+    || core.ownerApplicationId !== profile.application.id || core.service !== profile.target.serviceName
+    || core.candidateRevision !== intent.previousRevision
+    || (intent.baselineIntentRef && intent.baselineIntentRef.uri !== `gs://${profile.artifact.releaseBucket}/receipts/releases/${core.releaseId}/release-intent.json`)) fail('CANDIDATE_ONLY_CONTROL_BASELINE_INVALID')
+  return value
+}
+
+async function restoreCandidateControl({ transport, paths, profile, intent, fingerprint, candidate = null }) {
+  const prepare = await readStage(transport, paths, profile, intent, 'prepare')
+  const baseline = assertCandidateControlBaseline(prepare.value.facts.candidateOnlyControlBaseline, profile, intent)
+  const service = await transport.getService(profile)
+  transport.assertServiceSettled(service, 'CANDIDATE_ONLY_TRAFFIC_DRIFT')
+  if (transport.effectiveRevision(service) !== intent.previousRevision) fail('CANDIDATE_ONLY_TRAFFIC_DRIFT')
+  if (candidate) {
+    const tag = service.trafficStatuses?.find(row => row.tag === candidate.tag)
+    if (tag?.revision !== candidate.candidateRevision || Number(tag.percent ?? 0) !== 0
+      || !candidateTagUriMatches(service, candidate, tag.uri)) fail('CANDIDATE_TAG_READBACK_MISMATCH')
+  }
+  const current = await readNamedJson(transport, paths.control, profile, null, ['control'])
+  if (canonicalize(current.value) === canonicalize(baseline)) return
+  const { controlSha256, ...core } = current.value
+  if (controlSha256 !== sha256(canonicalize(core)) || core.inputFingerprint !== fingerprint
+    || core.releaseId !== intent.releaseId || core.sourceRevision !== intent.sourceRevision
+    || !['CANDIDATE_CREATED', 'ENTRYPOINT_CONFIGURED', 'CANDIDATE_VERIFIED', 'GO'].includes(core.state)) fail('CANDIDATE_ONLY_CONTROL_DRIFT')
+  try {
+    await transport.putJson(paths.control, baseline, { bucket: profile.artifact.releaseBucket, prefix: 'control', ifGenerationMatch: String(current.metadata.generation) })
+  } catch (error) {
+    // Read back a lost acknowledgement; never replay an uncertain CAS.
+    const observed = await readNamedJson(transport, paths.control, profile, null, ['control'])
+    if (canonicalize(observed.value) !== canonicalize(baseline)) throw error
+  }
+  const restored = await readNamedJson(transport, paths.control, profile, null, ['control'])
+  if (canonicalize(restored.value) !== canonicalize(baseline)) fail('CANDIDATE_ONLY_CONTROL_DRIFT')
+}
+
 function publicBuildReceipt(build) {
   return { name: build.name, id: build.id, projectId: build.projectId, status: build.status, serviceAccount: build.serviceAccount, createTime: build.createTime, startTime: build.startTime, finishTime: build.finishTime, sourceProvenance: build.sourceProvenance, results: build.results, options: build.options }
 }
@@ -996,8 +1034,10 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
       if (repair?.migrationMode === 'FORWARD_APPLIED' && Object.hasOwn(existing.value.facts, 'migrationReusePrerequisiteRef')) fail('REPAIR_PREREQUISITE_MISMATCH')
       return existing
     }
+    const candidateOnlyControlBaseline = workflowAuthority.executionMode === 'candidate_only'
+      ? assertCandidateControlBaseline((await readNamedJson(transport, paths.control, profile, null, ['control'])).value, profile, intent) : null
     const administrationTransition = dev127ConsumerInstallPlan({ profile, readSource, sourceRevision: intent.sourceRevision })
-    return writeStage(transport, paths, profile, intent, 'prepare', null, { prerequisiteRefs: Object.fromEntries(Object.entries(names).map(([name, field]) => [name, intent[field]])), previousRevision: intent.previousRevision, releaseEvidence, ...(administrationTransition ? { administrationTransition } : {}), ...(PREPARABLE_CONTINUATIONS.has(continuation?.kind) ? { preActivationAbortBasis: continuation.authorityBasis } : {}), ...(recovery ? { principalOnlyRecovery: recovery } : {}), ...(prerequisite ? { migrationReusePrerequisiteRef: prerequisite.ref } : {}), runtimeServiceAccount: derived.runtimeConfig.runtimeServiceAccount, migrationRunnerDigest: derived.migrationRunnerDigest, migrationRunnerSourceRevision: derived.migrationRunnerSourceRevision, ...(derived.productionData ?? {}), ...(dataCutover ? { dataCutover } : {}), entrypointBaseline: transport.entrypointSnapshot(service), remainingHumanAction: 0 })
+    return writeStage(transport, paths, profile, intent, 'prepare', null, { ...(candidateOnlyControlBaseline ? { candidateOnlyControlBaseline } : {}), prerequisiteRefs: Object.fromEntries(Object.entries(names).map(([name, field]) => [name, intent[field]])), previousRevision: intent.previousRevision, releaseEvidence, ...(administrationTransition ? { administrationTransition } : {}), ...(PREPARABLE_CONTINUATIONS.has(continuation?.kind) ? { preActivationAbortBasis: continuation.authorityBasis } : {}), ...(recovery ? { principalOnlyRecovery: recovery } : {}), ...(prerequisite ? { migrationReusePrerequisiteRef: prerequisite.ref } : {}), runtimeServiceAccount: derived.runtimeConfig.runtimeServiceAccount, migrationRunnerDigest: derived.migrationRunnerDigest, migrationRunnerSourceRevision: derived.migrationRunnerSourceRevision, ...(derived.productionData ?? {}), ...(dataCutover ? { dataCutover } : {}), entrypointBaseline: transport.entrypointSnapshot(service), remainingHumanAction: 0 })
   }
 
   if (stage === 'build') {
@@ -1193,6 +1233,19 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
   if (stage === 'decision') {
     const verify = await readStage(transport, paths, profile, intent, 'verify')
     if (verify.value.facts.smoke?.status !== 'PASS' || Object.values(profile.sideEffects).some((value) => !String(value).startsWith('DISABLED'))) fail('MACHINE_DECISION_NO_GO')
+    if (workflowAuthority.executionMode === 'candidate_only') {
+      const candidate = await readStage(transport, paths, profile, intent, 'candidate')
+      const existing = await optionalNamedJson(transport, paths.decision, profile)
+      if (existing) {
+        assertStage(existing.value, profile, intent, 'decision')
+        if (existing.value.facts.decision !== 'CANDIDATE_READY' || canonicalize(existing.value.facts.verifyReceiptRef) !== canonicalize(verify.ref)) fail('MACHINE_DECISION_NO_GO')
+        await restoreCandidateControl({ transport, paths, profile, intent, fingerprint, candidate: candidate.value.facts })
+        return existing
+      }
+      const result = await writeStage(transport, paths, profile, intent, 'decision', verify.ref, { decision: 'CANDIDATE_READY', candidateRevision: verify.value.facts.candidateRevision, artifactDigest: verify.value.facts.artifactDigest, verifyReceiptRef: verify.ref, remainingHumanAction: 0 })
+      await restoreCandidateControl({ transport, paths, profile, intent, fingerprint, candidate: candidate.value.facts })
+      return result
+    }
     const result = await writeStage(transport, paths, profile, intent, 'decision', verify.ref, { decision: 'GO', candidateRevision: verify.value.facts.candidateRevision, artifactDigest: verify.value.facts.artifactDigest, verifyReceiptRef: verify.ref, remainingHumanAction: 0 })
     await writeControl({ transport, paths, profile, intent, fingerprint, candidate: verify.value.facts, state: 'GO', environment })
     return result
@@ -1339,10 +1392,11 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
       await transport.removeCandidateTag({ profile, tag: deterministicTag, candidateRevision: deterministicRevision, expectedActiveRevision: activeRevision, deadlineAt: intent.deadlineAt })
     }
   }
+  if (workflowAuthority.executionMode === 'candidate_only') await restoreCandidateControl({ transport, paths, profile, intent, fingerprint })
   const rollback = await writeStage(transport, paths, profile, intent, 'rollback', entrypoint?.ref ?? candidate?.ref ?? migrationAdmission?.ref ?? migration?.ref ?? null, { result: disposition, previousRevision: rollbackRevision, recoveryOrder: ['TRAFFIC_ROLLBACK', 'TAG_CLEANUP', 'ENTRYPOINT_BASELINE_RESTORE'], entrypointRecovery, databaseDisposition, failureSignal, ...migrationEvidence })
   const terminal = stageReceipt({ profile, intent, stage: 'terminal', previousReceiptRef: rollback.ref, facts: { result: disposition, previousRevision: rollbackRevision, entrypointRecovery, databaseDisposition, failureSignal, ...migrationEvidence }, observedAt: transport.now() })
   const terminalResult = await transport.putJson(paths.terminal, terminal, { bucket: profile.artifact.releaseBucket, prefix: 'receipts' })
   await transport.publishIncident(profile, { correlationId: `${intent.releaseId}-${environment.GITHUB_RUN_ATTEMPT ?? '1'}`, ownerApplicationId: profile.application.id, sourceLockSha256: intent.sourceLockRef.sha256, eventRef: terminalResult.ref, occurredAt: transport.now() })
-  await writeControl({ transport, paths, profile, intent, fingerprint, candidate: candidate?.value?.facts ?? null, state: 'FINALIZED', result: disposition, environment })
+  if (workflowAuthority.executionMode !== 'candidate_only') await writeControl({ transport, paths, profile, intent, fingerprint, candidate: candidate?.value?.facts ?? null, state: 'FINALIZED', result: disposition, environment })
   return terminalResult
 }

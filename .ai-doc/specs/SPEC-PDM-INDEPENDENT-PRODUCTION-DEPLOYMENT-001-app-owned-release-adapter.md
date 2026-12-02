@@ -684,6 +684,7 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 - `build_only` 行為不變。`full_release` 仍為預設並沿原順序完成。`candidate_only` 僅執行 `prepare → build → migrate → candidate → entrypoint → verify → decision`，保留已驗證、0% 一般流量的 exact candidate；`activate-readback` job 不執行，因此不執行 activate、canonical 或完整發布 finalize／catalog upgrade。
 - Source validator 檢查新模式及固定 job 條件；執行器亦拒絕 candidate-only 呼叫 activate／canonical／finalize，不依賴 UI 選項隱藏。交通切換方法在候選執行範圍拒絕；失敗清理可移除自己的 inactive tag、還原自己的入口基準。若發現候選已成為 active，報 `CANDIDATE_ONLY_TRAFFIC_DRIFT`，不在此模式自行切換一般流量。
 - 特殊 migration／Principal-only／recovery authority 不因新模式放寬；normalizer 仍分別判定。候選驗證成功只代表 inactive candidate ready，不能記成已切流或完整正式發布。後續切流需有使用者授權，走既有 full owner 流程及有效 machine evidence。
+- 候選模式的 prepare 另凍結已核對的 FINALIZED／RELEASED serving control，必須與 intent 的 previous revision 及 baseline ref 相符。decision 只封存 `CANDIDATE_READY`，不產生可啟用的 GO；再重驗原 revision 仍供應全部一般流量、候選 tag 仍為 0%，以精確 generation CAS 還原原 serving control，並讀回確認。未知寫入只讀回，不重送 CAS；外部 control／traffic 漂移拒絕覆寫。候選失敗完成自己的 tag／入口清理後，也還原該 serving control；不因停放候選而把 active head 永久留在發布進行中。後續正式切流使用新 full capsule，不把本次 CANDIDATE_READY 當 GO。
 
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
