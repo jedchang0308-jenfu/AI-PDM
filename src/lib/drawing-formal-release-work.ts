@@ -1,7 +1,8 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { requireDrawingReleaseParts } from "@/lib/drawing-formal-release-scope";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
-import type { FormalReleasePartInput } from "@/lib/pdm-review-package";
+import { readCurrentReviewTarget, reviewDecisionBasisHash, reviewPackageHash, reviewPackageWorkspaceEvidenceHash, type FormalReleasePartInput } from "@/lib/pdm-review-package";
+import type { FormalReleasePackage } from "@/lib/pdm-review-package-contract";
 import { PDM_REVIEW_PACKAGE_MAX_TARGETS } from "@/lib/pdm-review-package-contract";
 import { PartChangeWorkAsyncRepository } from "@/lib/repositories/part-change-work-async-repository";
 
@@ -58,4 +59,77 @@ export async function prepareFormalReleaseParts(tx: AsyncDatabaseClient, input: 
     parts.push({ partId: part.id, masterStatus: "Draft", workId, workRowVersion: Number(work.row_version), lifecycle, payload });
   }
   return parts;
+}
+
+type ReviewIdentity = { id: string; companyId: string; reviewCycleId: string };
+
+/** The immutable request names the owner of these Part work locks, including during a return after relation drift. */
+export async function setFormalReleaseHandling(tx: AsyncDatabaseClient, review: ReviewIdentity, envelope: FormalReleasePackage, returning: boolean) {
+  for (const member of envelope.manufacturing.members) {
+    if (!member.firstRelease) continue;
+    const changed = await tx.queryOne<{ id: string }>(`UPDATE canonical_workbench_states state
+      SET handling = :next, row_version = state.row_version + 1, updated_at = CURRENT_TIMESTAMP
+      WHERE state.company_id = :companyId AND state.canonical_entity_id = :partId AND state.work_id = :workId
+        AND state.entity_type = 'part' AND state.data_layer = 'part_work' AND state.handling = :previous
+        AND EXISTS (SELECT 1 FROM pdm_work_review_requests request WHERE request.company_id = state.company_id
+          AND request.id = :id AND request.review_cycle_id = :reviewCycleId AND request.snapshot_hash = :hash
+          AND request.request_status = 'pending')
+        AND NOT EXISTS (SELECT 1 FROM pdm_work_review_requests other WHERE other.company_id = state.company_id
+          AND other.id <> :id AND (other.work_id = state.work_id OR
+            (other.snapshot_payload->'manufacturing'->'members') @> CAST(:member AS jsonb)))
+      RETURNING state.id`, { ...review, hash: envelope.packageHash, partId: member.partId, workId: member.firstRelease.workId,
+      member: JSON.stringify([{ firstRelease: { workId: member.firstRelease.workId } }]),
+      previous: returning ? "review_owner" : "owner", next: returning ? "owner" : "review_owner" });
+    if (!changed) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "料號審核工作已變更，請重新確認", 409);
+  }
+}
+
+export async function validateFormalReleaseWorks(tx: AsyncDatabaseClient, companyId: string, drawingId: string, envelope: FormalReleasePackage) {
+  const drift = () => new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "圖料關聯或料號內容已變更，請退回修改後重新送審。", 409);
+  const { members, rootId } = await lockDrawingReleaseMembers(tx, companyId, drawingId);
+  const statuses = new Map(members.map(member => [member.id, member.record_status]));
+  if (rootId !== envelope.root.id || statuses.size !== envelope.manufacturing.members.length) throw drift();
+  const repository = new PartChangeWorkAsyncRepository(tx);
+  const works = [];
+  for (const member of envelope.manufacturing.members) {
+    if (statuses.get(member.partId) !== member.masterStatus) throw drift();
+    const first = member.firstRelease;
+    const workspace = await readCurrentReviewTarget(tx, { companyId, entityId: member.partId,
+      entityType: "part", workId: first?.workId });
+    if (!workspace || reviewPackageWorkspaceEvidenceHash(workspace) !== member.workspaceHash) throw drift();
+    if (!first) continue;
+    const current = await repository.readWork(tx, companyId, first.workId, true);
+    const state = await tx.queryOne<{ handling: string }>(`SELECT handling FROM canonical_workbench_states
+      WHERE company_id = :companyId AND canonical_entity_id = :partId AND work_id = :workId
+        AND entity_type = 'part' AND data_layer = 'part_work' FOR UPDATE`, { companyId, partId: member.partId, workId: first.workId });
+    if (!current || current.part_id !== member.partId || Number(current.row_version) !== first.workRowVersion || state?.handling !== "review_owner") throw drift();
+    const work = { ...current, lifecycle_intent: "first_release" as const };
+    const lifecycle = await repository.readLifecycleBasis(tx, companyId, work);
+    if (reviewDecisionBasisHash({ payload: workspace.payload, lifecycle, workRowVersion: first.workRowVersion }) !== first.decisionHash) throw drift();
+    works.push({ work, lifecycle, expectedWorkRowVersion: first.workRowVersion });
+  }
+  return works;
+}
+
+export async function publishFormalReleaseWorks(tx: AsyncDatabaseClient, review: ReviewIdentity, envelope: FormalReleasePackage,
+  works: Awaited<ReturnType<typeof validateFormalReleaseWorks>>, actor: { reviewerPrincipalId: string; reviewerProfileId: string }) {
+  const repository = new PartChangeWorkAsyncRepository(tx);
+  for (const work of works) {
+    await repository.formalize(tx, { ...work, companyId: review.companyId, reviewCycleId: review.reviewCycleId,
+      approval: { requestId: review.id, packageHash: envelope.packageHash, ...actor } });
+  }
+  const before = envelope.manufacturing.members.map(member => ({ partId: member.partId, status: member.masterStatus,
+    workId: member.firstRelease?.workId ?? null, workspaceHash: member.workspaceHash }));
+  const drawing = envelope.targets.find(target => target.targetKey === envelope.primaryTargetKey)!.workspace;
+  const basis = { schemaVersion: "pdm-formal-drawing-part-usage-v1", companyId: review.companyId, requestId: review.id,
+    reviewCycleId: review.reviewCycleId, ...actor, drawingId: envelope.primaryTargetKey.slice("drawing:".length),
+    revisionId: envelope.decisionBasis.revisionId, drawingNumber: drawing.identity.code, revision: drawing.identity.revision,
+    usage: "manufacturing_basis", scopeHash: envelope.manufacturing.scopeHash, packageHash: envelope.packageHash,
+    parts: envelope.manufacturing.members.map(member => ({ partId: member.partId, workspaceHash: member.workspaceHash,
+      status: member.firstRelease ? "Released" : member.masterStatus, firstReleaseHash: member.firstRelease?.decisionHash ?? null })) };
+  await tx.execute(`INSERT INTO relation_approved_change_snapshots
+    (id, company_id, root_id, before_tree, after_tree, content_hash, formalized_at)
+    VALUES (:id, :companyId, :rootId, :before, :basis, :hash, CURRENT_TIMESTAMP)`,
+    { id: review.reviewCycleId, companyId: review.companyId, rootId: envelope.root.id, before: JSON.stringify(before),
+      basis: JSON.stringify(basis), hash: reviewPackageHash({ before, basis }) });
 }

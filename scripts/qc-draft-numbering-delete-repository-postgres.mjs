@@ -567,6 +567,10 @@ try {
   assert.deepEqual(approvedImpact.affectedPartNumberIds, [earlyAllocation.partNumber.id])
   mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
 
+  const { checkFormalRelease } = await import('./lib/dev132-formal-release-postgres.mjs')
+  await checkFormalRelease(database, allocationRepository, bundleInput, owner)
+  mark('DEV-132 native drawing plus three Parts return on drift, rollback on second Part failure, then publish one exact usage snapshot')
+
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {
   process.stderr.write(`${error.stack || error}\n`)

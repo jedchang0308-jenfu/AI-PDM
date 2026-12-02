@@ -221,7 +221,7 @@ async function readPartTarget(client: AsyncDatabaseClient, input: { companyId: s
   };
   let payload: Record<string, unknown> = baselinePayload;
   if (input.primary?.workId) {
-    const work = await client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId`, input.primary);
+    const work = await client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId AND part_id = :partId`, { ...input.primary, partId: input.partId });
     if (work) payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
   }
   return {

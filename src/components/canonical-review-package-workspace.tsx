@@ -16,7 +16,7 @@ import { normalizePdmApprovalReturnTo } from "@/lib/pdm-review-navigation";
 
 type ShellTarget = { targetKey: ReviewPackageTargetKey; targetId: string; entityType: ReviewPackageEntityType; number: string; identity: Record<string, unknown>; revision: string | null; scope: ReviewPackageScope; markers: ReviewPackageMarkerFacts; evidenceHash: string; fileCount: number; attachmentCount: number };
 export type CanonicalReviewPackageShell = {
-  schemaVersion: "pdm-review-package-v2"; requestId: string; requestKind: string; entityType: ReviewPackageEntityType; entityId: string; rowVersion: number; packageHash: string; submittedAt: string;
+  schemaVersion: "pdm-review-package-v2" | "pdm-review-package-v3"; requestId: string; requestKind: string; entityType: ReviewPackageEntityType; entityId: string; rowVersion: number; packageHash: string; submittedAt: string;
   initialTarget?: Target;
   lifecycle?: ReviewPackageLifecycleBasis | null;
   primaryTargetKey: ReviewPackageTargetKey; root: { id: string; code: string };
@@ -145,6 +145,9 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
   if (loading) return <main className="dev079-workspace-loading is-fullscreen" role="status"><LoaderCircle className="spin" size={20} />正在載入不可變審核包...</main>;
   if (!shell) return <main className="dev079-workspace-state is-fullscreen"><h1>審核工作區</h1><p role="alert">{error || "找不到這筆審核包。"}</p><button className="secondary-button" type="button" onClick={() => void loadShell()}><RefreshCcw size={15} />重新載入</button></main>;
 
+  const batch = shell.schemaVersion === "pdm-review-package-v3";
+  const submitted = shell.targets.filter(item => item.scope === "submitted");
+  const partCount = batch ? submitted.filter(item => item.entityType === "part").length : 0;
   const headerActions = <><span className="canonical-layer is-rd" title={`送審快照 ${shell.packageHash}`}>審核中</span><button className="icon-button" type="button" onClick={() => void loadShell()} aria-label="重新整理審核包"><RefreshCcw size={15} /></button></>;
   const relationView = <RelationMatrixTable rootCode={shell.matrix.rootCode} drawings={drawingIdentities} parts={partIdentities} matrix={shell.matrix.cells} activeTarget={activeSummary ? { entityType: activeSummary.entityType, targetId: activeSummary.targetKey } : undefined} onSelectDrawing={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} onSelectPart={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} showVisualMarkers />;
   return <main className="dev079-workspace canonical-review-package is-fullscreen" data-dev="DEV-101" data-review-schema={shell.schemaVersion}>
@@ -153,6 +156,20 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     {notice ? <div className="dev079-workspace-notice is-success" role="status"><CheckCircle2 size={16} />{notice}</div> : null}
     {comparison ? <div className="canonical-review-comparison" ref={comparisonRef}><ReviewSnapshotCompare snapshot={comparison.snapshot} current={comparison.current} snapshotHash={target?.evidenceHash ?? ""} currentHash={comparison.comparison.currentEvidenceHash} changedSections={comparison.comparison.changedSections} onClose={closeComparison} /></div> : null}
     {targetLoading || !target ? <div className="dev079-workspace-loading" role="status"><LoaderCircle className="spin" size={18} />正在載入快照明細...</div> : <div className="canonical-review-content" hidden={Boolean(comparison)} inert={busy}>{target.workspace.kind === "part" ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : null}<CanonicalReviewTargetWorkspace key={target.targetKey} target={target} requestId={requestId} returnTo={safeReturn} rowVersion={shell.rowVersion} actions={shell.actions} relationView={relationView} headerActions={headerActions} /></div>}
-    <footer className="pdm-edit-page-action-dock canonical-review-decision-dock" aria-label="審核決策">{shell.lifecycle?.intent === "first_release" || shell.lifecycle?.intent === "production_release" ? <span>{shell.lifecycle.intent === "first_release" ? "首次發行核准" : "量產發行核准"}</span> : null}<div className="pdm-edit-page-action-dock-actions"><button ref={compareButtonRef} className={`secondary-button${target?.drift.changed ? " canonical-review-drift-trigger" : ""}`} title={target?.drift.changed ? "目前資料與送審快照不同" : undefined} type="button" disabled={busy || !target} onClick={() => void compareTarget()}><CircleAlert size={15} />檢查差異</button><button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button><button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />核准</button></div></footer>
+    <footer className="pdm-edit-page-action-dock canonical-review-decision-dock" aria-label="審核決策">
+      {batch ? <details><summary>核准範圍（{submitted.length}）</summary>
+        {submitted.map(item => <button type="button" className="secondary-button" key={item.targetKey} disabled={busy}
+          onClick={() => selectTarget(item.targetKey)}>{item.number}</button>)}</details>
+        : shell.lifecycle?.intent === "first_release" || shell.lifecycle?.intent === "production_release"
+          ? <span>{shell.lifecycle.intent === "first_release" ? "首次發行核准" : "量產發行核准"}</span> : null}
+      <div className="pdm-edit-page-action-dock-actions">
+        <button ref={compareButtonRef} className={`secondary-button${target?.drift.changed ? " canonical-review-drift-trigger" : ""}`}
+          title={target?.drift.changed ? "目前資料與送審快照不同" : undefined} type="button" disabled={busy || !target}
+          onClick={() => void compareTarget()}><CircleAlert size={15} />檢查差異</button>
+        <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button>
+        <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />
+          {partCount ? `核准圖面及 ${partCount} 個料號` : "核准"}</button>
+      </div>
+    </footer>
   </main>;
 }

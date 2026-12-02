@@ -192,6 +192,12 @@ async function resolveSource(input: {
   );
 }
 
+function reviewFileGroup(source: CanonicalFileSource) {
+  if (source.linked_entity_type === "drawing_revision") return "drawing";
+  if (source.linked_entity_type === "part_number") return "part";
+  return null;
+}
+
 async function verifyReviewScope(input: {
   client: AsyncDatabaseClient;
   source: CanonicalFileSource;
@@ -268,8 +274,10 @@ async function verifyReviewScope(input: {
     try {
       const snapshotPayload = typeof review.snapshot_payload === "string" ? JSON.parse(review.snapshot_payload) as unknown : review.snapshot_payload;
       const packageValue = verifyReviewPackageIntegrity(snapshotPayload, review.snapshot_hash);
-      const target = packageValue.targets.find((candidate) => candidate.targetKey === reviewPackageTargetKey("drawing", input.source.linked_entity_id))
-        ?? packageValue.targets.find((candidate) => candidate.targetKey === reviewPackageTargetKey("part", input.source.linked_entity_id));
+      const group = reviewFileGroup(input.source);
+      if (!group) return null;
+      const target = packageValue.targets.find(candidate =>
+        candidate.targetKey === reviewPackageTargetKey(group, input.source.linked_entity_id));
       if (!target) return null;
       const file = [...target.workspace.files, ...target.workspace.attachments].find((candidate) => candidate.bindingId === input.bindingId && candidate.sourceFileAssetId === input.source.id);
       if (!file || (file.contentHash && file.contentHash !== input.source.content_hash)) return null;
@@ -514,7 +522,7 @@ async function principalFileRead(request: Request, token: string, input: {
         if (!review || !canAccessWorkReviewAssignment(review, actorId) || review.requestStatus !== "pending" ||
             (review.requestKind !== "part_change" && review.requestKind !== "drawing_revision" &&
               !(review.requestKind === "drawing_rd_void" && review.reviewerUserId === null)) ||
-            parseReviewPackageSnapshot(review.snapshotPayload).kind !== "v2") return null;
+            !["v2", "v3"].includes(parseReviewPackageSnapshot(review.snapshotPayload).kind)) return null;
         const resourceGroup = review.requestKind === 'part_change' ? 'part' : 'drawing';
         const decisions = await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified, [
           { permissionKind: 'action', permissionCode: 'approval.inbox.view', resourceGroup },
@@ -525,15 +533,22 @@ async function principalFileRead(request: Request, token: string, input: {
           contextId: input.contextId, bindingId: input.bindingId,
           fileAssetId: input.fileAssetId, companyId });
         if (!found) return null;
-        if (review.reviewerUserId === null) {
+        const fileGroup = reviewFileGroup(found);
+        if (!fileGroup) return null;
+        if (fileGroup !== resourceGroup) {
+          const [targetDecision] = await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified, [
+            { permissionKind: "action", permissionCode: "approval.request.decide", resourceGroup: fileGroup }
+          ]);
+          if (!targetDecision?.allowed) return null;
+        }
+        if (review.reviewerUserId === null || parseReviewPackageSnapshot(review.snapshotPayload).kind === "v3") {
           const envelope = verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash);
           await requirePrincipalReviewResourceCapabilitiesInSnapshot(tx, verified, {
             companyId, requestKind: review.requestKind, entityType: resourceGroup,
             entityId: review.canonicalEntityId, workId: review.workId, envelope
-          }, { shared: true, strictSnapshot: false });
+          }, { shared: review.reviewerUserId === null, strictSnapshot: false });
           const target = envelope.targets.find(candidate =>
-            candidate.targetKey === reviewPackageTargetKey("drawing", found.linked_entity_id) ||
-            candidate.targetKey === reviewPackageTargetKey("part", found.linked_entity_id));
+            candidate.targetKey === reviewPackageTargetKey(fileGroup, found.linked_entity_id));
           const file = target && [...target.workspace.files, ...target.workspace.attachments].find(candidate =>
             candidate.bindingId === input.bindingId && candidate.sourceFileAssetId === found.id);
           return file && (!file.contentHash || file.contentHash === found.content_hash) ? finish(found) : null;

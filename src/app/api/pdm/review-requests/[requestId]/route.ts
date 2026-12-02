@@ -64,7 +64,7 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
     }
     const parsedSnapshot = parseReviewPackageSnapshot(item.snapshotPayload);
     if (parsedSnapshot.kind === "invalid") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
-    if (parsedSnapshot.kind !== "v2") {
+    if (parsedSnapshot.kind !== "v2" && parsedSnapshot.kind !== "v3") {
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
     }
     const packageValue = verifyReviewPackageIntegrity(item.snapshotPayload, item.snapshotHash);
@@ -76,12 +76,12 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
     }
     let visibleTargets = packageValue.targets;
     let visibleMatrix = packageValue.matrix;
-    if (item.reviewerUserId === null) {
+    if (item.reviewerUserId === null || parsedSnapshot.kind === "v3") {
       await requirePrincipalReviewResourceCapabilitiesInSnapshot(client, verified, {
         companyId: actor.companyId, requestKind: item.requestKind,
         entityType: item.requestKind === "part_change" ? "part" : "drawing",
         entityId: item.canonicalEntityId, workId: item.workId, envelope: packageValue
-      }, { shared: true, strictSnapshot: false });
+      }, { shared: item.reviewerUserId === null, strictSnapshot: false });
       const anotherKind = item.entityType === "drawing" ? "part" : "drawing";
       if (packageValue.targets.some(target => target.workspace.kind === anotherKind)) {
         const checks = SHARED_REVIEW_ENTRY_PERMISSIONS.filter(permission => permission.resourceGroup === anotherKind);
@@ -91,6 +91,9 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
           throw new JenfuPrincipalRequestError("principal_dependency_unavailable");
         }
         if (decisions.some(decision => !decision.allowed)) {
+          if (parsedSnapshot.kind === "v3" && packageValue.targets.some(target => target.workspace.kind === anotherKind && target.scope === "submitted")) {
+            throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權檢視完整核准範圍", 403);
+          }
           visibleTargets = packageValue.targets.filter(target => target.workspace.kind !== anotherKind);
           visibleMatrix = { ...packageValue.matrix,
             drawings: anotherKind === "drawing" ? [] : packageValue.matrix.drawings,

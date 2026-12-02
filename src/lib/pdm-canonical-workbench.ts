@@ -10,6 +10,7 @@ import type { DrawingPreviewSlotModel } from "@/lib/pdm-entity-detail-contract";
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
 import { buildCanonicalDrawingPreviewMap, previewJobWaitingState, resolveCanonicalDrawingPreview, selectCanonicalThreeDSource, selectCanonicalTwoDSource, type CanonicalPreviewProjection, type CanonicalPreviewSourceRow } from "@/lib/pdm-canonical-preview";
 import { canonicalNumberingItemKindLabel } from "@/lib/numbering-item-kind";
+import { readPartApprovedDrawingUsage } from "@/lib/part-approved-drawing-usage";
 import { isDrawingWorkbenchPreviewGalleryV1Enabled, isPartWorkbenchPreviewGalleryV1Enabled } from "@/lib/number-state-flow-feature";
 import { resolvePartPreviewsAsync } from "@/lib/pdm-part-preview";
 import { withPdmWorkbenchReadSnapshot } from "@/lib/repositories/pdm-workbench-read-snapshot";
@@ -159,11 +160,12 @@ export class PdmCanonicalWorkbenchService {
     });
     if (!record || record.entityType !== entityType) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
     const typed = record as CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType };
-    const [relationMatrix, recognition, history] = await Promise.all([
+    const [relationMatrix, recognition, history, approvedDrawingUsage] = await Promise.all([
       this.matrixForRecord(typed, actor.companyId), this.recognitionProjection(typed, actor.companyId),
-      entityType === "drawing" ? this.drawingHistory(actor.companyId, record.canonicalEntityId) : Promise.resolve([])
+      entityType === "drawing" ? this.drawingHistory(actor.companyId, record.canonicalEntityId) : Promise.resolve([]),
+      entityType === "part" ? readPartApprovedDrawingUsage(this.client, actor.companyId, record.canonicalEntityId) : undefined
     ]);
-    return { data: { rowKey, rowVersion: record.rowVersion, relationMatrix, recognition, history } };
+    return { data: { rowKey, rowVersion: record.rowVersion, relationMatrix, recognition, history, approvedDrawingUsage } };
   }
 
   private async presentation(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, actor: CanonicalWorkbenchActor, primaryOnly = false): Promise<CanonicalWorkbenchDetailPresentation> {
@@ -191,7 +193,8 @@ export class PdmCanonicalWorkbenchService {
       };
     }
     if (record.entityType === "part") {
-      if (!partPreviewEnabled) return { kind: "part", ...base, relationMatrix: matrix };
+      const approvedDrawingUsage = primaryOnly ? undefined : await readPartApprovedDrawingUsage(this.client, actor.companyId, record.canonicalEntityId);
+      if (!partPreviewEnabled) return { kind: "part", ...base, relationMatrix: matrix, approvedDrawingUsage };
       const previewMap = await resolvePartPreviewsAsync(this.client, {
         companyId: actor.companyId,
         partIds: [record.canonicalEntityId],
@@ -201,6 +204,7 @@ export class PdmCanonicalWorkbenchService {
       if (!preview) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號預覽資料不存在", 404);
       return {
         kind: "part",
+        approvedDrawingUsage,
         ...base,
         relationMatrix: matrix,
         preview,

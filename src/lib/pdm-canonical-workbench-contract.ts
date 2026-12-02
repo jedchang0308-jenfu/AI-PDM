@@ -159,6 +159,7 @@ export type CanonicalDrawingDetailPresentation = CanonicalLinkedDetailBase & {
 };
 export type CanonicalPartDetailPresentation = CanonicalLinkedDetailBase & {
   kind: "part";
+  approvedDrawingUsage?: { drawingNumber: string; revision: string; revisionId: string; href: string | null }[];
   preview?: CanonicalPreviewProjection;
   previewSourceControl?: {
     settingRowVersion: number;

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   dynamic: vi.fn(), dynamicAuthorize: vi.fn(), recoverPreview: vi.fn(),
   readLatestPreview: vi.fn(), enqueuePreview: vi.fn(), isVerifiedLocalTestAdmin: vi.fn()
 }));
-const tx = { kind: "postgres", transactionScope: "postgres", queryOne: mocks.queryOne };
+const tx = { kind: "postgres", transactionScope: "postgres", queryOne: mocks.queryOne, query: vi.fn() };
 vi.mock("@/lib/db-async-provider", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/db-async-provider")>(),
   getAsyncDatabaseClient: () => tx
@@ -128,6 +128,39 @@ beforeEach(() => {
 });
 
 describe("principal review package file read", () => {
+  it.each([
+    { partReview: false, frozenType: "part", status: 404 },
+    { partReview: true, frozenType: "drawing", status: 404 },
+    { partReview: true, frozenType: "part", status: 200 }
+  ])("checks the attachment's target in a formal drawing package ($partReview, $frozenType)", async test => {
+    const file = { bindingId: "binding-one", sourceFileAssetId: source.id, contentHash: source.content_hash };
+    const envelope = { schemaVersion: "pdm-review-package-v3", requestKind: "drawing_revision",
+      primaryTargetKey: "drawing:drawing-one", decisionBasis: {}, manufacturing: { members: [] },
+      targets: [
+        { targetKey: "drawing:drawing-one", scope: "submitted", markers: { submitted: true },
+          workspace: { kind: "drawing", entityId: "drawing-one", revisionId: "revision-one", attachments: [], files: [] } },
+        { targetKey: test.frozenType + ":context-one", scope: "context_only",
+          workspace: { files: [], attachments: [file] } }
+      ] };
+    mocks.parsePackage.mockReturnValue({ kind: "v3" });
+    mocks.verifyPackage.mockReturnValue(envelope);
+    mocks.getReview.mockResolvedValue({ requestKind: "drawing_revision", reviewerUserId: "profile-one",
+      canonicalEntityId: "drawing-one", workId: "work-one", requestStatus: "pending",
+      snapshotPayload: envelope, snapshotHash: "package-hash" });
+    tx.query.mockResolvedValue([]);
+    mocks.queryOne.mockImplementation(async sql => String(sql).includes("JOIN part_numbers part")
+      ? { ...source, linked_entity_type: "part_number", linked_entity_id: "context-one" } : null);
+    mocks.evaluate.mockImplementation(async (_tx, verified, permissions) => permissions.map(
+      (permission: { permissionCode: string; resourceGroup: string }) => ({ ...permission,
+        principalId: verified.session.principalId, allowed: permission.resourceGroup !== "part" || test.partReview })));
+    const url = new URL(request().url);
+    url.searchParams.set("contextId", "context-one");
+    const response = await GET(new Request(url, { headers: request().headers }), params);
+    expect(response.status).toBe(test.status);
+    if (test.status === 200) expect(await response.text()).toBe("review-file");
+    else expect(mocks.readObject).not.toHaveBeenCalled();
+  });
+
   it("rejects a legacy PDF with invalid bytes even when the caller supplies its hash as an ETag", async () => {
     mocks.queryOne.mockImplementation(async (sql) => String(sql).includes("SELECT snapshot_payload")
       ? { snapshot_payload: {}, snapshot_hash: "package-hash" } : { ...source, mime_type: "application/octet-stream" });

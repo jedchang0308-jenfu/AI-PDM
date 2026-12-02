@@ -245,7 +245,9 @@ export class PartChangeWorkService {
       snapshotPayload: packagePayload,
       snapshotHash: "packageHash" in packagePayload ? packagePayload.packageHash : snapshotHash
     });
-    await tx.execute(`UPDATE canonical_workbench_states SET handling = 'review_owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner'`, { companyId, workId });
+    const claimed = await tx.queryOne<{ id: string }>(`UPDATE canonical_workbench_states SET handling = 'review_owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
+      WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner' RETURNING id`, { companyId, workId });
+    if (!claimed) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "此料號工作已送審，請重新載入。", 409);
     return { requestId: request.id, reviewCycleId: request.reviewCycleId,
       rowVersion: request.rowVersion };
   }

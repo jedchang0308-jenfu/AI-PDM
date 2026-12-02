@@ -30,7 +30,7 @@ export async function readPrincipalReviewTarget(client: AsyncDatabaseClient,
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "此審核類型尚未遷移", 503);
   }
   const parsed = parseReviewPackageSnapshot(item.snapshotPayload);
-  if (parsed.kind !== "v2") {
+  if (parsed.kind !== "v2" && parsed.kind !== "v3") {
     throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
   }
   const packageValue = verifyReviewPackageIntegrity(item.snapshotPayload, item.snapshotHash);
@@ -68,7 +68,9 @@ export async function readPrincipalReviewTarget(client: AsyncDatabaseClient,
   }
   const current = await readCurrentReviewTarget(client, {
     companyId, entityType, entityId: input.entityId,
-    workId: target.scope === "submitted" ? item.workId : null
+    workId: target.scope !== "submitted" ? null : packageValue.schemaVersion === "pdm-review-package-v3" && entityType === "part"
+      ? packageValue.manufacturing.members.find(member => member.partId === input.entityId)?.firstRelease?.workId
+      : item.workId
   });
   return { item, target, current, packageValue, basisState };
 }

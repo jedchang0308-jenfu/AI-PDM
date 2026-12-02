@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   buildReviewPackage: vi.fn(), reviewCreate: vi.fn(), reviewGet: vi.fn(),
   recordTerminalReceipt: vi.fn(), appendTrace: vi.fn(),
   parsePackage: vi.fn(), verifyPackage: vi.fn(),
+  sealBatch: vi.fn(),
   assertPackageRecognition: vi.fn(), assertFormalizationAllowed: vi.fn(),
   formalize: vi.fn(), beginApproval: vi.fn(), assertPrimaryRoot: vi.fn(),
   withVerified: vi.fn(), deleteObject: vi.fn(), readObject: vi.fn(), assertWorkFileSnapshot: vi.fn(),
@@ -72,9 +73,10 @@ vi.mock("@/lib/pdm-file-ownership", async (importOriginal) => ({
   evaluateDrawingRevisionFileReadiness: mocks.evaluateFileReadiness
 }));
 vi.mock("@/lib/pdm-review-package", async (importOriginal) => ({
+  // The native transaction suite exercises the real sealed envelope.
   ...await importOriginal<typeof import("@/lib/pdm-review-package")>(),
   buildReviewPackage: mocks.buildReviewPackage,
-  verifyReviewPackageIntegrity: mocks.verifyPackage,
+  verifyReviewPackageIntegrity: mocks.verifyPackage, sealFormalDrawingReview: mocks.sealBatch,
   assertReviewPackagePrimaryRoot: mocks.assertPrimaryRoot,
   assertReviewPackageRecognitionReady: mocks.assertPackageRecognition
 }));
@@ -124,6 +126,8 @@ const client = { kind: "postgres", transactionScope: "postgres",
 } as unknown as AsyncDatabaseClient;
 
 beforeEach(() => {
+  mocks.sealBatch.mockImplementation((envelope, members) => ({ ...envelope,
+    schemaVersion: "pdm-review-package-v3", manufacturing: { members: members.map((part: { partId: string }) => ({ ...part, firstRelease: null })) } }));
   vi.clearAllMocks();
   mocks.evaluate.mockResolvedValue([
     { allowed: true }, { allowed: false }, { allowed: true }, { allowed: false }
@@ -448,6 +452,10 @@ describe("principal drawing revision work read", () => {
         revisionId: string; claimId: string; lifecycle: typeof lifecycle; workRowVersion: number };
     };
     expect(packageInput.decisionBasis.lifecycle).toEqual(lifecycle);
+    expect(mocks.sealBatch).toHaveBeenCalledWith(expect.anything(), [{ partId: "part-one", masterStatus: "Released" }]);
+    expect(mocks.reviewCreate).toHaveBeenCalledWith(client, expect.objectContaining({
+      snapshotPayload: expect.objectContaining({ schemaVersion: "pdm-review-package-v3" })
+    }));
     expect(packageInput.decisionBasis.workRowVersion).toBe(2);
     expect(packageInput.decisionBasis.hash).toBe(reviewDecisionBasisHash({
       payload: packageInput.decisionBasis.payload,
