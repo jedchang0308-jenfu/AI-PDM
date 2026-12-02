@@ -419,3 +419,4 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 無料號畫面與 source-only 審核快照直接顯示原文，沒有「需指定料號」警告；工作區顯示「辨識原文已儲存」，隱藏沒有目標的移交按鈕。普通 Part-write 審核快照仍保留歸屬警示。
 - SQLite R01–R27、native PostgreSQL 的 18 組（新增實際 Drawing-only 審核包子案例）、14 個辨識瀏覽器案例與 5 檔 74 個現行聚焦測試通過。TypeScript、affected ESLint、db-boundary 及隔離建置通過；建置 `artifact=true; primary=true; cleanup=true`，主資料指紋不變，容量租約已釋放。這些仍是本機／隔離證據，沒有把 API 身分替身記為真實 Principal 全鏈驗收。
 - 延伸測試曾誤選 `output/dev-122/...` 的三份歷史程式副本，產生 52 個與現行程式不一致的舊案例失敗。保留原始失敗紀錄；依現行 CI 已採用的產物邊界，Vitest 預設排除根目錄 `output/**`，沒有更改現行斷言、刪除歷史檔或略過現行負向案例。後續 74 案皆來自現行來源。此修正不代表整個測試套件或正式環境已驗收。
+- 此切片已提交為 `b9e6e455b`。依既有 planner 選定 FULL 後，32 組本機契約檢查全數通過（LOCAL／PASS）；證據為 `output/qa/dev132-source-evidence/production-slice-b9e6e455bd8d-29608-1796218200409.json`。原 25 項產品分母與尚待完成的真實 API／Principal、受控圖版晚綁料號移交及必要 provider CI 保持不變。
