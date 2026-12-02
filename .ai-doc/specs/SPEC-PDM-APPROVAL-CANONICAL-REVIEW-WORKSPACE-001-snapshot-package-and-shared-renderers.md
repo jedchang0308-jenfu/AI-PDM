@@ -559,3 +559,13 @@ Production release minimum：fixed QA 48/48、P0/P1=0、independent QC、provide
 ## 16. Readiness Result
 
 P0產品決策缺口=`0`。2026-08-27兩份CAPA所屬DEV-101矯正切片已完成：canonical inbox adapter與正常v1／v2入口、full versioned recognition projection／inner hash、shared owner-review projection、latest-session isolation及approve fail-closed均已落地。固定`QA-101-001..048`的independent local completion candidate為48/48 PASS；結論：`Local Corrective Implementation and Automated Effectiveness Candidate Complete / Production Release Gated`。DEV-079另有SQLite／PostgreSQL invariant證據，但primary reconciliation尚未apply；本結論不構成production ready或release授權。
+
+
+## 17. 2026-12-02 共用全畫面審核配置
+
+- Drawing 審核沿用 `CanonicalDrawingChangeWorkspace` 的頁首、3D／2D 分頁與雙欄配置，以 contained 模式置於覆蓋導覽列的全畫面審核 shell。
+- 送審關聯矩陣移至同一工作區的「圖料關聯」分頁，保留 Drawing／Part target selection 與 marker；Part target 保留共用料號唯讀 renderer 及矩陣返回入口。
+- 審核 shell 提供「審核中」、重新整理與底部「檢查差異／退回修改／核准」。首次／量產發行保留對應決策名稱；快照 hash 保留於狀態的 title。
+- shared renderer 的 relationView 與 headerActions 為呈現插槽；request-level decision、snapshot fetch 與 target selection 仍由審核 shell 負責。切換 target 重新掛載 domain renderer，避免預覽／欄位狀態跨對象沿用。
+- immutable snapshot、review_package 檔案讀取及核准前重驗維持既有契約；本次沒有 migration、snapshot backfill 或 domain mutation。
+- 自查入口：`node scripts/qc-review-workspace-layout-browser.mjs`，以實際元件與 fixture HTTP 驗證桌面／窄版、圖料切換、差異比較、決策成功與拒絕。此證據不等於真實帳號或正式資料驗收。

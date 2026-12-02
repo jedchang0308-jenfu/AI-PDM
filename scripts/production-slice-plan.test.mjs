@@ -11,6 +11,15 @@ test('normalizes Windows paths before classification', () => {
   assert.equal(normalizeChangedPath('.\\src\\lib\\permissions.ts'), 'src/lib/permissions.ts')
 })
 
+test('review workspace browser checks remain in the application slice', () => {
+  const plan = createProductionSlicePlan(['scripts/qc-review-workspace-layout-browser.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.desktopUi, true)
+  assert.equal(plan.gates.database, false)
+  assert.equal(plan.gates.releaseCore, false)
+})
+
 test('DEV-130 isolated UI and transaction runners select application checks', () => {
   const plan = createProductionSlicePlan(['scripts/qc-dev130-browser.mjs', 'scripts/qc-dev130-postgres.mjs'])
   assert.equal(plan.classification, 'AFFECTED_SLICES')

@@ -3,7 +3,7 @@
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DrawingAssemblyPackagePanel } from "./drawing-assembly-package-panel";
 import { WorkbenchDeleteAction } from "./draft-numbering-delete-action";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Files, History, LoaderCircle, ScanSearch, Send, XCircle } from "lucide-react";
@@ -103,7 +103,7 @@ function isPdfEvidence(evidence: DrawingRecognitionEvidence) {
   return evidence.sourceRole === "pdf" || /\.pdf$/iu.test(evidence.fileName ?? "");
 }
 
-export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "drawing_revision_work", snapshotMode = false, embedded = false }: {
+export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "drawing_revision_work", snapshotMode = false, embedded = false, contained = false, relationView, headerActions }: {
   drawingId?: string;
   workId?: string | null;
   reviewRequestId?: string;
@@ -113,6 +113,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   fileReadContext?: PdmFileReadContext;
   snapshotMode?: boolean;
   embedded?: boolean;
+  contained?: boolean;
+  relationView?: ReactNode;
+  headerActions?: ReactNode;
 }) {
   const router = useRouter();
   const [data, setData] = useState<DrawingWorkspacePayload | null>(initialData ?? null);
@@ -260,8 +263,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     } else if (requested === "relations") setWorkspaceView("relations");
   }, [embedded]);
   useEffect(() => {
-    if (workspaceView === "relations" && data && !data.relationMatrix) setWorkspaceView(visualKind);
-  }, [data, visualKind, workspaceView]);
+    if (workspaceView === "relations" && data && !data.relationMatrix && !relationView) setWorkspaceView(visualKind);
+  }, [data, relationView, visualKind, workspaceView]);
   useEffect(() => {
     if (!evidenceLocationNotice) return;
     const timer = window.setTimeout(() => setEvidenceLocationNotice(null), 2_800);
@@ -626,13 +629,13 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const relationCount = data.relatedParts?.length ?? 0;
   const activeRelationDrawingId = data.relationMatrix?.drawings.find((item) => item.number === data.identity?.code)?.id;
 
-  return <div className={`dev079-workspace${embedded ? " is-embedded" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
+  return <div className={`dev079-workspace${embedded ? " is-embedded" : contained ? " is-contained" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
     {embedded ? null : <header className="dev079-workspace-header dev079-drawing-workspace-header">
       <div className="dev079-workspace-mode-group">
         <button className="icon-button" type="button" onClick={leave} aria-label={returnLabel}><ArrowLeft size={18} /></button>
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
-          {data.relationMatrix ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
+          {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
         </div>
       </div>
       <div className="dev079-workspace-heading-copy dev079-drawing-workspace-heading-copy">
@@ -642,12 +645,13 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         <span className={`canonical-layer ${isFormal ? "is-production" : "is-rd"}`}>{isFormal ? "正式版" : "研發版"} {data.revision ?? text(payload.revision)}</span>
         <h1>{title}</h1>
       </div>
+      {headerActions ? <div className="dev079-workspace-header-actions">{headerActions}</div> : null}
     </header>}
     {localDraft.feedback}
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
-    {!canMutateContent ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
+    {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
     <div className="dev079-workspace-grid">
-      {workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
+      {workspaceView === "relations" && relationView ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
         <CanonicalRelationMatrixSection
           matrix={data.relationMatrix}
           contractToken={contractToken}
@@ -675,7 +679,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           <div className="dev079-relation-current"><strong>{title}</strong>{data.identity?.name ? <span>{data.identity.name}</span> : null}</div>
           <div className="canonical-drawer-section-heading"><h3>已關聯料號 · {relationCount}</h3></div>
           {data.relatedParts?.length ? <ul className="canonical-affected-part-list" aria-label="已關聯料號">{data.relatedParts.map((part) => <li key={part.id}><span><strong>{part.code}</strong>{part.name ? ` ${part.name}` : ""}</span></li>)}</ul> : <p className="canonical-empty">目前沒有直接關聯料號</p>}
-          <p className="canonical-note">儲存關聯後會重新載入判定範圍；若範圍改變，送審前須重新確認 FFF。</p>
+          {canMutateContent ? <p className="canonical-note">儲存關聯後會重新載入判定範圍；若範圍改變，送審前須重新確認 FFF。</p> : null}
         </section> : <>
         <section className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-labelledby="dev079-files-heading">
           <h2 id="dev079-files-heading" className="dev079-unified-task-heading"><Files size={16} aria-hidden="true" /><span>本版檔案</span></h2>

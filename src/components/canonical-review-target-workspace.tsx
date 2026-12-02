@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { CanonicalChangeWorkspace } from "@/components/canonical-change-workspace";
 import { CanonicalDrawingChangeWorkspace, type DrawingWorkspacePayload } from "@/components/canonical-drawing-change-workspace";
 import type { ReviewPackageTarget } from "@/lib/pdm-review-package-contract";
@@ -10,7 +11,9 @@ function text(value: string | null) { return value || undefined; }
  * The only review-package adapter allowed to translate immutable evidence into
  * the domain workspaces. It owns no fetch, navigation or decision behavior.
  */
-export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, rowVersion, actions }: {
+export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, rowVersion, actions, relationView, headerActions }: {
+  relationView?: ReactNode;
+  headerActions?: ReactNode;
   target: ReviewPackageTarget;
   requestId: string;
   returnTo: string;
@@ -46,7 +49,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
       affectedParts: snapshot.affectedParts ?? [],
       interaction: { mode: "review_decide" as const, basisState: "current" as const, canMutateContent: false, canSubmit: false, canCancel: false, canApprove: true, canReturn: true, reasonCode: null }
     } satisfies DrawingWorkspacePayload;
-    return <CanonicalDrawingChangeWorkspace initialData={initialData} reviewRequestId={requestId} returnTo={returnTo} snapshotMode suppressFooter embedded fileReadContext="review_package" />;
+    return <CanonicalDrawingChangeWorkspace initialData={initialData} reviewRequestId={requestId} returnTo={returnTo} snapshotMode suppressFooter contained relationView={relationView} headerActions={headerActions} fileReadContext="review_package" />;
   }
 
   return <CanonicalChangeWorkspace

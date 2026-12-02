@@ -14,8 +14,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => navigation.query
 }));
 vi.mock("@/components/canonical-review-target-workspace", () => ({
-  CanonicalReviewTargetWorkspace: ({ target }: { target: ReviewPackageTarget }) =>
-    <div data-testid="review-target">{target.targetKey}</div>
+  CanonicalReviewTargetWorkspace: ({ target, headerActions }: { target: ReviewPackageTarget; headerActions: React.ReactNode }) =>
+    <><div data-testid="review-target">{target.targetKey}</div>{headerActions}</>
 }));
 vi.mock("@/components/relation-matrix-table", () => ({ RelationMatrixTable: () => <div>關聯矩陣</div> }));
 vi.mock("@/components/review-snapshot-compare", () => ({ ReviewSnapshotCompare: () => <div>差異</div> }));
@@ -88,7 +88,7 @@ describe("review decision feedback", () => {
     await act(async () => button("核准").click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
     expect(container.querySelector('[data-testid="review-target"]')?.textContent).toBe("drawing:drawing-one");
-    expect(container.textContent).toContain("快照 package-on");
+    expect(container.querySelector('[title="送審快照 package-one"]')?.textContent).toBe("審核中");
     expect(button("核准").disabled).toBe(false);
     expect(navigation.push).not.toHaveBeenCalled();
     expect(navigation.replace).not.toHaveBeenCalled();
