@@ -184,12 +184,12 @@ export async function executeMasterAttachmentCommandAsync(input: {
         companyId: verified.profile.companyId, principalId: verified.session.principalId,
         profileId: verified.profile.pdmUserId, profileVersion: verified.session.profileVersion
       });
+      if (input.entityType === "part_number" && input.kind !== "preview") {
+        const staged = await new PartChangeWorkService(snapshot).changeReleasedPartAttachment(verified,
+          input.kind, input.entityCode, input.attachmentId, input.reason ?? "");
+        if (staged) return staged;
+      }
       if (input.kind === "delete") {
-        if (input.entityType === "part_number") {
-          const staged = await new PartChangeWorkService(snapshot).removeReleasedPartAttachment(verified,
-            input.entityCode, input.attachmentId, input.reason ?? "");
-          if (staged) return staged;
-        }
         await repository.softDeleteMasterAttachment({ ...input, deletedBy: verified.profile.pdmUserId });
         return { deleted: true };
       }
@@ -205,7 +205,9 @@ export async function executeMasterAttachmentCommandAsync(input: {
         generatorProfile: "windows_solidworks_preview_worker", runFakeWorker: false });
     },
     event: result => ({ aggregateType: "master_attachment", aggregateId: input.attachmentId,
-      eventType: result && "staged" in result ? "pdm.master_attachment.removal_proposed" : `pdm.master_attachment.${input.kind}`, payload: input })
+      eventType: result && "staged" in result
+        ? (input.kind === "restore" ? "pdm.master_attachment.restoration_proposed" : "pdm.master_attachment.removal_proposed")
+        : `pdm.master_attachment.${input.kind}`, payload: input })
   });
   return executed.result;
 }

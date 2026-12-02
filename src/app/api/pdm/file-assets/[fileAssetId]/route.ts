@@ -1,4 +1,5 @@
 import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
+import { partAttachmentRestorationBindingSql, splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 import { auditStorageAccess } from "@/lib/storage-access-audit";
 import { readApprovalEvidenceFileSource } from "@/lib/pdm-approval-evidence-file-source";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -66,6 +67,10 @@ async function resolveSource(input: {
   bindingId: string;
   fileAssetId: string;
   companyId: string;
+  restorationWorkId?: string;
+  restorationDeletedAt?: string;
+  restorationHash?: string;
+  restorationCategory?: string;
 }) {
   if (input.context === "candidate_revision") {
     return input.client.queryOne<CanonicalFileSource>(
@@ -146,7 +151,10 @@ async function resolveSource(input: {
          FROM file_assets asset JOIN part_numbers part ON part.id = asset.linked_entity_id
         WHERE asset.id = :fileAssetId AND asset.id = :bindingId
           AND asset.linked_entity_type = 'part_number' AND part.id = :contextId
-          AND part.company_id = :companyId AND asset.deleted_at IS NULL`, input
+          AND part.company_id = :companyId AND (asset.deleted_at IS NULL
+            ${input.restorationWorkId ? `OR (extract(epoch FROM asset.deleted_at)::text = :restorationDeletedAt
+              AND asset.content_hash = :restorationHash AND asset.document_category = :restorationCategory
+              AND ${partAttachmentRestorationBindingSql})` : ""})`, input
     );
   }
   if (input.context === "drawing_attachment" || input.context === "part_attachment") {
@@ -529,9 +537,16 @@ async function principalFileRead(request: Request, token: string, input: {
           { permissionKind: 'action', permissionCode: 'approval.request.decide', resourceGroup }
         ]);
         if (decisions.length !== 2 || decisions.some(decision => !decision.allowed)) return null;
+        const reviewedPart = review.requestKind === "part_change" && review.workId && review.canonicalEntityId === input.contextId
+          ? verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash) : null;
+        const restoration = reviewedPart && splitPartWorkPayload(reviewedPart.decisionBasis.payload).restorations
+          .find(file => file.id === input.bindingId && file.id === input.fileAssetId);
         const found = await resolveSource({ client: tx, context: "review_package",
           contextId: input.contextId, bindingId: input.bindingId,
-          fileAssetId: input.fileAssetId, companyId });
+          fileAssetId: input.fileAssetId, companyId, ...(restoration && review.workId ? {
+            restorationWorkId: review.workId, restorationDeletedAt: restoration.deletedAt,
+            restorationHash: restoration.hash, restorationCategory: restoration.category
+          } : {}) });
         if (!found) return null;
         const fileGroup = reviewFileGroup(found);
         if (!fileGroup) return null;
@@ -542,7 +557,7 @@ async function principalFileRead(request: Request, token: string, input: {
           if (!targetDecision?.allowed) return null;
         }
         if (review.reviewerUserId === null || parseReviewPackageSnapshot(review.snapshotPayload).kind === "v3") {
-          const envelope = verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash);
+          const envelope = reviewedPart ?? verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash);
           await requirePrincipalReviewResourceCapabilitiesInSnapshot(tx, verified, {
             companyId, requestKind: review.requestKind, entityType: resourceGroup,
             entityId: review.canonicalEntityId, workId: review.workId, envelope

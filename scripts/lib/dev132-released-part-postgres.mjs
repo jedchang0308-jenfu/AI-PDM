@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
+import { readCurrentReviewTarget } from '../../src/lib/pdm-review-package.ts'
 import { PartChangeWorkService } from '../../src/lib/part-change-work.ts'
 import { PartChangeWorkAsyncRepository } from '../../src/lib/repositories/part-change-work-async-repository.ts'
 import { expectedWorkbenchAuthorityCommit, issueCanonicalWorkbenchContract } from '../../src/lib/pdm-workbench-authority-control.ts'
@@ -62,7 +64,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     VALUES (:id, 'instructions.pdf', 'pdf', 'other', 120, :hash, 'part_number', :partId)`,
     {id: attachmentId, partId, hash: 'e'.repeat(64)})
   const attachmentState = () => database.queryOne('SELECT deleted_at, deleted_reason FROM file_assets WHERE id=:id', {id: attachmentId})
-  const removal = await transact(service => service.removeReleasedPartAttachment(editor, partNumber, attachmentId, 'Superseded'))
+  const removal = await transact(service => service.changeReleasedPartAttachment(editor, 'delete', partNumber, attachmentId, 'Superseded'))
   assert.equal(removal.workId, initial.workId)
   assert.equal((await attachmentState()).deleted_at, null)
   await assert.rejects(transact(service => service.updatePrincipal(initial.workId,
@@ -116,9 +118,52 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     await transact(service=>service.cancelPrincipal(next.workId,editor,command('cancel',next.rowVersion)))
     assert.equal(await parts.readWork(database,companyId,next.workId),null)
     assert.deepEqual(await currentValues(),[corrected.partName,corrected.customSpecification,corrected.variantNote,'Released'])
-    await assert.rejects(transact(service => service.removeReleasedPartAttachment(editor, partNumber, 'missing-attachment', '')),
+    await assert.rejects(transact(service => service.changeReleasedPartAttachment(editor, 'delete', partNumber, 'missing-attachment', '')),
       {code: 'WORKBENCH_SNAPSHOT_DRIFT'})
     assert.equal(await database.queryOne('SELECT id FROM part_change_works WHERE part_id=:partId', {partId}), null)
+
+    const previousDeletion = await attachmentState()
+    assert.equal(await database.queryOne(UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL, {
+      updatedAt: new Date().toISOString(), attachmentId, entityType: 'part_number', entityId: partId
+    }), null)
+    const restore = () => transact(service => service.changeReleasedPartAttachment(editor, 'restore', partNumber, attachmentId, 'Use original again'))
+    const proposed = await restore()
+    assert.deepEqual(await attachmentState(), previousDeletion)
+    const partView = {companyId, entityType: 'part', entityId: partId}
+    assert.equal((await readCurrentReviewTarget(database, partView)).attachments.length, 0)
+    assert.deepEqual((await readCurrentReviewTarget(database, {...partView, workId: proposed.workId})).attachments.map(file => file.id), [attachmentId])
+    await database.execute(`INSERT INTO file_assets
+      (id,file_name,file_ext,document_category,content_hash,linked_entity_type,linked_entity_id,deleted_at)
+      VALUES ('dev132-conflicting-attachment','INSTRUCTIONS.pdf','pdf','other',:hash,'part_number',:partId,CURRENT_TIMESTAMP)`,
+      {partId, hash:'d'.repeat(64)})
+    await assert.rejects(transact(service => service.changeReleasedPartAttachment(editor, 'restore', partNumber,
+      'dev132-conflicting-attachment', 'collision')), /待還原附件/)
+    const submitRestoration = (key, version) => transact(service =>
+      service.submitPrincipal(proposed.workId, editor, command(key, version)))
+    const pending = await submitRestoration('restore-submit', proposed.rowVersion)
+    const frozen = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id', {id: pending.requestId})
+    const target = frozen.snapshot_payload.targets.find(item => item.targetKey === frozen.snapshot_payload.primaryTargetKey)
+    const [binding] = target.workspace.payload.attachmentRestorations
+    assert.equal(binding.id, attachmentId)
+    assert.equal(binding.hash, 'e'.repeat(64))
+    assert.deepEqual(target.workspace.attachments.map(file => file.id), [attachmentId])
+    await transact(service => service.decidePrincipal(pending.requestId, 'return_for_correction', reviewer,
+      command('restore-return', pending.rowVersion, reviewToken)))
+    const returnedRestore = await parts.readWork(database, companyId, proposed.workId)
+    assert.deepEqual(returnedRestore.proposed_payload.attachmentRestorations, [binding])
+    assert.deepEqual(await attachmentState(), previousDeletion)
+    const resubmitted = await submitRestoration('restore-resubmit', Number(returnedRestore.row_version))
+    const approveRestore = () => transact(service => service.decidePrincipal(resubmitted.requestId, 'approve', reviewer,
+      command('restore-approve', resubmitted.rowVersion, reviewToken)))
+    await database.execute("UPDATE file_assets SET deleted_at=NULL WHERE id='dev132-conflicting-attachment'")
+    await assert.rejects(approveRestore(), {code: 'WORKBENCH_SNAPSHOT_DRIFT'})
+    assert.deepEqual(await attachmentState(), previousDeletion)
+    await database.execute("UPDATE file_assets SET deleted_at=CURRENT_TIMESTAMP WHERE id='dev132-conflicting-attachment'")
+    const approved = await approveRestore()
+    assert.deepEqual(await approveRestore(), approved)
+    assert.deepEqual(await attachmentState(), {deleted_at: null, deleted_reason: null})
+    assert.equal(await parts.readWork(database, companyId, proposed.workId), null)
+    assert.deepEqual((await readCurrentReviewTarget(database, partView)).attachments.map(file => file.id), [attachmentId])
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared

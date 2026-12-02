@@ -1,7 +1,7 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError, canonicalRowKey } from "@/lib/pdm-canonical-workbench-contract";
 import { normalizePartChangePayload, validatePartChangePayload, type PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
-import { splitPartWorkPayload } from "@/lib/part-work-attachment-removals";
+import { splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 
 export const PART_NUMBER_MATRIX_MAX_COLUMNS = 100;
 

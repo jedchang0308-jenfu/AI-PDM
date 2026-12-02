@@ -129,6 +129,33 @@ beforeEach(() => {
 
 describe("principal review package file read", () => {
   it.each([
+    { context: "review_package", frozenId: "asset-one", status: 200 },
+    { context: "review_package", frozenId: "another-asset", status: 404 },
+    { context: "part_attachment", frozenId: "asset-one", status: 404 },
+  ])("reads a deleted file only for its pending restoration: %j", async ({context, frozenId, status}) => {
+    const archived = { ...source, linked_entity_type: "part_number", linked_entity_id: "part-one", document_category: "other" };
+    const change = { id: frozenId, name: "drawing.pdf", hash: source.content_hash, reason: "restore", category: "other", deletedAt: "125.000000" };
+    const file = { bindingId: source.id, sourceFileAssetId: source.id, contentHash: source.content_hash };
+    mocks.getReview.mockResolvedValue({ requestKind: "part_change", canonicalEntityId: "part-one", workId: "work-one",
+      reviewerUserId: "profile-one", requestStatus: "pending", snapshotPayload: {}, snapshotHash: "package-hash" });
+    mocks.verifyPackage.mockReturnValue({ decisionBasis: { payload: { attachmentRestorations: [change] } },
+      targets: [{ targetKey: "part:part-one", workspace: { files: [], attachments: [file] } }] });
+    mocks.queryOne.mockImplementation(async (sql, input) => {
+      if (sql.includes("SELECT snapshot_payload")) return { snapshot_payload: {}, snapshot_hash: "package-hash" };
+      return sql.includes("jsonb_array_elements(restoration_work.proposed_payload") && input.restorationWorkId === "work-one"
+        && input.restorationDeletedAt === change.deletedAt && input.restorationHash === source.content_hash
+        && input.restorationCategory === "other" && input.companyId === "company-one" ? archived : null;
+    });
+    const original = request(context);
+    const url = new URL(original.url);
+    url.searchParams.set("contextId", "part-one");
+    url.searchParams.set("bindingId", source.id);
+    const response = await GET(new Request(url, {headers: original.headers}), params);
+    expect(response.status).toBe(status);
+    if (status === 200) expect(await response.text()).toBe("review-file");
+    else expect(mocks.readObject).not.toHaveBeenCalled();
+  });
+  it.each([
     { partReview: false, frozenType: "part", status: 404 },
     { partReview: true, frozenType: "drawing", status: 404 },
     { partReview: true, frozenType: "part", status: 200 }

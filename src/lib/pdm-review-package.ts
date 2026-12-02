@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { partAttachmentRestorationBindingSql } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { sanitizeDrawingRevisionWorkPayload } from "@/lib/drawing-revision-work-payload";
 import { hydrateDrawingChangeImpactForWork } from "@/lib/drawing-change-impact";
@@ -132,13 +133,14 @@ async function drawingFiles(client: AsyncDatabaseClient, input: { companyId: str
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
-async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string }) {
+async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
   const rows = await client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
       asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
       asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
     FROM file_assets asset
     WHERE asset.linked_entity_type = 'part_number'
-      AND asset.linked_entity_id = :partId AND asset.deleted_at IS NULL
+      AND asset.linked_entity_id = :partId AND (asset.deleted_at IS NULL
+        ${client.kind === "postgres" && input.restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
     ORDER BY asset.created_at DESC, asset.id DESC`, input);
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
@@ -232,7 +234,7 @@ async function readPartTarget(client: AsyncDatabaseClient, input: { companyId: s
     payload: payload as ReviewPackageWorkspaceSnapshot["payload"],
     baselinePayload: baselinePayload as unknown as ReviewPackageWorkspaceSnapshot["baselinePayload"],
     files: [],
-    attachments: await partAttachments(client, { companyId: input.companyId, partId: row.id }),
+    attachments: await partAttachments(client, { companyId: input.companyId, partId: row.id, restorationWorkId: input.primary?.workId }),
     recognition: null
   };
 }
@@ -371,6 +373,7 @@ async function readPartTargetsBatch(client: AsyncDatabaseClient, input: { compan
   const ids = [...new Set(input.partIds)];
   if (!ids.length) return new Map<string, ReviewPackageWorkspaceSnapshot>();
   const params = inParams("part", ids, { companyId: input.companyId });
+  const restorationWorkId = input.primary.entityType === "part" && client.kind === "postgres" ? input.primary.workId : null;
   const [parts, attachments, work] = await Promise.all([
     client.query<PartBatchRow>(`SELECT part.id, part.part_number, part.part_name, part.item_kind, part.custom_specification, part.is_universal,
         attributes.material_code, attributes.material_label, attributes.color_code, attributes.color_label,
@@ -381,8 +384,9 @@ async function readPartTargetsBatch(client: AsyncDatabaseClient, input: { compan
         asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
         asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
       FROM file_assets asset WHERE asset.linked_entity_type = 'part_number'
-        AND asset.linked_entity_id IN (${inClause("part", ids)}) AND asset.deleted_at IS NULL
-      ORDER BY asset.linked_entity_id, asset.created_at DESC, asset.id DESC`, params),
+        AND asset.linked_entity_id IN (${inClause("part", ids)}) AND (asset.deleted_at IS NULL
+          ${restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
+      ORDER BY asset.linked_entity_id, asset.created_at DESC, asset.id DESC`, restorationWorkId ? { ...params, restorationWorkId } : params),
     input.primary.entityType === "part" && input.primary.workId
       ? client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId AND part_id = :partId`, { companyId: input.companyId, workId: input.primary.workId, partId: input.primary.canonicalEntityId })
       : Promise.resolve(null)

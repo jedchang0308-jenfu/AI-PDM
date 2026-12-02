@@ -514,6 +514,9 @@ export const UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL = `
     AND linked_entity_type = :entityType
     AND linked_entity_id = :entityId
     AND deleted_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM part_numbers part WHERE file_assets.linked_entity_type = 'part_number'
+      AND part.id = file_assets.linked_entity_id AND part.record_status IN ('Released', 'Active'))
+  RETURNING id
 `;
 
 export const UPDATE_ASYNC_MASTER_ATTACHMENT_GDRIVE_UPLOADING_SQL = `
@@ -846,12 +849,13 @@ export class AsyncMasterAttachmentRepository {
     if (duplicate) throw new Error("LIFE_ATTACHMENT_DUPLICATE_ACTIVE");
 
     const now = this.clock();
-    await this.client.execute(UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL, {
+    const restored = await this.client.queryOne(UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL, {
       updatedAt: now,
       attachmentId: input.attachmentId,
       entityType: entity.type,
       entityId: entity.id
     });
+    if (!restored) throw new Error("MASTER_ATTACHMENT_REVIEW_REQUIRED");
     await this.createAuditLog(input.restoredBy, "numbering.master_attachment.restore", {
       attachmentId: input.attachmentId,
       entityType: entity.type,

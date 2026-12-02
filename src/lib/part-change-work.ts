@@ -1,6 +1,6 @@
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
-import { splitPartWorkPayload } from "@/lib/part-work-attachment-removals";
+import { splitPartWorkPayload, validatePartAttachmentRestorations } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { runDev087IdempotentCommand, dev087RequestHash, replayDev087TerminalReceipt } from "@/lib/pdm-canonical-command";
@@ -56,7 +56,7 @@ export class PartChangeWorkService {
   }
 
   /** Runs inside the authenticated attachment command and its receipt transaction. */
-  async removeReleasedPartAttachment(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId: string, reason: string) {
+  async changeReleasedPartAttachment(verified: VerifiedPrincipalRequest, kind: "delete" | "restore", partNumber: string, attachmentId: string, reason: string) {
     const companyId = verified.profile.companyId;
     const part = await this.client.queryOne<{ id: string; record_status: string }>(
       "SELECT id, record_status FROM part_numbers WHERE company_id = :companyId AND part_number = :partNumber FOR UPDATE",
@@ -80,7 +80,7 @@ export class PartChangeWorkService {
       const created = await repo.create(this.client, { companyId, partId: part.id, ownerUserId: actorId, expectedFormalRowVersion: Number(formal.row_version) });
       workId = created.workId;
     }
-    return repo.stageAttachmentRemoval(this.client, { companyId, workId, actorId, attachmentId, reason });
+    return repo.stageAttachmentChange(this.client, { companyId, workId, actorId, attachmentId, reason, kind });
   }
 
   async read(workId: string, actor: PartChangeActor) {
@@ -88,7 +88,7 @@ export class PartChangeWorkService {
     const work = await repository.readWork(this.client, actor.companyId, workId);
     if (!work) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "修改資料不存在", 404);
     assertEditor(actor, work.owner_user_id);
-    const { fields: payload, removals: attachmentRemovals } = splitPartWorkPayload(work.proposed_payload);
+    const { fields: payload, removals: attachmentRemovals, restorations: attachmentRestorations } = splitPartWorkPayload(work.proposed_payload);
     const [identity, attachments, formalAttributes] = await Promise.all([
       this.client.queryOne(`SELECT part_number AS code, part_name AS name FROM part_numbers WHERE id = :partId AND company_id = :companyId`, { partId: work.part_id, companyId: actor.companyId }),
       this.client.query(`SELECT asset.id, asset.file_name, asset.display_name, asset.document_category, asset.mime_type, asset.file_size
@@ -105,7 +105,7 @@ export class PartChangeWorkService {
         { partId: work.part_id, companyId: actor.companyId }
       )
     ]);
-    return { data: { entityType: "part" as const, entityId: work.part_id, workId: work.id, rowVersion: Number(work.row_version), payload, attachmentRemovals, lifecycleIntent: work.lifecycle_intent ?? "edit", identity, attachments, formalAttributes, readonly: false }, meta: { contractToken: await issueCanonicalWorkbenchContract(this.client, { companyId: actor.companyId, actorId: actor.id }), correlationId: crypto.randomUUID() } };
+    return { data: { entityType: "part" as const, entityId: work.part_id, workId: work.id, rowVersion: Number(work.row_version), payload, attachmentRemovals, attachmentRestorations, lifecycleIntent: work.lifecycle_intent ?? "edit", identity, attachments, formalAttributes, readonly: false }, meta: { contractToken: await issueCanonicalWorkbenchContract(this.client, { companyId: actor.companyId, actorId: actor.id }), correlationId: crypto.randomUUID() } };
   }
 
   async readPrincipal(workId: string, verified: VerifiedPrincipalRequest) {
@@ -243,6 +243,7 @@ export class PartChangeWorkService {
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const snapshotPayload = typeof locked.proposed_payload === "string"
       ? JSON.parse(locked.proposed_payload) as PartChangePayload : locked.proposed_payload;
+    await validatePartAttachmentRestorations(tx, companyId, locked.part_id, locked.id, splitPartWorkPayload(snapshotPayload).restorations);
     const workRowVersion = principalOnly ? Number(locked.row_version) : undefined;
     const snapshotHash = reviewDecisionBasisHash({ payload: snapshotPayload, lifecycle, workRowVersion });
     const packagePayload = principalOnly || reviewPackageV2WriteEnabled()

@@ -32,7 +32,7 @@ type DeletedAttachment = {
 };
 
 type AttachmentResponse = { attachments?: PartAttachment[]; pendingRemovalIds?: string[]; error?: unknown };
-type DeletedAttachmentResponse = { attachments?: DeletedAttachment[]; error?: unknown };
+type DeletedAttachmentResponse = { attachments?: DeletedAttachment[]; pendingRestorationIds?: string[]; error?: unknown };
 
 function responseMessage(body: unknown, fallback: string) {
   if (!body || typeof body !== "object") return fallback;
@@ -86,6 +86,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   const [status, setStatus] = useState<PdmEditPageStatus>("loading");
   const [attachments, setAttachments] = useState<PartAttachment[]>([]);
   const [pendingRemovalIds, setPendingRemovalIds] = useState<string[]>([]);
+  const [pendingRestorationIds, setPendingRestorationIds] = useState<string[]>([]);
   const [deletedAttachments, setDeletedAttachments] = useState<DeletedAttachment[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -118,6 +119,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
     if (deletedResponse.status === 404) throw new Error("PART_NUMBER_NOT_FOUND");
     if (!deletedResponse.ok) throw new Error(responseMessage(deletedBody, "已刪除附件目前無法載入。"));
     setDeletedAttachments(deletedBody?.attachments ?? []);
+    setPendingRestorationIds(deletedBody?.pendingRestorationIds ?? []);
   }, [endpoint]);
 
   const load = useCallback(async () => {
@@ -260,6 +262,11 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(responseMessage(body, "附件還原失敗。"));
       mutationKeys.current.delete(`restore:${deleted.attachment.id}`);
+      if (body?.staged === true) {
+        setPendingRestorationIds(current => [...new Set([...current, deleted.attachment.id])]);
+        setNotice(`「${deleted.attachment.displayName || deleted.attachment.fileName}」已列入料號變更，核准後還原。`);
+        return;
+      }
       await reloadAfterAcceptedMutation("附件已還原。", "還原已完成，但附件清單重新載入失敗，請重新載入確認。");
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : "附件還原失敗。");
@@ -299,7 +306,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       <summary>已刪除附件 <span>{deletedAttachments.length}</span></summary>
       {deletedAttachments.length ? <ul className="part-attachment-list is-deleted">{deletedAttachments.map((deleted) => {
         const canRestore = deleted.policy.actions.restore?.allowed === true;
-        return <li key={deleted.attachment.id}><div className="part-attachment-copy"><strong>{deleted.attachment.displayName || deleted.attachment.fileName}</strong><span>{deleted.policy.stageLabel}</span>{!canRestore && deleted.policy.actions.restore?.message ? <p>{deleted.policy.actions.restore.message}</p> : null}</div><div className="part-attachment-actions"><button className="secondary-button" type="button" disabled={busy || !canRestore} title={canRestore ? "還原附件" : deleted.policy.actions.restore?.message || "目前不可還原"} onClick={() => void restoreAttachment(deleted)}><RotateCcw size={15} aria-hidden="true" />還原</button></div></li>;
+        return <li key={deleted.attachment.id}><div className="part-attachment-copy"><strong>{deleted.attachment.displayName || deleted.attachment.fileName}</strong><span>{deleted.policy.stageLabel}</span>{!canRestore && deleted.policy.actions.restore?.message ? <p>{deleted.policy.actions.restore.message}</p> : null}</div><div className="part-attachment-actions"><button className="secondary-button" type="button" disabled={busy || !canRestore || pendingRestorationIds.includes(deleted.attachment.id)} title={canRestore ? "還原附件" : deleted.policy.actions.restore?.message || "目前不可還原"} onClick={() => void restoreAttachment(deleted)}><RotateCcw size={15} aria-hidden="true" />{pendingRestorationIds.includes(deleted.attachment.id) ? "待核准還原" : "還原"}</button></div></li>;
       })}</ul> : <p className="canonical-empty">目前沒有已刪除附件</p>}
     </details> : null}
   </PdmEditPageFrame>;

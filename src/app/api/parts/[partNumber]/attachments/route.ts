@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { executeMasterAttachmentUploadAsync, listMasterAttachmentsInCompanyAsync } from "@/lib/master-attachments-async";
 import { masterAttachmentCommandFailureResponse } from "@/lib/master-attachment-response";
 import { requireNumberingPlatformCommandAsync } from "@/lib/platform-command-context";
-import { splitPartWorkPayload } from "@/lib/part-work-attachment-removals";
+import { splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 
 export const runtime = "nodejs";
@@ -22,14 +22,17 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
       companyId: company.companyId, deleted
     });
     if (!result) return NextResponse.json({ error: "PART_NUMBER_NOT_FOUND" }, { status: 404, headers: noStoreHeaders });
-    if (surface === "work") {
+    if ((surface === "work" || deleted) && result.attachments.length) {
       const [view] = await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified, [
         { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }
       ]);
       const work = view?.allowed ? await snapshot.queryOne<{ proposed_payload: unknown }>(
         "SELECT proposed_payload FROM part_change_works WHERE company_id = :companyId AND part_id = :partId AND owner_user_id = :actorId",
         { companyId: company.companyId, partId: result.entity.id, actorId: verified.profile.pdmUserId }) : null;
-      return NextResponse.json({ ...result, pendingRemovalIds: work ? splitPartWorkPayload(work.proposed_payload).removals.map(file => file.id) : [] },
+      const changes = work && splitPartWorkPayload(work.proposed_payload);
+      return NextResponse.json({ ...result, ...(deleted
+        ? { surface: "deleted_data", pendingRestorationIds: changes?.restorations.map(file => file.id) ?? [] }
+        : { pendingRemovalIds: changes?.removals.map(file => file.id) ?? [] }) },
         { headers: noStoreHeaders });
     }
     return NextResponse.json({ ...result, ...(deleted ? { surface: "deleted_data" } : {}) }, { headers: noStoreHeaders });

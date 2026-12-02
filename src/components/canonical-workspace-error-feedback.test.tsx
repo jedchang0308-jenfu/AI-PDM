@@ -123,20 +123,22 @@ const attachment = (id: string) => ({ id, entityId: "part-one", displayName: `${
 describe("accepted attachment lifecycle commands followed by list refresh", () => {
   it("shows exactly which file the submitted Part revision will remove", async () => {
     const { CanonicalReviewTargetWorkspace } = await vi.importActual<typeof import("./canonical-review-target-workspace")>("./canonical-review-target-workspace");
-    const files = ["old", "keep"].map((id, ordinal) => ({ id, bindingId: id, sourceFileAssetId: id,
+    const files = ["old", "keep", "archived"].map((id, ordinal) => ({ id, bindingId: id, sourceFileAssetId: id,
       fileName: id + ".pdf", displayName: null, role: "spec_sheet", mimeType: "application/pdf",
       fileSize: 120, contentHash: "a".repeat(64), isPrimary: false, currentRevisionUpload: false, ordinal }));
     const part: ReviewPackageTarget = { ...target, targetKey: "part:part-one", axisId: "part-one",
       workspace: { ...target.workspace, kind: "part", entityId: "part-one", revisionId: null,
-        payload: { attachmentRemovals: [{ id: "old" }] }, attachments: files } };
+        payload: { attachmentRemovals: [{ id: "old" }], attachmentRestorations: [{ id: "archived" }] }, attachments: files } };
     fetchMock.mockImplementation(async () => json({ pages: {}, actions: {} }));
     await act(async () => root.render(<PdmPermissionProvider><CanonicalReviewTargetWorkspace target={part}
       requestId="review-one" rowVersion={1} returnTo="/approvals" actions={[]} /></PdmPermissionProvider>));
-    const [remove, keep] = container.querySelectorAll(".canonical-file-list li");
+    const [remove, keep, restore] = container.querySelectorAll(".canonical-file-list li");
     expect(remove.textContent).toContain("old.pdf");
     expect(remove.textContent).toContain("核准後移除");
     expect(keep.textContent).toContain("keep.pdf");
     expect(keep.textContent).not.toContain("核准後移除");
+    expect(restore.textContent).toContain("核准後還原");
+    expect(restore.querySelector("a")?.getAttribute("href")).toContain("review-one");
     expect(remove.querySelector("a")?.getAttribute("href")).toContain("review-one");
   });
   it("keeps an attachment visible and marks a proposed removal across reload", async () => {
@@ -159,6 +161,27 @@ describe("accepted attachment lifecycle commands followed by list refresh", () =
     await render("reopened");
     expect(button("待核准移除").disabled).toBe(true);
     expect(container.querySelector("a[download]")?.getAttribute("download")).toBe("old.png");
+  });
+  it("keeps a proposed restoration in the deleted list after reopening", async () => {
+    let staged = false;
+    const archived = { attachment: attachment("archived"), policy: { stageLabel: "已刪除", actions: { restore: { allowed: true } } } };
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === "/api/numbering/permissions") return json({ pages: { "numbering.search": true }, actions: { "numbering.attachments.manage": true } });
+      if (init?.method === "POST") {
+        staged = true;
+        return json({ staged, workId: "work-one", rowVersion: 2 });
+      }
+      if (String(input).endsWith("?surface=deleted_data")) return json({ attachments: [archived], pendingRestorationIds: staged ? ["archived"] : [] });
+      return json({ attachments: [] });
+    });
+    const render = (key: string) => act(async () => root.render(<PdmPermissionProvider key={key}><CanonicalPartAttachmentManager partNumber="A0002-P01" returnTo="/numbering/parts" embedded /></PdmPermissionProvider>));
+    await render("first");
+    await act(async () => button("還原").click());
+    expect(button("待核准還原").disabled).toBe(true);
+    await render("reopened");
+    expect(button("待核准還原").disabled).toBe(true);
+    expect(container.querySelector(".part-attachment-list.is-deleted")?.textContent).toContain("archived.png");
+    expect(container.querySelector(".part-attachment-list:not(.is-deleted)")).toBeNull();
   });
   it.each([
     ["delete", "success"], ["restore", "success"], ["delete", "denied"], ["restore", "denied"]
