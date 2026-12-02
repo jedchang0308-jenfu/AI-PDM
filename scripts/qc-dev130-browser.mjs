@@ -4,6 +4,8 @@ import path from 'node:path';
 import {createServer} from 'node:http';
 import {build} from 'vite';
 import {chromium} from 'playwright';
+import { NUMBERING_PAGE_PERMISSION_CODES, NUMBERING_ACTION_PERMISSION_CODES } from '../src/lib/numbering-permission-codes.ts';
+import {checkDrawingPartSelection} from './lib/dev132-drawing-part-browser.mjs';
 
 // Real application components and CSS, with explicit API projection fixtures.
 // This verifies presentation and interactions; it is not server/authorization evidence.
@@ -25,7 +27,7 @@ try{
   const navigation=path.join(temporary,'navigation.ts');
   await fs.writeFile(navigation,'export const useRouter=()=>({push:()=>{},replace:()=>{},refresh:()=>{}});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);');
   const entry=path.join(temporary,'entry.tsx');
-  await fs.writeFile(entry,`import React from 'react';import{createRoot}from'react-dom/client';import{CanonicalDrawingChangeWorkspace}from'@/components/canonical-drawing-change-workspace';import'@/app/styles/tokens.css';import'@/app/globals.css';fetch('/fixture'+location.search).then(r=>r.json()).then(data=>createRoot(document.getElementById('app')).render(<CanonicalDrawingChangeWorkspace workId="work" drawingId="drawing" initialData={data}/>));`);
+  await fs.writeFile(entry,`import React from 'react';import{createRoot}from'react-dom/client';import{PdmPermissionProvider}from'@/components/pdm-permission-provider';import{CanonicalDrawingChangeWorkspace}from'@/components/canonical-drawing-change-workspace';import'@/app/styles/tokens.css';import'@/app/globals.css';fetch('/fixture'+location.search).then(r=>r.json()).then(data=>createRoot(document.getElementById('app')).render(new URLSearchParams(location.search).has('part-sync') ? <PdmPermissionProvider><CanonicalDrawingChangeWorkspace workId="work" drawingId="drawing"/></PdmPermissionProvider> : <CanonicalDrawingChangeWorkspace workId="work" drawingId="drawing" initialData={data}/>));`);
   const bundle=path.join(temporary,'bundle');
   await build({configFile:false,root,logLevel:'error',define:{'process.env.NODE_ENV':JSON.stringify('development')},oxc:{jsx:{runtime:'automatic'}},resolve:{alias:{'@':path.join(root,'src'),'next/navigation':navigation}},build:{outDir:bundle,emptyOutDir:false,lib:{entry,name:'Dev130Workspace',formats:['iife'],fileName:()=> 'workspace.js'}}});
   const names=await fs.readdir(bundle),styles=names.filter(name=>name.endsWith('.css'));
@@ -34,6 +36,7 @@ try{
     const json=value=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));};
     try{
       if(url.pathname==='/')return res.end(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${styles.map(name=>`<link rel="stylesheet" href="/${name}">`).join('')}<div id="app"></div><script>window.process={env:{NODE_ENV:'development'},browser:true,nextTick:queueMicrotask}</script><script src="/workspace.js"></script></html>`);
+      if(url.pathname==='/api/numbering/permissions')return json({contractVersion:'ai-pdm.frontend-permission-projection.v1',applicationId:'ai-pdm',generatedAt:new Date().toISOString(),pages:Object.fromEntries(NUMBERING_PAGE_PERMISSION_CODES.map(c=>[c,true])),actions:Object.fromEntries(NUMBERING_ACTION_PERMISSION_CODES.map(c=>[c,true]))});
       if(url.pathname==='/fixture')return json(fixture(url.searchParams.get('kind')??'research',url.searchParams.has('ready')));
       if(names.includes(url.pathname.slice(1))){res.writeHead(200,{'content-type':url.pathname.endsWith('.css')?'text/css':'application/javascript'});return res.end(await fs.readFile(path.join(bundle,url.pathname.slice(1))));}
       if(url.pathname.endsWith('/assembly-packages'))return json({data:null});
@@ -85,6 +88,14 @@ try{
     assert.ok(dimensions.scroll<=dimensions.viewport+1,JSON.stringify({scenario,width,...dimensions}));
     await page.screenshot({path:path.join(output,`${scenario}-${width}.png`),fullPage:true});
     results.push({scenario,width,passed:true});await page.close();
+  }
+  for (const width of [1440,390]) {
+    const page = await browser.newPage({viewport:{width,height:900}});
+    page.on('pageerror',error=>errors.push(error.message));
+    try { await checkDrawingPartSelection(page,origin,fixture('research')); }
+    catch (error) { console.error({width,errors,content:(await page.locator('body').innerText()).slice(-2200)}); throw error; }
+    results.push({scenario:'part-relation-sync',width,passed:true});
+    await page.close();
   }
   assert.deepEqual(errors,[]);
   await fs.writeFile(path.join(output,'result.json'),JSON.stringify({scope:'UI fixture projection only; server and authorization require separate evidence',results,calls,errors},null,2));

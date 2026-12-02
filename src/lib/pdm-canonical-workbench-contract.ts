@@ -139,6 +139,12 @@ export type CanonicalRelationMatrixProjection = {
     message: string;
   };
 };
+export type DrawingWorkPartSelection = {
+  workId: string;
+  rowVersion: number;
+  drawingNumberId: string;
+  partId: string | null;
+};
 
 type CanonicalDetailBase = {
   surface: CanonicalDetailSurface;

@@ -353,6 +353,17 @@ describe("principal drawing revision work read", () => {
         expectedRowVersion: 2 }));
   });
 
+  it.each([null, "linked-part"])("preserves a relation owner's stored selection %s on ordinary draft saves", async partId => {
+    mocks.readWork.mockResolvedValueOnce({owner_user_id:"profile-one", predecessor_revision_id:null,
+      proposed_payload:{recognitionPartSelection:{partId}}});
+    await new DrawingRevisionWorkService(client).updatePrincipal("work-one",
+      {purposeCode:"RD", recognitionPartSelection:{partId:"other-part"}}, verified,
+      {contractToken:"contract-one",expectedRowVersion:2,idempotencyKey:"save-fields"});
+    expect(mocks.update).toHaveBeenCalledWith(client,expect.objectContaining({
+      payload:{purposeCode:"RD",recognitionPartSelection:{partId}}
+    }));
+  });
+
   it.each(["update", "cancel"] as const)("allows a custom role's granted %s on another owner's work", async (command) => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true, roleCode: "custom-drawing-operator" }]);
     const work = await mocks.readWork();

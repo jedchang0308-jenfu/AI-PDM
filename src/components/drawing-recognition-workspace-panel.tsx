@@ -3,7 +3,8 @@
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { DrawingPartSelection } from "./use-drawing-part-selection";
 import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch } from "lucide-react";
 import {
   SharedNativePdfOcrStatus,
@@ -102,7 +103,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   errorSummary: string | null;
   adapterHealth?: { nativeMetadata: NativeMetadataHealth | null };
   parserStatus?: CompanyParserWorkStatus | null;
-  sources: Array<{ id: string; fileName: string; sourceRole: string }>;
+  sources: Array<{ id: string; fileAssetId: string; fileName: string; sourceRole: string }>;
   candidates: Candidate[];
   reviewGroups?: ReviewGroup[];
   reviewFields?: RecognitionReviewField[];
@@ -372,7 +373,8 @@ export function DrawingRecognitionWorkspacePanel({
   disabled = false,
   onEvidenceSelect,
   onDirtyChange,
-  onRequestPdfUpload
+  onRequestPdfUpload,
+  partSelection
 }: {
   drawingNumber: string;
   sourceContextType: "candidate_revision" | "drawing_revision" | "drawing_number";
@@ -383,6 +385,7 @@ export function DrawingRecognitionWorkspacePanel({
   onEvidenceSelect?: (evidence: DrawingRecognitionEvidence) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onRequestPdfUpload?: () => void;
+  partSelection?: DrawingPartSelection;
 }) {
   const snapshotMode = snapshotProjection !== undefined;
   const immutableSession = useMemo(() => snapshotProjection ? immutableSessionFromProjection(snapshotProjection) : null, [snapshotProjection]);
@@ -408,6 +411,17 @@ export function DrawingRecognitionWorkspacePanel({
   const sourceKey = useMemo(() => [...sourceAssetIds].filter(Boolean).sort().join("|"), [sourceAssetIds]);
   const stableSourceAssetIds = useMemo(() => sourceKey ? sourceKey.split("|") : [], [sourceKey]);
   const visibleCandidates = useMemo(() => session?.candidates.filter((candidate) => !isHiddenCandidate(candidate)) ?? [], [session]);
+  const partInputId = useId();
+  const partCandidates = useMemo(() => visibleCandidates.filter(item => item.fieldKey === "part_number"
+    && item.reviewState !== "ignored" && item.reviewState !== "deferred"), [visibleCandidates]);
+  const recognize = partSelection?.recognize;
+  useEffect(() => {
+    if (!recognize || snapshotMode || disabled || restricted || !session || !featureEnabled || loading ||
+        ["queued", "extracting"].includes(session.status) || session.sourceContextId !== sourceContextId ||
+        session.sourceContextType !== sourceContextType || !sameSourceSet(stableSourceAssetIds, session.sources.map(source => source.fileAssetId))) return;
+    const values = new Set(partCandidates.map(item => item.proposedValue?.trim().toUpperCase()).filter((item): item is string => Boolean(item)));
+    recognize(session.id, [...values]);
+  }, [recognize, snapshotMode, disabled, restricted, session, featureEnabled, loading, sourceContextId, sourceContextType, stableSourceAssetIds, partCandidates]);
   const visibleReviewGroups = useMemo(() => {
     if (!session) return [];
     const groups = session.reviewGroups?.filter((group) => group.category !== "part_attribute" && !isHiddenCandidate({ fieldKey: group.fieldKey } as Candidate));
@@ -485,14 +499,15 @@ export function DrawingRecognitionWorkspacePanel({
     onNotice: setNotice
   });
 
-  const loadSession = useCallback(async (sessionId: string, quiet = false) => {
+  const loadSession = useCallback(async (sessionId: string, quiet = false, signal?: AbortSignal) => {
     if (!quiet) setLoading(true);
     setError("");
     try {
       let currentSessionId = sessionId;
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(currentSessionId)}`, { cache: "no-store" });
+        const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(currentSessionId)}`, { cache: "no-store", signal });
         const body = await response.json().catch(() => ({}));
+        if (signal?.aborted) return;
         if (response.status === 403) {
           setRestricted(recognitionAccessFailure(body, "review"));
           sessionProjectionRef.current = null;
@@ -521,11 +536,13 @@ export function DrawingRecognitionWorkspacePanel({
         if ((needsBrowserBaselineResume || needsPdfPlanUpgrade) && attempt === 0) {
           const rerunResponse = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(next.id)}/reruns`, {
             method: "POST",
+            signal,
             headers: { "idempotency-key": needsBrowserBaselineResume
               ? `dev122:queued-browser-baseline:${next.id}`
               : `dev082:legacy-plan-upgrade:${next.id}` }
           });
           const rerunBody = await rerunResponse.json().catch(() => ({}));
+          if (signal?.aborted) return;
           if (!rerunResponse.ok || !rerunBody.session?.id) throw new Error(messageFrom(rerunBody,
             needsBrowserBaselineResume ? "PDF 辨識工作目前無法續跑。" : "PDF 辨識升級批次目前無法建立。"));
           currentSessionId = String(rerunBody.session.id);
@@ -536,7 +553,7 @@ export function DrawingRecognitionWorkspacePanel({
         return;
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "辨識結果目前無法載入。");
+      if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "辨識結果目前無法載入。");
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -573,7 +590,7 @@ export function DrawingRecognitionWorkspacePanel({
       }
       const latest = body.session as ({ id?: string; sourceAssetIds?: string[]; sourceContextType?: string; sourceContextId?: string } | null | undefined);
       if (latest?.id && latest.sourceContextType === sourceContextType && latest.sourceContextId === sourceContextId && sameSourceSet(stableSourceAssetIds, latest.sourceAssetIds ?? [])) {
-        await loadSession(latest.id, true);
+        await loadSession(latest.id, true, controller.signal);
       } else if (stableSourceAssetIds.length > 0 && !disabled) {
         const startResponse = await fetch("/api/numbering/recognition-sessions", {
           method: "POST",
@@ -590,7 +607,7 @@ export function DrawingRecognitionWorkspacePanel({
           return;
         }
         if (!startResponse.ok || !startBody.session?.id) throw new Error(messageFrom(startBody, "自動辨識工作目前無法建立。"));
-        await loadSession(String(startBody.session.id), true);
+        await loadSession(String(startBody.session.id), true, controller.signal);
       } else {
         sessionProjectionRef.current = null;
         setSession(null);
@@ -621,8 +638,9 @@ export function DrawingRecognitionWorkspacePanel({
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     if (snapshotMode || !session || !["queued", "extracting"].includes(session.status)) return;
-    const timer = window.setInterval(() => void loadSession(session.id, true), 2_500);
-    return () => window.clearInterval(timer);
+    const controller = new AbortController();
+    const timer = window.setInterval(() => void loadSession(session.id, true, controller.signal), 2_500);
+    return () => { window.clearInterval(timer); controller.abort(); };
   }, [loadSession, session, snapshotMode]);
 
   function collectDecisions() {
@@ -936,6 +954,19 @@ export function DrawingRecognitionWorkspacePanel({
   const pdfOcrTerminalIssue = Boolean(hasPdfSource && (session?.pdfOcrSources ?? []).some((source) => ["failed", "timeout", "unsupported"].includes(source.status)));
   return (
     <div className={`${styles.panelStyles} dev079-recognition-panel`} data-dev079-recognition={snapshotMode ? "immutable-review" : "embedded"}>
+      {partSelection && !restricted && featureEnabled && !snapshotMode ? <div className="dev079-recognition-value-row">
+        <label htmlFor={partInputId}>料號
+          <input id={partInputId} list={`${partInputId}-options`} value={partSelection.value} readOnly={disabled || !partSelection.editable}
+            aria-invalid={Boolean(partSelection.issue)} aria-describedby={partSelection.issue ? `${partInputId}-issue` : undefined}
+            onChange={event => partSelection.edit(event.currentTarget.value)} onCompositionStart={partSelection.compositionStart}
+            onCompositionEnd={event => partSelection.compositionEnd(event.currentTarget.value)} />
+        </label>
+        <datalist id={`${partInputId}-options`}>{partSelection.options.map(part => <option key={part.id} value={part.number} />)}</datalist>
+        {partSelection.issue ? <small id={`${partInputId}-issue`} role="status">{partSelection.issue}</small> : null}
+        {partCandidates.flatMap(candidate => candidate.observations.length ? [<button key={candidate.id} type="button"
+          className="link-button" title={candidate.proposedValue ?? undefined}
+          onClick={() => selectEvidence(candidate.observations)}>來源 · {candidate.proposedValue}</button>] : [])}
+      </div> : null}
       {snapshotMode && session ? <div className="canonical-note" role="status"><strong>辨識送審快照</strong><span>投影 {snapshotProjection?.projectionHash.slice(0, 12)} · {session.sources.length} 個來源</span></div> : null}
       {restricted ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>{restricted.title}</strong><span>{restricted.description}</span></div> : null}
       {!restricted && !featureEnabled ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>智慧辨識尚未啟用</strong><span>版次與檔案功能仍可正常使用。</span></div> : null}
@@ -980,7 +1011,7 @@ export function DrawingRecognitionWorkspacePanel({
               <div className="dev079-recognition-sections">
                 {sections.map((section) => {
                   const showHandoffFields = Boolean(session.applicationScope) && section.key === "part_attribute";
-                  const groups = displayReviewGroups.filter((group) => group.category === section.key
+                  const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
                     && (!session.applicationScope || !HANDOFF_FIELD_OPTIONS.some((field) => field.fieldKey === canonicalDisplayFieldKey(group.fieldKey))));
                   if (groups.length === 0 && !showHandoffFields) return null;
                   return (

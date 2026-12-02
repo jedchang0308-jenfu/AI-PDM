@@ -4,6 +4,7 @@ const hooks = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0,
   effects: [] as Array<() => void | (() => void)> }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
+  useId: () => "test-recognition-part",
   useState: (initial: unknown) => {
     const i = hooks.cursor++;
     if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === "function" ? (initial as () => unknown)() : initial;

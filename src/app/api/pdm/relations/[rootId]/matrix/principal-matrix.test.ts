@@ -82,6 +82,19 @@ describe("Principal relation matrix routes", () => {
     expect(mocks.legacyActor).not.toHaveBeenCalled();
   });
 
+  it("passes an explicitly cleared work selection through the same conditional matrix command", async () => {
+    const selection = { workId: "work-1", rowVersion: 3, drawingNumberId: "drawing-1", partId: null };
+    const request = new Request("https://example.test/api/pdm/relations/root-1/matrix", {
+      method: "PATCH", headers: { "if-match": "etag-2", "idempotency-key": "clear-1",
+        "x-pdm-workbench-contract": "contract-1" }, body: JSON.stringify({ changes: [], selection })
+    });
+    expect((await PATCH(request, params)).status).toBe(200);
+    expect(mocks.applyMatrixPrincipal).toHaveBeenCalledWith(snapshot, {
+      companyId: "company-1", rootId: "root-1", changes: [], selection, ifMatch: "etag-2", idempotencyKey: "clear-1"
+    }, verified);
+    expect(mocks.legacyActor).not.toHaveBeenCalled();
+  });
+
   it("rejects an unreviewed read route before accessing relation data", async () => {
     mocks.policy.mockReturnValue(null);
     const response = await GET(new Request("https://example.test/api/pdm/relations/root-1/matrix"), params);

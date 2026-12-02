@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { canonicalRowKey, CanonicalWorkbenchError, type CanonicalRelationMatrixCell, type CanonicalRelationMatrixProjection } from "@/lib/pdm-canonical-workbench-contract";
+import { canonicalRowKey, CanonicalWorkbenchError, type CanonicalRelationMatrixCell, type CanonicalRelationMatrixProjection, type DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
+import { DrawingRevisionWorkAsyncRepository } from "@/lib/repositories/drawing-revision-work-async-repository";
+import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { replayCanonicalTerminalReceipt, runCanonicalIdempotentCommand } from "@/lib/pdm-canonical-command";
 import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
@@ -145,6 +147,8 @@ export class RelationFormalAuthorityRepository {
   }
 
   async applyMatrix(input: {
+    selection?: DrawingWorkPartSelection;
+    canEditNonOwned?: boolean;
     companyId: string;
     rootId: string;
     actorId: string;
@@ -156,7 +160,8 @@ export class RelationFormalAuthorityRepository {
     const expectedEtag = normalizeIfMatch(input.ifMatch);
     if (!expectedEtag) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "缺少有效的關聯矩陣版本", 400);
     if (changes.length > 2500) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "單次最多修改 2500 個關聯格", 413);
-    const request = { rootId: input.rootId, changes, ifMatch: expectedEtag };
+    const selection = validateSelection(input.selection);
+    const request = { rootId: input.rootId, changes, ifMatch: expectedEtag, ...(selection && { selection }) };
     const replay = await replayCanonicalTerminalReceipt<{
       rootId: string;
       changedCount: number;
@@ -180,7 +185,7 @@ export class RelationFormalAuthorityRepository {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "關聯格不屬於目前圖料根號", 422);
     }
     const currentByPair = new Map(preflight.cells.map((cell) => [`${cell.drawingNumberId}:${cell.partNumberId}`, cell.relationType]));
-    if (changes.every((change) => (currentByPair.get(`${change.drawingNumberId}:${change.partNumberId}`) ?? null) === change.relationType)) {
+    if (!selection && changes.every((change) => (currentByPair.get(`${change.drawingNumberId}:${change.partNumberId}`) ?? null) === change.relationType)) {
       return { rootId: input.rootId, changedCount: 0, matrixEtag: preflight.matrixEtag, matrix: preflight };
     }
     return runCanonicalIdempotentCommand(this.client as AsyncDatabaseClient, {
@@ -191,10 +196,11 @@ export class RelationFormalAuthorityRepository {
       request,
       effectKey: `pdm.relation_matrix.update.v1:${input.rootId}:${expectedEtag}`,
       correlationId: crypto.randomUUID()
-    }, (tx) => this.applyMatrixLocked(tx, input, changes, expectedEtag));
+    }, (tx) => this.applyMatrixForWork(tx, input, changes, expectedEtag, selection));
   }
 
   async applyMatrixPrincipal(input: {
+    selection?: DrawingWorkPartSelection;
     companyId: string;
     rootId: string;
     changes: RelationMatrixChange[];
@@ -208,14 +214,47 @@ export class RelationFormalAuthorityRepository {
     const expectedEtag = normalizeIfMatch(input.ifMatch);
     if (!expectedEtag) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "缺少有效的關聯矩陣版本", 400);
     if (changes.length > 2500) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "單次最多修改 2500 個關聯格", 413);
+    const selection = validateSelection(input.selection);
+    if (selection !== undefined) {
+      const [decision] = await evaluatePrincipalWorkspacePermissionsInSnapshot(this.client as AsyncDatabaseClient, verified,
+        [{ permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "drawing" }]);
+      if (!decision?.allowed) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "沒有圖面編輯權限", 403);
+    }
     return runPrincipalDev087Command(this.client as AsyncDatabaseClient, verified, {
       command: "pdm.relation_matrix.update.v2",
       idempotencyKey: input.idempotencyKey,
-      request: { rootId: input.rootId, changes, ifMatch: expectedEtag },
+      request: { rootId: input.rootId, changes, ifMatch: expectedEtag, ...(selection ? { selection } : {}) },
       effectKey: `pdm.relation_matrix.update.v2:${input.rootId}:${expectedEtag}`,
       correlationId: crypto.randomUUID()
-    }, (tx) => this.applyMatrixLocked(tx,
-      { ...input, actorId: verified.profile.pdmUserId }, changes, expectedEtag));
+    }, async tx => {
+      const actor = { companyId: input.companyId, rootId: input.rootId, actorId: verified.profile.pdmUserId };
+      return this.applyMatrixForWork(tx, { ...actor, canEditNonOwned: true }, changes, expectedEtag, selection);
+    });
+  }
+
+  private async applyMatrixForWork(tx: AsyncDatabaseClient,
+    actor: { companyId: string; actorId: string; rootId: string; canEditNonOwned?: boolean },
+    changes: RelationMatrixChange[], expectedEtag: string, selection?: DrawingWorkPartSelection) {
+      if (!selection) return this.applyMatrixLocked(tx, actor, changes, expectedEtag);
+      const works = new DrawingRevisionWorkAsyncRepository(tx);
+      const work = await works.readWork(tx, actor.companyId, selection.workId, true);
+      const drawing = work && await tx.queryOne<{ id: string }>(`SELECT d.id FROM drawings d JOIN drawing_numbers n
+        ON n.id=d.formal_drawing_number_id AND n.company_id=d.company_id
+        WHERE d.id=:drawingId AND n.id=:drawingNumberId AND n.part_root_id=:rootId AND d.company_id=:companyId`,
+        { ...actor, drawingId: work.drawing_id, drawingNumberId: selection.drawingNumberId });
+      if (!work || !drawing) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "找不到此圖面工作", 404);
+      if (!actor.canEditNonOwned && work.owner_user_id !== actor.actorId) {
+        throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "沒有此圖面工作的編輯權限", 403);
+      }
+      const result = await this.applyMatrixLocked(tx, actor, changes, expectedEtag);
+      if (selection.partId !== null && !result.matrix.cells.some(cell =>
+        cell.drawingNumberId === selection.drawingNumberId && cell.partNumberId === selection.partId)) {
+        throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "選取的料號未關聯至目前圖面", 422);
+      }
+      const payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
+      await works.update(tx, { companyId: actor.companyId, workId: work.id, expectedRowVersion: selection.rowVersion,
+        payload: { ...payload, recognitionPartSelection: { partId: selection.partId } } });
+      return result;
   }
 
   private async applyMatrixLocked(tx: AsyncDatabaseClient,
@@ -385,6 +424,16 @@ export class RelationFormalAuthorityRepository {
     const primaryParts = links.filter((link) => link.relationType === "manufacturing_basis").map((link) => link.partNumberId);
     if (new Set(primaryParts).size !== primaryParts.length) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "同一料號只能有一張主要製造圖", 422);
   }
+}
+
+function validateSelection(selection?: DrawingWorkPartSelection) {
+  if (selection !== undefined && (!selection || typeof selection.workId !== "string" || !selection.workId ||
+      !Number.isSafeInteger(selection.rowVersion) || selection.rowVersion < 1 ||
+      typeof selection.drawingNumberId !== "string" || !selection.drawingNumberId ||
+      (selection.partId !== null && (typeof selection.partId !== "string" || !selection.partId)))) {
+    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號選取格式無效", 422);
+  }
+  return selection;
 }
 
 function validateChanges(value: RelationMatrixChange[]) {

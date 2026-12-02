@@ -77,6 +77,11 @@ function validateDrawingPayload(value: unknown) {
   return record;
 }
 
+function keepRecognitionPartSelection(payload: Record<string, unknown>, stored: unknown) {
+  const previous = sanitizeDrawingRevisionWorkPayload(typeof stored === "string" ? JSON.parse(stored) : stored);
+  return previous.recognitionPartSelection ? { ...payload, recognitionPartSelection: previous.recognitionPartSelection } : payload;
+}
+
 async function drawingRelationMatrix(client: AsyncDatabaseClient, companyId: string, drawingId: string): Promise<CanonicalRelationMatrixProjection> {
   const repository = new RelationFormalAuthorityRepository(client);
   const rootId = await repository.rootForEntity({ companyId, entityType: "drawing", entityId: drawingId });
@@ -449,6 +454,7 @@ export class DrawingRevisionWorkService {
 
   async update(workId: string, value: unknown, actor: DrawingRevisionActor, context: CommandContext) {
     allow(actor.permissions.update); await this.verify(actor, context.contractToken); const repository = new DrawingRevisionWorkAsyncRepository(this.client); const work = await repository.readWork(this.client, actor.companyId, workId); if (!work) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖面工作資料不存在", 404); edit(actor, work.owner_user_id); const payload = validateDrawingPayload(value);
+    delete payload.recognitionPartSelection;
     if (work.predecessor_revision_id === null) {
       if (Object.prototype.hasOwnProperty.call(payload, "changeImpact")) throw new CanonicalWorkbenchError("DRAWING_FFF_NOT_APPLICABLE", "首版工作不可寫入 FFF 判定", 422);
       delete payload.changeImpact;
@@ -456,7 +462,7 @@ export class DrawingRevisionWorkService {
       payload.changeImpact = await validateDrawingChangeImpactForWork(this.client, { companyId: actor.companyId, drawingId: work.drawing_id, revisionId: work.revision_id, predecessorRevisionId: work.predecessor_revision_id, releasedPartsOnly: Number(work.target_minor) > 0, impact: payload.changeImpact, mode: "draft" });
       if (!payload.changeImpact) delete payload.changeImpact;
     }
-    return runDev087IdempotentCommand(this.client, { companyId: actor.companyId, actorId: actor.id, command: "drawing.update", idempotencyKey: context.idempotencyKey, request: { workId, expectedRowVersion: context.expectedRowVersion, payload }, effectKey: `drawing-work:${workId}:update`, correlationId: correlation(context.correlationId) }, (tx) => repository.update(tx, { companyId: actor.companyId, workId, expectedRowVersion: context.expectedRowVersion, payload }));
+    return runDev087IdempotentCommand(this.client, { companyId: actor.companyId, actorId: actor.id, command: "drawing.update", idempotencyKey: context.idempotencyKey, request: { workId, expectedRowVersion: context.expectedRowVersion, payload }, effectKey: `drawing-work:${workId}:update`, correlationId: correlation(context.correlationId) }, (tx) => repository.update(tx, { companyId: actor.companyId, workId, expectedRowVersion: context.expectedRowVersion, payload: keepRecognitionPartSelection(payload, work.proposed_payload) }));
   }
 
   async updatePrincipal(workId: string, value: unknown,
@@ -465,6 +471,7 @@ export class DrawingRevisionWorkService {
     await verifyCanonicalWorkbenchCommandContract(this.client,
       { companyId: profile.companyId, actorId: profile.profileId, token: context.contractToken });
     const payload = validateDrawingPayload(value);
+    delete payload.recognitionPartSelection;
     return runPrincipalDev087Command(this.client, verified, {
       command: "drawing.update", idempotencyKey: context.idempotencyKey,
       request: { workId, expectedRowVersion: context.expectedRowVersion, payload },
@@ -491,7 +498,7 @@ export class DrawingRevisionWorkService {
         if (!payload.changeImpact) delete payload.changeImpact;
       }
       return repository.update(tx, { companyId: profile.companyId, workId,
-        expectedRowVersion: context.expectedRowVersion, payload });
+        expectedRowVersion: context.expectedRowVersion, payload: keepRecognitionPartSelection(payload, locked.proposed_payload) });
     });
   }
 

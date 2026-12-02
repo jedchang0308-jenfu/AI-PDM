@@ -7,6 +7,7 @@ import { principalSessionTokenFromRequest } from "@/lib/jenfu-principal-http";
 import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-read";
 import { withPrincipalDev087Route } from "@/lib/pdm-principal-dev087-route";
 import { resolveJenfuRoutePolicyFromRequest } from "@/lib/jenfu-route-permission-map";
+import type { DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
 
 export const runtime = "nodejs";
 
@@ -52,10 +53,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ro
       companyId: verified.profile.companyId, actorId: verified.profile.pdmUserId,
       token: request.headers.get("x-pdm-workbench-contract")
     });
-    let body: { changes?: RelationMatrixChange[] };
-    try { body = await request.json() as { changes?: RelationMatrixChange[] }; } catch { body = {}; }
+    let body: { changes?: RelationMatrixChange[]; selection?: DrawingWorkPartSelection };
+    try { body = (await request.json()) ?? {}; } catch { body = {}; }
     const result = await new RelationFormalAuthorityRepository(snapshot).applyMatrixPrincipal({
-      companyId: verified.profile.companyId, rootId, changes: body.changes ?? [],
+      companyId: verified.profile.companyId, rootId, changes: body.changes ?? [], selection: body.selection,
       ifMatch: request.headers.get("if-match"),
       idempotencyKey: request.headers.get("idempotency-key") ?? ""
     }, verified);
@@ -71,12 +72,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ro
     const client = getAsyncDatabaseClient();
     const { rootId } = await params;
     await verifyCanonicalWorkbenchCommandContract(client, { companyId: access.actor.companyId, actorId: access.actor.id, token: request.headers.get("x-pdm-workbench-contract") });
-    let body: { changes?: RelationMatrixChange[] };
-    try { body = await request.json() as { changes?: RelationMatrixChange[] }; } catch { body = {}; }
+    let body: { changes?: RelationMatrixChange[]; selection?: DrawingWorkPartSelection };
+    try { body = await request.json(); } catch { body = {}; }
     const result = await new RelationFormalAuthorityRepository(client).applyMatrix({
       companyId: access.actor.companyId,
       rootId,
       actorId: access.actor.id,
+      canEditNonOwned: access.actor.canEditNonOwned,
+      selection: body.selection,
       changes: body.changes ?? [],
       ifMatch: request.headers.get("if-match"),
       idempotencyKey: request.headers.get("idempotency-key") ?? ""

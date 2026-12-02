@@ -6,6 +6,7 @@ import { buildReviewPackage, reviewDecisionBasisHash, sealFormalDrawingReview, v
 import { prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from '../../src/lib/drawing-formal-release-work.ts'
 import { beginDev087Approval, returnDev087WorkForCorrection } from '../../src/lib/pdm-work-review.ts'
 import { readPartApprovedDrawingUsage } from '../../src/lib/part-approved-drawing-usage.ts'
+import { RelationFormalAuthorityRepository } from '../../src/lib/repositories/relation-formal-authority-async-repository.ts'
 
 /** Runs only in the caller's disposable native PostgreSQL fixture. */
 export async function checkFormalRelease(database, allocation, bundleInput, owner) {
@@ -25,13 +26,53 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
     await allocation.addPartNumberToRoot({ companyId, rootCode: rd.root.rootCode, createdBy: userId,
       linkDrawingNumber: rd.drawingNumber.drawingNumber, linkRelationType: 'primary_manufacturing', idempotencyKey: 'batch-part-' + suffix })
   }
+  const matrixRepo = new RelationFormalAuthorityRepository(database)
+  const scope = { companyId, rootId: rd.root.id }
+  const original = await matrixRepo.getMatrix(scope)
+  const selected = original.cells[0]
+  const workBefore = await drawings.readWork(database, companyId, formal.workId)
+  const verified = { profile: { companyId, pdmUserId: userId },
+    session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal' },
+    permissions: { scopes: [['global',null]], permissions: { 'action:numbering.workspace.update:1': [[0,true,'editor','fixture']] } } }
+  const update = { ...scope, changes: [{ drawingNumberId: selected.drawingNumberId,
+    partNumberId: selected.partNumberId, relationType: null }], ifMatch: original.matrixEtag,
+    idempotencyKey: 'dev132-clear-recognition-row', selection: { workId: workBefore.id, rowVersion: Number(workBefore.row_version),
+      drawingNumberId: selected.drawingNumberId, partId: null } }
+  const apply = (command, actor=verified) => database.transaction(tx =>
+    new RelationFormalAuthorityRepository(tx).applyMatrixPrincipal(command, actor), {isolationLevel:'serializable'})
+  await assert.rejects(apply(update, {...verified, permissions:{...verified.permissions,permissions:{}}}),{status:403})
+  await assert.rejects(apply({...update,selection:{...update.selection,partId:selected.partNumberId}}),{status:422})
+  assert.equal((await matrixRepo.getMatrix(scope)).matrixEtag,original.matrixEtag)
+  const cleared = await apply(update)
+  assert.deepEqual(await apply(update),cleared)
+  const workAfter = await drawings.readWork(database, companyId, formal.workId)
+  assert.deepEqual(workAfter.proposed_payload.recognitionPartSelection,{partId:null})
+  assert.equal(Number(workAfter.row_version),Number(workBefore.row_version)+1)
+  const restored = {...update, changes:[{...update.changes[0],relationType:selected.relationType}],
+    ifMatch:cleared.matrixEtag,idempotencyKey:'dev132-select-recognition-row',
+    selection:{...update.selection,partId:selected.partNumberId}}
+  await assert.rejects(apply(restored),{status:409})
+  assert.equal((await matrixRepo.getMatrix(scope)).matrixEtag,cleared.matrixEtag)
+  await apply({...restored,selection:{...restored.selection,rowVersion:Number(workAfter.row_version)}})
+  const restoredWork = await drawings.readWork(database,companyId,formal.workId)
+  assert.deepEqual(restoredWork.proposed_payload.recognitionPartSelection,{partId:selected.partNumberId})
+  const clearSelection = { ...update, changes:[],
+    ifMatch:(await matrixRepo.getMatrix(scope)).matrixEtag, idempotencyKey:'clear-current-part-only',
+    selection:{...update.selection,rowVersion:Number(restoredWork.row_version)} }
+  await assert.rejects(matrixRepo.applyMatrix({...clearSelection,actorId:userId}),{status:410})
+  const clearedMarker = await apply(clearSelection)
+  assert.deepEqual(await apply(clearSelection),clearedMarker)
+  assert.equal(clearedMarker.changedCount,0)
+  const finalWork = await drawings.readWork(database,companyId,formal.workId)
+  assert.deepEqual(finalWork.proposed_payload.recognitionPartSelection,{partId:null})
+  assert.equal(Number(finalWork.row_version),Number(restoredWork.row_version)+1)
   async function submit(tx) {
     const work = await drawings.readWork(tx, companyId, formal.workId, true)
     const parts = await prepareFormalReleaseParts(tx, { companyId, drawingId, ownerUserId: userId, canEditNonOwned: false })
     assert.equal(parts.length, 3)
     const changeImpact = await validateDrawingChangeImpactForWork(tx, { companyId, drawingId, revisionId: work.revision_id,
       predecessorRevisionId: work.predecessor_revision_id, impact: { formState:'no_impact', fitState:'no_impact', functionState:'no_impact' }, mode:'submit' })
-    const payload = { changeImpact }
+    const payload = { ...work.proposed_payload, changeImpact }
     await tx.execute('UPDATE drawing_revision_works SET proposed_payload=:payload WHERE id=:workId', { payload: JSON.stringify(payload), workId: work.id })
     const lifecycle = await drawings.readMasterLifecycleBasis(tx, { companyId, drawingId, targetMinor: 0, required: true })
     const basis = { payload, lifecycle, revisionId: work.revision_id, claimId: work.target_claim_id, workRowVersion: Number(work.row_version) }
