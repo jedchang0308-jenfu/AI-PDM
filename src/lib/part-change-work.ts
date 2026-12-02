@@ -1,6 +1,7 @@
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
 import { splitPartWorkPayload, validatePartAttachmentAdditions, validatePartAttachmentRestorations } from "@/lib/part-work-attachment-changes";
+import { validatePartRelationBasis } from "@/lib/part-work-relation-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { runDev087IdempotentCommand, dev087RequestHash, replayDev087TerminalReceipt } from "@/lib/pdm-canonical-command";
@@ -62,7 +63,7 @@ export class PartChangeWorkService {
     return new PartChangeWorkAsyncRepository(this.client).stageAttachmentChange(this.client, { ...work, attachmentId, reason, kind });
   }
 
-  async prepareReleasedPartAttachmentWork(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId: string) {
+  async prepareReleasedPartAttachmentWork(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId?: string) {
     const companyId = verified.profile.companyId;
     const part = await this.client.queryOne<{ id: string; record_status: string }>(
       "SELECT id, record_status FROM part_numbers WHERE company_id = :companyId AND part_number = :partNumber FOR UPDATE",
@@ -71,8 +72,8 @@ export class PartChangeWorkService {
     if (!["Released", "Active"].includes(part.record_status)) return null;
     const { actorId } = await this.requirePrincipalCapability(verified, "numbering.workspace.update");
     await assertCanonicalWorkbenchAuthority(this.client);
-    await assertPdmEntityWriteAllowedAsync(this.client, { companyId, targetIds: [part.id, attachmentId],
-      targetRefs: [{ type: "part_number", id: part.id }, { type: "attachment", id: attachmentId }] });
+    await assertPdmEntityWriteAllowedAsync(this.client, { companyId, targetIds: attachmentId ? [part.id, attachmentId] : [part.id],
+      targetRefs: attachmentId ? [{ type: "part_number", id: part.id }, { type: "attachment", id: attachmentId }] : [{ type: "part_number", id: part.id }] });
     const repo = new PartChangeWorkAsyncRepository(this.client);
     const existing = await this.client.queryOne<{ id: string }>(
       "SELECT id FROM part_change_works WHERE company_id = :companyId AND part_id = :partId", { companyId, partId: part.id });
@@ -256,7 +257,8 @@ export class PartChangeWorkService {
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const snapshotPayload = typeof locked.proposed_payload === "string"
       ? JSON.parse(locked.proposed_payload) as PartChangePayload : locked.proposed_payload;
-    const { restorations, additions, previewChange } = splitPartWorkPayload(snapshotPayload);
+    const { restorations, additions, previewChange, relationChange } = splitPartWorkPayload(snapshotPayload);
+    if (relationChange) await validatePartRelationBasis(tx, companyId, locked.part_id, relationChange);
     await validatePartAttachmentRestorations(tx, companyId, locked.part_id, locked.id, restorations);
     await validatePartAttachmentAdditions(tx, companyId, locked.part_id, locked.id, additions, previewChange);
     const workRowVersion = principalOnly ? Number(locked.row_version) : undefined;

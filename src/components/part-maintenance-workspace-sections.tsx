@@ -1,6 +1,7 @@
 "use client";
 
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
+import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanonicalPartPreviewSection } from "@/components/canonical-part-preview-section";
 import { CanonicalRelationMatrixSection } from "@/components/canonical-relation-matrix-section";
@@ -49,6 +50,14 @@ export function PartMaintenanceWorkspaceSections({
       if (!response.ok) throw new Error(nestedErrorMessage(body, "料號維護資料目前無法載入。"));
       const result = body as DetailResponse;
       if (result.data.row.entityType !== "part" || result.data.row.entityId !== partId || result.data.presentation.kind !== "part") throw new Error("料號明細範圍已變更，請重新載入工作台。");
+      if (result.data.presentation.kind === "part" && result.data.presentation.relationMatrix.rootId) {
+        const matrixResponse = await fetch(`/api/pdm/relations/${encodeURIComponent(result.data.presentation.relationMatrix.rootId)}/matrix?surface=work`,
+          { cache: "no-store", signal: controller.signal });
+        const matrixBody = await matrixResponse.json().catch(() => null);
+        if (!matrixResponse.ok || !matrixBody?.data?.matrixEtag) throw new Error("料號關聯目前無法載入，請重新整理。");
+        result.data.presentation.relationMatrix = matrixBody.data;
+      }
+      if (requestId !== requestRef.current) return false;
       setDetail(result); setStatus("ready");
       return true;
     } catch (loadError) {

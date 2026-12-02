@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+const capability = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/jenfu-principal-permission-service", () => ({ evaluatePrincipalWorkspacePermissionsInSnapshot: capability }));
 
 const mocks = vi.hoisted(() => ({
   token: vi.fn(), policy: vi.fn(), principalRead: vi.fn(), principalRoute: vi.fn(),
@@ -80,6 +82,15 @@ describe("Principal relation matrix routes", () => {
       ifMatch: "etag-1", idempotencyKey: "command-1"
     }, verified);
     expect(mocks.legacyActor).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("shows owner pending relations only with work read access %s", async allowed => {
+    capability.mockResolvedValue([{ allowed }]);
+    const response = await GET(new Request("https://example.test/api/pdm/relations/root-1/matrix?surface=work"), params);
+    expect(response.status).toBe(200);
+    expect(mocks.getMatrix).toHaveBeenCalledWith(snapshot, {
+      companyId: "company-1", rootId: "root-1", ...(allowed ? { actorId: "profile-1" } : {})
+    });
   });
 
   it("passes an explicitly cleared work selection through the same conditional matrix command", async () => {

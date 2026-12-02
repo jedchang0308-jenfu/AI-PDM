@@ -34,6 +34,7 @@ const matrix: CanonicalRelationMatrixProjection = {
 function fixture(current = matrix) {
   const client = {
     kind: "postgres", transactionScope: "postgres",
+    query: vi.fn().mockResolvedValue([]),
     queryOne: vi.fn().mockResolvedValue({ id: "root-1", root_code: "R-1" }),
     execute: vi.fn().mockResolvedValue(undefined)
   } as unknown as AsyncDatabaseClient;

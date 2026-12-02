@@ -161,7 +161,7 @@ export class PdmCanonicalWorkbenchService {
     if (!record || record.entityType !== entityType) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
     const typed = record as CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType };
     const [relationMatrix, recognition, history, approvedDrawingUsage] = await Promise.all([
-      this.matrixForRecord(typed, actor.companyId), this.recognitionProjection(typed, actor.companyId),
+      this.matrixForRecord(typed, actor.companyId, undefined, typed.dataLayer === "part_work" ? actor.id : undefined), this.recognitionProjection(typed, actor.companyId),
       entityType === "drawing" ? this.drawingHistory(actor.companyId, record.canonicalEntityId) : Promise.resolve([]),
       entityType === "part" ? readPartApprovedDrawingUsage(this.client, actor.companyId, record.canonicalEntityId) : undefined
     ]);
@@ -174,7 +174,7 @@ export class PdmCanonicalWorkbenchService {
     const [{ fields, settingRowVersion }, files, matrix, recognition] = await Promise.all([
       details,
       this.files(record, actor.companyId),
-      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : details.then(({ rootId }) => this.matrixForRecord(record, actor.companyId, rootId)),
+      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : details.then(({ rootId }) => this.matrixForRecord(record, actor.companyId, rootId, record.dataLayer === "part_work" ? actor.id : undefined)),
       primaryOnly ? Promise.resolve({ partAttributes: [], revisionMetadata: [], controlledNotes: [], engineeringEvidence: [] }) : this.recognitionProjection(record, actor.companyId)
     ]);
     const base = { surface: "drawer_minimal" as const, fields, files, recognition };
@@ -226,12 +226,12 @@ export class PdmCanonicalWorkbenchService {
     throw new CanonicalWorkbenchError("WORKBENCH_COMMAND_CONTRACT_RETIRED", "此工作台已退役，請使用編號搜尋", 410);
   }
 
-  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string, knownRootId?: string | null): Promise<CanonicalRelationMatrixProjection> {
+  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string, knownRootId?: string | null, actorId?: string): Promise<CanonicalRelationMatrixProjection> {
     const repository = new RelationFormalAuthorityRepository(this.client);
     const rootId = knownRootId !== undefined ? knownRootId : await repository.rootForEntity({ companyId, entityType: record.entityType, entityId: record.canonicalEntityId });
     if (rootId) {
       try {
-        return await repository.getMatrix({ companyId, rootId });
+        return await repository.getMatrix({ companyId, rootId, actorId });
       } catch (error) {
         if (!(error instanceof CanonicalWorkbenchError) || error.code !== "WORKBENCH_RELATION_SCOPE_INVALID") throw error;
         const matrixEtag = crypto.createHash("sha256")

@@ -66,7 +66,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 }
 
 async function fetchMatrix(rootId: string) {
-  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix`, { cache: "no-store" });
+  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix?surface=work`, { cache: "no-store" });
   const body = await readJson(response);
   if (!response.ok) throw new Error(nestedErrorMessage(body, "關聯矩陣目前無法重新載入。"));
   const matrix = matrixFromResponse(body);
@@ -281,6 +281,7 @@ export function CanonicalRelationMatrixView({ matrix, onOpenDrawing, onOpenPart,
   const { cells, canManage, editReady, activationMode, editing, saveState, error, errorRef, changes,
     dirtyKeys, handleChange, save, cancel, recoveryActionLabel, handleRecovery } = editor;
   return <section className={`canonical-drawer-matrix${className ? ` ${className}` : ""}`} data-relation-scope={matrix.rootCode} data-relation-state={saveState}>
+    {matrix.pendingPartIds?.length ? <span role="status">料號關聯待核准 · {matrix.pendingPartIds.length}</span> : null}
     <div className="canonical-drawer-section-heading"><h3>{heading ?? `${matrix.rootCode} 全根號圖料關聯`}</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
     {matrix.issue ? <p className="canonical-error" role="alert" data-anomaly-code={matrix.issue.code}>{matrix.issue.message}</p> : null}
     {error ? <p className="canonical-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p> : null}

@@ -1,12 +1,13 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { PdmPartPreviewAsyncRepository } from "@/lib/repositories/pdm-part-preview-async-repository";
+import { validatePartRelationChange, type PartRelationChange } from "@/lib/part-work-relation-changes";
 
 export type PartAttachmentRemoval = { id: string; name: string; hash: string; reason: string };
 export type PartAttachmentRestoration = PartAttachmentRemoval & { deletedAt: string; category: string };
 export type PartAttachmentAddition = { id: string; name: string; hash: string; category: string; fileName: string; revision: string };
 export type PartPreviewChange = { baseVersion: number; fileAssetId: string | null };
-export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[]; additions: PartAttachmentAddition[]; previewChange?: PartPreviewChange };
+export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[]; additions: PartAttachmentAddition[]; previewChange?: PartPreviewChange; relationChange?: PartRelationChange };
 
 /** Resolve a staged upload only inside its owning review, with its frozen file identity. */
 export const proposedAttachmentPartIdSql = `(SELECT upload_work.part_id FROM part_change_works upload_work
@@ -31,7 +32,7 @@ export function splitPartWorkPayload(value: unknown) {
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號工作資料格式無效，請重新載入", 409);
   }
-  const { attachmentRemovals = [], attachmentRestorations = [], attachmentAdditions = [], previewChange, ...fields } = stored as Record<string, unknown>;
+  const { attachmentRemovals = [], attachmentRestorations = [], attachmentAdditions = [], previewChange, relationChange, ...fields } = stored as Record<string, unknown>;
   const validChanges = (entries: unknown): entries is PartAttachmentRemoval[] => Array.isArray(entries) && entries.every(file =>
     file && typeof file.id === "string" && typeof file.name === "string" &&
     /^[0-9a-f]{64}$/i.test(file.hash) && typeof file.reason === "string");
@@ -50,13 +51,14 @@ export function splitPartWorkPayload(value: unknown) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "預覽圖變更資料無效，請重新載入", 409);
   }
   return { fields, removals: attachmentRemovals, restorations: attachmentRestorations as PartAttachmentRestoration[], additions: attachmentAdditions as PartAttachmentAddition[],
-    previewChange: previewChange as PartPreviewChange | undefined };
+    previewChange: previewChange as PartPreviewChange | undefined, relationChange: validatePartRelationChange(relationChange) };
 }
 
-export function withPartAttachmentChanges<T>(fields: T, { removals, restorations, additions, previewChange }: PartAttachmentChanges) {
+export function withPartAttachmentChanges<T>(fields: T, { removals, restorations, additions, previewChange, relationChange }: PartAttachmentChanges) {
   return { ...fields, ...(removals.length ? { attachmentRemovals: removals } : {}),
     ...(restorations.length ? { attachmentRestorations: restorations } : {}),
-    ...(additions.length ? { attachmentAdditions: additions } : {}), ...(previewChange ? { previewChange } : {}) };
+    ...(additions.length ? { attachmentAdditions: additions } : {}), ...(previewChange ? { previewChange } : {}),
+    ...(relationChange ? { relationChange } : {}) };
 }
 
 /** A newly uploaded file belongs to this work until the approval transaction publishes it. */

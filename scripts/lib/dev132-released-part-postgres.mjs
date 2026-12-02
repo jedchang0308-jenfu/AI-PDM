@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { changePartPreview } from '../../src/lib/part-preview-change.ts'
+import { RelationFormalAuthorityRepository } from '../../src/lib/repositories/relation-formal-authority-async-repository.ts'
+import { readPartRelationLinks } from '../../src/lib/part-work-relation-changes.ts'
 import { AsyncMasterAttachmentRepository, UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
 import { readCurrentReviewTarget } from '../../src/lib/pdm-review-package.ts'
 import { PartChangeWorkService } from '../../src/lib/part-change-work.ts'
@@ -241,6 +243,48 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     const abandoned = await upload('dev132-cancelled-upload','cancel.txt')
     await transact(service=>service.cancelPrincipal(abandoned.workId,editor,command('upload-cancel',abandoned.rowVersion)))
     assert.deepEqual(await currentIds(null),[attachmentId,uploadId,effectiveCustom.file_asset_id].sort())
+    const { part_root_id: rootId } = await database.queryOne('SELECT part_root_id FROM part_numbers WHERE id=:partId',{partId})
+    const links = () => readPartRelationLinks(database,companyId,partId)
+    const beforeLinks = await links()
+    assert.ok(beforeLinks.length)
+    const drawingNumberId = beforeLinks[0].drawingNumberId
+    const matrix = await new RelationFormalAuthorityRepository(database).getMatrix({companyId,rootId})
+    await assert.rejects(database.transaction(tx=>new RelationFormalAuthorityRepository(tx).removePairInClient(tx,
+      {companyId,drawingNumberId,partNumberId:partId}),{isolationLevel:'serializable'}),{code:'WORKBENCH_SNAPSHOT_DRIFT'})
+    await assert.rejects(database.transaction(tx=>new RelationFormalAuthorityRepository(tx).upsertPairInClient(tx,
+      {companyId,drawingNumberId,partNumberId:partId,relationType:beforeLinks[0].relationType==='reference'?'manufacturing_basis':'reference',actorId:userId}),{isolationLevel:'serializable'}),{code:'WORKBENCH_SNAPSHOT_DRIFT'})
+    await database.transaction(tx=>new RelationFormalAuthorityRepository(tx).upsertPairInClient(tx,
+      {companyId,drawingNumberId,partNumberId:partId,relationType:beforeLinks[0].relationType,actorId:userId}),{isolationLevel:'serializable'})
+    assert.deepEqual(await links(),beforeLinks)
+    const request = {companyId,rootId,changes:[{drawingNumberId,partNumberId:partId,relationType:null}],
+      ifMatch:matrix.matrixEtag,idempotencyKey:'dev132-proposed-relation'}
+    const saveRelation = () => database.transaction(tx=>new RelationFormalAuthorityRepository(tx).applyMatrixPrincipal(request,editor),{isolationLevel:'serializable'})
+    const relationSaved = await saveRelation()
+    assert.deepEqual(await saveRelation(),relationSaved)
+    assert.deepEqual(await links(),beforeLinks)
+    assert.ok(relationSaved.matrix.pendingPartIds.includes(partId))
+    assert.equal(relationSaved.matrix.cells.some(cell=>cell.partNumberId===partId && cell.drawingNumberId===drawingNumberId),false)
+    const relationWork = await database.queryOne('SELECT id,row_version FROM part_change_works WHERE company_id=:companyId AND part_id=:partId',{companyId,partId})
+    const relationSubmitted = await transact(service=>service.submitPrincipal(relationWork.id,editor,command('relation-submit',Number(relationWork.row_version))))
+    const relationFrozen = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id',{id:relationSubmitted.requestId})
+    assert.ok(relationFrozen.snapshot_payload.targets.some(target=>target.workspace.payload.relationChange))
+    assert.equal(relationFrozen.snapshot_payload.matrix.cells.some(cell=>cell.partNumberId===partId && cell.drawingNumberId===drawingNumberId),false)
+    await transact(service=>service.decidePrincipal(relationSubmitted.requestId,'return_for_correction',reviewer,
+      command('relation-return',relationSubmitted.rowVersion,reviewToken)))
+    assert.deepEqual(await links(),beforeLinks)
+    const relationReturned = await parts.readWork(database,companyId,relationWork.id)
+    const relationResent = await transact(service=>service.submitPrincipal(relationWork.id,editor,command('relation-resubmit',Number(relationReturned.row_version))))
+    const approveRelation = () => transact(service=>service.decidePrincipal(relationResent.requestId,'approve',reviewer,
+      command('relation-approve',relationResent.rowVersion,reviewToken)))
+    const originalLinkType = beforeLinks[0].relationType === 'manufacturing_basis' ? 'primary_manufacturing' : 'reference'
+    await database.execute('UPDATE drawing_part_links SET link_type=:type WHERE part_number_id=:partId AND drawing_number_id=:drawingNumberId',
+      {partId,drawingNumberId,type:originalLinkType==='reference'?'primary_manufacturing':'reference'})
+    await assert.rejects(approveRelation(),{code:'WORKBENCH_SNAPSHOT_DRIFT'})
+    await database.execute('UPDATE drawing_part_links SET link_type=:type WHERE part_number_id=:partId AND drawing_number_id=:drawingNumberId',
+      {partId,drawingNumberId,type:originalLinkType})
+    const appliedRelation = await approveRelation()
+    assert.deepEqual(await approveRelation(),appliedRelation)
+    assert.equal((await links()).some(link=>link.drawingNumberId===drawingNumberId),false)
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared

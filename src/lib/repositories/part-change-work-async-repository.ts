@@ -5,6 +5,7 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 import { dev087RequestHash } from "@/lib/pdm-canonical-command";
 import { applyPartAttachmentRemovals, applyPartAttachmentRestorations, assertPartPreviewVersion, readProposedPartAttachment, readRemovablePartAttachment, readRestorablePartAttachment, splitPartWorkPayload, validatePartAttachmentAdditions, withPartAttachmentChanges, type PartAttachmentChanges, type PartPreviewChange } from "@/lib/part-work-attachment-changes";
 import { PdmPartPreviewAsyncRepository } from "@/lib/repositories/pdm-part-preview-async-repository";
+import { applyPartRelationChange, validatePartRelationBasis, type PartRelationChange } from "@/lib/part-work-relation-changes";
 
 export type PartChangePayload = {
   partName: string;
@@ -194,8 +195,8 @@ export class PartChangeWorkAsyncRepository {
     if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
     const part = await this.readPart(tx, input.companyId, work.part_id, true);
     if (!part || !["Active", "Released"].includes(part.record_status)) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號狀態已變更", 409);
-    const { fields, removals, restorations, additions, previewChange } = splitPartWorkPayload(work.proposed_payload);
-    const next = { previewChange, additions: additions.filter(entry => entry.id !== input.attachmentId), removals: removals.filter(entry => entry.id !== input.attachmentId),
+    const { fields, removals, restorations, additions, previewChange, relationChange } = splitPartWorkPayload(work.proposed_payload);
+    const next = { previewChange, relationChange, additions: additions.filter(entry => entry.id !== input.attachmentId), removals: removals.filter(entry => entry.id !== input.attachmentId),
       restorations: restorations.filter(entry => entry.id !== input.attachmentId) };
     if (input.kind === "add") {
       next.additions.push(await readProposedPartAttachment(tx, input.companyId, work.part_id, work.id, input.attachmentId));
@@ -231,6 +232,16 @@ export class PartChangeWorkAsyncRepository {
     const result = await this.update(tx, { companyId: input.companyId, workId: work.id, expectedRowVersion: Number(work.row_version),
       payload: validatePartChangePayload(current.fields) }, { ...current, additions, previewChange: input.change });
     return { workId: work.id, rowVersion: result.rowVersion };
+  }
+
+  async stageRelationChange(tx: AsyncDatabaseClient, input: { companyId: string; actorId: string; workId: string; change: PartRelationChange }) {
+    const work = await this.readWork(tx, input.companyId, input.workId, true);
+    if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改料號關聯", 403);
+    const current = splitPartWorkPayload(work.proposed_payload);
+    const change = { ...input.change, baseline: current.relationChange?.baseline ?? input.change.baseline };
+    await validatePartRelationBasis(tx, input.companyId, work.part_id, change);
+    return this.update(tx, { companyId: input.companyId, workId: work.id, expectedRowVersion: Number(work.row_version),
+      payload: validatePartChangePayload(current.fields) }, { ...current, relationChange: change });
   }
 
   async update(tx: AsyncDatabaseClient, input: { companyId: string; workId: string; expectedRowVersion: number; payload: PartChangePayload; lifecycleIntent?: "edit" | "first_release" }, changes?: PartAttachmentChanges) {
@@ -320,7 +331,7 @@ export class PartChangeWorkAsyncRepository {
       }
     }
     const before = rowPayload(part);
-    const { fields, removals, restorations, additions, previewChange } = splitPartWorkPayload(input.work.proposed_payload);
+    const { fields, removals, restorations, additions, previewChange, relationChange } = splitPartWorkPayload(input.work.proposed_payload);
     const after = validatePartChangePayload(fields);
     if (removals.length || restorations.length || additions.length || previewChange) {
       if (!input.approval || input.lifecycle?.intent !== "edit" || tx.kind !== "postgres") {
@@ -341,7 +352,13 @@ export class PartChangeWorkAsyncRepository {
         else await settings.resetAuto(part);
       }
     }
-    const approvedPayload = withPartAttachmentChanges(after, { removals, restorations, additions, previewChange });
+    if (relationChange) {
+      if (!input.approval || input.lifecycle?.intent !== "edit" || tx.kind !== "postgres") {
+        throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "缺少關聯變更的核准紀錄", 409);
+      }
+      await applyPartRelationChange(tx, input.companyId, input.work.part_id, input.work.owner_user_id, relationChange);
+    }
+    const approvedPayload = withPartAttachmentChanges(after, { removals, restorations, additions, previewChange, relationChange });
     const snapshotId = crypto.randomUUID();
     const approvalContext = input.lifecycle ? { version: 1, reviewCycleId: input.reviewCycleId,
       ...input.approval, lifecycle: input.lifecycle,

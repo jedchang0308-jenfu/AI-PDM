@@ -128,6 +128,7 @@ export type CanonicalRelationMatrixCell = {
   relationType: "manufacturing_basis" | "reference";
 };
 export type CanonicalRelationMatrixProjection = {
+  pendingPartIds?: string[];
   rootId: string;
   rootCode: string;
   matrixEtag: string;

@@ -8,6 +8,7 @@ import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-rea
 import { withPrincipalDev087Route } from "@/lib/pdm-principal-dev087-route";
 import { resolveJenfuRoutePolicyFromRequest } from "@/lib/jenfu-route-permission-map";
 import type { DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
+import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 
 export const runtime = "nodejs";
 
@@ -22,8 +23,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ root
     const response = await withPrincipalNumberingCompanyRead(request, "numbering.search",
       async (snapshot, company, verified) => {
         const { rootId } = await params;
+        const [view] = new URL(request.url).searchParams.get("surface") === "work"
+          ? await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified,
+            [{ permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }]) : [];
         const matrix = await new RelationFormalAuthorityRepository(snapshot)
-          .getMatrix({ companyId: company.companyId, rootId });
+          .getMatrix({ companyId: company.companyId, rootId, ...(view?.allowed
+            ? { actorId: verified.profile.pdmUserId } : {}) });
         return NextResponse.json({ data: matrix,
           meta: { contractToken: await issueCanonicalWorkbenchContract(snapshot,
             { companyId: company.companyId, actorId: verified.profile.pdmUserId }) } },

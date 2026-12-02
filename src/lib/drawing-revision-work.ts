@@ -82,7 +82,7 @@ function keepRecognitionPartSelection(payload: Record<string, unknown>, stored: 
   return previous.recognitionPartSelection ? { ...payload, recognitionPartSelection: previous.recognitionPartSelection } : payload;
 }
 
-async function drawingRelationMatrix(client: AsyncDatabaseClient, companyId: string, drawingId: string): Promise<CanonicalRelationMatrixProjection> {
+async function drawingRelationMatrix(client: AsyncDatabaseClient, companyId: string, drawingId: string, actorId?: string): Promise<CanonicalRelationMatrixProjection> {
   const repository = new RelationFormalAuthorityRepository(client);
   const rootId = await repository.rootForEntity({ companyId, entityType: "drawing", entityId: drawingId });
   if (!rootId) {
@@ -90,7 +90,7 @@ async function drawingRelationMatrix(client: AsyncDatabaseClient, companyId: str
     return { rootId: "", rootCode: "", matrixEtag, drawings: [], parts: [], cells: [] };
   }
   try {
-    return await repository.getMatrix({ companyId, rootId });
+    return await repository.getMatrix({ companyId, rootId, actorId });
   } catch (error) {
     if (!(error instanceof CanonicalWorkbenchError) || error.code !== "WORKBENCH_RELATION_SCOPE_INVALID") throw error;
     const matrixEtag = crypto.createHash("sha256").update(JSON.stringify({ companyId, drawingId, rootId, scope: "invalid" })).digest("hex");
@@ -342,7 +342,7 @@ export class DrawingRevisionWorkService {
         JOIN file_assets asset ON asset.id = file.source_file_asset_id
         WHERE binding.work_id = :workId AND file.removed_at IS NULL AND asset.deleted_at IS NULL
         ORDER BY binding.ordinal, binding.file_binding_id`, { workId, revisionId: work.revision_id }),
-      drawingRelationMatrix(this.client, actor.companyId, work.drawing_id)
+      drawingRelationMatrix(this.client, actor.companyId, work.drawing_id, actor.profileId)
     ]);
     const targetKind: DrawingRevisionTargetKind = Number(work.target_minor) === 0 ? "formal" : "research";
     const currentFiles = files.filter((file) => Boolean(file.current_revision_upload));

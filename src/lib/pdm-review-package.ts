@@ -248,8 +248,8 @@ type ReviewPackageMatrixSource = {
   cells: Array<{ drawingNumberId: string; partNumberId: string; drawingNumber: string; partNumber: string; relationType: "manufacturing_basis" | "reference" | null }>;
 };
 
-async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootId: string): Promise<ReviewPackageMatrixSource> {
-  const matrix = await new RelationFormalAuthorityRepository(client).getMatrix({ companyId, rootId });
+async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootId: string, workId?: string | null): Promise<ReviewPackageMatrixSource> {
+  const matrix = await new RelationFormalAuthorityRepository(client).getMatrix({ companyId, rootId, ...(workId ? { workId } : {}) });
   if (matrix.cells.length > PDM_REVIEW_PACKAGE_MAX_CELLS) throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包關聯矩陣超過上限", 422);
   const drawingNumberIds = matrix.drawings.map((item) => item.id);
   const drawingTargets = new Map<string, string>();
@@ -430,7 +430,7 @@ export async function buildReviewPackage(client: AsyncDatabaseClient, input: Bui
   if (!root) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核對象缺少同公司圖料根號", 409);
   const rootRow = await client.queryOne<{ id: string; root_code: string }>(`SELECT id, root_code FROM part_roots WHERE company_id = :companyId AND id = :rootId`, { companyId: input.companyId, rootId: root });
   if (!rootRow) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核對象缺少圖料根號", 409);
-  const matrixSource = await buildMatrix(client, input.companyId, root);
+  const matrixSource = await buildMatrix(client, input.companyId, root, input.entityType === "part" ? input.workId : null);
   if (matrixSource.drawings.some((drawing) => !drawing.targetId) || matrixSource.parts.some((part) => !part.targetId)) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包無法映射完整圖料對象", 409);
   const targetCount = matrixSource.drawings.length + matrixSource.parts.length;
   if (targetCount > PDM_REVIEW_PACKAGE_MAX_TARGETS) throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包對象數超過上限", 422);
