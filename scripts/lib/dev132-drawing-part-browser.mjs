@@ -22,7 +22,7 @@ export async function checkDrawingPartSelection(page, origin, work) {
     : route.fulfill({json:{data:{...work,relationMatrix:matrix},meta:{contractToken:'contract'}}}));
   await page.route('**/api/numbering/**/recognition-session', route => route.fulfill({json:{session}}));
   await page.route('**/api/numbering/recognition-sessions/session', route => route.fulfill({json:{session}}));
-  await page.route('**/api/pdm/relations/root/matrix', async route => {
+  await page.route(url => url.pathname === '/api/pdm/relations/root/matrix', async route => {
     if (route.request().method() === 'PATCH') {
       if (stale) return route.fulfill({status:409,json:{error:'WORKBENCH_ROW_VERSION_CONFLICT'}});
       const { changes, selection } = route.request().postDataJSON();
@@ -70,7 +70,7 @@ export async function checkDrawingPartSelection(page, origin, work) {
   assert.equal(await input.inputValue(),'A0001-P02');
   assert.equal(await page.getByRole('button',{name:/來源 · A0001-P01/}).count(),1);
   assert.equal(patches.length,0);
-  await Promise.all([page.waitForResponse(response => response.url().endsWith('/matrix') && response.request().method()==='GET'),
+  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/matrix') && response.request().method()==='GET'),
     page.getByRole('button',{name:'儲存',exact:true}).click()]);
   await page.getByRole('tab',{name:/圖料關聯/}).click();
   assert.deepEqual(patches,[[{drawingNumberId:'d',partNumberId:'p02',relationType:'manufacturing_basis'},
@@ -84,7 +84,7 @@ export async function checkDrawingPartSelection(page, origin, work) {
   assert.equal(await input.inputValue(),'A0001-P02');
   const save = page.getByRole('button',{name:'儲存',exact:true});
   async function saveAndReadBack() {
-    await Promise.all([page.waitForResponse(response => response.url().endsWith('/matrix') && response.request().method()==='GET'),save.click()]);
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/matrix') && response.request().method()==='GET'),save.click()]);
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button =>
       button.textContent.trim() === '儲存' && button.disabled));
   }

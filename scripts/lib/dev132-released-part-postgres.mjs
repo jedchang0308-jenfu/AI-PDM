@@ -3,6 +3,7 @@ import sharp from 'sharp'
 import { changePartPreview } from '../../src/lib/part-preview-change.ts'
 import { RelationFormalAuthorityRepository } from '../../src/lib/repositories/relation-formal-authority-async-repository.ts'
 import { readPartRelationLinks } from '../../src/lib/part-work-relation-changes.ts'
+import { reconcileSldasmAssemblyEvidenceForDrawing } from '../../src/lib/sldasm-assembly-evidence.ts'
 import { AsyncMasterAttachmentRepository, UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
 import { readCurrentReviewTarget } from '../../src/lib/pdm-review-package.ts'
 import { PartChangeWorkService } from '../../src/lib/part-change-work.ts'
@@ -15,6 +16,40 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
   const original = await parts.readPart(database, companyId, partId)
   const { part_number: partNumber } = await database.queryOne('SELECT part_number FROM part_numbers WHERE id=:partId', { partId })
   assert.equal(original.record_status, 'Released')
+  const assemblyFixture = await numbering.createNumberingRecord({companyId,createdBy:userId,coreName:'Assembly evidence boundary',
+    itemKind:'manufactured',drawingPurposeCode:'M'})
+  await assert.rejects(database.transaction(async tx => {
+    const partId = assemblyFixture.partNumber.id
+    const {drawingNumberId,revisionId} = await tx.queryOne(`SELECT drawing.id AS "drawingNumberId", state.revision_id AS "revisionId"
+      FROM part_numbers part JOIN drawing_numbers drawing ON drawing.part_root_id=part.part_root_id AND drawing.company_id=part.company_id
+      JOIN drawings canonical ON canonical.formal_drawing_number_id=drawing.id AND canonical.company_id=drawing.company_id
+      JOIN canonical_workbench_states state ON state.canonical_entity_id=canonical.id AND state.company_id=canonical.company_id
+      WHERE part.id=:partId AND part.company_id=:companyId AND state.data_layer='drawing_rd' LIMIT 1`, {partId,companyId})
+    await tx.execute("UPDATE drawing_numbers SET is_primary_manufacturing=1 WHERE id=:id",{id:drawingNumberId})
+    await tx.execute("UPDATE drawing_part_links SET link_type='reference' WHERE drawing_number_id=:drawingNumberId",{drawingNumberId})
+    await tx.execute("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE part_number_id=:partId AND drawing_number_id=:drawingNumberId",{partId,drawingNumberId})
+    await tx.execute(`INSERT INTO file_assets(id,file_name,file_ext,content_hash,linked_entity_type,linked_entity_id)
+      VALUES ('dev132-assembly-evidence','assembly.sldasm','sldasm',:hash,'drawing_revision',:revisionId)`,{hash:'f'.repeat(64),revisionId})
+    await tx.execute(`INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,role_source,is_primary)
+      VALUES ('dev132-assembly-binding',:companyId,:revisionId,'dev132-assembly-evidence','cad_3d','system',1)`,{companyId,revisionId})
+    const shape = () => tx.queryOne('SELECT structure_type FROM part_numbers WHERE id=:partId',{partId})
+    const workBefore = await tx.query('SELECT id FROM part_change_works WHERE part_id=:partId',{partId})
+    for (const recordStatus of ['Released','Active']) {
+      await tx.execute("UPDATE part_numbers SET record_status=:recordStatus, structure_type='single_part' WHERE id=:partId",{recordStatus,partId})
+      const result = await reconcileSldasmAssemblyEvidenceForDrawing(tx,{companyId,drawingNumberId,actorId:userId})
+      assert.equal(result.status,'evidence_only')
+      assert.equal((await shape()).structure_type,'single_part')
+      assert.deepEqual(await tx.query('SELECT id FROM part_change_works WHERE part_id=:partId',{partId}),workBefore)
+    }
+    await tx.execute("UPDATE part_numbers SET record_status='Draft',structure_type='single_part' WHERE id=:partId",{partId})
+    assert.equal((await reconcileSldasmAssemblyEvidenceForDrawing(tx,{companyId,drawingNumberId,actorId:userId})).status,'promoted')
+    assert.equal((await shape()).structure_type,'assembly')
+    await tx.execute("UPDATE file_assets SET deleted_at=CURRENT_TIMESTAMP WHERE id='dev132-assembly-evidence'")
+    await tx.execute("UPDATE part_numbers SET structure_type='single_part' WHERE id=:partId",{partId})
+    assert.equal((await reconcileSldasmAssemblyEvidenceForDrawing(tx,{companyId,drawingNumberId,actorId:userId})).status,'no_target')
+    assert.equal((await shape()).structure_type,'single_part')
+    throw new Error('DEV132_EVIDENCE_FIXTURE_ROLLBACK')
+  },{isolationLevel:'serializable'}),{message:'DEV132_EVIDENCE_FIXTURE_ROLLBACK'})
   // Imported families can retain a Draft root alongside Parts of different statuses.
   const mixed = await numbering.createNumberingRecord({companyId,createdBy:userId,coreName:'Mixed status family',
     itemKind:'manufactured',drawingPurposeCode:'M'})
