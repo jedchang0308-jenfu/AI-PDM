@@ -38,6 +38,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ roo
     ? Boolean(body.isUniversal ?? body.is_universal)
     : undefined;
   const errors: string[] = [];
+  const sourceDrawingWorkId = typeof body.sourceDrawingWorkId === "string" ? body.sourceDrawingWorkId.trim() : undefined;
+  if (body.sourceDrawingWorkId !== undefined && (!sourceDrawingWorkId || !linkDrawingNumber || linkRelationType !== "primary_manufacturing")) {
+    errors.push("a drawing work allocation requires its work, drawing and manufacturing relation");
+  }
   if ((body.itemKind !== undefined || body.item_kind !== undefined) && !itemKind) errors.push("itemKind must be manufactured or purchased");
   if (rawStructureType !== undefined && !structureType) errors.push("structureType must be single_part or assembly");
   if ((seriesCode?.length ?? 0) > 80) errors.push("seriesCode must be 80 characters or fewer");
@@ -56,6 +60,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ roo
       sourceEntrypoint: String(body.sourceEntrypoint ?? body.source_entrypoint ?? "root_drawer").trim(),
       idempotencyKey: access.metadata.idempotencyKey,
       linkDrawingNumber: linkDrawingNumber || undefined,
+      sourceDrawingWorkId,
       linkRelationType,
       createdBy: access.actor.pdmUserId
     }, access.metadata);

@@ -21,13 +21,13 @@ export async function GET(request: Request) {
 
 async function previewResponse(request: Request, client: AsyncDatabaseClient, company: PdmCompanyContext) {
   const url = new URL(request.url);
-  const content = url.searchParams.get("content") === "drawing_part" ? "drawing_part" : url.searchParams.get("content") === "part" ? "part" : "";
+  const content = url.searchParams.get("content");
   const purpose = url.searchParams.get("purposeCode");
   const purposeCode: NumberPreviewPurposeCode = purpose === "R" ? "R" : "M";
   const rawStructureType = url.searchParams.get("structureType");
   const structureType = parseNumberingStructureType(rawStructureType);
   const effectiveStructureType = structureType ?? "unclassified";
-  if (!content) return NextResponse.json({ error: "content must be part or drawing_part" }, { status: 400 });
+  if (content !== "drawing" && content !== "part" && content !== "drawing_part") return NextResponse.json({ error: "Invalid numbering content" }, { status: 400 });
   if (rawStructureType !== null && !structureType) return NextResponse.json({ error: "structureType must be single_part or assembly" }, { status: 422 });
   try {
     const result = await previewNewBundleNumbersAsync(client, company.companyId, purposeCode);
@@ -41,7 +41,7 @@ async function previewResponse(request: Request, client: AsyncDatabaseClient, co
       purposeCode: content === "part" ? null : purposeCode,
       nextNumbers: {
         root: result.root,
-        part: result.part,
+        part: content === "drawing" ? null : result.part,
         drawing: content === "part" ? null : result.drawing,
       },
       pdmCompany: company,

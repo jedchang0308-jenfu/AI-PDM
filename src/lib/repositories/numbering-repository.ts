@@ -318,6 +318,7 @@ export type CreateNumberingRecordInput = {
 };
 
 export type AddPartNumberInput = {
+  sourceDrawingWorkId?: string;
   companyId?: string;
   rootCode: string;
   partName?: string;

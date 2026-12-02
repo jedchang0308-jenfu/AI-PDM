@@ -2021,11 +2021,11 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 <a id="dev-132-rd-part-number-batch-formal-release"></a>
 
-- ◇ DEV-132 [交付點] [Human Decisions Confirmed／UI Baseline Approved／RD Contract Ready／Not Implemented] [P1] 研發提前領料號與正式圖料同批發布
+- ◇ DEV-132 [交付點] [UI Baseline Approved／Implementation In Progress] [P1] 研發提前領料號與正式圖料同批發布
   - 目標：研發圖號可無料號；自願提前領正常 Part Draft 並自動製造關聯，草稿持續留用。正式送審將全部直接製造關聯 Draft Part 納入同批；已發布料號所有業務修改審核後才生效。
   - 定案：1A、2A＋用途非阻擋警示、3A、4A、5B、6B；6B 已取代早先 6A。用途警示不放寬原有授權與正式發行必要集合。
-  - 現況：已對照 create 型別、single-primary 審核、Part／Drawing 正式化與直接維護 writer；尚未修改產品、schema 或資料，沒有產品 PASS。文件包含 25 項待實作驗收，不改其他 DEV 的驗收分母。
-  - 下一步：供 RD 凍結批次 DTO／資料與相容設計並估工；實作及發布依後續授權，不從本文件啟動正式作業。
+  - 現況：已實作研發獨立建圖、提前領號、研發 FFF 分界與正式送審製造料號門檻。隔離 PostgreSQL、元件與無視窗畫面驗證範圍見 DEV-132 第 14 節。
+  - 下一步：完成正式批次的不可變基準、一次核准／退回、已發布料號修改與辨識雙向同步，再依 25 項條件執行整體驗收。
   - 2026-12-02 UI 修訂：研發／正式版沿同一工作區與送審邏輯，只由目標版次決定必要步驟；可見文案使用「審核／核准範圍」，不新增正式發行準備或同批審核分頁。產品尚未實作。
   - UI 回饋收斂：編輯頁沿用現有刪除按鈕與範圍確認；正式版只由進版建立；智慧辨識料號唯一有效匹配直接帶入，人工修改後與圖料關聯立即雙向同步，不另按連結確認；保留原始證據，不自動領號／改寫正式屬性。
   - UI 定案：2026-12-02 使用者明確回覆同意此版；[定案基準與交接](specs/DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)已納入共用料號欄位、固定版面、編輯操作列及審核範圍。沿用 23 項原型互動證據，25 項產品驗收仍待實作，不須重問已定案選項。

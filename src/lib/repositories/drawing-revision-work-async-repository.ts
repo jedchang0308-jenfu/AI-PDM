@@ -3,7 +3,7 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { dev087RequestHash } from "@/lib/pdm-canonical-command";
 import type { ReviewPackageLifecycleBasis } from "@/lib/pdm-review-package-contract";
-import { affectedPartFingerprint, validateDrawingChangeImpactForWork } from "@/lib/drawing-change-impact";
+import { hydrateDrawingChangeImpactForWork, validateDrawingChangeImpactForWork } from "@/lib/drawing-change-impact";
 import {
   collectDrawingWorkFileSnapshotAnomalies,
   type DrawingWorkFileSnapshotActualRow,
@@ -376,29 +376,11 @@ export class DrawingRevisionWorkAsyncRepository {
       } } : {})
     };
     await tx.execute(`INSERT INTO drawing_revisions (id, company_id, drawing_id, revision, lifecycle_state, policy_snapshot_json, row_version, created_by, updated_by) VALUES (:id, :companyId, :drawingId, :revision, 'preparing', :policySnapshot, 1, :actorId, :actorId)`, { id: revisionId, companyId: input.companyId, drawingId: source.drawing_id, revision: input.target.label, policySnapshot: JSON.stringify(policySnapshot), actorId: input.ownerUserId });
-    const relationRows = await tx.query<{ id: string; link_type: string }>(
-      `SELECT link.part_number_id AS id, link.link_type
-         FROM drawing_part_links link
-         JOIN drawings drawing ON drawing.formal_drawing_number_id = link.drawing_number_id AND drawing.company_id = :companyId
-        WHERE drawing.id = :drawingId
-        ORDER BY link.part_number_id, link.link_type`,
-      { companyId: input.companyId, drawingId: source.drawing_id }
-    );
-    const affectedPartNumberIds = [...new Set(relationRows.filter((row) => row.link_type === "primary_manufacturing" || row.link_type === "reference").map((row) => row.id))].sort();
-    const payload = {
-      recognitionNotes: "",
-      changeImpact: {
-        schemaVersion: 2,
-        affectedPartNumberIds,
-        affectedPartFingerprint: affectedPartFingerprint({ companyId: input.companyId, drawingId: source.drawing_id, revisionId, partIds: affectedPartNumberIds, relationEtag: JSON.stringify(relationRows) }),
-        formState: null,
-        fitState: null,
-        functionState: null,
-        reasonCategory: null,
-        note: null,
-        replacement: null
-      }
-    };
+    const { changeImpact } = await hydrateDrawingChangeImpactForWork(tx, {
+      companyId: input.companyId, drawingId: source.drawing_id, revisionId,
+      predecessorRevisionId: source.revision_id, releasedPartsOnly: input.target.minor > 0, impact: null
+    });
+    const payload = { recognitionNotes: "", ...(changeImpact ? { changeImpact } : {}) };
     await tx.execute(`INSERT INTO drawing_revision_works (id, company_id, drawing_id, branch_id, target_claim_id, owner_user_id, proposed_payload, base_hash, row_version) VALUES (:id, :companyId, :drawingId, :branchId, :claimId, :ownerUserId, :payload, :baseHash, 1)`, { id: workId, companyId: input.companyId, drawingId: source.drawing_id, branchId, claimId, ownerUserId: input.ownerUserId, payload: JSON.stringify(payload), baseHash: dev087RequestHash({ predecessorRevisionId: source.revision_id }) });
     await tx.execute(`INSERT INTO drawing_revision_work_files (work_id, file_binding_id, ordinal, content_hash)
       SELECT :workId, file.id, file.sort_order, COALESCE(asset.content_hash, 'unhashed:' || file.id)
@@ -712,6 +694,7 @@ export class DrawingRevisionWorkAsyncRepository {
       drawingId: input.work.drawing_id,
       revisionId: input.work.revision_id,
       predecessorRevisionId: input.work.predecessor_revision_id,
+      releasedPartsOnly: Number(input.work.target_minor) > 0 && proposed.fffScope === "released_parts",
       impact: proposed.changeImpact,
       mode: "submit"
     });

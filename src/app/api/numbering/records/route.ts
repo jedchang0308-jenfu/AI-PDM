@@ -14,9 +14,10 @@ const purposeCodes = new Set(["M", "R"]);
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const drawingRequested = Boolean(body.drawingRequested ?? body.drawing_requested);
+  const drawingOnly = body.drawingOnly === true;
   const access = await requireNumberingPlatformCommandAsync(request, { action: "numbering.create", body });
   if (access.response) return access.response;
-  if (drawingRequested) {
+  if (drawingRequested && !drawingOnly) {
     const linkAuth = await requirePrincipalNumberingPermissionAsync(request, "action", "numbering.link_variant",
       requestedNumberingCompanyCodeFromRequest(request, body));
     if (linkAuth.response) return linkAuth.response;
@@ -36,6 +37,7 @@ export async function POST(request: Request) {
   const isUniversal = Boolean(body.isUniversal ?? body.is_universal);
 
   const errors: string[] = [];
+  if (drawingOnly && (!drawingRequested || drawingPurposeCode !== "M" || itemKind !== "manufactured")) errors.push("drawingOnly requires a manufacturing drawing");
   if (!coreName) errors.push("coreName is required");
   if (!itemKind) errors.push("itemKind is required");
   if (rawStructureType !== undefined && !structureType) errors.push("structureType must be single_part or assembly");
@@ -56,6 +58,7 @@ export async function POST(request: Request) {
     const result = await createNumberingRecordAsync({
       companyId: access.company.companyId,
       coreName,
+      ...(drawingOnly ? { drawingOnly } : {}),
       itemKind,
       structureType: effectiveStructureType,
       isUniversal,

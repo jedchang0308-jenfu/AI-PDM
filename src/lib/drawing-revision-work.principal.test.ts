@@ -119,7 +119,8 @@ const verified = {
 } as VerifiedPrincipalRequest;
 const client = { kind: "postgres", transactionScope: "postgres",
   queryOne: vi.fn(async (sql:unknown) => String(sql).includes("drawing_assembly_") ? null : ({ code: "DRAWING-ONE" })),
-  query: vi.fn(async () => []), execute: vi.fn(async () => undefined)
+  query: vi.fn(async (sql: string) => sql.includes("link.link_type = 'primary_manufacturing'")
+    ? [{ id: "part-one", number: "A0001-P01", record_status: "Released" }] : []), execute: vi.fn(async () => undefined)
 } as unknown as AsyncDatabaseClient;
 
 beforeEach(() => {
@@ -186,6 +187,12 @@ describe("principal drawing revision work read", () => {
     // queries and database commit/rollback execute the real application code.
     const schema = `
       CREATE TABLE drawing_revision_works(id TEXT, company_id TEXT, proposed_payload TEXT, updated_at TEXT);
+      CREATE TABLE drawings(id TEXT, company_id TEXT, formal_drawing_number_id TEXT, part_root_id TEXT);
+      CREATE TABLE drawing_numbers(id TEXT, company_id TEXT, part_root_id TEXT);
+      CREATE TABLE part_numbers(id TEXT, company_id TEXT, part_root_id TEXT, part_number TEXT, record_status TEXT);
+      CREATE TABLE drawing_part_links(drawing_number_id TEXT, part_number_id TEXT, link_type TEXT);
+      INSERT INTO drawings VALUES('drawing-one','company-one','drawing-num','root');
+      INSERT INTO drawing_numbers VALUES('drawing-num','company-one','root');
       CREATE TABLE drawing_revisions(id TEXT, company_id TEXT, lifecycle_state TEXT, updated_at TEXT);
       CREATE TABLE canonical_workbench_states(company_id TEXT,work_id TEXT,handling TEXT,row_version INTEGER,updated_at TEXT);
       CREATE TABLE drawing_revision_work_files(work_id TEXT,file_binding_id TEXT,ordinal INTEGER);
@@ -243,6 +250,12 @@ describe("principal drawing revision work read", () => {
         if (status !== "not_started") await actual.execute("INSERT INTO drawing_recognition_sources VALUES('company-one','session',:id)", { id });
       }
       if (["partial","failed","timeout"].includes(status)) await actual.execute("INSERT INTO drawing_recognition_adapter_results VALUES('adapter','company-one','session','pdf','browser-pdf-ocr.v1',:status,'[\"fixture diagnostic\"]','2026-11-23')", { status });
+      await actual.execute("INSERT INTO part_numbers VALUES('part-one','company-one','root','A0001-P01','Released')");
+      await actual.execute("INSERT INTO drawing_part_links VALUES('drawing-num','part-one','reference')");
+      await expect(new DrawingRevisionWorkService(actual).submit("work-one", actor, { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: `reference-${status}` }))
+        .rejects.toMatchObject({ code: "FORMAL_MANUFACTURING_PART_REQUIRED" });
+      expect(await actual.queryOne("SELECT handling FROM canonical_workbench_states")).toEqual({ handling: "owner" });
+      await actual.execute("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE part_number_id='part-one'");
       await new DrawingRevisionWorkService(actual).submit("work-one", actor, { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: `formal-${status}` });
       const formal = JSON.parse((await actual.queryOne<{ proposed_payload: string }>("SELECT proposed_payload FROM drawing_revision_works"))!.proposed_payload);
       expect(formal.dev130FileReadinessSnapshot).toMatchObject({ targetKind: "formal", ready: true, warnings: [{ code: "FORMAL_2D_FILENAME_MISMATCH" }] });

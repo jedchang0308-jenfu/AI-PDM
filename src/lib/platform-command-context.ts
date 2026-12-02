@@ -194,7 +194,7 @@ export async function requireNumberingPlatformCommandAsync(
         discriminator: input.discriminator,
         additionalPermissionCodes: input.additionalPermissionCodes ??
           (input.action === "numbering.create" &&
-            Boolean(body.drawingRequested ?? body.drawing_requested)
+            Boolean(body.drawingRequested ?? body.drawing_requested) && body.drawingOnly !== true
             ? ["numbering.link_variant"] : [])
       }
     },

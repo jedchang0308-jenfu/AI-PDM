@@ -16,6 +16,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pgDir = path.join(root, 'db', 'postgres')
 const taskRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aipdm-draft-delete-repo-pg-'))
 const cluster = path.join(taskRoot, 'cluster')
+process.env.PDM_DATA_DIR = path.join(taskRoot, 'data')
+process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')
 const log = path.join(taskRoot, 'postgres.log')
 const bin = path.resolve(process.env.PDM_POSTGRES_BIN?.trim() || 'C:\\Program Files\\PostgreSQL\\18\\bin')
 const checks = []
@@ -492,6 +494,53 @@ try {
   assert.notEqual(reissued.drawingNumber.id, firstBundle.drawingNumber.id)
   assert.notEqual(reissued.partNumber.id, firstBundle.partNumber.id)
   mark('create, preview permanent bundle deletion, delete, preview new numbering, and recreate match across all three codes')
+
+  const rd = await allocationRepository.createNumberingRecord({ ...bundleInput, coreName: 'RD drawing before part', drawingOnly: true })
+  assert.equal(rd.partNumber, null)
+  const { drawingId, workId } = rd.drawingWork
+  const readWork = await database.queryOne(`SELECT claim.target_label, state.handling FROM drawing_revision_works work
+    JOIN drawing_revision_claims claim ON claim.id = work.target_claim_id
+    JOIN canonical_workbench_states state ON state.work_id = work.id
+    WHERE work.company_id = :company AND work.drawing_id = :drawingId AND work.id = :workId`,
+    { company: owner.companyId, drawingId, workId })
+  assert.deepEqual(readWork, { target_label: '0.1', handling: 'owner' })
+  const partCount = () => database.queryOne('SELECT count(*)::int AS count FROM part_numbers WHERE part_root_id = :id', { id: rd.root.id })
+  assert.deepEqual(await partCount(), { count: 0 })
+  const { requireDrawingReleaseParts } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-scope.ts')).href)
+  await assert.rejects(requireDrawingReleaseParts(database, owner.companyId, drawingId), { code: 'FORMAL_MANUFACTURING_PART_REQUIRED' })
+  const early = { companyId: owner.companyId, rootCode: rd.root.rootCode, createdBy: owner.userId,
+    sourceDrawingWorkId: workId, linkDrawingNumber: rd.drawingNumber.drawingNumber, linkRelationType: 'primary_manufacturing', idempotencyKey: 'rd-first-part' }
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, sourceDrawingWorkId: 'missing-work' }), /DRAWING_WORK_NOT_EDITABLE/)
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, linkDrawingNumber: reissued.drawingNumber.drawingNumber }), /DRAWING_PART_ROOT_MISMATCH/)
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, sourceDrawingWorkId: undefined, linkDrawingNumber: 'missing-drawing' }), /DRAWING_NUMBER_NOT_FOUND/)
+  assert.deepEqual(await partCount(), { count: 0 })
+  const earlyAllocation = await allocationRepository.addPartNumberToRoot(early)
+  assert.equal(earlyAllocation.partNumber.recordStatus, 'Draft')
+  assert.equal(earlyAllocation.linkedDrawing.id, rd.drawingNumber.id)
+  assert.equal((await allocationRepository.addPartNumberToRoot(early)).partNumber.id, earlyAllocation.partNumber.id)
+  assert.deepEqual(await partCount(), { count: 1 })
+  assert.deepEqual(await database.queryOne('SELECT link_type FROM drawing_part_links WHERE drawing_number_id=:drawing AND part_number_id=:part',
+    { drawing: rd.drawingNumber.id, part: earlyAllocation.partNumber.id }), { link_type: 'primary_manufacturing' })
+  assert.deepEqual((await requireDrawingReleaseParts(database, owner.companyId, drawingId)).map(row => row.id), [earlyAllocation.partNumber.id])
+  await database.transaction(async tx => {
+    await tx.execute("UPDATE drawing_part_links SET link_type='reference' WHERE part_number_id=:id", { id: earlyAllocation.partNumber.id })
+    await assert.rejects(requireDrawingReleaseParts(tx, owner.companyId, drawingId), { code: 'FORMAL_MANUFACTURING_PART_REQUIRED' })
+    await tx.execute("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE part_number_id=:id", { id: earlyAllocation.partNumber.id })
+  })
+  mark('DEV-132 standalone drawing has editable 0.1 and no part; first linked Draft allocation rolls back or replays without duplication')
+
+  const { validateDrawingChangeImpactForWork, hydrateDrawingChangeImpactForWork } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-change-impact.ts')).href)
+  const impactInput = { companyId: owner.companyId, drawingId, revisionId: 'revision-under-test', predecessorRevisionId: 'previous',
+    releasedPartsOnly: true, impact: null, mode: 'submit' }
+  assert.equal(await validateDrawingChangeImpactForWork(database, impactInput), null)
+  assert.equal((await hydrateDrawingChangeImpactForWork(database, impactInput)).relatedParts[0].id, earlyAllocation.partNumber.id)
+  await assert.rejects(validateDrawingChangeImpactForWork(database, { ...impactInput, releasedPartsOnly: false }), { code: 'DRAWING_FFF_INCOMPLETE' })
+  await database.execute("UPDATE part_numbers SET record_status='Released' WHERE company_id=:company AND id=:id", { company: owner.companyId, id: earlyAllocation.partNumber.id })
+  await assert.rejects(validateDrawingChangeImpactForWork(database, impactInput), { code: 'DRAWING_FFF_INCOMPLETE' })
+  const approvedImpact = await validateDrawingChangeImpactForWork(database, { ...impactInput,
+    impact: { formState: 'no_impact', fitState: 'no_impact', functionState: 'no_impact' } })
+  assert.deepEqual(approvedImpact.affectedPartNumberIds, [earlyAllocation.partNumber.id])
+  mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {

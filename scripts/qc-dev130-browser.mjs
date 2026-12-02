@@ -76,7 +76,9 @@ try{
         assert.equal(await readiness.locator('.is-missing').count(),2);
         await readiness.getByText('DWG',{exact:true}).scrollIntoViewIfNeeded();
         assert.equal(await readiness.getByText('DWG',{exact:true}).isVisible(),true);
-        assert.equal(await page.getByRole('button',{name:'送出正式版',exact:true}).isDisabled(),true);
+        await page.getByRole('button',{name:'送審',exact:true}).click();
+        await page.getByRole('alert').filter({hasText:'請確認正式版 PDF 與 DWG。'}).waitFor();
+        assert.equal(await page.locator('#dev079-files-heading').evaluate(node => node === document.activeElement),true);
       }
     }
     const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));

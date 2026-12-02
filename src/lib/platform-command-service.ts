@@ -227,13 +227,15 @@ async function executeWithinClient<TPayload, TResult>(
       const additional = route.additionalPermissionCodes ?? [];
       const payload = input.command.payload as {
         drawingPurposeCode?: unknown;
+        drawingOnly?: boolean;
+        sourceDrawingWorkId?: string;
         linkDrawingNumber?: unknown;
         linkPartNumber?: unknown;
         linkRelationType?: unknown;
       };
       const needsLinkVariant =
         (input.command.commandName === "pdm.numbering.create_official_record" &&
-          Boolean(payload.drawingPurposeCode)) ||
+          Boolean(payload.drawingPurposeCode) && payload.drawingOnly !== true) ||
         (input.command.commandName === "pdm.numbering.append_drawing" &&
           Boolean(payload.linkPartNumber) && payload.linkRelationType !== "none") ||
         (input.command.commandName === "pdm.numbering.append_part" &&
@@ -258,6 +260,9 @@ async function executeWithinClient<TPayload, TResult>(
       validatedAttachmentCategory = attachmentAuthorization?.documentCategory;
       const permissions: PrincipalWorkspacePermission[] = [route.permissionCode, ...additional].map((permissionCode) =>
         ({ permissionKind: "action" as const, permissionCode }));
+      if (input.command.commandName === "pdm.numbering.append_part" && payload.sourceDrawingWorkId) {
+        permissions.push({ permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "drawing" });
+      }
       if (input.command.commandName === "pdm.transfer.submit_package_review" ||
           input.command.commandName === "pdm.transfer.decide_package_review") {
         permissions[0] = { ...permissions[0], resourceGroup: "transfer" };

@@ -176,7 +176,7 @@ async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId
     }
   } else payload = baselinePayload ?? {};
   const impactProjection = workId && revisionId
-    ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, predecessorRevisionId, impact: payload.changeImpact })
+    ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, predecessorRevisionId, releasedPartsOnly: payload.fffScope === "released_parts", impact: payload.changeImpact })
     : { changeImpactRequired: false, relatedParts: [], affectedParts: [], changeImpact: null };
   if (impactProjection.changeImpactRequired && impactProjection.changeImpact) payload.changeImpact = impactProjection.changeImpact;
   else delete payload.changeImpact;
@@ -344,7 +344,7 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
       files = workFiles.map((row, index) => mapFile(row, row.id, index));
     }
     const impactProjection = isPrimary && work && revisionId
-      ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: id, revisionId, predecessorRevisionId: work.predecessor_revision_id, impact: payload.changeImpact })
+      ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: id, revisionId, predecessorRevisionId: work.predecessor_revision_id, releasedPartsOnly: payload.fffScope === "released_parts", impact: payload.changeImpact })
       : { changeImpactRequired: false, relatedParts: [], affectedParts: [], changeImpact: null };
     if (impactProjection.changeImpactRequired && impactProjection.changeImpact) payload.changeImpact = impactProjection.changeImpact;
     else delete payload.changeImpact;

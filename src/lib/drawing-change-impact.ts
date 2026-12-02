@@ -109,8 +109,8 @@ export function completeDrawingChangeImpact(value: DrawingChangeImpact): Drawing
 }
 
 async function drawingRelationScope(client: AsyncDatabaseClient, input: { companyId: string; drawingId: string }) {
-  const rows = await client.query<{ id: string; code: string; name: string | null; link_type: string }>(
-    `SELECT part.id, part.part_number AS code, part.part_name AS name, link.link_type
+  return client.query<{ id: string; code: string; name: string | null; link_type: string; record_status: string }>(
+    `SELECT part.id, part.part_number AS code, part.part_name AS name, link.link_type, part.record_status
        FROM drawings drawing
        JOIN drawing_numbers number ON number.id = drawing.formal_drawing_number_id AND number.company_id = drawing.company_id
        JOIN drawing_part_links link ON link.drawing_number_id = number.id
@@ -121,27 +121,44 @@ async function drawingRelationScope(client: AsyncDatabaseClient, input: { compan
       ORDER BY part.part_number, part.id, link.link_type`,
     { companyId: input.companyId, drawingId: input.drawingId }
   );
-  const relatedParts = [...new Map(rows.map((row) => [row.id, { id: row.id, code: row.code, name: row.name }])).values()]
-    .sort((left, right) => left.code.localeCompare(right.code) || left.id.localeCompare(right.id));
-  return { rows, relatedParts, partIds: relatedParts.map((part) => part.id).sort() };
 }
 
-export async function hydrateDrawingChangeImpactForWork(client: AsyncDatabaseClient, input: { companyId: string; drawingId: string; revisionId: string; predecessorRevisionId: string | null; impact: unknown }): Promise<DrawingChangeImpactProjection> {
-  const scope = await drawingRelationScope(client, input);
-  if (input.predecessorRevisionId === null) {
-    return { changeImpactRequired: false, relatedParts: scope.relatedParts, affectedParts: [], changeImpact: null };
+type ImpactContext = {
+  companyId: string;
+  drawingId: string;
+  revisionId: string;
+  predecessorRevisionId: string | null;
+  impact: unknown;
+  releasedPartsOnly?: boolean;
+};
+
+export async function hydrateDrawingChangeImpactForWork(client: AsyncDatabaseClient, input: ImpactContext): Promise<DrawingChangeImpactProjection> {
+  const rows = await drawingRelationScope(client, input);
+  const relatedParts = [...new Map(rows.map(({ id, code, name }) => [id, { id, code, name }])).values()]
+    .sort((left, right) => left.code.localeCompare(right.code) || left.id.localeCompare(right.id));
+  const affectedRows = input.releasedPartsOnly
+    ? rows.filter(part => part.record_status === "Active" || part.record_status === "Released")
+    : rows;
+  const affectedIds = new Set(affectedRows.map(row => row.id));
+  const partIds = [...affectedIds].sort();
+  if (input.predecessorRevisionId === null || input.releasedPartsOnly && !partIds.length) {
+    if (input.predecessorRevisionId && input.impact != null) {
+      fail("DRAWING_CHANGE_IMPACT_SNAPSHOT_STALE", "此版次已無需判定的料號，請重新整理", 409);
+    }
+    return { changeImpactRequired: false, relatedParts, affectedParts: [], changeImpact: null };
   }
-  const relationEtag = JSON.stringify(scope.rows.map((row) => ({ id: row.id, link_type: row.link_type })).sort((left, right) => left.id.localeCompare(right.id) || left.link_type.localeCompare(right.link_type)));
-  const expected = affectedPartFingerprint({ companyId: input.companyId, drawingId: input.drawingId, revisionId: input.revisionId, partIds: scope.partIds, relationEtag });
-  const impact = normalizeDrawingChangeImpact(input.impact, { affectedPartNumberIds: scope.partIds, affectedPartFingerprint: expected });
-  if (JSON.stringify(scope.partIds) !== JSON.stringify(impact.affectedPartNumberIds) || (impact.affectedPartFingerprint && impact.affectedPartFingerprint !== expected)) {
+  const relationEtag = JSON.stringify(affectedRows.map(({ id, link_type }) => ({ id, link_type })).sort((left, right) => left.id.localeCompare(right.id) || left.link_type.localeCompare(right.link_type)));
+  const expected = affectedPartFingerprint({ companyId: input.companyId, drawingId: input.drawingId, revisionId: input.revisionId, partIds, relationEtag });
+  const impact = normalizeDrawingChangeImpact(input.impact, { affectedPartNumberIds: partIds, affectedPartFingerprint: expected });
+  if (JSON.stringify(partIds) !== JSON.stringify(impact.affectedPartNumberIds) || (impact.affectedPartFingerprint && impact.affectedPartFingerprint !== expected)) {
     fail("DRAWING_CHANGE_IMPACT_SNAPSHOT_STALE", "關聯料號已變更，請重新整理判定範圍", 409);
   }
-  return { changeImpactRequired: true, relatedParts: scope.relatedParts, affectedParts: scope.relatedParts, changeImpact: { ...impact, affectedPartNumberIds: scope.partIds, affectedPartFingerprint: expected } };
+  return { changeImpactRequired: true, relatedParts, affectedParts: relatedParts.filter(part => affectedIds.has(part.id)), changeImpact: { ...impact, affectedPartNumberIds: partIds, affectedPartFingerprint: expected } };
 }
 
-export async function validateDrawingChangeImpactForWork(client: AsyncDatabaseClient, input: { companyId: string; drawingId: string; revisionId: string; predecessorRevisionId: string | null; impact: unknown; mode: "draft" | "submit" }) {
+export async function validateDrawingChangeImpactForWork(client: AsyncDatabaseClient, input: ImpactContext & { mode: "draft" | "submit" }) {
   const projection = await hydrateDrawingChangeImpactForWork(client, input);
+  if (input.predecessorRevisionId && input.releasedPartsOnly && !projection.changeImpactRequired) return null;
   if (!projection.changeImpactRequired || !projection.changeImpact) throw new CanonicalWorkbenchError("DRAWING_FFF_NOT_APPLICABLE", "首版工作不適用 FFF 判定", 422);
   return input.mode === "submit" ? completeDrawingChangeImpact(projection.changeImpact) : projection.changeImpact;
 }
