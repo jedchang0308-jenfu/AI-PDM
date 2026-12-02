@@ -1,5 +1,7 @@
 # SPEC-PDM-APPROVAL-CANONICAL-REVIEW-WORKSPACE-001：審核套件快照與共用 Drawing／Part Renderer
 
+> 2026-12-02 **DEV-132 目標契約修訂（文件定案，尚未實作／啟用）**：新正式圖料批次依 DEV-132 保存多個 submitted target 的獨立核准基準，取代新流程僅 primary 可發布的限制；本文件 §15 對 multi-target authoring 的停止條件，在此已確認範圍由 DEV-132 承接。舊 v1／v2 pending、快照完整性、唯讀 renderer 與 context_only 不自動發布仍保留。 詳見[開發文件](DEV-132-rd-part-number-batch-formal-release.md)；本註不改寫既有歷史驗收結果。
+
 Status：`Independent Local QA/QC Completion Candidate / Fixed QA 48 of 48 PASS / Human Release Sign-off and Production Release Gated`
 
 Date：2026-08-26

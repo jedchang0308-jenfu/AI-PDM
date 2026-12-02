@@ -4,6 +4,7 @@
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
 - PNG 簡易預覽、選配 PDF 辨識與正式版檔案門檻（DEV-130） [任務入口](dev_task.md#dev-130-png-preview-optional-pdf-formal-file-gate) · [開發契約](specs/DEV-130-png-preview-optional-pdf-formal-file-gate.md)
+- 研發提前領料號與正式圖料同批發布（DEV-132） [任務入口](dev_task.md#dev-132-rd-part-number-batch-formal-release) · [開發契約](specs/DEV-132-rd-part-number-batch-formal-release.md)
 - 公司共用 Windows 解析機與故障引導（DEV-131） [任務入口](dev_task.md#dev-131-shared-windows-cad-parser) · [開發契約](specs/DEV-131-shared-windows-cad-parser.md)
 
 

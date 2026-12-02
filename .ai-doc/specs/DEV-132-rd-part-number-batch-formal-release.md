@@ -1,0 +1,250 @@
+# DEV-132：研發提前領料號與正式圖料同批發布
+
+Status: `Human Decisions Confirmed / RD Contract Ready / Not Implemented / Not Released`
+Date: 2026-12-02
+Owner: Dev PM
+Source ID: `DEV-PDM-RD-PART-NUMBER-BATCH-FORMAL-RELEASE-001`
+Related DEV: `DEV-087`、`DEV-090`、`DEV-098`、`DEV-101`、`DEV-113`、`DEV-114`、`DEV-121`、`DEV-129`、`DEV-130`
+
+## 1. 目的與交付邊界
+
+研發以圖號及版次管理設計，不強迫每次設計嘗試先建立料號。需要填入 CAD、研發 BOM 或試製單據時，可提前領取正常料號，保留草稿並反覆沿用。正式圖面發布時，才確認料號與精確圖版的使用基準；同一張圖的製造關聯草稿料號全部納入同批審核。已發布料號的任何業務內容修改，核准前不得改寫既有正式內容。
+
+本次交付只有開發文件、直接契約修訂及任務索引。未修改產品、schema、旗標、本機資料或正式環境；下列案例都是待實作驗收條件，不是 PASS 紀錄。文件可供 RD 估工與工程設計；schema／API wire 凍結及實作驗證尚未完成，不宣稱 RD Implementation Ready。
+
+## 2. 已確認的人類決策
+
+| 題號 | 最終選擇 | 必須實現的行為 |
+| --- | --- | --- |
+| 前置方向 | 研發免強制料號；正式版須完成對應 | 研發建立、修改、送審及核准不以有無料號作為門檻；正式版送審前須至少有一個有效製造對應料號。 |
+| 1 | A | 提前領正常料號，狀態 Draft；首次發布沿用同一編碼，不設另一套研發暫號。 |
+| 2 | A＋用途僅警示 | 草稿可用於研發 BOM、試製採購／領料。超出允許用途時警示、允許繼續，不做用途硬阻擋。 |
+| 3 | A | 同一筆草稿可持續修改、留用；暫停／未採用不自動作廢、不過期，不回收轉配其他物料。 |
+| 4 | A | 從圖號工作區領號時，自動與目前圖號建立製造依據關聯，可從現有矩陣調整。 |
+| 5 | B | 正式圖面送審時，所有以該圖為製造依據的 Draft 料號全數納入，不增加逐一勾選流程；參考關聯不納入。 |
+| 6 | B（取代先前 A） | 已發布料號的所有業務內容修改都須重新審核，包括品名、文字勘誤及備註，不因影響較小而直接生效。 |
+
+效率原則：能自動帶入的內容沿用現有資料；用途或一般完整性提醒不新增確認視窗。用途警示不放寬公司範圍、帳號權限、唯一編碼、正式送審必要集合或交易一致性。
+
+## 3. 現況與目標差異
+
+以下為文件編寫時本機分支的程式事實，沒有對正式環境即時查證：
+
+| 現行入口／契約 | 已核實現況 | 本任務目標 |
+| --- | --- | --- |
+| `src/lib/canonical-numbering-create-contract.ts` | 新根號的製造件選項為 `drawing_part`；只有 existing_root 提供 drawing-only 型別。 | 新研發根號也能只建圖號，不製造空白 Part 來滿足舊驗證。 |
+| `src/lib/drawing-change-impact.ts`、`src/lib/drawing-revision-work.ts` | 現行進版按 predecessor 判斷 FFF，並從 live 關聯計算料號集合。 | 無已發布受影響料號的純研發，不因空集合強制建立 FFF 或料號；涉及已發布物料時保留影響判定。 |
+| `src/lib/pdm-review-package-contract.ts`、`src/lib/pdm-review-package.ts` | envelope 有多個 target，但 decisionBasis 仍以 primary work 為核心；其他對象通常是 context_only。 | 明確保存全部 submitted Draft Part 的核准基準；context_only 不得被順帶發布。 |
+| `src/lib/repositories/drawing-revision-work-async-repository.ts` | 圖號正式化更新圖版、檔案及 FFF 替代關係，沒有把關聯 Part 全部首次發布。 | 正式圖版與本次 Draft Part 首次發布在同一業務交易內生效。 |
+| `src/lib/repositories/part-change-work-async-repository.ts` | Part 有 first_release、核准前後快照及 Released 寫入邏輯。 | 重用 domain 驗證及正式化責任；批次流程不繞過 Part owner。 |
+| `src/lib/repositories/relation-formal-authority-async-repository.ts` | `drawing_part_links` 是目前關聯權威，主要製造關聯最多一個；矩陣儲存立即生效。 | 保留工程關聯操作；另保存核准的精確圖版使用基準，不能以 live 關聯漂移改寫已發布基準。 |
+| `src/lib/part-number-matrix-workspace.ts`、附件／預覽維護入口 | 不同內容有各自 writer，部分維護可即時生效。 | 逐 writer 接上 Draft／Released 分界，避免側門改寫已發布業務內容。 |
+| `src/lib/pdm-part-preview.ts` | auto 預覽優先 ready 量產來源，其次 active RD ready；不是正式使用基準。 | 明確區分預覽來源與發布基準；顯示研發預覽不代表料號或該圖版已發布。 |
+
+## 4. 範圍
+
+### 4.1 本期包含
+
+- 新研發圖號可獨立建立；研發沒有料號時的建立、檔案、辨識、研發審核及查閱流程。
+- 圖號工作區提前領正常料號、自動製造關聯及原子／防重送處理。
+- 草稿直接編輯與長期留用；不因未採用自動作廢或配置給別件物料。
+- 正式送審範圍解析、全部製造關聯 Draft Part 的快照、鎖定、核准、退回及發布基準。
+- 已發布料號全部業務內容的待審修改與舊正式內容保留。
+- 工作台、共用編輯／審核 renderer、提示、相容性及必要正反驗收。
+
+### 4.2 本期不包含
+
+- ERP／採購／庫存系統串接、實際下單／領料；不得聲稱 PDM 已記錄尚未串接的外部使用。
+- 新的暫號系統、號碼回收池、自動作廢、外部憑證／IAM 擴權。
+- 自動建立整個 CAD 組立的所有子件料號；DEV-129 BOM 仍依原契約辨識與人工確認。
+- 正式資料批次回填、歷史審核包改寫、既有未核准草稿自動改成 Released。
+- 本次文件工作不授權 migration、產品實作、正式發布或正式資料修復。
+
+## 5. 業務流程與狀態
+
+```mermaid
+flowchart TD
+  A[只建立研發圖號] --> B[編輯及研發版送審]
+  B --> A
+  A --> C[需要時提前領正常料號]
+  C --> D[Part Draft 與目前圖號自動製造關聯]
+  D --> B
+  B --> E[準備正式版發布]
+  E --> F[解析全部製造關聯與 Draft Part 範圍]
+  F --> G[凍結圖版與料號內容後同批送審]
+  G -->|退回| E
+  G -->|核准| H[正式圖版與本批新料號一起生效]
+  H --> I[發布後修改先存工作草稿]
+  I --> J[重新審核後更新正式料號內容]
+```
+
+- 圖號研發版核准只建立／更新該研發分支的可用版，不自動發布 Part。
+- Part 沿用既有 Draft／Released 狀態及 work／review 處理責任，不為本任務新增「已領號」「試製核准」等平行主狀態。
+- 有已發布 Part 再改圖：保留原料號、正式版與使用基準；研發過程照常評估 FFF。相容可沿用，confirmed 不相容沿用既有新料號及替代關係契約。
+- Draft 改名、調整規格或暫停研發仍是同一 Part identity 的延續；領過號碼不會因時間到或關聯刪除而再配置給另一個 identity。
+- 手動刪除／作廢的現有維護責任仍按原契約處理；本工作流不提供「刪後回收再配號」捷徑，不授權清理既有資料。
+
+## 6. 提前領號與用途提醒
+
+### 6.1 領號
+
+- 入口在 Drawing 全頁工作區的既有「圖料關聯」，重用建立編號流程；Part 工作台的獨立建立入口繼續存在。
+- 最少輸入沿用公司／根號、品名及製購類型等既有 identity 必要資料；根號與品名可由圖號 context 帶入。材質、表面處理等未知規格可稍後補，不為提前領號增加完整正式規格門檻。
+- 領號前可看見將建立的物件與目前圖號；一次提交建立一個 Part Draft 及一條 manufacturing_basis 關係。雙擊、逾時後同 key 重送只能得到原結果；任一寫入失敗不得留下半個命令效果。
+- 領號時不改寫 CAD 檔、不自動產生外部採購／領料紀錄、不更換使用者指定公司或根號。
+- 選用既有已發布 Part 與「領新料號」是不同動作；既有 Part 不配置新號，也不因關聯研發圖而重新首次發布。
+
+### 6.2 非阻擋提醒
+
+PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號作正式用途，於物件／動作旁顯示「料號尚未正式發布」；允許繼續、不新增逐次確認彈窗，也不把狀態假改為 Released。試製內容如有圖版欄位，保存使用者指定的精確圖版，不能暗用最新版。
+
+沒有外部串接時，介面只能說明本系統可知狀態；不得捏造外部試製使用紀錄。用途提醒不授予原本沒有的讀寫權限。
+
+## 7. 正式送審集合與發布語意
+
+### 7.1 送審時計算集合
+
+在同一送審交易內，依目前圖號、同公司／同根號及直接 `primary_manufacturing` 關聯解析集合：
+
+| 料號情況 | 本次處理 |
+| --- | --- |
+| Draft 且直接以本圖為製造依據 | 全數 submitted，首次發布；不提供任意縮小子集的 checkbox。 |
+| Released 且內容未修改 | context_only，沿用既有狀態，保存本次核准的圖版使用基準。 |
+| Released 有待審修改 | 不得隨圖號審核偷偷生效；保留原正式內容，沿 Part 自身變更審核。 |
+| 只有 reference 關聯 | context_only，不參與本次首次發布。 |
+| 其他公司／根號、無效或不存在 identity | 不得納入或用前端 payload 補造。 |
+
+正式送審前至少有一個有效製造對應料號，不能用僅參考關聯滿足此條件。DEV-130 的正式版原檔＋3D＋PDF＋DWG 門檻繼續放在送審交易；工作可先建立、編輯。草稿用途非阻擋提醒不取消正式發行的這兩項必要集合。
+
+資料不完整的一般提醒與無法確定物料 identity／權限／核准基準須分開。不得新增無損失依據的必填欄位；無法確認來源、送審後內容被改寫或跨公司等情形，不能用「僅警示」強行發布。
+
+### 7.2 送審、核准、退回
+
+- 保留既有 package target／cell／bytes 上限；超限不得靜默截斷自動納入集合或擅自改成子集成功，須清楚回報範圍問題。
+- 一張正式圖面對應一個批次審核事件，包含圖號 work 及本批所有 Draft Part 的首次發布基準；不為每個 Part 另外開單、排隊核准。
+- Draft 有 current work 時，必須凍結送審者確認的 work payload；不能只發布舊 master 而漏掉畫面修改。沒有 work 時可從當前 Draft 建立首次發布基準。
+- 已有其他 pending review 的 Part 不得被搶用、改 owner 或默默排除。回報受影響料號，保留準備內容，由既有工作／審核流程解決後重送；不新增跨單鎖定繞過。
+- 送審後新增、移除或改動製造關聯，不自動改寫既有批次快照，也不偷偷改變發布數量。核准重驗完整命令基準及集合 fingerprint；不一致時保留資料、要求重新確認／送審。
+- 核准在同一 AI-PDM 業務 DB transaction 中，先驗完整批次，再寫圖版、Draft→Released、Part 核准 before／after、使用基準與 terminal receipt。任一必要步驟失敗，整批回復原正式狀態，不允許部分成功後宣稱全部完成。
+- 退回一次解鎖本批擁有的工作與首次發布暫態，保留圖檔、料號 identity、已領編碼與使用者內容；不刪料號、不改既有 Released 資料，也不解除其他審核的鎖。
+- 冪等重送重用同一 command key／payload；結果不確定先讀回，不能重領號、重建整批審核或重複發布。
+
+### 7.3 精確使用基準
+
+每次正式發布保留公司、Drawing identity／revision ID、Part identity 集合、核准內容 hash、發布用途、時間、actor／review cycle 等可追溯事實。使用者查料號時能打開當次指定圖版；新的 RD work、live 關聯或 preview 變動不能改寫舊基準。
+
+`drawing_part_links` 繼續描述目前工程關聯，不充當某次正式發布的完整歷史。精確圖版／料號基準沿原發布紀錄追加保存，不另造一套主物料身分。替代關係不等於舊料號已作廢或庫存已處置。
+
+## 8. 已發布料號修改：6B
+
+- Draft 編輯直接更新同一草稿；已發布 Part 的所有可管理業務欄位、品名、規格、文字勘誤與備註，先寫 current work，通過 Part 審核後才更新正式值。
+- 需盤點屬性、附件清單、自訂預覽設定及關聯等全部 writer。凡改變已發布料號的正式業務內容／使用基準，均不得以維護頁或舊 API 直接生效；改以工作暫存、核准後套用。這是對現有即時維護契約的目標修訂，不可只修正主表欄位而保留繞過入口。
+- 純快取刷新、預覽衍生檔重建、解析進度或權限／稽核 metadata 並非料號業務內容更正，不需要另開料號變更單。
+- 工程關聯可供研發調整，但已發布的使用基準維持原值，新的正式關聯需在相應 Drawing 發行或 Part 變更審核中確認；不新增獨立 Relation 審核頁。
+- 編輯者可繼續儲存草稿，其他正常查閱／匯出入口維持原正式內容；若顯示待審值，必須清楚在編輯／審核 context 內，不得混入目前可用值。
+- 多次欄位修改共用一個 current work／一次送審；不每改一格就開一張審核。退回保留修改，取消依既有 lifecycle 清理工作，不改正式資料。
+
+## 9. UI 對應
+
+沿用 `CanonicalDrawingChangeWorkspace`、`CanonicalReviewPackageWorkspace`、`CanonicalReviewTargetWorkspace`、Part 矩陣編輯器及 `CanonicalRelationMatrixSection`／`RelationMatrixTable`。不新增另一套圖料工作台或內容 renderer。
+
+| 情境 | 顯示與操作 |
+| --- | --- |
+| 純研發 | 3D／2D／圖料關聯保持原位置；無料號不出現缺漏紅框。圖料關聯提供「領取料號」與既有選用入口。研發送審不連動發布 Part。 |
+| 領號成功 | 矩陣立即出現新料號及製造關係，顯示 Draft／草稿；保留原工作與捲動，不把人送離編輯頁。 |
+| 正式準備 | 沿既有圖料關聯列出所有直接製造關聯、哪些為首次發布、哪些沿用。檔案不足或沒有有效製造料號時，就地指出原因。 |
+| 正式審核 | 同一快照工作視圖切換 Drawing／Part；Draft 的 submitted 標記與發布數量一致。按鈕可用「核准圖面及 N 個料號」，N 只計本次首次發布，不計參考／未修改 Released。 |
+| 發布結果 | 圖號工作台保持同分支一列、目前可用版與進行中版並列；Part 工作台顯示 Released 與精確適用圖版。待審數由 server 更新，不以瀏覽器自行扣數推測。 |
+| 已發布 Part 編輯 | 進頁建立／讀取 existing current work；所有欄位同一審核規則，操作列儲存／送審。查閱面仍開原正式資料。 |
+| 用途提醒 | 在受影響料號或使用動作旁簡短警示，可繼續；不新增說明卡、教學彈窗或第二個狀態權威。 |
+
+互動示意為本輪 `output/design/rd-part-release/proposal.html`。它只作版面參考，不作契約、正式 UI 或產品驗收證據；不可將示意中的自動填值當成新增人類決策。RD 必須按本節六項最終選擇實作，不能沿用原先的 5A 或 6A。
+
+## 10. 工程交接與相容性
+
+### 10.1 修改責任與入口
+
+| 責任 | 首要程式／契約 |
+| --- | --- |
+| 純 Drawing 建立、提前 Part 領號及關聯 | `src/lib/canonical-numbering-create-contract.ts`、`src/components/canonical-numbering-create-form.tsx`、既有建立編號 API／owner、relation-formal-authority repository |
+| RD optional Part／FFF 分界 | `src/lib/drawing-change-impact.ts`、`src/lib/drawing-revision-work.ts`、`drawing-revision-work-async-repository.ts` |
+| 批次 submitted target、basis、讀檔 | `src/lib/pdm-review-package-contract.ts`、`src/lib/pdm-review-package.ts`、`src/lib/pdm-principal-review-target.ts`、review-request／target／decision／review_package file APIs |
+| Part 工作與發布 | `src/lib/part-change-work.ts`、`src/lib/part-number-matrix-workspace.ts`、`src/lib/repositories/part-change-work-async-repository.ts` 及全部正式料號 mutation routes |
+| UI 及工作台 | 上節 shared renderers、`canonical-pdm-workbench.tsx`、`canonical-workbench-drawer.tsx`、Part matrix、sidebar pending count |
+
+### 10.2 API 與資料要求
+
+- 既有建立與 decision owner 仍是單一入口；不得從 browser 逐筆呼叫多個首次發布命令來模擬原子批次。精確 endpoint／DTO 欄位由 RD 在工程設計凍結並新增契約測試，本文件不虛構已存在的 API。
+- 新批次 envelope 必須能為每個 submitted target 保存自己的 payload、work row version、lifecycle basis 及 scope fingerprint。單一 primary `decisionBasis.hash` 不能代替其他 submitted Part 的核准基準。
+- 使用新的版本化 batch evidence；新 reader 同時讀取既有 v1／v2 與新格式，舊 pending request 維持原 scope，不把 context_only Part 升成 submitted，不重寫 snapshot hash。所有寫入 revision 支援後，才可啟用新 writer。
+- 新增持久化發布基準／pending 內容所需 schema 時，只能用新的 forward-only migration，限 `ai_pdm_core`／`ai_pdm_contract`；migration 編號由實作時最新索引配置，不修改已套用檔案。
+- 對不存在 Part 的 RD，放寬 create／list／preview／recognition／review projector 的舊隱含假設；禁止建立 dummy Part、假料號、跨公司補資料或 browser join 修補。
+- 不大量回填歷史。舊資料無精確 Part 圖版發布紀錄時，顯示可辨識的來源／未記錄狀態，不猜成「已核准最新版」。
+
+### 10.3 權限與防競態
+
+- 提前領號同時驗現有建立 Part 與修改該根號關聯的授權；不得因有 Drawing edit 就自行提升其他能力。
+- 批次審核者須具備本次圖版發行及每個 submitted Part 首次發布的既有能力與資源範圍。共用待審不代表所有 Part 資料可見或任何人能核准。
+- Snapshot read、file membership、company／root boundary、session revoke 與 server command guard 維持原契約；用途警示不替代或放寬這些檢查。
+- 固定鎖定順序、唯一編碼、root／pair constraint、row-version／集合 fingerprint、防重送與 terminal receipt 必須涵蓋完整 batch。衝突保留使用者工作，不能靜默跳過某個 Part。
+
+## 11. 直接契約修訂
+
+| 既有契約 | 本任務的精確替代／保留 |
+| --- | --- |
+| [圖料工作台資料流](SPEC-PDM-DRAWING-PART-WORKBENCH-001-data-flow-security.md) | 正式發布的 Draft 製造料號改為全部納入，不再套用舊版可任意縮小子集的選項；domain ownership、不可變快照與原子發布保留。 |
+| [DEV-101 審核快照](SPEC-PDM-APPROVAL-CANONICAL-REVIEW-WORKSPACE-001-snapshot-package-and-shared-renderers.md) | 新正式批次可有多 submitted targets；原 primary-only writer 限制只留給相容舊請求。不得複製 JSX 或改讀 live 正式化。 |
+| [DEV-090 關聯權威](SPEC-PDM-INLINE-RELATION-MATRIX-001-direct-formal-edit.md) | 工程矩陣與現有元件保留；live 關聯不能改寫已發布使用基準，正式內容更新受 6B 審核約束。 |
+| [既有 lifecycle 刪除／作廢](SPEC-PDM-LIFECYCLE-ACTIONS-001-delete-restore-obsolete.md) | 保留稽核與合法 lifecycle 責任；本流程草稿持續留用，不新增自動作廢／回收，也不利用永久刪除實現轉配編號。 |
+| [DEV-130 檔案門檻](DEV-130-png-preview-optional-pdf-formal-file-gate.md) | 研發兩類原檔、正式四類必備、送審 gate 位置及不自動轉 PDF 均保留。 |
+| [DEV-098 圖號版次分支](SPEC-PDM-DRAWING-REVISION-BRANCH-LIFECYCLE-001-unified-revision-and-branch-flow.md) | branch／revision 唯一 authority、精確版次及既有可用版保持，沒有料號時不另建平行版次狀態。 |
+
+本文件是上述變更的目標契約；只在 DEV-132 受測來源與新 writer 啟用後才成為產品行為。歷史 evidence 與舊任務完成紀錄保留，不因文件新規則被改記為失敗或本任務 PASS。
+
+## 12. 實作順序與完成判定
+
+1. **工程設計凍結**：逐 writer 與 schema 對照，確定 batch DTO、基準保存、鎖定順序及舊 reader／writer 相容矩陣；不需要再問已定案的六項產品選擇。涉及未授權外部系統或正式回填才回送受影響部分。
+2. **建立與草稿路徑**：Drawing-only、提前正常領號、自動關聯、空 Part／FFF、Draft 留用及用途警示。
+3. **批次與正式變更路徑**：同批 snapshot／review／formalize／return、精確發布基準及 6B 全部 writer。此切片必須端到端一起收斂，不先開 writer 只交 UI。
+4. **驗證與發布準備**：依實際變更由 `scripts/plan-production-slice.mjs` 選 gate，補聚焦 component／API／native PostgreSQL／正常 UI 證據；產品實作與正式發布各待後續授權。
+
+程式 review、文件、合成測試及本機 build 不等於產品或正式驗收。不得用完成第 1／2 切片就宣稱六項全部完成。
+
+## 13. 固定驗收範圍（25 項，全部待實作）
+
+| ID | 案例／預期結果 |
+| --- | --- |
+| AC-132-01 | 新根號只建立 Drawing，沒有 dummy Part；正常進入研發工作區。 |
+| AC-132-02 | 無 Part 的 RD 建立、改圖、送審、核准皆成功；無缺料號警告。 |
+| AC-132-03 | 提前領號入口一次建立正常 Part Draft 與製造關係；CAD／研發 BOM 可引用該號碼。 |
+| AC-132-04 | 雙擊、同 key 重送、回應遺失後讀回不重複領號或關聯；中途故障零半成品。 |
+| AC-132-05 | 草稿長期保留、修改及移除關聯後仍維持原 identity／編碼，不自動回收或過期。 |
+| AC-132-06 | 試製使用可繼續；超出允許用途有警示但可繼續，狀態仍為 Draft。 |
+| AC-132-07 | 純 RD 無已發布受影響 Part 不被空 FFF gate 卡住；已發布物料進版仍保留相容性與替代判定。 |
+| AC-132-08 | 正式工作可先編輯；缺製造對應料號或只有 reference 時，正式送審拒絕並保留工作。 |
+| AC-132-09 | 正式送審保留 DEV-130 原檔＋3D＋PDF＋DWG 規則；研發缺 PDF／DWG 不警告。 |
+| AC-132-10 | 一 Drawing＋三個直接製造 Draft Part 全數 submitted；一個 reference 及未修改 Released 為 context_only。 |
+| AC-132-11 | 審核 UI 列出完整批次，核准按鈕的 N 與真正首次發布數一致，不需逐一勾選。 |
+| AC-132-12 | 每個 Draft current work 的最新確認內容進入自己的不可變 basis，不漏用舊 master。 |
+| AC-132-13 | 送審後 Part payload／work version 或製造集合改變，舊快照不被覆寫，核准零正式寫入並要求重新確認。 |
+| AC-132-14 | Part 已在其他 pending review 時不搶鎖／改 owner／靜默排除；原工作可恢復。 |
+| AC-132-15 | 正常核准同交易生效圖版、全部 submitted Part、使用基準及核准紀錄；已發布未修改者不重發行。 |
+| AC-132-16 | 注入第二個 Part 正式化失敗時全批回滾；同 key 重試不重複發布／核准紀錄。 |
+| AC-132-17 | 退回保留所有檔案、Part 編碼及工作內容，解鎖僅限本批，正式資料不變。 |
+| AC-132-18 | Released Part 品名／備註／規格任一更正皆先存 work；查閱面核准前維持舊值。 |
+| AC-132-19 | 已發布料號附件、預覽及關聯的正式內容改寫無即時生效側門；純解析／cache 不製造料號審核單。 |
+| AC-132-20 | Part 多次編輯共用一個 current work；退回保留修改，核准後一次套用正式值。 |
+| AC-132-21 | 原正式圖版與發布基準在新 RD／live relation／preview 變化期間仍可精確查閱。 |
+| AC-132-22 | 舊 v1／v2 pending request 仍依原 single-target scope 決策，context Part 不被新規則自動發布。 |
+| AC-132-23 | 缺 Part 建立／關聯修改／任一 submitted target 發布權限、跨公司／根號與撤銷 session 的正反案例，拒絕時零業務寫入。 |
+| AC-132-24 | 從圖號清單→領號→RD 審核→正式同批送審→審核頁→圖號／料號查閱，桌面與窄版正常入口、返回及鍵盤操作可用。 |
+| AC-132-25 | Native PostgreSQL 並發／唯一約束／snapshot／transaction 驗證，且選定切片、必要 CI 與 db-boundary 按變更通過；記錄來源、身份、資料及清理結果。 |
+
+驗證資料以 task-owned 隔離環境中的 A0054 型態案例為主，不直接改目前 A0054 業務資料。API／資料層使用真實 owner command；UI 可使用可追溯 fixture，但不能替代實際登入與原生交易證據。正式驗收未執行者須明列，不以 UI 示意或前一任務測試 PASS 代替。
+
+## 14. 本次文件自查與下一步
+
+- 已將最終 1A、2A＋非阻擋警示、3A、4A、5B、6B 寫入同一契約；5A／6A 不作為現行決策。
+- 已對照建立型別、Part／Drawing formalize、single-primary review package、live relation 及 Part 工作入口，列出相容與來源差異。
+- 本次僅驗證文件鏈接、25 項驗收編號、直接索引及 diff；未執行產品測試、DB migration 或正式發布。
+- 下一步供 RD 審查工程設計與估工；產品實作、schema 凍結及後續驗收需依後續任務指示執行。

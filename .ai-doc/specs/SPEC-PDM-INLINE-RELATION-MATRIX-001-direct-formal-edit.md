@@ -1,5 +1,7 @@
 # SPEC-PDM-INLINE-RELATION-MATRIX-001：抽屜關聯矩陣直接編輯與正式關聯單一權威
 
+> 2026-12-02 **DEV-132 目標契約修訂（文件定案，尚未實作／啟用）**：目前工程關聯及 shared matrix 繼續沿用；已發布使用基準與料號正式業務內容的變更依 DEV-132 第 6B 項先存工作、核准後生效，不能由即時維護入口繞過。沒有新增獨立 Relation 審核工作台。 詳見[開發文件](DEV-132-rd-part-number-batch-formal-release.md)；本註不改寫既有歷史驗收結果。
+
 Status: `RD Implementation Complete / Human Confirmed / Local QA-QC Complete / Production Release Gated`; `DEV-113-E Part Maintenance Direct Edit Local RD Implemented / RD Tech Lead Corrections Closed / P0-P1 Planning Gap 0 / Human Confirmed / Full QA-QC Passed 28/28 / Production Release Gated`
 Date: 2026-08-23; amended 2026-09-01
 Owner: Dev PM

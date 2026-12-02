@@ -2013,6 +2013,16 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-132-rd-part-number-batch-formal-release"></a>
+
+- ◇ DEV-132 [交付點] [Human Decisions Confirmed／RD Contract Ready／Not Implemented] [P1] 研發提前領料號與正式圖料同批發布
+  - 目標：研發圖號可無料號；自願提前領正常 Part Draft 並自動製造關聯，草稿持續留用。正式送審將全部直接製造關聯 Draft Part 納入同批；已發布料號所有業務修改審核後才生效。
+  - 定案：1A、2A＋用途非阻擋警示、3A、4A、5B、6B；6B 已取代早先 6A。用途警示不放寬原有授權與正式發行必要集合。
+  - 現況：已對照 create 型別、single-primary 審核、Part／Drawing 正式化與直接維護 writer；尚未修改產品、schema 或資料，沒有產品 PASS。文件包含 25 項待實作驗收，不改其他 DEV 的驗收分母。
+  - 下一步：供 RD 凍結批次 DTO／資料與相容設計並估工；實作及發布依後續授權，不從本文件啟動正式作業。
+  - 契約：[DEV-132 開發文件](specs/DEV-132-rd-part-number-batch-formal-release.md)。直接修訂 DEV-101 snapshot、DEV-090 relation、原 Drawing／Part workbench 及 contextual numbering；保留 DEV-130 檔案門檻、DEV-098 版次、DEV-121 權限與 shared review。
+  - 文件交付不計產品完成；尚未實作／驗收／發布。
+
 <a id="dev-131-shared-windows-cad-parser"></a>
 
 - DEV-131 [已發布／已結案] 公司共用 Windows 解析機與故障引導
