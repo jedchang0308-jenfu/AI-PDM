@@ -150,6 +150,7 @@ jobs:
         run: node --test scripts/production-slice-plan.test.mjs
 
       - name: Install dependencies
+        id: dependencies
         if: steps.slice.outputs.docs_only != 'true'
         run: npm ci
 
@@ -260,6 +261,33 @@ jobs:
           npm run qc:pdm-principal-account-boundary
           npm run qc:pdm-production-slice-numbering-draft
 
+      - name: Verify DEV-132 native transactions and signed API workspace
+        if: always() && !cancelled() && steps.dependencies.outcome == 'success' && steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
+        timeout-minutes: 10
+        env:
+          DEV132_API_ACCEPTANCE: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm exec vitest run src/lib/drawing-assembly-bom.test.ts src/lib/drawing-assembly-bom.matching.test.ts src/components/drawing-assembly-bom-draft.test.tsx src/components/drawing-early-part-action.test.tsx
+          if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV132_NATIVE_POSTGRES_UNAVAILABLE" }
+          $env:PDM_POSTGRES_BIN = $env:PGBIN
+          & (Join-Path $env:PGBIN "postgres.exe") --version
+          New-Item -ItemType Directory -Path .tmp -Force | Out-Null
+          node --conditions=react-server --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/qc-draft-numbering-delete-repository-postgres.mjs 2>&1 | Tee-Object -FilePath .tmp/dev132-ci-acceptance.log
+          if ($LASTEXITCODE -ne 0) { throw "DEV132_NATIVE_API_ACCEPTANCE_FAILED" }
+
+      - name: Retain DEV-132 acceptance evidence
+        if: always() && steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev132-native-api-${{ github.sha }}
+          path: |
+            .tmp/dev132-ci-acceptance.log
+            output/playwright/dev132-api/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Verify infrastructure package slice
         if: steps.slice.outputs.infrastructure == 'true' || steps.slice.outputs.full == 'true'
         run: |
@@ -273,6 +301,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           npm exec vitest run src/lib/drawing-recognition-reader.error.test.ts src/lib/production-slice.recognition-worker.test.ts src/lib/production-slice.settings.test.ts src/lib/worker-service-auth.test.ts
+          npm exec vitest run src/lib/drawing-recognition-handoff-route.test.ts src/lib/drawing-recognition-part-work-handoff-plan.test.ts src/lib/drawing-recognition-part-work-handoff-principal.test.ts src/lib/drawing-recognition-source-evidence.test.ts src/components/drawing-recognition-source-evidence.test.tsx
           npm exec vitest run src/lib/preview-worker-lease.test.ts src/lib/preview-worker-client.test.ts src/components/canonical-preview-media.cancelled.test.tsx src/app/api/preview-jobs/claim/route.workload.test.ts 'src/app/api/preview-jobs/[jobId]/complete/route.workload.test.ts' 'src/app/api/preview-jobs/[jobId]/heartbeat/route.workload.test.ts' 'src/app/api/preview-jobs/[jobId]/content/route.principal.test.ts' src/lib/preview-worker-source.principal.test.ts src/lib/preview-derivatives.principal-provenance.test.ts src/lib/preview-derivatives.dev122-recovery.test.ts src/lib/pdm-canonical-preview.pdf.test.ts src/components/canonical-preview-media.dev122.test.tsx src/components/canonical-preview-media.pdf.test.tsx src/components/pdf-document-viewport.test.ts src/components/pdf-document-viewport.lifecycle.test.tsx src/lib/drawing-recognition-principal-mutation.test.ts src/app/api/numbering/recognition-sessions/principal-create.test.ts src/app/api/numbering/recognition-sessions/principal-rerun.test.ts src/lib/repositories/drawing-recognition-async-repository.principal-provenance.test.ts src/components/drawing-recognition-workspace-panel.permission.test.tsx
           npm run qc:dev-079:contract
           npm exec vitest run src/lib/pdm-canonical-workbench.preview.test.ts src/lib/drawing-recognition-adapters.test.ts src/lib/drawing-recognition-browser-baseline.test.ts src/lib/pdm-file-ownership.media-type.test.ts src/components/canonical-pdm-workbench.preview-detail.test.tsx src/components/drawing-recognition-pdf-ocr.media-type.test.tsx

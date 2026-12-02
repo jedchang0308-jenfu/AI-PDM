@@ -9,6 +9,7 @@ import {
   validateCreateIntent,
   type CanonicalNumberingCreateIntent,
   type CreateContent,
+  type CreateResult,
   type CreatePurposeCode,
   type CreateScope,
 } from "@/lib/canonical-numbering-create-contract";
@@ -79,7 +80,10 @@ type LoadState<T> =
 
 type FieldKey = "rootCode" | "primaryNoun" | "confirmedName" | "referencePurpose" | "appendReason";
 
-function destination(from: string, result: { root?: { rootCode?: string }; partNumber?: { partNumber?: string }; drawingNumber?: { drawingNumber?: string } | null }) {
+function destination(from: string, result: CreateResult) {
+  if (result.drawingWork) {
+    return `/numbering/drawings/${encodeURIComponent(result.drawingWork.drawingId)}/workspace?workId=${encodeURIComponent(result.drawingWork.workId)}`;
+  }
   const root = result.root?.rootCode?.trim() || "";
   const part = result.partNumber?.partNumber?.trim() || "";
   const drawing = result.drawingNumber?.drawingNumber?.trim() || "";
@@ -109,7 +113,7 @@ export function CanonicalNumberingCreateForm({
 }) {
   const from = initialFrom;
   const inputId = useId();
-  const initialContent: CreateContent = initialRoot ? (from === "drawing" ? "drawing" : "part") : from === "drawing" ? "drawing_part" : "part";
+  const initialContent: CreateContent = from === "drawing" ? "drawing" : "part";
   const [scope, setScope] = useState<CreateScope>(initialRoot ? "existing_root" : "new_root");
   const [content, setContent] = useState<CreateContent>(initialContent);
   const [rootCode, setRootCode] = useState(initialRoot);
@@ -141,7 +145,7 @@ export function CanonicalNumberingCreateForm({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ root?: { rootCode?: string }; partNumber?: { partNumber?: string }; drawingNumber?: { drawingNumber?: string } | null } | null>(null);
+  const [result, setResult] = useState<CreateResult | null>(null);
   const idempotencyKeyRef = useRef(crypto.randomUUID());
   const rootInputRef = useRef<HTMLInputElement>(null);
   const primaryNounRef = useRef<HTMLInputElement>(null);
@@ -175,10 +179,10 @@ export function CanonicalNumberingCreateForm({
   const rootSearchId = `${inputId}-root-search`;
   const seriesListId = `${inputId}-series-options`;
   const resolvedContent: CreateContent = scope === "new_root"
-    ? itemKind === "manufactured" || includeReferenceDrawing ? "drawing_part" : "part"
+    ? content === "drawing" ? "drawing" : itemKind === "manufactured" || includeReferenceDrawing ? "drawing_part" : "part"
     : content;
   const resolvedPurposeCode: CreatePurposeCode = scope === "new_root"
-    ? itemKind === "manufactured" ? "M" : "R"
+    ? content === "drawing" || itemKind === "manufactured" ? "M" : "R"
     : purposeCode;
   const hasPart = resolvedContent !== "drawing";
   const hasDrawing = resolvedContent !== "part";
@@ -203,6 +207,7 @@ export function CanonicalNumberingCreateForm({
     };
     const drawingFields = { purposeCode: resolvedPurposeCode, referencePurpose };
     if (scope === "new_root") {
+      if (content === "drawing") return { scope, content, coreName: confirmedName, itemKind: "manufactured", purposeCode: "M" };
       if (itemKind === "manufactured") {
         return {
           scope,
@@ -328,8 +333,8 @@ export function CanonicalNumberingCreateForm({
     const timer = window.setTimeout(async () => {
       setNewPreviewState({ status: "loading" });
       try {
-        const params = new URLSearchParams({ content: resolvedContent === "drawing_part" ? "drawing_part" : "part" });
-        if (resolvedContent === "drawing_part") params.set("purposeCode", resolvedPurposeCode);
+        const params = new URLSearchParams({ content: resolvedContent });
+        if (resolvedContent !== "part") params.set("purposeCode", resolvedPurposeCode);
         const response = await fetch(`/api/numbering/records/preview?${params.toString()}`, { cache: "no-store", signal: controller.signal });
         const body = await response.json() as Preview;
         if (!response.ok) throw new Error("預估暫時無法取得；實際號碼仍只會在建立時配置。");
@@ -414,14 +419,14 @@ export function CanonicalNumberingCreateForm({
       setRootCode("");
       setRootName("");
       setRootQuery("");
-      if (content === "drawing") setContent("drawing_part");
+
     }
     setFieldErrors({});
     setError("");
   }
 
   function chooseContent(next: CreateContent) {
-    setContent(scope === "new_root" && next === "drawing" ? "drawing_part" : next);
+    setContent(next);
     setFieldErrors({});
     setError("");
   }
@@ -503,7 +508,7 @@ export function CanonicalNumberingCreateForm({
       <h2>編號已建立</h2>
       <p>{result.root?.rootCode || ""}{result.partNumber?.partNumber ? ` · ${result.partNumber.partNumber}` : ""}{result.drawingNumber?.drawingNumber ? ` · ${result.drawingNumber.drawingNumber}` : ""}</p>
       <div className="canonical-create-actions">
-        <a className="primary-button" href={destination(from, result)}>查看建立結果</a>
+        <a className="primary-button" href={destination(from, result)}>{result.drawingWork ? "編輯研發圖面" : "查看建立結果"}</a>
         <a className="secondary-button" href={returnTo || "/numbering/search"}>返回</a>
       </div>
     </section>;
@@ -555,6 +560,12 @@ export function CanonicalNumberingCreateForm({
       </section> : null}
 
       {canShowDetails ? <>
+        {scope === "new_root" ? <fieldset className="canonical-create-existing-content">
+          <legend>建立內容</legend><div className="canonical-create-choice-row">
+            <label><input type="radio" name="newContent" checked={!hasPart} onChange={() => { chooseContent("drawing"); setItemKind("manufactured"); }} /> 只建研發圖號</label>
+            <label><input type="radio" name="newContent" checked={hasPart} onChange={() => chooseContent("part")} /> 建立料號</label>
+          </div>
+        </fieldset> : null}
         {scope === "existing_root" ? <fieldset className="canonical-create-existing-content">
           <legend>建立內容</legend>
           <div className="canonical-create-choice-row">

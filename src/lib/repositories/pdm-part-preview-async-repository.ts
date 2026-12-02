@@ -199,8 +199,8 @@ export class PdmPartPreviewAsyncRepository {
 
   async findPart(input: { companyId: string; partNumber: string; lock?: boolean }) {
     const lock = input.lock && this.client.kind === "postgres" ? " FOR UPDATE" : "";
-    return this.client.queryOne<{ id: string; part_number: string; part_name: string }>(
-      `SELECT id, part_number, part_name FROM part_numbers
+    return this.client.queryOne<{ id: string; part_number: string; part_name: string; record_status: string }>(
+      `SELECT id, part_number, part_name, record_status FROM part_numbers
         WHERE company_id = :companyId AND part_number = :partNumber${lock}`,
       input
     );
@@ -218,6 +218,9 @@ export class PdmPartPreviewAsyncRepository {
 
   async insertCustomAsset(input: {
     id?: string;
+    workId?: string;
+    storageGeneration?: string | null;
+    storageMetageneration?: string | null;
     partId: string;
     storageProvider: string;
     originalPath: string | null;
@@ -234,17 +237,18 @@ export class PdmPartPreviewAsyncRepository {
     const now = this.clock();
     await this.client.execute(
       `INSERT INTO file_assets (
-         id, storage_provider, original_path, storage_bucket, storage_key,
+         id, storage_provider, original_path, storage_bucket, storage_key,${this.client.kind === "postgres" ? " storage_generation, storage_metageneration," : ""}
          file_name, file_ext, mime_type, file_size, content_hash, hash_algorithm,
          linked_entity_type, linked_entity_id, document_category, display_name,
          description, uploaded_by, gdrive_status, sync_status, created_at, updated_at
        ) VALUES (
-         :id, :storageProvider, :originalPath, :storageBucket, :storageKey,
+         :id, :storageProvider, :originalPath, :storageBucket, :storageKey,${this.client.kind === "postgres" ? " :storageGeneration, :storageMetageneration," : ""}
          :fileName, :fileExt, :mimeType, :fileSize, :contentHash, 'SHA-256',
-         'part_number', :partId, 'part_preview_image', :fileName,
+         :ownerType, :ownerId, 'part_preview_image', :fileName,
          '', :actorId, 'none', 'local_only', :now, :now
        )`,
-      { ...input, id, now }
+      { ...input, id, now, ownerType: input.workId ? "part_change_work" : "part_number", ownerId: input.workId ?? input.partId,
+        storageGeneration: input.storageGeneration ?? null, storageMetageneration: input.storageMetageneration ?? null }
     );
     return id;
   }

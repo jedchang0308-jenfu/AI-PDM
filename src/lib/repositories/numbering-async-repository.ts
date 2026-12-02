@@ -2181,6 +2181,7 @@ export const UPDATE_ASYNC_ROOT_PART_NAMES_SQL = `
   SET part_name = :partName,
       updated_at = :updatedAt
   WHERE part_root_id = :rootId
+    AND record_status IN ('Draft', 'NeedInfo')
 `;
 
 export const UPDATE_ASYNC_DRAWING_PURPOSE_DESCRIPTION_SQL = `
@@ -3939,10 +3940,11 @@ export class AsyncNumberingRepository {
     });
   }
 
-  async createNumberingRecord(input: CreateNumberingRecordInput): Promise<{
+  async createNumberingRecord(input: CreateNumberingRecordInput & { drawingOnly?: boolean }): Promise<{
     root: PartRootRecord;
-    partNumber: PartNumberRecord;
+    partNumber: PartNumberRecord | null;
     drawingNumber: DrawingNumberRecord | null;
+    drawingWork?: { drawingId: string; workId: string };
   }> {
     const run = async (client: AsyncDatabaseClient) => {
       const companyId = input.companyId?.trim();
@@ -3952,7 +3954,8 @@ export class AsyncNumberingRepository {
       const isUniversal = input.isUniversal ?? false;
       const structureType = input.structureType ?? "unclassified";
       const rootName = input.coreName.trim();
-      const recentDuplicate = await this.findRecentDuplicateCreateInClient(client, {
+      if (input.drawingOnly && (input.drawingPurposeCode !== "M" || input.itemKind !== "manufactured" || recordStatus !== "Draft")) throw new Error("RD_DRAWING_REQUIRED");
+      const recentDuplicate = input.drawingOnly ? null : await this.findRecentDuplicateCreateInClient(client, {
         companyId,
         coreName: rootName,
         partName: rootName,
@@ -3986,7 +3989,7 @@ export class AsyncNumberingRepository {
         createdBy: input.createdBy
       });
       await this.checkpoint("after_root", { command: "createNumberingRecord", rootId: root.id });
-      const partNumber = await this.insertPartNumber(client, root, {
+      const partNumber = input.drawingOnly ? null : await this.insertPartNumber(client, root, {
         partName: root.coreName,
         itemKind: input.itemKind,
         structureType,
@@ -3998,7 +4001,7 @@ export class AsyncNumberingRepository {
         ruleVersionId,
         createdBy: input.createdBy
       });
-      await this.checkpoint("after_part", { command: "createNumberingRecord", rootId: root.id, partNumberId: partNumber.id });
+      if (partNumber) await this.checkpoint("after_part", { command: "createNumberingRecord", rootId: root.id, partNumberId: partNumber.id });
       const drawingNumber = input.drawingPurposeCode
         ? await this.insertDrawingNumber(client, root, {
             purposeCode: input.drawingPurposeCode,
@@ -4010,10 +4013,10 @@ export class AsyncNumberingRepository {
         : null;
 
       await this.checkpoint("after_drawing", { command: "createNumberingRecord", rootId: root.id, drawingNumberId: drawingNumber?.id ?? null });
-      if (drawingNumber) {
+      if (drawingNumber && partNumber) {
         await this.linkDrawingToPart(client, { drawing: drawingNumber, part: partNumber, createdBy: input.createdBy });
       }
-      await this.checkpoint("after_relation", { command: "createNumberingRecord", rootId: root.id, drawingNumberId: drawingNumber?.id ?? null, partNumberId: partNumber.id });
+      await this.checkpoint("after_relation", { command: "createNumberingRecord", rootId: root.id, drawingNumberId: drawingNumber?.id ?? null, partNumberId: partNumber?.id ?? null });
 
       await this.insertAudit(client, {
         actorId: input.createdBy,
@@ -4022,17 +4025,27 @@ export class AsyncNumberingRepository {
         detail: {
           companyId,
           rootCode: root.rootCode,
-          partNumber: partNumber.partNumber,
-          partNumberId: partNumber.id,
-          customSpecification: partNumber.customSpecification,
-          seriesCode: partNumber.seriesCode,
-          structureType: partNumber.structureType,
+          partNumber: partNumber?.partNumber ?? null,
+          partNumberId: partNumber?.id ?? null,
+          customSpecification: partNumber?.customSpecification ?? null,
+          seriesCode: partNumber?.seriesCode ?? null,
+          structureType: partNumber?.structureType ?? null,
           drawingNumber: drawingNumber?.drawingNumber ?? null,
           drawingNumberId: drawingNumber?.id ?? null,
           ruleVersionId
         }
       });
 
+      if (input.drawingOnly && drawingNumber) {
+        const work = await client.queryOne<{ drawing_id: string; work_id: string }>(
+          `SELECT work.drawing_id, work.id AS work_id FROM drawing_revision_works work
+             JOIN drawings drawing ON drawing.id = work.drawing_id AND drawing.company_id = work.company_id
+            WHERE drawing.company_id = :companyId AND drawing.formal_drawing_number_id = :numberId`,
+          { companyId, numberId: drawingNumber.id }
+        );
+        if (!work) throw new Error("INITIAL_DRAWING_WORK_REQUIRED");
+        return { root, partNumber, drawingNumber, drawingWork: { drawingId: work.drawing_id, workId: work.work_id } };
+      }
       return { root, partNumber, drawingNumber };
     };
     return this.client.transaction(run);
@@ -4164,6 +4177,20 @@ export class AsyncNumberingRepository {
         }
       }
 
+      if (input.sourceDrawingWorkId) {
+        const works = new DrawingRevisionWorkAsyncRepository(client);
+        const work = await works.readWork(client, companyId, input.sourceDrawingWorkId, true);
+        if (!work || work.handling !== "owner") throw new Error("DRAWING_WORK_NOT_EDITABLE");
+        const exactDrawing = await client.queryOne<{ id: string }>(
+          `SELECT number.id FROM drawings drawing JOIN drawing_numbers number
+             ON number.id = drawing.formal_drawing_number_id AND number.company_id = drawing.company_id
+            WHERE drawing.company_id = :companyId AND drawing.id = :drawingId AND number.part_root_id = :rootId
+              AND number.drawing_number = :code`,
+          { companyId, drawingId: work.drawing_id, rootId: rootRow.id, code: input.linkDrawingNumber ?? "" }
+        );
+        if (!exactDrawing || input.linkRelationType !== "primary_manufacturing") throw new Error("DRAWING_PART_ROOT_MISMATCH");
+        await works.assertWorkMutationBasis(client, work);
+      }
       const reasonRequired = await this.rootAppendReasonRequired(client, rootRow.id, rootRow.record_status);
       const reason = input.reason?.trim() ?? "";
       if (reasonRequired && !reason) throw new Error("APPEND_REASON_REQUIRED_FOR_FORMAL_ROOT");
@@ -4442,7 +4469,8 @@ export class AsyncNumberingRepository {
   async updateDraftNumberingRecord(input: UpdateDraftNumberingRecordInput): Promise<NumberingRootBundleRecord | null> {
     const run = async (client: AsyncDatabaseClient) => {
       const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
-      const rootRow = await client.queryOne<PartRootRow>(SELECT_ASYNC_PART_ROOT_BY_CODE_IN_COMPANY_SQL, { rootCode: input.rootCode, companyId });
+      const rowLock = client.kind === "postgres" ? " FOR UPDATE" : "";
+      const rootRow = await client.queryOne<PartRootRow>(SELECT_ASYNC_PART_ROOT_BY_CODE_IN_COMPANY_SQL + rowLock, { rootCode: input.rootCode, companyId });
       if (!rootRow) throw new Error(`PART_ROOT_NOT_FOUND: ${input.rootCode}`);
       assertDraftMutableStatus(rootRow.record_status, "ROOT");
       const before = await this.getNumberingRootBundleInClient(client, input.rootCode, companyId);
@@ -4456,11 +4484,11 @@ export class AsyncNumberingRepository {
 
       const partNumberText = input.partNumber?.trim();
       const partRow = partNumberText
-        ? await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL, {
+        ? await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL + rowLock, {
             partNumber: partNumberText,
             companyId
           })
-        : await client.queryOne<PartNumberRow>(SELECT_ASYNC_FIRST_PART_NUMBER_FOR_ROOT_SQL, { rootId: rootRow.id });
+        : await client.queryOne<PartNumberRow>(SELECT_ASYNC_FIRST_PART_NUMBER_FOR_ROOT_SQL + rowLock, { rootId: rootRow.id });
       if ((input.customSpecification !== undefined || input.universalReason !== undefined) && partRow) {
         if (partRow.part_root_id !== rootRow.id) throw new Error(`PART_NUMBER_ROOT_MISMATCH: ${partNumberText ?? partRow.part_number}`);
         assertDraftMutableStatus(partRow.record_status, "PART");
@@ -4503,8 +4531,7 @@ export class AsyncNumberingRepository {
       });
       return after;
     };
-    if (this.client.kind === "postgres") return this.client.transaction(run);
-    return run(this.client);
+    return this.client.transaction(run);
   }
 
   async obsoleteDraftNumberingRecord(input: ObsoleteDraftNumberingRecordInput): Promise<NumberingRootBundleRecord | null> {
@@ -6648,8 +6675,10 @@ export class AsyncNumberingRepository {
     const run = async (client: AsyncDatabaseClient) => {
       const companyId = input.companyId ?? DEFAULT_COMPANY_ID;
       const partNumber = input.partNumber.trim();
-      const partRow = await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL, { partNumber, companyId });
+      const lockPart = client.kind === "postgres" ? " FOR UPDATE" : "";
+      const partRow = await client.queryOne<PartNumberRow>(SELECT_ASYNC_PART_NUMBER_BY_NUMBER_IN_COMPANY_SQL + lockPart, { partNumber, companyId });
       if (!partRow) throw new Error(`PART_NUMBER_NOT_FOUND: ${input.partNumber}`);
+      assertDraftMutableStatus(partRow.record_status, "PART");
 
       const existing = await client.queryOne<PartVariantAttributesRow>(SELECT_ASYNC_PART_VARIANT_ATTRIBUTES_BY_PART_ID_SQL, {
         partNumberId: partRow.id
@@ -6694,8 +6723,7 @@ export class AsyncNumberingRepository {
       if (!part) throw new Error(`PART_NUMBER_NOT_FOUND: ${input.partNumber}`);
       return part;
     };
-    if (this.client.kind === "postgres") return this.client.transaction(run);
-    return run(this.client);
+    return this.client.transaction(run);
   }
 
   private async getPartModuleDetailWithClient(client: AsyncDatabaseClient, partNumber: string, companyId: string): Promise<PartModuleDetailRecord | null> {

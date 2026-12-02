@@ -1,5 +1,7 @@
 # SPEC-PDM-NUMBERING-004 - Contextual numbering and lifecycle entrypoints
 
+> 2026-12-02 **DEV-132 目標契約修訂（文件定案，尚未實作／啟用）**：DEV-132 目標新增新根號的純研發 Drawing 建立，以及在圖料關聯內提前領正常 Part Draft 並自動製造關聯。草稿持續留用、不自動作廢或回收轉配；既有正式 identity、權限、編碼唯一性與其他維護責任保留。 詳見[開發文件](DEV-132-rd-part-number-batch-formal-release.md)；本註不改寫既有歷史驗收結果。
+
 > **2026-08-24 DEV-093 target supersession**：本文件保留既有root append domain capability、append policy、duplicate／concurrency、obsolete lifecycle與歷史證據；`新增圖號／新增料號／同時新增`三個平行人類入口及任何舊create modal／request入口，改由`SPEC-PDM-CANONICAL-NUMBER-CREATION-001`的單一`建立編號`、`/numbering/create` progressive flow與typed intent取代。新流程只呼叫canonical record/root append API，不得恢復draft workspace、candidate reservation、舊狀態投影、fallback或雙寫。相衝突處以DEV-093為準。
 
 > 2026-08-18 DEV-077 Amendment：root detail drawer 對已配置 official number 的 Draft／NeedInfo bundle 不再提供 `刪除草稿`，改為 `作廢草稿編號`；eligible bundle免正式審核轉 `Obsolete` 且永久不回收。Active／Released或需正式責任鏈者仍走 `申請圖料根號作廢`與aggregate approval。本 amendment取代本文件Root Detail Drawer及Draft root cleanup的舊delete contract。

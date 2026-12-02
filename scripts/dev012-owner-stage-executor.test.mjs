@@ -795,6 +795,89 @@ test('build-only preparation has no live mutation and a later exact-source run r
   await assert.rejects(executeOwnerStage({...input,environment:{...environment,GITHUB_SHA:'b'.repeat(40)},stage:'build'}))
 })
 
+async function candidateOnlyFixture(releaseId) {
+  const h=recordedHarness()
+  const {input}=await authorizedRecordedInput(h,releaseId)
+  const controlUri=`gs://${bucket}/control/active.json`
+  const baselineCore={schemaVersion:'jenfu.dev012.owner-control-head.v1',ownerApplicationId:h.profile.application.id,
+    service:h.profile.target.serviceName,releaseId:'REL-SERVING',sourceRevision:H40,candidateRevision:previousRevision,
+    state:'FINALIZED',result:'RELEASED',inputFingerprint:'b'.repeat(64)}
+  const baseline={...baselineCore,controlSha256:sha256(canonicalize(baselineCore))}
+  await h.transport.putJson(controlUri,baseline,{bucket,prefix:'control'})
+  const environment={...input.environment,OWNER_EXECUTION_MODE:'candidate_only'}
+  return {h,input,controlUri,baseline,environment}
+}
+
+test('candidate-only verifies the inactive revision and rejects every activation stage', async () => {
+  const {h,input,controlUri,baseline,environment}=await candidateOnlyFixture('REL-CANDIDATE-ONLY')
+  h.transport.setTraffic=async()=>{throw Error('CANDIDATE_MUST_NOT_SWITCH_TRAFFIC')}
+  for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify','decision']) await executeOwnerStage({...input,environment,stage})
+  assert.equal(h.transport.effectiveRevision(h.service()),previousRevision)
+  assert.deepEqual((await h.transport.readJson({uri:controlUri},bucket,['control'])).value,baseline)
+  const decision=await executeOwnerStage({...input,environment,stage:'decision'})
+  assert.equal(decision.value.facts.decision,'CANDIDATE_READY')
+  await assert.rejects(executeOwnerStage({...input,stage:'activate'}),/MACHINE_DECISION_NO_GO/u)
+  assert.ok(h.service().trafficStatuses.some(row=>row.tag===candidateTag||String(row.tag??'').startsWith('candidate-')))
+  for(const stage of ['activate','canonical','finalize']) await assert.rejects(executeOwnerStage({...input,environment,stage}),/CANDIDATE_ONLY_STAGE_DENIED/u)
+  await executeOwnerStage({...input,environment,stage:'rollback'})
+  assert.equal(h.transport.effectiveRevision(h.service()),previousRevision)
+  assert.equal(h.service().trafficStatuses.some(row=>row.tag),false)
+  assert.deepEqual((await h.transport.readJson({uri:controlUri},bucket,['control'])).value,baseline)
+})
+
+test('candidate-only restores only its own control with CAS and reads back a lost acknowledgement',async()=>{
+  for(const scenario of ['lost-ack','foreign-control','foreign-race','traffic-drift']) {
+    const {h,input,controlUri,baseline,environment}=await candidateOnlyFixture('REL-CANDIDATE-'+scenario.toUpperCase())
+    for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify'])await executeOwnerStage({...input,environment,stage})
+    const original=h.transport.putJson
+    const changeControl=()=>{
+      const row=h.objects.get(controlUri),value=JSON.parse(row.bytes.toString())
+      const {controlSha256:_old,...core}=value;core.inputFingerprint='f'.repeat(64)
+      row.bytes=Buffer.from(canonicalize({...core,controlSha256:sha256(canonicalize(core))})+'\n');row.generation++
+    }
+    if(scenario==='foreign-control')changeControl()
+    if(scenario==='traffic-drift')for(const rows of [h.service().traffic,h.service().trafficStatuses])rows[0].revision='external-active-revision'
+    let writes=0
+    h.transport.putJson=async(uri,value,options)=>{
+      if(uri===controlUri){
+        writes++
+        if(scenario==='foreign-race')changeControl()
+        const result=await original(uri,value,options)
+        if(scenario==='lost-ack')throw Error('UNKNOWN_CONTROL_WRITE')
+        return result
+      }
+      return original(uri,value,options)
+    }
+    const decision=()=>executeOwnerStage({...input,environment,stage:'decision'})
+    if(scenario==='lost-ack'){
+      await decision();assert.equal(writes,1)
+      assert.deepEqual((await h.transport.readJson({uri:controlUri},bucket,['control'])).value,baseline)
+    }else{
+      await assert.rejects(decision(),scenario==='foreign-control'?/CANDIDATE_ONLY_CONTROL_DRIFT/u:scenario==='foreign-race'?/CAS/u:/CANDIDATE_ONLY_TRAFFIC_DRIFT/u)
+      assert.equal(writes,scenario==='foreign-race'?1:0)
+      if(scenario!=='traffic-drift')assert.equal(JSON.parse(h.objects.get(controlUri).bytes.toString()).inputFingerprint,'f'.repeat(64))
+    }
+  }
+})
+
+test('candidate-only refuses a corrupt serving control before creating a candidate',async()=>{
+  const {h,input,controlUri,environment}=await candidateOnlyFixture('REL-CANDIDATE-INVALID-BASE')
+  const row=h.objects.get(controlUri),value=JSON.parse(row.bytes.toString());value.candidateRevision='wrong';row.bytes=Buffer.from(canonicalize(value)+'\n')
+  await assert.rejects(executeOwnerStage({...input,environment,stage:'prepare'}),/CANDIDATE_ONLY_CONTROL_BASELINE_INVALID/u)
+  assert.equal(h.service().trafficStatuses.some(row=>row.tag),false)
+})
+
+test('candidate-only cleanup rejects active-candidate drift instead of changing traffic', async () => {
+  const h=recordedHarness()
+  const {input}=await authorizedRecordedInput(h,'REL-CANDIDATE-ONLY-DRIFT')
+  for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify','decision','activate']) await executeOwnerStage({...input,stage})
+  let switched=false
+  h.transport.setTraffic=async()=>{switched=true;throw Error('UNEXPECTED_TRAFFIC_WRITE')}
+  await assert.rejects(executeOwnerStage({...input,environment:{...input.environment,OWNER_EXECUTION_MODE:'candidate_only'},stage:'rollback'}),/CANDIDATE_ONLY_TRAFFIC_DRIFT/u)
+  assert.equal(switched,false)
+  assert.equal(h.transport.effectiveRevision(h.service()),candidateRevision)
+})
+
 test('build-only continuation revalidates current prerequisites and live baseline before migration', async () => {
   for (const scenario of ['prerequisite','revision','entrypoint']) {
     const h=recordedHarness()

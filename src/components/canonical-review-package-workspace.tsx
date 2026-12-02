@@ -1,5 +1,7 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
@@ -14,7 +16,7 @@ import { normalizePdmApprovalReturnTo } from "@/lib/pdm-review-navigation";
 
 type ShellTarget = { targetKey: ReviewPackageTargetKey; targetId: string; entityType: ReviewPackageEntityType; number: string; identity: Record<string, unknown>; revision: string | null; scope: ReviewPackageScope; markers: ReviewPackageMarkerFacts; evidenceHash: string; fileCount: number; attachmentCount: number };
 export type CanonicalReviewPackageShell = {
-  schemaVersion: "pdm-review-package-v2"; requestId: string; requestKind: string; entityType: ReviewPackageEntityType; entityId: string; rowVersion: number; packageHash: string; submittedAt: string;
+  schemaVersion: "pdm-review-package-v2" | "pdm-review-package-v3"; requestId: string; requestKind: string; entityType: ReviewPackageEntityType; entityId: string; rowVersion: number; packageHash: string; submittedAt: string;
   initialTarget?: Target;
   lifecycle?: ReviewPackageLifecycleBasis | null;
   primaryTargetKey: ReviewPackageTargetKey; root: { id: string; code: string };
@@ -39,12 +41,17 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
   const [loading, setLoading] = useState(!initialShell);
   const [targetLoading, setTargetLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const decisionSending = useRef(false);
+  const decisionKeys = useRef(new Map<string, string>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [comparison, setComparison] = useState<ComparisonData | null>(null);
   const targetRequestRef = useRef(0);
   const normalizedUrlRef = useRef("");
   const compareScrollRef = useRef(0);
+  const compareButtonRef = useRef<HTMLButtonElement>(null);
+  const comparisonRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (comparison) comparisonRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [comparison]);
 
   const loadShell = useCallback(async () => {
     setLoading(true); setError("");
@@ -116,36 +123,72 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
 
   function closeComparison() {
     setComparison(null);
-    requestAnimationFrame(() => window.scrollTo({ top: compareScrollRef.current, behavior: "auto" }));
+    requestAnimationFrame(() => { window.scrollTo({ top: compareScrollRef.current, behavior: "auto" }); compareButtonRef.current?.focus(); });
   }
 
   async function decide(decision: "approve" | "return_for_correction") {
-    if (!shell || busy) return;
+    if (!shell || decisionSending.current || !shell.actions.some(action => action.key === decision)) return;
+    const fingerprint = JSON.stringify([requestId, shell.packageHash, shell.rowVersion, decision]);
+    const key = decisionKeys.current.get(fingerprint) ?? crypto.randomUUID();
+    decisionKeys.current.set(fingerprint, key);
+    decisionSending.current = true;
     setBusy(true); setError("");
-    const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/decisions`, { method: "POST", headers: { "content-type": "application/json", "if-match": `"${shell.rowVersion}"`, "idempotency-key": crypto.randomUUID(), "x-pdm-workbench-contract": contractToken }, body: JSON.stringify({ decision }) });
-    const body = await response.json().catch(() => null); setBusy(false);
-    if (!response.ok) {
-      setError(body?.error === "permission_not_granted"
-        ? "目前帳號沒有此審核的決策權限。請公司管理員確認有效的工作區指派與 approval.request.decide 權限；權限更新後重新整理本頁。"
-        : nestedErrorMessage(body, "審核決策未完成。"));
-      return;
+    try {
+      const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/decisions`, { method: "POST",
+        headers: { "content-type": "application/json", "if-match": `"${shell.rowVersion}"`,
+          "idempotency-key": key, "x-pdm-workbench-contract": contractToken }, body: JSON.stringify({ decision }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(body?.error === "permission_not_granted" || body?.code === "permission_not_granted"
+          ? "目前帳號沒有此審核的決策權限。請公司管理員確認有效的工作區指派與 approval.request.decide 權限；權限更新後重新整理本頁。"
+          : nestedErrorMessage(body, "審核決策未完成。"));
+        return;
+      }
+      if (body?.data?.acknowledged !== true) {
+        setError("尚未收到審核結果，請重試相同操作。");
+        return;
+      }
+      notifyPdmApprovalInboxChanged();
+      router.push(safeReturn);
+    } catch {
+      setError("尚未收到審核結果，請重試相同操作。");
+    } finally {
+      decisionSending.current = false;
+      setBusy(false);
     }
-    router.push(safeReturn);
   }
 
   const activeSummary = targetByKey.get(activeKey as ReviewPackageTargetKey) ?? targets[0] ?? null;
   const drawingIdentities = shell?.matrix.drawings.map((item) => ({ id: item.axisId, number: item.code, detailHref: null, targetId: item.targetKey, markers: targetByKey.get(item.targetKey)?.markers })) ?? [];
   const partIdentities = shell?.matrix.parts.map((item) => ({ id: item.axisId, number: item.code, detailHref: null, targetId: item.targetKey, markers: targetByKey.get(item.targetKey)?.markers })) ?? [];
-  if (loading) return <main className="dev079-workspace-loading" role="status"><LoaderCircle className="spin" size={20} />正在載入不可變審核包...</main>;
-  if (!shell) return <main className="dev079-workspace-state"><h1>審核工作區</h1><p role="alert">{error || "找不到這筆審核包。"}</p><button className="secondary-button" type="button" onClick={() => void loadShell()}><RefreshCcw size={15} />重新載入</button></main>;
+  if (loading) return <main className="dev079-workspace-loading is-fullscreen" role="status"><LoaderCircle className="spin" size={20} />正在載入不可變審核包...</main>;
+  if (!shell) return <main className="dev079-workspace-state is-fullscreen"><h1>審核工作區</h1><p role="alert">{error || "找不到這筆審核包。"}</p><button className="secondary-button" type="button" onClick={() => void loadShell()}><RefreshCcw size={15} />重新載入</button></main>;
 
-  return <main className="dev079-workspace canonical-review-package" data-dev="DEV-101" data-review-schema={shell.schemaVersion}>
-    <header className="dev079-workspace-header"><div className="dev079-workspace-heading"><button className="icon-button" type="button" onClick={() => router.push(safeReturn)} aria-label="返回審核清單"><XCircle size={18} /></button><div><span className="eyebrow">不可變審核包 · {shell.root.code}</span><h1>{activeSummary?.number || shell.root.code}</h1><p>審核者與編輯者共用同一份圖號／料號工作視圖</p></div></div><div className="dev079-workspace-header-actions">{target?.drift.changed ? <button className="icon-button canonical-review-drift-trigger" type="button" onClick={() => void compareTarget()} aria-label="目前資料與送審快照不同；開啟差異比較" title="目前資料與送審快照不同；開啟差異比較"><CircleAlert size={18} /></button> : null}<button className="secondary-button" type="button" onClick={() => void loadShell()}><RefreshCcw size={15} />重新整理</button><span className="canonical-layer is-rd">快照 {shell.packageHash.slice(0, 10)}</span></div></header>
+  const batch = shell.schemaVersion === "pdm-review-package-v3";
+  const submitted = shell.targets.filter(item => item.scope === "submitted");
+  const partCount = batch ? submitted.filter(item => item.entityType === "part").length : 0;
+  const headerActions = <><span className="canonical-layer is-rd" title={`送審快照 ${shell.packageHash}`}>審核中</span><button className="icon-button" type="button" onClick={() => void loadShell()} aria-label="重新整理審核包"><RefreshCcw size={15} /></button></>;
+  const relationView = <RelationMatrixTable rootCode={shell.matrix.rootCode} drawings={drawingIdentities} parts={partIdentities} matrix={shell.matrix.cells} activeTarget={activeSummary ? { entityType: activeSummary.entityType, targetId: activeSummary.targetKey } : undefined} onSelectDrawing={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} onSelectPart={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} showVisualMarkers />;
+  return <main className="dev079-workspace canonical-review-package is-fullscreen" data-dev="DEV-101" data-review-schema={shell.schemaVersion}>
+    {target?.workspace.kind === "drawing" ? null : <header className="dev079-workspace-header"><div className="dev079-workspace-heading"><button className="icon-button" type="button" onClick={() => router.push(safeReturn)} aria-label="返回審核清單"><XCircle size={18} /></button><h1>{activeSummary?.number || shell.root.code}</h1></div><div className="dev079-workspace-header-actions">{headerActions}</div></header>}
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><CircleAlert size={16} />{error}</div> : null}
     {notice ? <div className="dev079-workspace-notice is-success" role="status"><CheckCircle2 size={16} />{notice}</div> : null}
-    <section className="pdm-edit-page-card canonical-review-matrix-card" aria-label="圖料關聯矩陣"><div className="pdm-edit-page-card-heading"><div><span className="eyebrow">關聯矩陣</span><h2>圖號 × 料號</h2></div></div><RelationMatrixTable rootCode={shell.matrix.rootCode} drawings={drawingIdentities} parts={partIdentities} matrix={shell.matrix.cells} activeTarget={activeSummary ? { entityType: activeSummary.entityType, targetId: activeSummary.targetKey } : undefined} onSelectDrawing={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} onSelectPart={(targetKey) => selectTarget(targetKey as ReviewPackageTargetKey)} showVisualMarkers /></section>
-    {comparison ? <ReviewSnapshotCompare snapshot={comparison.snapshot} current={comparison.current} snapshotHash={target?.evidenceHash ?? ""} currentHash={comparison.comparison.currentEvidenceHash} changedSections={comparison.comparison.changedSections} onClose={closeComparison} /> : null}
-    {targetLoading || !target ? <div className="dev079-workspace-loading" role="status"><LoaderCircle className="spin" size={18} />正在載入快照明細...</div> : <CanonicalReviewTargetWorkspace target={target} requestId={requestId} returnTo={safeReturn} rowVersion={shell.rowVersion} actions={shell.actions} />}
-    <footer className="pdm-edit-page-action-dock canonical-review-decision-dock" aria-label="審核決策"><div><span className="eyebrow">{shell.lifecycle?.intent === "first_release" ? "首次發行核准" : shell.lifecycle?.intent === "production_release" ? "量產發行核准" : "審核決策"}</span><small>決策以送審快照為準；伺服器會在核准前重驗送審基準。</small></div><div className="pdm-edit-page-action-dock-actions"><button className="secondary-button" type="button" disabled={busy || !target} onClick={() => void compareTarget()}><CircleAlert size={15} />檢查差異</button><button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button><button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />核准</button></div></footer>
+    {comparison ? <div className="canonical-review-comparison" ref={comparisonRef}><ReviewSnapshotCompare snapshot={comparison.snapshot} current={comparison.current} snapshotHash={target?.evidenceHash ?? ""} currentHash={comparison.comparison.currentEvidenceHash} changedSections={comparison.comparison.changedSections} onClose={closeComparison} /></div> : null}
+    {targetLoading || !target ? <div className="dev079-workspace-loading" role="status"><LoaderCircle className="spin" size={18} />正在載入快照明細...</div> : <div className="canonical-review-content" hidden={Boolean(comparison)} inert={busy}>{target.workspace.kind === "part" ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : null}<CanonicalReviewTargetWorkspace key={target.targetKey} target={target} requestId={requestId} returnTo={safeReturn} rowVersion={shell.rowVersion} actions={shell.actions} relationView={relationView} headerActions={headerActions} /></div>}
+    <footer className="pdm-edit-page-action-dock canonical-review-decision-dock" aria-label="審核決策">
+      {batch ? <details><summary>核准範圍（{submitted.length}）</summary>
+        {submitted.map(item => <button type="button" className="secondary-button" key={item.targetKey} disabled={busy}
+          onClick={() => selectTarget(item.targetKey)}>{item.number}</button>)}</details>
+        : shell.lifecycle?.intent === "first_release" || shell.lifecycle?.intent === "production_release"
+          ? <span>{shell.lifecycle.intent === "first_release" ? "首次發行核准" : "量產發行核准"}</span> : null}
+      <div className="pdm-edit-page-action-dock-actions">
+        <button ref={compareButtonRef} className={`secondary-button${target?.drift.changed ? " canonical-review-drift-trigger" : ""}`}
+          title={target?.drift.changed ? "目前資料與送審快照不同" : undefined} type="button" disabled={busy || !target}
+          onClick={() => void compareTarget()}><CircleAlert size={15} />檢查差異</button>
+        {shell.actions.some(action => action.key === "return_for_correction") ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button> : null}
+        {shell.actions.some(action => action.key === "approve") ? <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />
+          {partCount ? `核准圖面及 ${partCount} 個料號` : "核准"}</button> : null}
+      </div>
+    </footer>
   </main>;
 }

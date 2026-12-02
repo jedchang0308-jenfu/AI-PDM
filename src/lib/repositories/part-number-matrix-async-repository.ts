@@ -1,6 +1,7 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError, canonicalRowKey } from "@/lib/pdm-canonical-workbench-contract";
 import { normalizePartChangePayload, validatePartChangePayload, type PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
+import { splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 
 export const PART_NUMBER_MATRIX_MAX_COLUMNS = 100;
 
@@ -100,7 +101,7 @@ function formalPayload(row: MatrixPartRow): PartChangePayload {
 function parseWorkPayload(value: unknown, baseline: PartChangePayload): PartChangePayload | null {
   if (value === null) return null;
   try {
-    return normalizePartChangePayload(typeof value === "string" ? JSON.parse(value) : value, baseline);
+    return normalizePartChangePayload(splitPartWorkPayload(value).fields, baseline);
   } catch {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號工作資料格式無效，請重新載入", 409);
   }

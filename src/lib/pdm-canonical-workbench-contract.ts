@@ -128,6 +128,7 @@ export type CanonicalRelationMatrixCell = {
   relationType: "manufacturing_basis" | "reference";
 };
 export type CanonicalRelationMatrixProjection = {
+  pendingPartIds?: string[];
   rootId: string;
   rootCode: string;
   matrixEtag: string;
@@ -138,6 +139,12 @@ export type CanonicalRelationMatrixProjection = {
     code: "WORKBENCH_RELATION_SCOPE_INVALID";
     message: string;
   };
+};
+export type DrawingWorkPartSelection = {
+  workId: string;
+  rowVersion: number;
+  drawingNumberId: string;
+  partId: string | null;
 };
 
 type CanonicalDetailBase = {
@@ -159,8 +166,11 @@ export type CanonicalDrawingDetailPresentation = CanonicalLinkedDetailBase & {
 };
 export type CanonicalPartDetailPresentation = CanonicalLinkedDetailBase & {
   kind: "part";
+  approvedDrawingUsage?: { drawingNumber: string; revision: string; revisionId: string; href: string | null }[];
   preview?: CanonicalPreviewProjection;
   previewSourceControl?: {
+    workRowVersion?: number | null;
+    pendingSource?: "custom_image" | "auto" | null;
     settingRowVersion: number;
     canManage: boolean;
     hasPrimaryManufacturingDrawing: boolean;
@@ -295,6 +305,8 @@ export type CanonicalWorkbenchErrorCode =
   | "DRAWING_ROLE_EXTENSION_MISMATCH"
   | "FORMAL_PDF_REQUIRED"
   | "FORMAL_DWG_REQUIRED"
+  | "FORMAL_MANUFACTURING_PART_REQUIRED"
+  | "FORMAL_MANUFACTURING_PART_UNAVAILABLE"
   | "FORMAL_PDF_DUPLICATE"
   | "FORMAL_DWG_DUPLICATE"
   | "WORKBENCH_AUTHORITY_MISMATCH"

@@ -214,6 +214,13 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
         onBack={() => onHistoryRevisionChange(null)}
       /> : <>
        <section><h3>目前資料</h3><DetailFields fields={presentation.fields} /></section>
+       {presentation.kind === "part" && Boolean(presentation.approvedDrawingUsage?.length) && <section>
+         <h3>製造依據圖版</h3>
+         <ul>{presentation.approvedDrawingUsage?.map(usage => <li key={usage.revisionId}>
+           {usage.href ? <a href={usage.href}>{usage.drawingNumber} · 正式版 {usage.revision}</a>
+             : <span>{usage.drawingNumber} · 正式版 {usage.revision}</span>}
+         </li>)}</ul>
+       </section>}
        {detail.data.sectionsPending ? <p role="status"><LoadingIndicator>補充資料載入中…</LoadingIndicator></p> : null}
        {detail.data.sectionsError ? <p role="alert">{detail.data.sectionsError}</p> : null}
        <DetailRecognitionSections detail={detail} />
@@ -246,6 +253,17 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
         )}</ul> : <p className="canonical-empty">目前沒有歷史版次</p>}
       </section> : null}
       </>}
+      {historyRevisionId && presentation.kind === "drawing" ? detail.data.sectionsPending
+        ? <p role="status"><LoadingIndicator>圖料關聯載入中…</LoadingIndicator></p>
+        : detail.data.sectionsError ? <p role="alert">{detail.data.sectionsError}</p>
+        : <CanonicalRelationMatrixSection
+          matrix={presentation.relationMatrix}
+          heading={`${presentation.relationMatrix.rootCode} 目前圖料關聯`}
+          contractToken={detail.meta.contractToken}
+          mode="readonly"
+          onOpenDrawing={onOpenMatrixDrawing}
+          onOpenPart={onOpenMatrixPart}
+        /> : null}
     </div> : null}
   </PdmEntityDetailDrawer>;
 }

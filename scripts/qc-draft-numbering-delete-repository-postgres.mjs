@@ -11,14 +11,20 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import pg from 'pg'
+import { randomBytes } from 'node:crypto'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pgDir = path.join(root, 'db', 'postgres')
-const taskRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aipdm-draft-delete-repo-pg-'))
+// Hosted Windows TEMP can use an 8.3 alias. Build the isolated profile from
+// its real path so the existing no-alias target checks remain intact.
+const taskRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'aipdm-draft-delete-repo-pg-'))
 const cluster = path.join(taskRoot, 'cluster')
+process.env.PDM_DATA_DIR = path.join(taskRoot, 'data')
+process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')
 const log = path.join(taskRoot, 'postgres.log')
 const bin = path.resolve(process.env.PDM_POSTGRES_BIN?.trim() || 'C:\\Program Files\\PostgreSQL\\18\\bin')
 const checks = []
+const apiSandboxId = process.env.DEV132_API_ACCEPTANCE === '1' ? 'dev132-'+randomBytes(8).toString('hex') : null
 const { Client } = pg
 let port
 let started = false
@@ -28,8 +34,8 @@ let database
 function native(name, args) {
   const executable = path.join(bin, process.platform === 'win32' ? `${name}.exe` : name)
   const result = spawnSync(executable, args, { cwd: root, encoding: 'utf8', windowsHide: true,
-    timeout: 45_000, stdio: name === 'pg_ctl' ? 'ignore' : 'pipe' })
-  if (result.error || result.status !== 0) throw new Error(`${name} failed: ${(result.stderr || result.stdout || result.error?.message || '').trim()}`)
+    timeout: name === 'initdb' ? 120_000 : 45_000, stdio: name === 'pg_ctl' ? 'ignore' : 'pipe' })
+  if (result.error || result.status !== 0) throw new Error(`${name} failed${result.error?.code ? ' [' + result.error.code + ']' : ''}: ${(result.stderr || result.stdout || result.error?.message || '').trim()}`)
   return String(result.stdout ?? '').trim()
 }
 
@@ -79,9 +85,19 @@ try {
   native('initdb', ['-D', cluster, '--auth-local=trust', '--auth-host=trust', '--username=postgres', '--encoding=UTF8', '--no-locale', '--no-sync'])
   native('pg_ctl', ['-D', cluster, '-l', log, '-o', `-p ${port} -h 127.0.0.1 -c max_connections=16`, '-w', 'start'])
   started = true
-  const connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`
+  let connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`
   admin = new Client({ connectionString, application_name: 'aipdm-draft-delete-repository-admin' })
   await admin.connect()
+  if (apiSandboxId) {
+    const name = 'jenfu_local_'+apiSandboxId.replaceAll('-','_')
+    assert.match(name,/^jenfu_local_dev132_[a-f0-9]{16}$/)
+    await admin.query(`CREATE DATABASE "${name}"`)
+    await admin.query(`COMMENT ON DATABASE "${name}" IS 'ai-pdm.dev132-api-fixture.v1:${apiSandboxId}'`)
+    await admin.end()
+    connectionString = `postgresql://postgres@127.0.0.1:${port}/${name}`
+    admin = new Client({ connectionString, application_name:'aipdm-dev132-api-fixture-admin' })
+    await admin.connect()
+  }
   await admin.query(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
     CREATE ROLE jenfu_ai_pdm_runtime NOLOGIN;
     CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
@@ -121,10 +137,24 @@ try {
           replace(relation.signature::text,'public.','ai_pdm_core.'));
       END LOOP;
     END $move$`)
+  // The namespace move also replaces these guards. Moving a function alone
+  // leaves historical public-qualified names in its body. Use the exact
+  // production declarations, without pulling unrelated contract catalog views
+  // into this deliberately bounded repository fixture.
+  const namespaceMigration = fs.readFileSync(path.join(pgDir, '062_dev010_neutral_schema_boundary.sql'), 'utf8')
+  for (const name of ['dev079_reject_reconciliation_mutation', 'dev079_enforce_recognition_part_owner']) {
+    const declaration = namespaceMigration.match(new RegExp(`CREATE OR REPLACE FUNCTION ai_pdm_core\\.${name}\\(\\)[\\s\\S]*?\\$function\\$;`))?.[0]
+    assert.ok(declaration, `official namespace guard declaration missing: ${name}`)
+    await admin.query(declaration)
+  }
   await admin.query(fs.readFileSync(path.join(pgDir, '065_dev121_principal_security_subject.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '073_dev121_drawing_recognition_initiator_principal.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '079_dev122_canonical_review_lifecycle.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '082_dev122_openswx_auxiliary_jobs.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '088_dev123_recognition_job_authority.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '102_draft_numbering_delete_terminal_openswx.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '107_dev121_shared_work_review.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
   await admin.query('SET search_path = ai_pdm_core, public')
   const { createAsyncDatabaseClient } = await import(pathToFileURL(path.join(root, 'src/lib/db-async-provider.ts')).href)
   const { AsyncNumberingRepository, readV3OccupiedRootCodes } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/numbering-async-repository.ts')).href)
@@ -195,9 +225,9 @@ try {
   await admin.query(`INSERT INTO ai_pdm_core.drawing_recognition_sessions
       (id,company_id,source_context_type,source_context_id,source_lineage_key,drawing_id,drawing_revision_id,
        source_set_fingerprint,deduplication_key,status,session_purpose,attempt_count,locked_by,locked_at,heartbeat_at,
-       row_version,created_by)
+       row_version,created_by,initiator_principal_id)
     VALUES ('qc-recognition-session',$1,'drawing_revision','qc-revision','qc-canonical-drawing:qc-revision',
-       'qc-canonical-drawing','qc-revision',$2,'qc-recognition-dedup','queued','recognition',0,NULL,NULL,NULL,7,$3)`,
+       'qc-canonical-drawing','qc-revision',$2,'qc-recognition-dedup','queued','recognition',0,NULL,NULL,NULL,7,$3,'qc-principal')`,
   [owner.companyId, 'b'.repeat(64), owner.userId])
   const openswxInitiator = JSON.stringify({ companyId: owner.companyId, principalId: 'qc-principal', pdmUserId: owner.userId,
     employeeId: 'qc-employee', identityIssuer: 'https://issuer.invalid', identitySubject: 'qc-subject',
@@ -282,9 +312,9 @@ try {
       formalized_by=:ownerId, row_version=row_version+1 WHERE id='qc-recognition-session'`, { ownerId: owner.userId })
     await tx.execute(`INSERT INTO ai_pdm_core.drawing_recognition_formalization_events
       (id,session_id,company_id,actor_id,idempotency_key,impact_fingerprint,target_fingerprints_json,
-       applied_changes_json,exclusions_json,result_json)
+       applied_changes_json,exclusions_json,result_json,actor_principal_id)
       VALUES ('qc-formalization-event','qc-recognition-session',:companyId,:ownerId,'qc-formalization',
-       :fingerprint,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb,'{}'::jsonb)`,
+       :fingerprint,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb,'{}'::jsonb,'qc-principal')`,
     { companyId: owner.companyId, ownerId: owner.userId, fingerprint: 'd'.repeat(64) })
   })
 
@@ -493,6 +523,93 @@ try {
   assert.notEqual(reissued.partNumber.id, firstBundle.partNumber.id)
   mark('create, preview permanent bundle deletion, delete, preview new numbering, and recreate match across all three codes')
 
+  const rd = await allocationRepository.createNumberingRecord({ ...bundleInput, coreName: 'RD drawing before part', drawingOnly: true })
+  assert.equal(rd.partNumber, null)
+  const { drawingId, workId } = rd.drawingWork
+  const readWork = await database.queryOne(`SELECT claim.target_label, state.handling FROM drawing_revision_works work
+    JOIN drawing_revision_claims claim ON claim.id = work.target_claim_id
+    JOIN canonical_workbench_states state ON state.work_id = work.id
+    WHERE work.company_id = :company AND work.drawing_id = :drawingId AND work.id = :workId`,
+    { company: owner.companyId, drawingId, workId })
+  assert.deepEqual(readWork, { target_label: '0.1', handling: 'owner' })
+  const partCount = () => database.queryOne('SELECT count(*)::int AS count FROM part_numbers WHERE part_root_id = :id', { id: rd.root.id })
+  assert.deepEqual(await partCount(), { count: 0 })
+  const { requireDrawingReleaseParts } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-scope.ts')).href)
+  await assert.rejects(requireDrawingReleaseParts(database, owner.companyId, drawingId), { code: 'FORMAL_MANUFACTURING_PART_REQUIRED' })
+  const early = { companyId: owner.companyId, rootCode: rd.root.rootCode, createdBy: owner.userId,
+    sourceDrawingWorkId: workId, linkDrawingNumber: rd.drawingNumber.drawingNumber, linkRelationType: 'primary_manufacturing', idempotencyKey: 'rd-first-part' }
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, sourceDrawingWorkId: 'missing-work' }), /DRAWING_WORK_NOT_EDITABLE/)
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, linkDrawingNumber: reissued.drawingNumber.drawingNumber }), /DRAWING_PART_ROOT_MISMATCH/)
+  await assert.rejects(allocationRepository.addPartNumberToRoot({ ...early, sourceDrawingWorkId: undefined, linkDrawingNumber: 'missing-drawing' }), /DRAWING_NUMBER_NOT_FOUND/)
+  assert.deepEqual(await partCount(), { count: 0 })
+  const earlyAllocation = await allocationRepository.addPartNumberToRoot(early)
+  assert.equal(earlyAllocation.partNumber.recordStatus, 'Draft')
+  assert.equal(earlyAllocation.linkedDrawing.id, rd.drawingNumber.id)
+  assert.equal((await allocationRepository.addPartNumberToRoot(early)).partNumber.id, earlyAllocation.partNumber.id)
+  assert.deepEqual(await partCount(), { count: 1 })
+  assert.deepEqual(await database.queryOne('SELECT link_type FROM drawing_part_links WHERE drawing_number_id=:drawing AND part_number_id=:part',
+    { drawing: rd.drawingNumber.id, part: earlyAllocation.partNumber.id }), { link_type: 'primary_manufacturing' })
+  assert.deepEqual((await requireDrawingReleaseParts(database, owner.companyId, drawingId)).map(row => row.id), [earlyAllocation.partNumber.id])
+  await database.transaction(async tx => {
+    await tx.execute("UPDATE drawing_part_links SET link_type='reference' WHERE part_number_id=:id", { id: earlyAllocation.partNumber.id })
+    await assert.rejects(requireDrawingReleaseParts(tx, owner.companyId, drawingId), { code: 'FORMAL_MANUFACTURING_PART_REQUIRED' })
+    await tx.execute("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE part_number_id=:id", { id: earlyAllocation.partNumber.id })
+  })
+  mark('DEV-132 standalone drawing has editable 0.1 and no part; first linked Draft allocation rolls back or replays without duplication')
+
+  const { prepareFormalReleaseParts } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-work.ts')).href)
+  const { PartChangeWorkAsyncRepository } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/part-change-work-async-repository.ts')).href)
+  const prepare = { companyId: owner.companyId, drawingId, ownerUserId: owner.userId, canEditNonOwned: false }
+  await assert.rejects(prepareFormalReleaseParts(database, prepare), { code: 'WORKBENCH_AUTHORITY_MISMATCH' })
+  const [prepared] = await database.transaction(tx => prepareFormalReleaseParts(tx, prepare))
+  assert.equal(prepared.partId, earlyAllocation.partNumber.id)
+  assert.equal(prepared.lifecycle.intent, 'first_release')
+  await database.transaction(tx => new PartChangeWorkAsyncRepository(tx).update(tx, {
+    companyId: owner.companyId, workId: prepared.workId, expectedRowVersion: prepared.workRowVersion,
+    payload: { ...prepared.payload, partName: 'updated before batch submit' }
+  }))
+  const [updated] = await database.transaction(tx => prepareFormalReleaseParts(tx, prepare))
+  assert.equal(updated.workId, prepared.workId)
+  assert.equal(updated.workRowVersion, prepared.workRowVersion + 1)
+  assert.equal(updated.payload.partName, 'updated before batch submit')
+  await assert.rejects(database.transaction(tx => prepareFormalReleaseParts(tx, { ...prepare, ownerUserId: 'other-owner' })), { status: 403 })
+  const retained = await database.queryOne('SELECT owner_user_id, lifecycle_intent FROM part_change_works WHERE id=:id', { id: prepared.workId })
+  assert.deepEqual(retained, { owner_user_id: owner.userId, lifecycle_intent: 'edit' })
+  await database.execute("UPDATE canonical_workbench_states SET handling='review_owner' WHERE work_id=:id", { id: prepared.workId })
+  await assert.rejects(database.transaction(tx => prepareFormalReleaseParts(tx, prepare)), { code: 'WORKBENCH_ROW_VERSION_CONFLICT' })
+  assert.equal((await database.queryOne('SELECT handling FROM canonical_workbench_states WHERE work_id=:id', { id: prepared.workId })).handling, 'review_owner')
+  mark('DEV-132 batch preparation keeps latest Part payload and work version, preserves intent and cannot steal another review or owner')
+
+  const { validateDrawingChangeImpactForWork, hydrateDrawingChangeImpactForWork } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-change-impact.ts')).href)
+  const impactInput = { companyId: owner.companyId, drawingId, revisionId: 'revision-under-test', predecessorRevisionId: 'previous',
+    releasedPartsOnly: true, impact: null, mode: 'submit' }
+  assert.equal(await validateDrawingChangeImpactForWork(database, impactInput), null)
+  assert.equal((await hydrateDrawingChangeImpactForWork(database, impactInput)).relatedParts[0].id, earlyAllocation.partNumber.id)
+  await assert.rejects(validateDrawingChangeImpactForWork(database, { ...impactInput, releasedPartsOnly: false }), { code: 'DRAWING_FFF_INCOMPLETE' })
+  await database.execute("UPDATE part_numbers SET record_status='Released' WHERE company_id=:company AND id=:id", { company: owner.companyId, id: earlyAllocation.partNumber.id })
+  assert.deepEqual(await database.transaction(tx => prepareFormalReleaseParts(tx, prepare)),
+    [{ partId: prepared.partId, masterStatus: 'Released' }])
+  await assert.rejects(validateDrawingChangeImpactForWork(database, impactInput), { code: 'DRAWING_FFF_INCOMPLETE' })
+  const approvedImpact = await validateDrawingChangeImpactForWork(database, { ...impactInput,
+    impact: { formState: 'no_impact', fitState: 'no_impact', functionState: 'no_impact' } })
+  assert.deepEqual(approvedImpact.affectedPartNumberIds, [earlyAllocation.partNumber.id])
+  mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
+
+  const { checkFormalRelease } = await import('./lib/dev132-formal-release-postgres.mjs')
+  const published = await checkFormalRelease(database, allocationRepository, bundleInput, owner)
+  mark('DEV-132 native drawing plus three Parts return on drift, rollback on second Part failure, then publish one exact usage snapshot')
+  const { checkReleasedPartEdit } = await import('./lib/dev132-released-part-postgres.mjs')
+  await checkReleasedPartEdit(database, allocationRepository, owner, published)
+  mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
+  const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
+  await checkRecognitionHandoffPostgres(database, owner, published, allocationRepository)
+  mark('DEV-132 native recognition restores divergent work, rejects drift, rolls back late failure and freezes source-only RD evidence')
+  if (apiSandboxId) {
+    const { checkDev132ApiAcceptance } = await import('./lib/dev132-api-acceptance.mjs')
+    await checkDev132ApiAcceptance({admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})
+    mark('DEV-132 signed local Principal session exercises actual Next API routes and isolated business readback')
+  }
+
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {
   process.stderr.write(`${error.stack || error}\n`)
@@ -505,10 +622,13 @@ try {
     if (port && !(await released(port))) { process.stderr.write(`port ${port} remains occupied after cluster stop\n`); process.exitCode = 1 }
   }
   if (!started || (port && await released(port))) {
-    const resolvedTemp = path.resolve(os.tmpdir())
+    const resolvedTemp = fs.realpathSync.native(os.tmpdir())
     const resolvedTask = path.resolve(taskRoot)
     const relative = path.relative(resolvedTemp, resolvedTask)
-    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) fs.rmSync(resolvedTask, { recursive: true, force: true })
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+      try { fs.rmSync(resolvedTask, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }) }
+      catch (error) { process.stderr.write(`task temp cleanup failed: ${error.code}\n`); process.exitCode = 1 }
+    }
     else { process.stderr.write('task temp root escaped OS temp; retained for inspection\n'); process.exitCode = 1 }
   }
 }

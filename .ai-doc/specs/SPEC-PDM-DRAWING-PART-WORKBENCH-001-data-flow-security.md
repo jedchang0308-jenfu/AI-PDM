@@ -1,5 +1,7 @@
 # SPEC-PDM-DRAWING-PART-WORKBENCH-001 - 圖料工作台資料流與送審安全架構
 
+> 2026-12-02 **DEV-132 目標契約修訂（文件定案，尚未實作／啟用）**：新流程允許研發 Drawing 無 Part；正式圖面送審時全部直接製造關聯 Draft Part 納入同批，取代本文件 2026-08-06 可縮小子集的目標規則。領取正常料號、自動關聯、不可變使用基準及發布後全修改審核以 DEV-132 為準。 詳見[開發文件](DEV-132-rd-part-number-batch-formal-release.md)；本註不改寫既有歷史驗收結果。
+
 Status: DEV-053 multi-part scope amendment implemented locally / production migration gated
 Date: 2026-07-01
 Owner: Dev PM

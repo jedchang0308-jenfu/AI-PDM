@@ -396,15 +396,18 @@ export function softDeleteMasterAttachment(input: {
   const row = selectMasterAttachmentRow(database, entity, input.attachmentId);
   if (!row) throw new Error("MASTER_ATTACHMENT_NOT_FOUND");
   const now = new Date().toISOString();
-  database
+  const removed = database
     .prepare(
       `
       UPDATE file_assets
       SET deleted_at = ?, deleted_by = ?, deleted_reason = ?, updated_at = ?
-      WHERE id = ?
+      WHERE id = ? AND linked_entity_type = ? AND linked_entity_id = ? AND deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM part_numbers part WHERE file_assets.linked_entity_type = 'part_number'
+          AND part.id = file_assets.linked_entity_id AND part.record_status IN ('Released', 'Active'))
     `
     )
-    .run(now, input.deletedBy, normalizeNullableText(input.reason), now, input.attachmentId);
+    .run(now, input.deletedBy, normalizeNullableText(input.reason), now, input.attachmentId, entity.type, entity.id);
+  if (!removed.changes) throw new Error("MASTER_ATTACHMENT_REVIEW_REQUIRED");
   createAuditLog({
     actorId: input.deletedBy,
     action: "numbering.master_attachment.delete",

@@ -19,6 +19,8 @@ import { DrawingRecognitionAsyncRepository } from "../src/lib/repositories/drawi
 import { handoffDrawingRecognitionToPartWorks } from "../src/lib/drawing-recognition-part-work-handoff.ts";
 import { createPlatformActorContext } from "../src/lib/platform-command.ts";
 import { sha256Canonical } from "../src/lib/drawing-recognition-hash.ts";
+import { readDrawingRecognitionReviewProjections } from "../src/lib/drawing-recognition-review-snapshot.ts";
+import { isDrawingRecognitionPartWorkHandoffProjection } from "../src/lib/drawing-recognition-review-projection.ts";
 import { createFixtureDatabase, ids } from "./qc-dev-087-fixtures.mjs";
 
 const root = process.cwd();
@@ -54,6 +56,15 @@ function check(caseId, condition, detail = "") {
 
 function fixture(label, partCount = 3) {
   const database = createFixtureDatabase({ canonical: true });
+  // These are task-owned historical SQLite bindings, never production identities.
+  for (const { id } of database.prepare("SELECT id FROM users").all()) {
+    database.prepare(`INSERT OR IGNORE INTO platform_principal_mappings
+      (platform_principal_id,pdm_user_id,mapping_source,mapping_status) VALUES (?,?,'current_pdm','active')`)
+      .run(actorContext(label, id).principalId, id);
+  }
+  database.prepare(`INSERT OR IGNORE INTO platform_organization_mappings
+    (platform_organization_id,pdm_company_id,mapping_source,mapping_status) VALUES (?,?,'current_pdm','active')`)
+    .run("dev110-fixture-organization", ids.company);
   const parts = [ids.part];
   for (let index = 2; index <= partCount; index += 1) {
     const id = `part-dev110-${label}-${String(index).padStart(3, "0")}`;
@@ -84,7 +95,7 @@ function insertSession(database, sessionId, { status = "review_ready", sourceFin
   if (supersedes) database.prepare("UPDATE drawing_recognition_sessions SET supersedes_session_id = ? WHERE id = ?").run(supersedes, sessionId);
 }
 
-function insertCandidate(database, sessionId, candidateId, { fieldKey = "material", value = "SUS304", scope = "overall", ownerId = null, observationPart = null, reviewState = "accepted" } = {}) {
+function insertCandidate(database, sessionId, candidateId, { fieldKey = "material", value = "SUS304", scope = "overall", ownerId = null, observationPart = null, configurationName = null, rawText = null, reviewState = "accepted" } = {}) {
   database.prepare(`INSERT INTO drawing_recognition_candidates
     (id, session_id, company_id, category, field_key, field_label, proposed_value, normalized_value,
      proposed_owner_type, proposed_owner_id, applicability_scope, variant_status, confidence_band, review_state, group_key)
@@ -110,9 +121,9 @@ function insertCandidate(database, sessionId, candidateId, { fieldKey = "materia
     VALUES (?, ?, ?, ?, 'fixture', '1', 'succeeded', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
     .run(adapterId, sessionId, sourceId, ids.company);
   database.prepare(`INSERT INTO drawing_recognition_observations
-    (id, session_id, source_id, adapter_result_id, company_id, raw_text, raw_value, normalized_value, location_kind, confidence_band, extractor_code, extractor_version, captured_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'text', 'high', 'fixture', '1', CURRENT_TIMESTAMP)`)
-    .run(observationId, sessionId, sourceId, adapterId, ids.company, `${value} ${observationPart}`, value, value);
+    (id, session_id, source_id, adapter_result_id, company_id, raw_text, raw_value, normalized_value, configuration_name, location_kind, confidence_band, extractor_code, extractor_version, captured_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'text', 'high', 'fixture', '1', CURRENT_TIMESTAMP)`)
+    .run(observationId, sessionId, sourceId, adapterId, ids.company, rawText ?? `${value} ${observationPart}`, value, value, configurationName);
   database.prepare(`INSERT INTO drawing_recognition_candidate_observations (candidate_id, observation_id, company_id)
     VALUES (?, ?, ?)`)
     .run(candidateId, observationId, ids.company);
@@ -120,12 +131,12 @@ function insertCandidate(database, sessionId, candidateId, { fieldKey = "materia
 
 function insertWork(database, partId, workId, { payloadPatch = {}, ownerId = ids.owner, handling = "owner", rowVersion = 1 } = {}) {
   const formal = database.prepare(`SELECT p.part_name AS partName, p.item_kind AS itemKind, p.custom_specification AS customSpecification,
-    p.is_universal AS isUniversal, p.bom_usage_policy AS bomUsagePolicy, a.material_code AS materialCode, a.material_label AS materialLabel,
+    p.is_universal AS isUniversal, a.material_code AS materialCode, a.material_label AS materialLabel,
     a.color_code AS colorCode, a.color_label AS colorLabel, a.surface_treatment AS surfaceTreatment, a.variant_note AS variantNote
     FROM part_numbers p LEFT JOIN part_variant_attributes a ON a.part_number_id = p.id WHERE p.id = ?`).get(partId);
   const payload = {
     partName: formal.partName, itemKind: formal.itemKind, customSpecification: formal.customSpecification,
-    isUniversal: Boolean(formal.isUniversal), bomUsagePolicy: formal.bomUsagePolicy,
+    isUniversal: Boolean(formal.isUniversal),
     materialCode: formal.materialCode ?? null, materialLabel: formal.materialLabel ?? null,
     colorCode: formal.colorCode ?? null, colorLabel: formal.colorLabel ?? null,
     surfaceTreatment: formal.surfaceTreatment ?? null, variantNote: formal.variantNote ?? null, ...payloadPatch
@@ -155,6 +166,7 @@ async function runHandoff(client, sessionId, draft = { commonValues: [], overrid
     expectedRowVersion: options.expectedRowVersion ?? Number(scope.session.row_version),
     expectedSourceSetFingerprint: options.expectedSourceSetFingerprint ?? scope.session.source_set_fingerprint,
     expectedRelationScopeFingerprint: options.expectedRelationScopeFingerprint ?? scope.relationScopeFingerprint,
+    expectedWorkScopeFingerprint: options.expectedWorkScopeFingerprint ?? scope.workScopeFingerprint,
     draft,
     metadata: { actor: actorContext(options.key ?? sessionId, options.actorId ?? ids.owner), idempotencyKey: options.idempotencyKey ?? `key-${sessionId}` },
     access: options.access ?? { canCreate: true, canUpdate: true, canEditNonOwned: false },
@@ -183,7 +195,7 @@ async function main() {
     check("R03", scope.parts?.every((part) => part.workPayload === null) === true, "existing Part Work is visible before create");
     const result = await runHandoff(client, session);
     check("R04", result.workMutationCount === 3 && database.prepare("SELECT COUNT(*) count FROM part_change_works").get().count === 3, "canonical atomic create and common expansion");
-    const replay = await runHandoff(client, session, undefined, { idempotencyKey: "key-dev110-r01", expectedRowVersion: 1 });
+    const replay = await runHandoff(client, session, undefined, { idempotencyKey: "key-dev110-r01", expectedRowVersion: 1, expectedWorkScopeFingerprint: scope.workScopeFingerprint });
     check("R05", replay.reusedFromCommandReceipt === true && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events WHERE session_id=?").get(session).count === 1, "one v2 event and idempotent replay");
     const event = database.prepare("SELECT id,result_json FROM drawing_recognition_formalization_events WHERE session_id=?").get(session);
     const targets = JSON.parse(event.result_json).targets;
@@ -195,11 +207,13 @@ async function main() {
 
   await withFixture("merge", async ({ database, client, parts }) => {
     const workId = "dev110-r07-work";
-    insertWork(database, parts[0], workId, { payloadPatch: { customSpecification: "保留規格" } });
+    insertWork(database, parts[0], workId, { payloadPatch: { customSpecification: "保留規格", previewChange: { baseVersion: 3, fileAssetId: null } } });
     const session = "dev110-r07"; insertSession(database, session); insertCandidate(database, session, "dev110-r07-finish", { fieldKey: "surface_finish", value: "噴砂" });
     const result = await runHandoff(client, session);
     const payload = JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id=?").get(workId).proposed_payload);
-    check("R07", result.workMutationCount === 3 && payload.customSpecification === "保留規格" && payload.surfaceTreatment === "噴砂", `existing editable work merge preserves non-target fields (${JSON.stringify({ result, payload })})`);
+    check("R07", result.workMutationCount === 3 && payload.customSpecification === "保留規格" && payload.surfaceTreatment === "噴砂"
+      && payload.previewChange?.baseVersion === 3 && payload.previewChange.fileAssetId === null,
+      `existing editable work merge preserves non-target fields and staged preview changes (${JSON.stringify({ result, payload })})`);
   });
 
   await withFixture("conflicts", async ({ database, client, parts }) => {
@@ -270,8 +284,9 @@ async function main() {
 
   await withFixture("idempotency-amendment", async ({ database, client }) => {
     const session = "dev110-r16"; insertSession(database, session); insertCandidate(database, session, "candidate-dev110-r16");
+    const before = await readScope(client, session);
     const first = await runHandoff(client, session, undefined, { idempotencyKey: "dev110-same-key" });
-    const replay = await runHandoff(client, session, undefined, { idempotencyKey: "dev110-same-key", expectedRowVersion: 1 });
+    const replay = await runHandoff(client, session, undefined, { idempotencyKey: "dev110-same-key", expectedRowVersion: 1, expectedWorkScopeFingerprint: before.workScopeFingerprint });
     await assert.rejects(() => runHandoff(client, session, { commonValues: [{ fieldKey: "material", intent: "value", value: "SUS301" }], overrides: [] }, { idempotencyKey: "dev110-same-key" }), /IDEMPOTENCY|COMMAND|payload|receipt/i);
     const assetHash = "dev110-amendment-source-hash";
     database.prepare(`INSERT INTO file_assets (id,file_name,file_ext,mime_type,file_size,content_hash,linked_entity_type,linked_entity_id,document_category) VALUES ('asset-dev110-amendment','amendment.pdf','pdf','application/pdf',1,?,'drawing_number',?,'drawing')`).run(assetHash, ids.drawingNumber);
@@ -290,10 +305,131 @@ async function main() {
       && database.prepare("SELECT COUNT(*) count FROM part_variant_attributes").get().count === 0, "idempotent replay/payload mismatch guard and amendment successor lineage preserve formal masters");
   });
 
+  await withFixture("restore-formal-baseline", async ({ database, client, parts }) => {
+    database.prepare("INSERT INTO part_variant_attributes(part_number_id,material_label) VALUES (?, 'SUS304')").run(parts[0]);
+    insertWork(database, parts[0], "dev132-restore-work", { payloadPatch: { materialLabel: "SUS316" } });
+    const session = "dev132-restore";
+    insertSession(database, session); insertCandidate(database, session, "dev132-restore-candidate");
+    const draft = { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "use_recognition" }] };
+    const result = await runHandoff(client, session, draft);
+    const readMaterial = () => JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id='dev132-restore-work'").get().proposed_payload).materialLabel;
+    const link = database.prepare("SELECT before_value,after_value FROM drawing_recognition_formalization_links WHERE event_id=? AND target_id=?").get(result.eventId, parts[0]);
+    check("R17", readMaterial() === "SUS304" && result.targets.find(target => target.partId === parts[0]).result === "updated"
+      && link.before_value === "SUS316" && link.after_value === "SUS304", "restoring the formal value changes divergent work and records the actual 316-to-304 transition");
+    insertSession(database, "dev132-already-304"); insertCandidate(database, "dev132-already-304", "dev132-already-304-candidate");
+    const replay = await runHandoff(client, "dev132-already-304", draft);
+    const noChanges = JSON.parse(database.prepare("SELECT applied_changes_json FROM drawing_recognition_formalization_events WHERE id=?").get(replay.eventId).applied_changes_json);
+    check("R18", replay.workMutationCount === 0 && noChanges.length === 0 && readMaterial() === "SUS304", "matching work has zero actual changes");
+    await assert.rejects(() => runHandoff(client, session, draft, { idempotencyKey: "dev132-closed-session-new-request" }), error => error.code === "RECOGNITION_HANDOFF_NOT_READY");
+    check("R26", database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events WHERE session_id=?").get(session).count === 1,
+      "a new request against an already formalized session requires an amendment; completed request retries still use the original receipt");
+  });
+
+  await withFixture("restore-rollback", async ({ database, client, parts }) => {
+    database.prepare("INSERT INTO part_variant_attributes(part_number_id,material_label) VALUES (?, 'SUS304')").run(parts[0]);
+    const before = insertWork(database, parts[0], "dev132-rollback-work", { payloadPatch: { materialLabel: "SUS316" } });
+    const session = "dev132-rollback";
+    insertSession(database, session); insertCandidate(database, session, "dev132-rollback-candidate");
+    await assert.rejects(() => runHandoff(client, session, { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "use_recognition" }] },
+      { faultInjector: point => { if (point === "before_session") throw new Error("DEV132_RESTORE_ROLLBACK"); } }), /DEV132_RESTORE_ROLLBACK/);
+    const work = database.prepare("SELECT proposed_payload,row_version FROM part_change_works WHERE id='dev132-rollback-work'").get();
+    check("R19", JSON.stringify(JSON.parse(work.proposed_payload)) === JSON.stringify(before) && work.row_version === 1
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count === 0
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_links").get().count === 0, "late failure rolls back restored work and all success evidence");
+  });
+
+  await withFixture("ignore-and-literals", async ({ database, client, parts }) => {
+    const session = "dev132-decisions"; insertSession(database, session);
+    for (const fieldKey of ["material", "color", "surface_finish", "variant_note"]) {
+      insertCandidate(database, session, `dev132-ignore-${fieldKey}`, { fieldKey, value: "discard", reviewState: "ignored" });
+      insertCandidate(database, session, `dev132-defer-${fieldKey}`, { fieldKey, value: "later", reviewState: "deferred" });
+    }
+    const empty = await runHandoff(client, session);
+    insertSession(database, "dev132-literals");
+    insertCandidate(database, "dev132-literals", "dev132-literal-tbd", { fieldKey: "material", value: "TBD" });
+    insertCandidate(database, "dev132-literals", "dev132-literal-none", { fieldKey: "surface_finish", value: "無" });
+    const literal = await runHandoff(client, "dev132-literals");
+    const payloads = database.prepare("SELECT proposed_payload FROM part_change_works").all().map(row => JSON.parse(row.proposed_payload));
+    check("R20", empty.workMutationCount === 0 && literal.workMutationCount === parts.length
+      && payloads.every(payload => payload.materialLabel === "TBD" && payload.surfaceTreatment === "無" && payload.colorLabel === null && payload.variantNote === null), "human ignored/deferred decisions exclude all four fields; accepted TBD and 無 remain literal values");
+  });
+
+  await withFixture("source-choice", async ({ database, client, parts }) => {
+    const session = "dev132-source-choice"; insertSession(database, session);
+    insertCandidate(database, session, "dev132-choice-a", { value: "SUS304", scope: "per_part", ownerId: parts[0] });
+    insertCandidate(database, session, "dev132-choice-b", { value: "SUS316", scope: "per_part", ownerId: parts[0] });
+    await assert.rejects(() => runHandoff(client, session), error => error.code === "RECOGNITION_HANDOFF_OWNER_UNRESOLVED");
+    assert.equal(database.prepare("SELECT COUNT(*) count FROM part_change_works").get().count, 0);
+    const result = await runHandoff(client, session, { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304" }] });
+    const work = database.prepare("SELECT proposed_payload FROM part_change_works WHERE part_id=?").get(parts[0]);
+    check("R21", result.workMutationCount === 1 && JSON.parse(work.proposed_payload).materialLabel === "SUS304"
+      && database.prepare("SELECT candidate_id FROM drawing_recognition_formalization_links WHERE event_id=?").get(result.eventId).candidate_id === "dev132-choice-a", "different values require a human choice, with no implicit last-write winner");
+  });
+
+  await withFixture("rd-draft-scope", async ({ database, client, parts }) => {
+    database.prepare("UPDATE part_numbers SET record_status='Draft' WHERE id=?").run(parts[0]);
+    database.prepare("DELETE FROM canonical_workbench_states WHERE canonical_entity_id=? AND data_layer='part_formal'").run(parts[0]);
+    insertWork(database, parts[0], "dev132-draft-work");
+    const session = "dev132-rd-draft"; insertSession(database, session);
+    insertCandidate(database, session, "dev132-config-material", { value: "不鏽鋼SUS304", scope: "per_part", ownerId: parts[0], observationPart: "展開", configurationName: "展開", rawText: "不鏽鋼SUS304" });
+    const source = await new DrawingRecognitionAsyncRepository(client).readCurrentSourceBasis({ companyId: ids.company, sourceContextType: "drawing_number", sourceContextId: ids.drawingNumber });
+    database.prepare("UPDATE drawing_recognition_sessions SET source_set_fingerprint=? WHERE id=?").run(source.sourceSetFingerprint, session);
+    const scope = await readScope(client, session);
+    const result = await runHandoff(client, session);
+    check("R22", scope.parts.some(part => part.id === parts[0]) && result.targets.find(target => target.partId === parts[0]).result === "updated"
+      && JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id='dev132-draft-work'").get().proposed_payload).materialLabel === "不鏽鋼SUS304",
+      "RD Draft uses its current work; verified explicit Part resolves configuration-only evidence without a canonical Part token");
+  });
+
+  await withFixture("work-version-drift", async ({ database, client, parts }) => {
+    insertWork(database, parts[0], "dev132-drift-work", { payloadPatch: { materialLabel: "SUS316" } });
+    const session = "dev132-work-drift"; insertSession(database, session); insertCandidate(database, session, "dev132-drift-candidate");
+    const scope = await readScope(client, session);
+    database.prepare("UPDATE part_change_works SET proposed_payload=json_set(proposed_payload,'$.materialLabel','SUS201'),row_version=row_version+1 WHERE id='dev132-drift-work'").run();
+    await assert.rejects(() => runHandoff(client, session, { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "use_recognition" }] },
+      { expectedWorkScopeFingerprint: scope.workScopeFingerprint }), error => error.code === "RECOGNITION_HANDOFF_WORK_CONFLICT");
+    check("R23", JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id='dev132-drift-work'").get().proposed_payload).materialLabel === "SUS201"
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count === 0, "stale conflict choices cannot overwrite a newer Part work; zero success events");
+  });
+
+  await withFixture("snapshot-event-basis", async ({ database, client }) => {
+    const session = "dev132-snapshot-event"; insertSession(database, session); insertCandidate(database, session, "dev132-snapshot-candidate");
+    const basis = (await readScope(client, session)).relationScopeFingerprint;
+    const result = await runHandoff(client, session);
+    database.prepare("UPDATE drawing_recognition_sessions SET source_context_type='drawing_revision',source_context_id=?,drawing_revision_id=? WHERE id=?").run(ids.rdRevision, ids.rdRevision, session);
+    const read = async () => (await readDrawingRecognitionReviewProjections(client, { companyId: ids.company, targets: [{ drawingId: ids.drawing, revisionId: ids.rdRevision }], selection: "formalized" })).get(`${ids.drawing}:${ids.rdRevision}`);
+    const first = await read();
+    assert.equal(first.handoff.relationScopeFingerprint, basis);
+    assert.equal(first.handoff.eventId, result.eventId);
+    database.prepare("DELETE FROM drawing_part_links WHERE drawing_number_id=?").run(ids.drawingNumber);
+    const after = await read();
+    check("R24", after.handoff.relationScopeFingerprint === basis && isDrawingRecognitionPartWorkHandoffProjection(after.handoff), "snapshot uses the event target fingerprints even after live relations change");
+    const missing = { ...after.handoff, relationScopeFingerprint: "" };
+    check("R25", !isDrawingRecognitionPartWorkHandoffProjection(missing)
+      && isDrawingRecognitionPartWorkHandoffProjection(missing, { allowHistoricalMissingFingerprint: true })
+      && !isDrawingRecognitionPartWorkHandoffProjection({ ...missing, relationScopeFingerprint: "  " }), "missing historical basis remains readable, but blank/whitespace fails new submission integrity; immutable events are not rewritten");
+  });
+
+  await withFixture("source-only-review", async ({ database, client }) => {
+    const session = "dev132-source-only-review"; insertSession(database, session);
+    database.prepare("UPDATE drawing_recognition_sessions SET source_context_type='drawing_revision',source_context_id=?,drawing_revision_id=? WHERE id=?").run(ids.rdRevision,ids.rdRevision,session);
+    database.prepare("UPDATE drawing_part_links SET link_type='reference' WHERE drawing_number_id=?").run(ids.drawingNumber);
+    insertCandidate(database,session,"dev132-source-only-304",{value:"不鏽鋼SUS304",scope:"per_part",reviewState:"proposed"});
+    insertCandidate(database,session,"dev132-source-only-tbd",{value:"TBD",scope:"per_part",reviewState:"proposed"});
+    const input = {companyId:ids.company,targets:[{drawingId:ids.drawing,revisionId:ids.rdRevision}],selection:"formalized",includeUnlinkedPartEvidence:true};
+    const key = `${ids.drawing}:${ids.rdRevision}`;
+    const projected = (await readDrawingRecognitionReviewProjections(client,input)).get(key);
+    assert.equal(projected.session.evidenceOnly,true);
+    assert.deepEqual(projected.candidateDecisions.map(candidate=>candidate.proposedValue).sort(),["TBD","不鏽鋼SUS304"].sort());
+    database.prepare("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE drawing_number_id=?").run(ids.drawingNumber);
+    check("R27", !(await readDrawingRecognitionReviewProjections(client,input)).has(key)
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count===0,
+      "unlinked RD preserves raw evidence in its review projection without pretending a Part write; adding a manufacturing Part restores the handoff requirement");
+  });
   if (failures.length) throw new Error(`DEV-110 repository failures: ${JSON.stringify(failures)}`);
-  const report = { runner: "repository", status: "PASS", denominator: 16, checks, runtimeDeclaration: { project: root, purpose: "DEV-110 isolated SQLite repository/transaction evidence", port: null, PDM_DATA_DIR: dataDir, PDM_REPOSITORY_DIR: repositoryDir, cleanupVerified: true } };
+  const report = { runner: "repository", status: "PASS", denominator: 27, checks, runtimeDeclaration: { project: root, purpose: "DEV-110 isolated SQLite repository/transaction evidence", port: null, PDM_DATA_DIR: dataDir, PDM_REPOSITORY_DIR: repositoryDir, cleanupVerified: true } };
   fs.writeFileSync(path.join(evidenceDir, "repository.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  console.log("DEV-110 repository QC PASS (R01-R16)");
+  console.log("DEV-110 repository QC PASS (R01-R27)");
 }
 
 try {

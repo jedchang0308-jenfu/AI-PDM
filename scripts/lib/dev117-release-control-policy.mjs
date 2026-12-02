@@ -4,6 +4,7 @@ const H64 = /^[a-f0-9]{64}$/u
 export const RELEASE_MODES = Object.freeze([
   'full_release',
   'build_only',
+  'candidate_only',
   'one_time_cutover',
   'special_recovery',
   'program_only',
@@ -39,6 +40,7 @@ export function classifyReleaseMode({ intent = {}, executionMode = 'full_release
   if (intent.appliedMigrationContinuation || intent.postAbortLedgerReadbackRef || intent.unlinkedProfileCleanupRef) return 'special_recovery'
   if (cutover === true) return 'one_time_cutover'
   if (executionMode === 'build_only') return 'build_only'
+  if (executionMode === 'candidate_only') return 'candidate_only'
   if (executionMode !== 'full_release') fail('RELEASE_EXECUTION_MODE_INVALID')
   return 'full_release'
 }
@@ -56,7 +58,7 @@ export function requiresPrincipalOnlyRuntimeAuthority(intent = {}) {
 export function assertDailyReleaseMode({ mode, workflowRef = '', requiredWorkflowRef = null } = {}) {
   if (requiredWorkflowRef !== null && workflowRef !== requiredWorkflowRef) fail('DAILY_RELEASE_WORKFLOW_CONTEXT_INVALID')
   const dailyWorkflow = requiredWorkflowRef !== null || /\/deploy-ai-pdm-independent-production\.yml@refs\/heads\/main$/u.test(String(workflowRef))
-  if (dailyWorkflow && !['full_release', 'build_only'].includes(mode)) fail('SPECIAL_RELEASE_MODE_OUTSIDE_DAILY_PATH', mode)
+  if (dailyWorkflow && !['full_release', 'build_only', 'candidate_only'].includes(mode)) fail('SPECIAL_RELEASE_MODE_OUTSIDE_DAILY_PATH', mode)
   return true
 }
 

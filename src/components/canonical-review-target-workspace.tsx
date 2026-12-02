@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { CanonicalChangeWorkspace } from "@/components/canonical-change-workspace";
 import { CanonicalDrawingChangeWorkspace, type DrawingWorkspacePayload } from "@/components/canonical-drawing-change-workspace";
 import type { ReviewPackageTarget } from "@/lib/pdm-review-package-contract";
@@ -10,7 +11,9 @@ function text(value: string | null) { return value || undefined; }
  * The only review-package adapter allowed to translate immutable evidence into
  * the domain workspaces. It owns no fetch, navigation or decision behavior.
  */
-export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, rowVersion, actions }: {
+export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, rowVersion, actions, relationView, headerActions }: {
+  relationView?: ReactNode;
+  headerActions?: ReactNode;
   target: ReviewPackageTarget;
   requestId: string;
   returnTo: string;
@@ -46,9 +49,16 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
       affectedParts: snapshot.affectedParts ?? [],
       interaction: { mode: "review_decide" as const, basisState: "current" as const, canMutateContent: false, canSubmit: false, canCancel: false, canApprove: true, canReturn: true, reasonCode: null }
     } satisfies DrawingWorkspacePayload;
-    return <CanonicalDrawingChangeWorkspace initialData={initialData} reviewRequestId={requestId} returnTo={returnTo} snapshotMode suppressFooter embedded fileReadContext="review_package" />;
+    return <CanonicalDrawingChangeWorkspace initialData={initialData} reviewRequestId={requestId} returnTo={returnTo} snapshotMode suppressFooter contained relationView={relationView} headerActions={headerActions} fileReadContext="review_package" />;
   }
 
+  const pendingIds = (entries: unknown) => new Set(Array.isArray(entries)
+    ? entries.flatMap(file =>
+      file && typeof file === "object" && !Array.isArray(file) && typeof file.id === "string" ? [file.id] : [])
+    : []);
+  const pendingRemovals = pendingIds(snapshot.payload.attachmentRemovals);
+  const pendingRestorations = pendingIds(snapshot.payload.attachmentRestorations);
+  const pendingAdditions = pendingIds(snapshot.payload.attachmentAdditions);
   return <CanonicalChangeWorkspace
     entityType="part"
     entityId={snapshot.entityId}
@@ -69,6 +79,11 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
         file_name: file.fileName,
         display_name: file.displayName,
         role: file.role,
+        pending_removal: pendingRemovals.has(file.id),
+        pending_restoration: pendingRestorations.has(file.id),
+        pending_addition: pendingAdditions.has(file.id),
+        pending_preview: Boolean(snapshot.payload.previewChange && typeof snapshot.payload.previewChange === "object" &&
+          "fileAssetId" in snapshot.payload.previewChange && snapshot.payload.previewChange.fileAssetId === file.id),
         mime_type: file.mimeType,
         file_size: file.fileSize
       })),

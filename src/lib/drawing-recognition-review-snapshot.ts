@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { readRecognitionManufacturingDrawingIds } from "@/lib/drawing-recognition-source-evidence";
 import {
   canonicalRecognitionFieldLabel,
   canonicalizeRecognitionSemantics,
@@ -101,7 +102,7 @@ type PartOwnerTargetRow = {
   owner_source: RecognitionPartOwnerTarget["source"];
 };
 
-type HandoffEventRow = { session_id: string; result_json: string };
+type HandoffEventRow = { id: string; session_id: string; result_json: string; target_fingerprints_json: string | Record<string, unknown> };
 
 function list(prefix: string, values: string[]) {
   return {
@@ -185,7 +186,8 @@ function projectionFor(
   candidateRows: CandidateRow[],
   observations: ObservationRow[],
   partOwnerTargets: RecognitionPartOwnerTarget[],
-  handoffEvent?: HandoffEventRow | null
+  handoffEvent?: HandoffEventRow | null,
+  evidenceOnly = false
 ): DrawingRecognitionReviewProjectionBody {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const observationsByCandidate = new Map<string, ObservationRow[]>();
@@ -215,21 +217,30 @@ function projectionFor(
       observations: (observationsByCandidate.get(candidate.id) ?? []).map((observation) => mapObservation(observation, candidate.id, sourceById.get(observation.source_id)))
     };
   });
-  const fields = projectDrawingRecognitionReviewFields(reviewScopes(candidateDecisions), candidateDecisions, { partOwnerTargets });
+  let fields = projectDrawingRecognitionReviewFields(reviewScopes(candidateDecisions), candidateDecisions, { partOwnerTargets });
   let handoff: DrawingRecognitionPartWorkHandoffProjection | null = null;
   if (handoffEvent) {
     try {
       const parsed = JSON.parse(handoffEvent.result_json) as Record<string, unknown>;
+      const fingerprints = parseJsonValue<Record<string, unknown>>(handoffEvent.target_fingerprints_json, {});
       if (parsed.schemaVersion === 2 && (parsed.destinationKind === "part_work" || parsed.destination === "part_work")) {
         const targets = Array.isArray(parsed.targets) ? parsed.targets : [];
         handoff = {
           schemaVersion: 2,
           destination: "part_work",
-          relationScopeFingerprint: typeof parsed.relationScopeFingerprint === "string" ? parsed.relationScopeFingerprint : "",
+          relationScopeFingerprint: typeof fingerprints.relationScopeFingerprint === "string" ? fingerprints.relationScopeFingerprint.trim() : "",
           eligiblePartCount: Number(parsed.eligiblePartCount ?? 0),
           workMutationCount: Number(parsed.workMutationCount ?? 0),
           unchangedCount: Number(parsed.unchangedCount ?? 0),
-          eventId: typeof parsed.eventId === "string" ? parsed.eventId : handoffEvent.session_id,
+          eventId: handoffEvent.id,
+          ...(Array.isArray(fingerprints.ownerAssignments) ? {ownerAssignments:fingerprints.ownerAssignments.map(value=>{
+            const assignment = value && typeof value === "object" ? value as Record<string,unknown> : {};
+            const partId = typeof assignment.partId === "string" ? assignment.partId : "";
+            const target = targets.find(value=>value && typeof value === "object" && value.partId===partId) as Record<string,unknown> | undefined;
+            const part = Array.isArray(fingerprints.parts) ? fingerprints.parts.find(value=>value && typeof value === "object" && value.id===partId) as Record<string,unknown> | undefined : undefined;
+            return {candidateId:typeof assignment.candidateId === "string" ? assignment.candidateId : "",partId,
+              partNumber:typeof target?.partNumber === "string" ? target.partNumber : "",recordStatus:typeof part?.recordStatus === "string" ? part.recordStatus : ""};
+          })} : {}),
           targets: targets.filter((target): target is Record<string, unknown> => Boolean(target && typeof target === "object")).map((target) => ({
             partId: String(target.partId ?? ""), partNumber: String(target.partNumber ?? ""),
             result: ["created", "updated", "already_current", "already_in_work"].includes(String(target.result)) ? String(target.result) as DrawingRecognitionPartWorkHandoffProjection["targets"][number]["result"] : "already_current",
@@ -238,6 +249,14 @@ function projectionFor(
         };
       }
     } catch { handoff = null; }
+  }
+  if (handoff?.ownerAssignments?.length) {
+    const assignments = new Map(handoff.ownerAssignments.map(entry=>[entry.candidateId,entry]));
+    const decisions = candidateDecisions.map(candidate=>assignments.has(candidate.id)
+      ? {...candidate,proposedOwnerType:"part_number",proposedOwnerId:assignments.get(candidate.id)!.partId} : candidate);
+    const frozenIds = new Set(handoff.ownerAssignments.map(entry=>entry.partId));
+    const frozenOwners: RecognitionPartOwnerTarget[] = handoff.ownerAssignments.map(entry=>({id:entry.partId,partNumber:entry.partNumber,recordStatus:entry.recordStatus,source:"context"}));
+    fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions),decisions,{partOwnerTargets:[...partOwnerTargets.filter(entry=>!frozenIds.has(entry.id)),...frozenOwners]});
   }
   return {
     schemaVersion: DRAWING_RECOGNITION_REVIEW_PROJECTION_SCHEMA,
@@ -251,6 +270,7 @@ function projectionFor(
       sessionPurpose: session.session_purpose ?? "recognition",
       evidenceOriginSessionId: session.evidence_origin_session_id ?? null,
       status: session.status,
+      ...(evidenceOnly ? { evidenceOnly: true as const } : {}),
       rowVersion: Number(session.row_version),
       warningCount: Number(session.warning_count),
       conflictCount: fields.filter((field) => field.conflictState === "conflict").length,
@@ -283,7 +303,7 @@ function projectionFor(
 /** Batch, zero-write snapshot read. Sessions are matched to the exact Drawing revision, never latest-by-Drawing. */
 export async function readDrawingRecognitionReviewProjections(
   client: AsyncDatabaseClient,
-  input: { companyId: string; targets: Array<{ drawingId: string; revisionId: string }>; selection?: "current" | "formalized" }
+  input: { companyId: string; targets: Array<{ drawingId: string; revisionId: string }>; selection?: "current" | "formalized"; includeUnlinkedPartEvidence?: boolean }
 ) {
   const targets = [...new Map(input.targets.map((target) => [sessionKey(target.drawingId, target.revisionId), target])).values()];
   const result = new Map<string, DrawingRecognitionReviewProjectionBody>();
@@ -302,15 +322,18 @@ export async function readDrawingRecognitionReviewProjections(
   );
   const targetKeys = new Set(targets.map((target) => sessionKey(target.drawingId, target.revisionId)));
   const selected = new Map<string, SessionRow>();
+  const manufacturingDrawings = input.includeUnlinkedPartEvidence
+    ? await readRecognitionManufacturingDrawingIds(client, input.companyId, drawingIds) : null;
   for (const session of sessions) {
     if (!session.drawing_id || !session.drawing_revision_id) continue;
     const key = sessionKey(session.drawing_id, session.drawing_revision_id);
     if (!targetKeys.has(key) || selected.has(key)) continue;
-    // Embedded workbench reads the current open successor.  Review packages
-    // explicitly request the last formalized leaf, so an unsent amendment can
-    // never leak into an immutable submitted snapshot.
+    // Submitted Part changes use the last formalized leaf. Without a
+    // manufacturing Part, a review may freeze source text without claiming
+    // any Part mutation; the package readiness guard verifies that distinction.
     const eligibleStatuses = input.selection === "formalized"
-      ? ["formalized"]
+      ? input.includeUnlinkedPartEvidence && !manufacturingDrawings?.has(session.drawing_id)
+        ? ["review_ready", "extraction_partial", "ready_to_formalize", "formalized"] : ["formalized"]
       : ["queued", "extracting", "review_ready", "extraction_partial", "ready_to_formalize", "formalized"];
     if (eligibleStatuses.includes(session.status)) {
       selected.set(key, session);
@@ -346,7 +369,7 @@ export async function readDrawingRecognitionReviewProjections(
       JOIN number_candidate_reservations reservation ON reservation.id = draft.candidate_reservation_id
         AND reservation.company_id = drawing.company_id AND reservation.reservation_state = 'active'
       WHERE drawing.company_id = :companyId AND drawing.id IN (${drawingList.sql})`, { companyId: input.companyId, ...drawingList.params }),
-    client.query<HandoffEventRow>(`SELECT session_id, result_json FROM drawing_recognition_formalization_events WHERE company_id = :companyId AND session_id IN (${sessionList.sql})`, sessionParams)
+    client.query<HandoffEventRow>(`SELECT id, session_id, result_json, target_fingerprints_json FROM drawing_recognition_formalization_events WHERE company_id = :companyId AND session_id IN (${sessionList.sql})`, sessionParams)
   ]);
   const handoffBySession = new Map(handoffEvents.map((event) => [event.session_id, event]));
   const partOwnerTargetsByDrawing = new Map<string, RecognitionPartOwnerTarget[]>();
@@ -370,7 +393,8 @@ export async function readDrawingRecognitionReviewProjections(
       sessionCandidates,
       observations.filter((observation) => observation.session_id === evidenceSessionId && candidateIds.has(observation.candidate_id)),
       session.drawing_id ? partOwnerTargetsByDrawing.get(session.drawing_id) ?? [] : [],
-      handoffBySession.get(session.id) ?? null
+      handoffBySession.get(session.id) ?? null,
+      Boolean(input.includeUnlinkedPartEvidence && !manufacturingDrawings?.has(session.drawing_id!))
     ));
   }
   return result;

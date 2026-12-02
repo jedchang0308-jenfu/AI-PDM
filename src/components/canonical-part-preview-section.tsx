@@ -6,6 +6,8 @@ import type { CanonicalPreviewProjection } from "@/lib/pdm-canonical-preview";
 import type { PartPreviewMutationResult } from "@/lib/pdm-part-preview";
 
 type PreviewControl = {
+  workRowVersion?: number | null;
+  pendingSource?: "custom_image" | "auto" | null;
   settingRowVersion: number;
   canManage: boolean;
   hasPrimaryManufacturingDrawing: boolean;

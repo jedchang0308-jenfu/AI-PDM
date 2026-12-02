@@ -33,6 +33,10 @@ export function PartPreviewSourceControl({
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const uploadKeys = useRef(new WeakMap<File, { version: string; key: string }>());
+  const resetKey = useRef<{ version: string; key: string } | null>(null);
+  const version = JSON.stringify([control.settingRowVersion, control.workRowVersion ?? null]);
 
   const upload = async (file: File) => {
     setError("");
@@ -46,14 +50,20 @@ export function PartPreviewSourceControl({
       const form = new FormData();
       form.set("file", file);
       form.set("expectedRowVersion", String(control.settingRowVersion));
+      if (control.workRowVersion != null) form.set("expectedWorkVersion", String(control.workRowVersion));
+      const prior = uploadKeys.current.get(file);
+      const key = prior?.version === version ? prior.key : crypto.randomUUID();
+      uploadKeys.current.set(file, { version, key });
       const response = await fetch(`/api/parts/${encodeURIComponent(partNumber)}/preview-image`, {
         method: "POST",
         cache: "no-store",
-        headers: { "idempotency-key": crypto.randomUUID() },
+        headers: { "idempotency-key": key },
         body: form
       });
       const body = await response.json().catch(() => null) as ApiBody | null;
       if (!response.ok || !body?.data) throw new Error(apiError(body, "預覽圖更新失敗"));
+      uploadKeys.current.delete(file);
+      setNotice(body.data.staged ? "預覽圖待核准變更" : "預覽圖已更新");
       onCommitted(body.data);
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "預覽圖更新失敗");
@@ -67,14 +77,17 @@ export function PartPreviewSourceControl({
     if (!control.canManage || busy) return;
     setBusy(true); setError("");
     try {
+      if (resetKey.current?.version !== version) resetKey.current = { version, key: crypto.randomUUID() };
       const response = await fetch(`/api/parts/${encodeURIComponent(partNumber)}/preview-image/reset`, {
         method: "POST",
         cache: "no-store",
-        headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({ expectedRowVersion: control.settingRowVersion })
+        headers: { "content-type": "application/json", "idempotency-key": resetKey.current.key },
+        body: JSON.stringify({ expectedRowVersion: control.settingRowVersion, expectedWorkVersion: control.workRowVersion ?? null })
       });
       const body = await response.json().catch(() => null) as ApiBody | null;
       if (!response.ok || !body?.data) throw new Error(apiError(body, "無法恢復主要製造圖"));
+      resetKey.current = null;
+      setNotice(body.data.staged ? "主要製造圖待核准恢復" : "已恢復主要製造圖");
       onCommitted(body.data);
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : "無法恢復主要製造圖");
@@ -84,6 +97,7 @@ export function PartPreviewSourceControl({
   };
 
   return <div className="part-preview-source-control" data-component="part-preview-source-control">
+    {control.pendingSource || notice ? <span role="status">{control.pendingSource === "auto" ? "主要製造圖待核准恢復" : control.pendingSource === "custom_image" ? "預覽圖待核准變更" : notice}</span> : null}
     <div className="part-preview-source-actions">
       <input ref={inputRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden disabled={!control.canManage || busy} onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void upload(file); }} />
       <button type="button" className="secondary-button" disabled={!control.canManage || busy} onClick={() => inputRef.current?.click()}>{busy ? <LoadingIndicator>處理中…</LoadingIndicator> : preview.sourceType === "custom_image" ? "更換圖片" : "上傳圖片"}</button>

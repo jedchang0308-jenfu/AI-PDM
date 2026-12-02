@@ -96,10 +96,11 @@ import type {
 
 export type { NumberingRootBundleRecord } from "@/lib/repositories/numbering-async-repository";
 
-export async function createNumberingRecordAsync(input: CreateNumberingRecordInput, metadata?: PdmCommandMetadata): Promise<{
+export async function createNumberingRecordAsync(input: CreateNumberingRecordInput & { drawingOnly?: boolean }, metadata?: PdmCommandMetadata): Promise<{
   root: PartRootRecord;
-  partNumber: PartNumberRecord;
+  partNumber: PartNumberRecord | null;
   drawingNumber: DrawingNumberRecord | null;
+  drawingWork?: { drawingId: string; workId: string };
 }> {
   const companyId = input.companyId?.trim();
   if (!companyId) throw new Error("PDM_COMPANY_ID_REQUIRED");
@@ -120,6 +121,7 @@ export async function createNumberingRecordAsync(input: CreateNumberingRecordInp
     actor: commandMetadata.actor,
     payload: {
       coreName: input.coreName,
+      ...(input.drawingOnly ? { drawingOnly: true } : {}),
       itemKind: input.itemKind,
       structureType: input.structureType ?? "unclassified",
       seriesCode: input.seriesCode?.trim() || null,
@@ -136,12 +138,12 @@ export async function createNumberingRecordAsync(input: CreateNumberingRecordInp
     event: (result) => ({
       aggregateType: "part_root",
       aggregateId: result.root.id,
-      eventType: "pdm.numbering.official_record_created.v1",
+      eventType: result.partNumber ? "pdm.numbering.official_record_created.v1" : "pdm.numbering.drawing_root_created.v1",
       payload: {
         rootCode: result.root.rootCode,
-        partNumber: result.partNumber.partNumber,
-        structureType: result.partNumber.structureType,
-        seriesCode: result.partNumber.seriesCode,
+        partNumber: result.partNumber?.partNumber ?? null,
+        structureType: result.partNumber?.structureType ?? null,
+        seriesCode: result.partNumber?.seriesCode ?? null,
         drawingNumber: result.drawingNumber?.drawingNumber ?? null
       }
     })
@@ -373,6 +375,7 @@ export async function addPartNumberToRootAsync(
       rootCode: input.rootCode, itemKind: input.itemKind ?? null,
       structureType: input.structureType ?? null, seriesCode: input.seriesCode?.trim() || null,
       linkDrawingNumber: input.linkDrawingNumber?.trim() || null,
+      ...(input.sourceDrawingWorkId ? { sourceDrawingWorkId: input.sourceDrawingWorkId, reason: input.reason?.trim() || "" } : {}),
       linkRelationType: input.linkRelationType ?? "auto"
     }
   });

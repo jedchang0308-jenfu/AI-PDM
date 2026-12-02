@@ -1,5 +1,7 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -52,6 +54,7 @@ export function PrincipalTransferReviewWorkspace({ requestId }: { requestId: str
         const body = await response.json().catch(() => ({})) as { code?: string; error?: string };
         throw new Error(body.code ?? body.error ?? "技轉審核決策未完成，請重新整理確認狀態。");
       }
+      notifyPdmApprovalInboxChanged();
       router.push(returnTo);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "技轉審核決策未完成。");

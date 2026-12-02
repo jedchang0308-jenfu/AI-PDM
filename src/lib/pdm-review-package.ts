@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { sanitizeDrawingRevisionWorkPayload } from "@/lib/drawing-revision-work-payload";
 import { hydrateDrawingChangeImpactForWork } from "@/lib/drawing-change-impact";
@@ -7,9 +8,12 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
 import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-recognition-async-repository";
 import { readDrawingRecognitionReviewProjections } from "@/lib/drawing-recognition-review-snapshot";
+import { isRecognitionPartEvidenceOnly, readRecognitionManufacturingDrawingIds } from "@/lib/drawing-recognition-source-evidence";
 import type { DrawingRecognitionReviewProjectionBody } from "@/lib/drawing-recognition-review-projection";
 import type { PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import type {
+  FormalReleaseMember,
+  FormalReleasePackage,
   ReviewPackageLifecycleBasis,
   ReviewPackageEntityType,
   ReviewPackageEnvelope,
@@ -18,7 +22,7 @@ import type {
   ReviewPackageTarget,
   ReviewPackageWorkspaceSnapshot
 } from "@/lib/pdm-review-package-contract";
-import { PDM_REVIEW_PACKAGE_MAX_BYTES, PDM_REVIEW_PACKAGE_MAX_CELLS, PDM_REVIEW_PACKAGE_MAX_TARGETS, PDM_REVIEW_PACKAGE_SCHEMA, isReviewPackageRecognitionProjection, parseReviewPackageSnapshot, reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
+import { PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, PDM_REVIEW_PACKAGE_MAX_BYTES, PDM_REVIEW_PACKAGE_MAX_CELLS, PDM_REVIEW_PACKAGE_MAX_TARGETS, PDM_REVIEW_PACKAGE_SCHEMA, isReviewPackageRecognitionProjection, parseReviewPackageSnapshot, reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
 import { isDrawingRecognitionPartWorkHandoffProjection } from "@/lib/drawing-recognition-review-projection";
 
 type BuildInput = {
@@ -130,20 +134,24 @@ async function drawingFiles(client: AsyncDatabaseClient, input: { companyId: str
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
-async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string }) {
+async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
   const rows = await client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
       asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
       asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
     FROM file_assets asset
     WHERE asset.linked_entity_type = 'part_number'
-      AND asset.linked_entity_id = :partId AND asset.deleted_at IS NULL
-    ORDER BY asset.created_at DESC, asset.id DESC`, input);
+      AND asset.linked_entity_id = :partId AND (asset.deleted_at IS NULL
+        ${client.kind === "postgres" && input.restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
+      ${client.kind === "postgres" && input.restorationWorkId ? `OR ${proposedAttachmentPartIdSql} = :partId` : ""}
+    ORDER BY asset.created_at DESC, asset.id DESC`, input.restorationWorkId ? { ...input, uploadWorkId: input.restorationWorkId } : input);
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
 async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId: string; drawingId: string; primary?: Pick<BuildInput, "companyId" | "workId"> }) : Promise<ReviewPackageWorkspaceSnapshot | null> {
-  const drawing = await client.queryOne<{ id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; part_root_id: string }>(
-    `SELECT id, drawing_number, purpose_code, purpose_description, part_root_id FROM drawings WHERE id = :drawingId AND company_id = :companyId`, input
+  const drawing = await client.queryOne<{ id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; core_name: string | null; part_root_id: string }>(
+    `SELECT drawing.id, drawing.drawing_number, drawing.purpose_code, drawing.purpose_description, drawing.part_root_id, root.core_name
+      FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
+      WHERE drawing.id = :drawingId AND drawing.company_id = :companyId`, input
   );
   if (!drawing) return null;
   const latest = await client.queryOne<{ id: string; revision: string; policy_snapshot_json: string | null }>(
@@ -176,18 +184,18 @@ async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId
     }
   } else payload = baselinePayload ?? {};
   const impactProjection = workId && revisionId
-    ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, predecessorRevisionId, impact: payload.changeImpact })
+    ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, predecessorRevisionId, releasedPartsOnly: payload.fffScope === "released_parts", impact: payload.changeImpact })
     : { changeImpactRequired: false, relatedParts: [], affectedParts: [], changeImpact: null };
   if (impactProjection.changeImpactRequired && impactProjection.changeImpact) payload.changeImpact = impactProjection.changeImpact;
   else delete payload.changeImpact;
   const files = await drawingFiles(client, { companyId: input.companyId, drawingId: drawing.id, revisionId, workId });
   const recognitionProjection = revisionId
-    ? (await readDrawingRecognitionReviewProjections(client, { companyId: input.companyId, targets: [{ drawingId: drawing.id, revisionId }], selection: "formalized" })).get(`${drawing.id}:${revisionId}`) ?? null
+    ? (await readDrawingRecognitionReviewProjections(client, { companyId: input.companyId, targets: [{ drawingId: drawing.id, revisionId }], selection: "formalized", includeUnlinkedPartEvidence: true })).get(`${drawing.id}:${revisionId}`) ?? null
     : null;
   return {
     kind: "drawing",
     entityId: drawing.id,
-    identity: { code: drawing.drawing_number, name: drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
+    identity: { code: drawing.drawing_number, name: drawing.core_name?.trim() || drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
     revisionId,
     payload: payload as ReviewPackageWorkspaceSnapshot["payload"],
     baselinePayload: baselinePayload as ReviewPackageWorkspaceSnapshot["baselinePayload"],
@@ -219,7 +227,7 @@ async function readPartTarget(client: AsyncDatabaseClient, input: { companyId: s
   };
   let payload: Record<string, unknown> = baselinePayload;
   if (input.primary?.workId) {
-    const work = await client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId`, input.primary);
+    const work = await client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId AND part_id = :partId`, { ...input.primary, partId: input.partId });
     if (work) payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
   }
   return {
@@ -230,7 +238,7 @@ async function readPartTarget(client: AsyncDatabaseClient, input: { companyId: s
     payload: payload as ReviewPackageWorkspaceSnapshot["payload"],
     baselinePayload: baselinePayload as unknown as ReviewPackageWorkspaceSnapshot["baselinePayload"],
     files: [],
-    attachments: await partAttachments(client, { companyId: input.companyId, partId: row.id }),
+    attachments: await partAttachments(client, { companyId: input.companyId, partId: row.id, restorationWorkId: input.primary?.workId }),
     recognition: null
   };
 }
@@ -243,8 +251,8 @@ type ReviewPackageMatrixSource = {
   cells: Array<{ drawingNumberId: string; partNumberId: string; drawingNumber: string; partNumber: string; relationType: "manufacturing_basis" | "reference" | null }>;
 };
 
-async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootId: string): Promise<ReviewPackageMatrixSource> {
-  const matrix = await new RelationFormalAuthorityRepository(client).getMatrix({ companyId, rootId });
+async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootId: string, workId?: string | null): Promise<ReviewPackageMatrixSource> {
+  const matrix = await new RelationFormalAuthorityRepository(client).getMatrix({ companyId, rootId, ...(workId ? { workId } : {}) });
   if (matrix.cells.length > PDM_REVIEW_PACKAGE_MAX_CELLS) throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包關聯矩陣超過上限", 422);
   const drawingNumberIds = matrix.drawings.map((item) => item.id);
   const drawingTargets = new Map<string, string>();
@@ -266,7 +274,7 @@ async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootI
   };
 }
 
-type DrawingBatchRow = { id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null };
+type DrawingBatchRow = { id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; core_name: string | null };
 type DrawingRevisionBatchRow = { id: string; drawing_id: string; revision: string; policy_snapshot_json: string | null };
 type DrawingWorkBatchRow = { proposed_payload: string | Record<string, unknown>; revision_id: string; target_label: string; drawing_id: string; predecessor_revision_id: string | null };
 async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { companyId: string; drawingIds: string[]; primary: BuildInput }) {
@@ -274,7 +282,9 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
   if (!ids.length) return new Map<string, ReviewPackageWorkspaceSnapshot>();
   const params = inParams("drawing", ids, { companyId: input.companyId });
   const [drawings, revisions] = await Promise.all([
-    client.query<DrawingBatchRow>(`SELECT id, drawing_number, purpose_code, purpose_description FROM drawings WHERE company_id = :companyId AND id IN (${inClause("drawing", ids)})`, params),
+    client.query<DrawingBatchRow>(`SELECT drawing.id, drawing.drawing_number, drawing.purpose_code, drawing.purpose_description, root.core_name
+      FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
+      WHERE drawing.company_id = :companyId AND drawing.id IN (${inClause("drawing", ids)})`, params),
     client.query<DrawingRevisionBatchRow>(`SELECT id, drawing_id, revision, policy_snapshot_json FROM drawing_revisions WHERE company_id = :companyId AND drawing_id IN (${inClause("drawing", ids)}) ORDER BY drawing_id, updated_at DESC, id DESC`, params)
   ]);
   const latestRevision = new Map<string, DrawingRevisionBatchRow>();
@@ -315,7 +325,7 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
   const recognitionProjections = await readDrawingRecognitionReviewProjections(client, {
     companyId: input.companyId,
     targets: [...recognitionRevisionByDrawing].map(([drawingId, revisionId]) => ({ drawingId, revisionId })),
-    selection: "formalized"
+    selection: "formalized", includeUnlinkedPartEvidence: true
   });
   const filesByRevision = new Map<string, ReviewPackageFile[]>();
   for (const row of revisionFiles) {
@@ -344,14 +354,14 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
       files = workFiles.map((row, index) => mapFile(row, row.id, index));
     }
     const impactProjection = isPrimary && work && revisionId
-      ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: id, revisionId, predecessorRevisionId: work.predecessor_revision_id, impact: payload.changeImpact })
+      ? await hydrateDrawingChangeImpactForWork(client, { companyId: input.companyId, drawingId: id, revisionId, predecessorRevisionId: work.predecessor_revision_id, releasedPartsOnly: payload.fffScope === "released_parts", impact: payload.changeImpact })
       : { changeImpactRequired: false, relatedParts: [], affectedParts: [], changeImpact: null };
     if (impactProjection.changeImpactRequired && impactProjection.changeImpact) payload.changeImpact = impactProjection.changeImpact;
     else delete payload.changeImpact;
     const recognition = revisionId ? recognitionProjections.get(`${id}:${revisionId}`) ?? null : null;
     result.set(id, {
       kind: "drawing", entityId: id,
-      identity: { code: drawing.drawing_number, name: drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
+      identity: { code: drawing.drawing_number, name: drawing.core_name?.trim() || drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
       revisionId, payload: payload as ReviewPackageWorkspaceSnapshot["payload"], baselinePayload: baselinePayload as ReviewPackageWorkspaceSnapshot["baselinePayload"], changeImpactRequired: impactProjection.changeImpactRequired, relatedParts: impactProjection.relatedParts, affectedParts: impactProjection.affectedParts, files, attachments: [],
       recognition: recognition ? sealRecognitionProjection(recognition) : null
     });
@@ -369,18 +379,23 @@ async function readPartTargetsBatch(client: AsyncDatabaseClient, input: { compan
   const ids = [...new Set(input.partIds)];
   if (!ids.length) return new Map<string, ReviewPackageWorkspaceSnapshot>();
   const params = inParams("part", ids, { companyId: input.companyId });
+  const restorationWorkId = input.primary.entityType === "part" && client.kind === "postgres" ? input.primary.workId : null;
   const [parts, attachments, work] = await Promise.all([
     client.query<PartBatchRow>(`SELECT part.id, part.part_number, part.part_name, part.item_kind, part.custom_specification, part.is_universal,
         attributes.material_code, attributes.material_label, attributes.color_code, attributes.color_label,
         attributes.surface_treatment, attributes.variant_note
       FROM part_numbers part LEFT JOIN part_variant_attributes attributes ON attributes.part_number_id = part.id
       WHERE part.company_id = :companyId AND part.id IN (${inClause("part", ids)})`, params),
-    client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id, asset.linked_entity_id,
+    client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
+        ${restorationWorkId ? "CASE WHEN asset.linked_entity_type = 'part_change_work' THEN :primaryPartId ELSE asset.linked_entity_id END" : "asset.linked_entity_id"} AS linked_entity_id,
         asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
         asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
       FROM file_assets asset WHERE asset.linked_entity_type = 'part_number'
-        AND asset.linked_entity_id IN (${inClause("part", ids)}) AND asset.deleted_at IS NULL
-      ORDER BY asset.linked_entity_id, asset.created_at DESC, asset.id DESC`, params),
+        AND asset.linked_entity_id IN (${inClause("part", ids)}) AND (asset.deleted_at IS NULL
+          ${restorationWorkId ? `OR ${partAttachmentRestorationBindingSql}` : ""})
+        ${restorationWorkId ? `OR ${proposedAttachmentPartIdSql} = :primaryPartId` : ""}
+      ORDER BY linked_entity_id, asset.created_at DESC, asset.id DESC`, restorationWorkId ? { ...params, restorationWorkId,
+        uploadWorkId: restorationWorkId, primaryPartId: input.primary.canonicalEntityId } : params),
     input.primary.entityType === "part" && input.primary.workId
       ? client.queryOne<{ proposed_payload: string | Record<string, unknown> }>(`SELECT proposed_payload FROM part_change_works WHERE id = :workId AND company_id = :companyId AND part_id = :partId`, { companyId: input.companyId, workId: input.primary.workId, partId: input.primary.canonicalEntityId })
       : Promise.resolve(null)
@@ -420,7 +435,7 @@ export async function buildReviewPackage(client: AsyncDatabaseClient, input: Bui
   if (!root) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核對象缺少同公司圖料根號", 409);
   const rootRow = await client.queryOne<{ id: string; root_code: string }>(`SELECT id, root_code FROM part_roots WHERE company_id = :companyId AND id = :rootId`, { companyId: input.companyId, rootId: root });
   if (!rootRow) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核對象缺少圖料根號", 409);
-  const matrixSource = await buildMatrix(client, input.companyId, root);
+  const matrixSource = await buildMatrix(client, input.companyId, root, input.entityType === "part" ? input.workId : null);
   if (matrixSource.drawings.some((drawing) => !drawing.targetId) || matrixSource.parts.some((part) => !part.targetId)) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包無法映射完整圖料對象", 409);
   const targetCount = matrixSource.drawings.length + matrixSource.parts.length;
   if (targetCount > PDM_REVIEW_PACKAGE_MAX_TARGETS) throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包對象數超過上限", 422);
@@ -541,7 +556,7 @@ export function compareReviewTarget(snapshot: ReviewPackageTarget, current: Revi
 
 export function reviewPackageDecisionBasis(value: unknown) {
   const parsed = parseReviewPackageSnapshot(value);
-  return parsed.kind === "v2" ? parsed.value.decisionBasis : null;
+  return parsed.kind === "v2" || parsed.kind === "v3" ? parsed.value.decisionBasis : null;
 }
 
 export function assertReviewPackageRecognitionReady(value: ReviewPackageEnvelope) {
@@ -551,11 +566,16 @@ export function assertReviewPackageRecognitionReady(value: ReviewPackageEnvelope
     if (!isReviewPackageRecognitionProjection(recognition)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_BASIS_INCOMPLETE", "辨識依據不是完整送審快照，請退回修改後重新送審", 409);
     }
-    if (recognition.session.status !== "formalized") {
-      throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_NOT_WRITTEN", "智慧辨識尚未寫入 PDM，請先按「確認寫入 PDM」後再送審", 409);
-    }
     if (recognition.handoff !== undefined && recognition.handoff !== null && !isDrawingRecognitionPartWorkHandoffProjection(recognition.handoff)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_BASIS_INCOMPLETE", "辨識移交快照格式無效，請重新載入後再送審", 409);
+    }
+    const evidenceOnly = recognition.session.evidenceOnly === true
+      && /^\d+\.[1-9]\d*$/.test(target.workspace.identity.revision ?? "")
+      && !value.matrix.cells.some(cell => cell.drawingNumber === target.workspace.identity.code && cell.relationType === "manufacturing_basis")
+      && isRecognitionPartEvidenceOnly(recognition.candidateDecisions);
+    if (evidenceOnly && ["review_ready", "extraction_partial", "ready_to_formalize", "formalized"].includes(recognition.session.status)) continue;
+    if (recognition.session.status !== "formalized") {
+      throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_NOT_WRITTEN", "智慧辨識尚未寫入 PDM，請先按「確認寫入 PDM」後再送審", 409);
     }
     if (recognition.fields.some((field) => field.blockingReason !== null)) {
       throw new CanonicalWorkbenchError("WORKBENCH_RECOGNITION_OWNER_UNRESOLVED", "辨識欄位仍有未完成的料號歸屬，請退回修改後重新送審", 409);
@@ -620,6 +640,13 @@ export async function assertDrawingRecognitionSubmissionReady(client: AsyncDatab
   );
   if (Number(intended?.count ?? 0) === 0) return;
   if (latest.status === "formalized") return;
+  const manufacturingDrawings = await readRecognitionManufacturingDrawingIds(client, input.companyId, [input.drawingId]);
+  if (!manufacturingDrawings.has(input.drawingId)) {
+    const candidates = await client.query<{ category: string; reviewState: string }>(
+      `SELECT category,review_state AS "reviewState" FROM drawing_recognition_candidates WHERE company_id=:companyId AND session_id=:sessionId`,
+      { companyId: input.companyId, sessionId: latest.id });
+    if (isRecognitionPartEvidenceOnly(candidates)) return;
+  }
 
   const blocker = await client.queryOne<{ count: number | string }>(
     `SELECT COUNT(*) AS count
@@ -645,7 +672,7 @@ export const assertDrawingRecognitionWriteReady = assertDrawingRecognitionSubmis
 
 export function verifyReviewPackageIntegrity(value: unknown, expectedSnapshotHash: string) {
   const parsed = parseReviewPackageSnapshot(value);
-  if (parsed.kind !== "v2") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
+  if (parsed.kind !== "v2" && parsed.kind !== "v3") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
   const { packageHash, ...body } = parsed.value;
   const calculated = reviewPackageHash(body);
   if (calculated !== packageHash || calculated !== expectedSnapshotHash) {
@@ -667,7 +694,62 @@ export function verifyReviewPackageIntegrity(value: unknown, expectedSnapshotHas
     || decisionHash !== parsed.value.decisionBasis.hash) {
     throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INTEGRITY_FAILED", "審核包證據雜湊驗證失敗", 409);
   }
+  if (parsed.kind === "v3") {
+    const { members, scopeHash } = parsed.value.manufacturing;
+    const targets = new Map(parsed.value.targets.map(target => [target.targetKey, target]));
+    if (formalReleaseScopeHash(parsed.value, members) !== scopeHash || members.some(member => {
+      if (!member.firstRelease) return false;
+      const part = targets.get(reviewPackageTargetKey("part", member.partId))!;
+      return reviewDecisionBasisHash({ payload: part.workspace.payload, lifecycle: member.firstRelease.lifecycle,
+        workRowVersion: member.firstRelease.workRowVersion }) !== member.firstRelease.decisionHash;
+    })) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INTEGRITY_FAILED", "圖面與料號的首次發布基準驗證失敗", 409);
+  }
   return parsed.value;
+}
+
+function formalReleaseScopeHash(envelope: ReviewPackageEnvelope, members: FormalReleaseMember[]) {
+  return reviewPackageHash({ rootId: envelope.root.id, drawing: envelope.primaryTargetKey,
+    revisionId: envelope.decisionBasis.revisionId, drawingDecisionHash: envelope.decisionBasis.hash, members });
+}
+
+/** Input comes from locked manufacturing links, Draft works and their current master baselines in the submit transaction. */
+export type FormalReleasePartInput =
+  | { partId: string; masterStatus: "Released" | "Active" }
+  | { partId: string; masterStatus: "Draft"; workId: string; workRowVersion: number;
+      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
+
+export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[]): FormalReleasePackage {
+  if (envelope.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA || envelope.requestKind !== "drawing_revision"
+    || envelope.targets.some(target => target.scope === "submitted" && target.targetKey !== envelope.primaryTargetKey)) {
+    throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "圖面送審基準無效", 409);
+  }
+  verifyReviewPackageIntegrity(envelope, envelope.packageHash);
+  const targets = new Map(envelope.targets.map(target => [target.targetKey, target]));
+  const members: FormalReleaseMember[] = [...parts].sort((left, right) => left.partId.localeCompare(right.partId)).map(part => {
+    const key = reviewPackageTargetKey("part", part.partId);
+    const target = targets.get(key);
+    if (!target) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "送審料號缺少關聯快照", 409);
+    if (part.masterStatus !== "Draft") {
+      return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash: target.evidenceHash, firstRelease: null };
+    }
+    const workspace = { ...target.workspace, payload: part.payload };
+    const workspaceHash = reviewPackageWorkspaceEvidenceHash(workspace);
+    targets.set(key, { ...target, workspace, evidenceHash: workspaceHash, scope: "submitted",
+      markers: { ...target.markers, submitted: true, change: { kind: "lifecycle", paths: ["lifecycle"] } } });
+    return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash, firstRelease: {
+      workId: part.workId, workRowVersion: part.workRowVersion, lifecycle: part.lifecycle,
+      decisionHash: reviewDecisionBasisHash({ payload: part.payload, lifecycle: part.lifecycle, workRowVersion: part.workRowVersion })
+    } };
+  });
+  const { packageHash: _previous, ...original } = envelope;
+  const body = { ...original, schemaVersion: PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, targets: [...targets.values()],
+    manufacturing: { members, scopeHash: formalReleaseScopeHash(envelope, members) } };
+  const sealed = { ...body, packageHash: reviewPackageHash(body) };
+  if (Buffer.byteLength(JSON.stringify(sealed), "utf8") > PDM_REVIEW_PACKAGE_MAX_BYTES) {
+    throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包內容大小超過上限", 422);
+  }
+  verifyReviewPackageIntegrity(sealed, sealed.packageHash);
+  return sealed;
 }
 
 /** The immutable lifecycle intent and its source baseline are part of the decision. */

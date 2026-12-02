@@ -32,4 +32,26 @@ describe("local sandbox Next request canonicalization", () => {
       headers: { host: "127.0.0.1:1020" },
     }), config).url).toBe("http://evil.invalid:1020/");
   });
+
+  it("keeps both the canonical and original unread POST bodies available", async () => {
+    const request = new Request("http://localhost:1020/api/numbering/records", {method:"POST",
+      headers:{host:"127.0.0.1:1020","content-type":"application/json",origin:config.origin},body:JSON.stringify({drawingOnly:true})});
+    const canonical = canonicalLocalSandboxRequest(request,config);
+    expect(canonical.url).toBe(config.origin+"/api/numbering/records");
+    expect(await canonical.json()).toEqual({drawingOnly:true});
+    expect(await request.json()).toEqual({drawingOnly:true});
+  });
+
+  it("admits metadata after domain body parsing without attempting to replay it", async () => {
+    const request = new Request("http://localhost:1020/api/numbering/records", {method:"POST",
+      headers:{host:"127.0.0.1:1020",origin:config.origin,cookie:"local-fixture=opaque","content-type":"application/json"},body:"{}"});
+    await request.json();
+    const canonical = canonicalLocalSandboxRequest(request,config);
+    expect(canonical.url).toBe(config.origin+"/api/numbering/records");
+    expect(canonical.method).toBe("POST");
+    expect(canonical.headers.get("origin")).toBe(config.origin);
+    expect(canonical.headers.get("cookie")).toBe("local-fixture=opaque");
+    expect(canonical.body).toBeNull();
+    expect(request.bodyUsed).toBe(true);
+  });
 });

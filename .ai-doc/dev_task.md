@@ -2013,6 +2013,23 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-133-contextual-drawing-part-numbering"></a>
+
+- ◇ DEV-133 [交付點] [RD Contract Ready／待實作驗收] 建圖面與建料件的共用領號流程
+  - 目標：由使用者的建立目標決定產物，由來源決定所屬組與返回落點。新組一次配根號，既有組直接追加。
+  - 工程交接與七項待驗收案例見[開發文件](specs/DEV-133-contextual-drawing-part-numbering.md)。沿用 DEV-093 配號與 DEV-132 圖中領號能力，下一步為 RD 估工與入口整合設計。
+
+<a id="dev-132-rd-part-number-batch-formal-release"></a>
+
+- ◇ DEV-132 [交付點] [Implementation／Local Evidence Complete in Selected Layers; Provider CI Pending] [P1] 研發提前領料號與正式圖料同批發布
+  - 目標及定案維持 1A、2A＋用途非阻擋警示、3A、4A、5B、6B；正式版只由進版建立，已發布料號所有業務修改核准後生效。
+  - 已實作：研發無料號建圖、圖中提前領號、正式圖面及全部直接製造 Draft 料號的不可變審核包、整批核准／退回／回滾、已發布料號欄位／附件／預覽／關聯的工作暫存與核准生效。
+  - UI 沿用研發／正式共用三分頁、儲存／刪除／送審及核准範圍；辨識與矩陣雙向同步。辨識移交保留來源、指定歸屬與異值選擇、按需 amendment、工作漂移拒絕及審核事件指紋均已有對應回歸。
+  - 證據：原 25 項驗收分母不變。第 14 節分別記錄真實簽署本機 Principal／Next API、native PostgreSQL 18 組、實際元件瀏覽器、乾淨來源建置與 FULL 32 組。這些不是正式使用者或原生 CAD 擷取驗收；未把 API fixture 或容量阻擋的重跑記成通過。
+  - 交付：同一 PR #657；必要 provider CI 與候選部署仍待完成。依新增授權只部署正式 inactive candidate，不切一般流量；DEV-133 後續另建工作樹，僅地端完成、不部署。
+  - 發布控制：固定 candidate_only 模式沿用受保護 owner 流程，執行器拒絕 activation stages 與流量方法；637be70b8 的 planner 28 案及 release-core 294 案通過。
+  - 契約：[DEV-132 開發文件](specs/DEV-132-rd-part-number-batch-formal-release.md)。直接沿用 DEV-101 snapshot、DEV-090 relation、DEV-130 檔案門檻、DEV-098 版次及 DEV-121 權限；各證據層與未完成項見第 14 節。
+
 <a id="dev-131-shared-windows-cad-parser"></a>
 
 - DEV-131 [已發布／已結案] 公司共用 Windows 解析機與故障引導

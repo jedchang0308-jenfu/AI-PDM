@@ -550,6 +550,16 @@ export class DrawingRecognitionAsyncRepository {
     }
   }
 
+  /** A new Part-work transfer may reuse controlled evidence, but never an in-review source. */
+  async assertPartWorkAmendmentLifecycle(session: Pick<SessionRow, "company_id" | "drawing_revision_id">) {
+    if (!session.drawing_revision_id) return this.assertRecognitionWriteLifecycle(session);
+    const revision = await this.client.queryOne<{ lifecycle_state: string }>(
+      "SELECT lifecycle_state FROM drawing_revisions WHERE id=:id AND company_id=:companyId",
+      { id: session.drawing_revision_id, companyId: session.company_id });
+    if (revision && ["released", "rd_controlled"].includes(revision.lifecycle_state)) return;
+    await this.assertRecognitionWriteLifecycle(session);
+  }
+
   private async effectiveConflictCount(sessionId: string) {
     const conflict = await this.client.queryOne<{ count: number | string }>(
       `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
@@ -573,6 +583,7 @@ export class DrawingRecognitionAsyncRepository {
     supersedesSessionId?: string | null;
     sessionPurpose?: "recognition" | "rerun" | "amendment";
     evidenceOriginSessionId?: string | null;
+    partWorkOnly?: boolean;
   }) {
     if (this.client.kind === "postgres" &&
         (!input.initiatorPrincipalId || input.initiatorPrincipalId.length > 255)) {
@@ -588,7 +599,9 @@ export class DrawingRecognitionAsyncRepository {
       const repository = new DrawingRecognitionAsyncRepository(client);
       const scope = await repository.resolveContextScope(input.companyId, input.sourceContextType, input.sourceContextId);
       if (!scope) throw new DrawingRecognitionError("RECOGNITION_CONTEXT_NOT_FOUND", "找不到可辨識的圖面來源。", 404);
-      if (input.sourceContextType === "drawing_revision") await repository.assertDrawingRevisionWorkBasis(client, { companyId: input.companyId, drawingRevisionId: input.drawingRevisionId ?? scope.drawing_revision_id, allowEvidence: false });
+      const partWorkAmendment = requestedPurpose === "amendment" && input.partWorkOnly === true;
+      if (partWorkAmendment) await repository.assertPartWorkAmendmentLifecycle({company_id:input.companyId,drawing_revision_id:scope.drawing_revision_id});
+      if (input.sourceContextType === "drawing_revision" && !partWorkAmendment) await repository.assertDrawingRevisionWorkBasis(client, { companyId: input.companyId, drawingRevisionId: input.drawingRevisionId ?? scope.drawing_revision_id, allowEvidence: false });
       const available = await repository.listContextSources(input.companyId, input.sourceContextType, input.sourceContextId);
       const requested = new Set((input.sourceAssetIds ?? []).filter(Boolean));
       const sources = requested.size > 0 ? available.filter((source) => requested.has(source.file_asset_id)) : available;
@@ -1901,7 +1914,8 @@ export class DrawingRecognitionAsyncRepository {
       if (session.status === "formalized") throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_ALREADY_FORMALIZED", "辨識編輯版本已寫入，不能取消。", 409);
       if (session.status === "cancelled") return { ...mapSession(session), alreadyCancelled: true };
       if (Number(session.row_version) !== input.expectedRowVersion) throw new DrawingRecognitionError("RECOGNITION_SESSION_STALE", "辨識內容已被更新，請重新載入。", 409);
-      await new DrawingRecognitionAsyncRepository(client).assertRecognitionWriteLifecycle(session);
+      // Cancelling this private successor does not mutate its controlled source.
+      await new DrawingRecognitionAsyncRepository(client).assertPartWorkAmendmentLifecycle(session);
       await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
       const timestamp = now();
       await client.execute(

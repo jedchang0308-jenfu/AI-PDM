@@ -83,6 +83,7 @@ const payload = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(tx.queryOne).mockImplementation(async sql => sql.includes("RETURNING id") ? { id: "part-work-state" } : null);
   mocks.resolveReviewResources.mockImplementation(async (_tx, input) => [input.entityType]);
   mocks.evaluate.mockResolvedValue([{ allowed: true }]);
   mocks.verifyContract.mockResolvedValue(undefined);

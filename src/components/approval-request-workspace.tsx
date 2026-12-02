@@ -34,7 +34,7 @@ export function ApprovalRequestWorkspace({ requestId }: { requestId: string }) {
           ? "找不到這筆可處理的審核。"
           : body.code === "auth_session_invalid" ? "請重新登入後再開啟審核。" : "審核明細目前無法載入。");
       }
-      if (body.data?.schemaVersion !== "pdm-review-package-v2" ||
+      if (!body.data || !["pdm-review-package-v2", "pdm-review-package-v3"].includes(body.data.schemaVersion ?? "") ||
         !["drawing", "part"].includes(body.data.entityType ?? "")) {
         throw new Error("此審核尚未轉換為 Principal 審核包。");
       }

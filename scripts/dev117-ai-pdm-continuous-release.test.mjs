@@ -658,15 +658,32 @@ test('DEV-125 runtime and infrastructure no longer consume or declare the retire
   assert.equal(fs.existsSync(new URL('../infra/google-cloud/dev-117-production-release/dev125-legacy-retirement.tf', import.meta.url)), false)
 })
 
+test('candidate-only keeps the exact AI-PDM workflow authority and denies activation', () => {
+  const intent={sourceRevision:'a'.repeat(40)}
+  const environment={GITHUB_ACTIONS:'true',ACTIONS_ID_TOKEN_REQUEST_URL:'https://token.actions.example',GOOGLE_OAUTH_ACCESS_TOKEN:'x'.repeat(32),
+    GITHUB_REPOSITORY:profile.application.repository,GITHUB_SHA:intent.sourceRevision,GITHUB_WORKFLOW_SHA:intent.sourceRevision,
+    GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY_ID:'1260972060',GITHUB_REPOSITORY_OWNER_ID:'257207597',
+    GITHUB_RUN_ID:'123',GITHUB_RUN_ATTEMPT:'1',OWNER_EXECUTION_MODE:'candidate_only',
+    GITHUB_WORKFLOW_REF:`${profile.application.repository}/${profile.workflow.path}@refs/heads/main`}
+  for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify','decision','rollback'])
+    assert.equal(assertProtectedGitHubContext(profile,intent,environment,{stage}),true)
+  for(const stage of ['activate','canonical','finalize'])
+    assert.throws(()=>assertProtectedGitHubContext(profile,intent,environment,{stage}),{code:'CANDIDATE_ONLY_STAGE_DENIED'})
+  const migrationOnlyWorkflowPath='.github/workflows/deploy-ai-pdm-principal-migrations-production.yml'
+  assert.throws(()=>assertProtectedGitHubContext(profile,intent,{...environment,
+    GITHUB_WORKFLOW_REF:`${profile.application.repository}/${migrationOnlyWorkflowPath}@refs/heads/main`},{stage:'migrate',migrationOnlyWorkflowPath}),{code:'GITHUB_SOURCE_AUTHORITY_MISMATCH'})
+})
+
 test('S1B-20 build-only mode retains protected owner path and cannot reach mutations', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/deploy-ai-pdm-independent-production.yml', import.meta.url), 'utf8').replaceAll('\r\n','\n')
   assert.equal(assertDev117WorkflowSource(source), true)
   assert.equal(assertDev117WorkflowSource(source.replaceAll('\n', '\r\n')), true)
   for (const changed of [
+    source.replace("if: ${{ inputs.executionMode != 'build_only' }}", "if: ${{ always() }}"),
     source.replace("if: ${{ inputs.executionMode == 'full_release' }}", "if: ${{ always() }}"),
-    source.replace("always() && inputs.executionMode == 'full_release' &&", 'always() &&'),
-    source.replace('options: [full_release, build_only]', 'options: [full_release, arbitrary_stage]'),
-    source.replace('case "$EXECUTION_MODE" in full_release|build_only) ;; *) exit 1 ;; esac', 'true'),
+    source.replace("always() && inputs.executionMode != 'build_only' &&", 'always() &&'),
+    source.replace('options: [full_release, build_only, candidate_only]', 'options: [full_release, arbitrary_stage]'),
+    source.replace('case "$EXECUTION_MODE" in full_release|build_only|candidate_only) ;; *) exit 1 ;; esac', 'true'),
   ]) assert.throws(() => assertDev117WorkflowSource(changed), {code:'WORKFLOW_BUILD_ONLY_BOUNDARY_DRIFT'})
 })
 

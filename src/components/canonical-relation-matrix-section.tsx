@@ -3,7 +3,7 @@
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RelationMatrixTable, type RelationMatrixCell, type RelationMatrixIdentity } from "@/components/relation-matrix-table";
-import type { CanonicalRelationMatrixProjection } from "@/lib/pdm-canonical-workbench-contract";
+import type { CanonicalRelationMatrixProjection, DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
 import { LoadingIndicator } from "@/components/loading-indicator";
 
 type RelationMatrixChange = {
@@ -19,6 +19,7 @@ type PendingCommand = {
   key: string;
   expectedEtag: string;
   changes: RelationMatrixChange[];
+  selection?: DrawingWorkPartSelection;
 };
 
 
@@ -65,7 +66,7 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 }
 
 async function fetchMatrix(rootId: string) {
-  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix`, { cache: "no-store" });
+  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix?surface=work`, { cache: "no-store" });
   const body = await readJson(response);
   if (!response.ok) throw new Error(nestedErrorMessage(body, "關聯矩陣目前無法重新載入。"));
   const matrix = matrixFromResponse(body);
@@ -73,23 +74,7 @@ async function fetchMatrix(rootId: string) {
   return matrix;
 }
 
-export function CanonicalRelationMatrixSection({
-  matrix,
-  contractToken,
-  mode = "readonly",
-  activationMode = "explicit",
-  editing = false,
-  onEditingChange,
-  onReloadRequested,
-  onSaved,
-  onDirtyChange,
-  onOpenDrawing,
-  onOpenPart,
-  activeTarget,
-  editAction,
-  createAction,
-  className = ""
-}: {
+type EditorOptions = {
   matrix: CanonicalRelationMatrixProjection;
   contractToken: string;
   mode?: "readonly" | "manage";
@@ -97,15 +82,24 @@ export function CanonicalRelationMatrixSection({
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
   onReloadRequested?: () => Promise<boolean | void> | boolean | void;
-  onSaved?: () => void;
+  onSaved?: (matrix: CanonicalRelationMatrixProjection, selection?: DrawingWorkPartSelection) => void;
   onDirtyChange?: (dirty: boolean) => void;
+};
+type MatrixViewProps = {
+  matrix: CanonicalRelationMatrixProjection;
   onOpenDrawing: (detailHref: string) => void;
-  onOpenPart: (detailHref: string) => void;
+  onOpenPart?: (detailHref: string) => void;
+  onSelectPart?: (partId: string) => void;
   activeTarget?: { entityType: "drawing" | "part"; targetId: string };
   editAction?: ReactNode;
   createAction?: ReactNode;
   className?: string;
-}) {
+  heading?: string;
+  externalSave?: boolean;
+};
+
+export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode = "readonly",
+  activationMode = "explicit", editing = false, onEditingChange, onReloadRequested, onSaved, onDirtyChange }: EditorOptions) {
   const editable = mode === "manage";
   const canManage = editable && Boolean(matrix.rootId) && matrix.drawings.length > 0 && matrix.parts.length > 0;
   const editReady = canManage && (activationMode === "immediate" || editing);
@@ -154,13 +148,14 @@ export function CanonicalRelationMatrixSection({
   }, [matrix.drawings, matrix.parts]);
 
   const settleSaved = useCallback((next: CanonicalRelationMatrixProjection) => {
+    const selection = commandRef.current?.selection;
     setCells(next.cells as RelationMatrixCell[]);
     commandRef.current = null;
     setSaveState("idle");
     setError("");
     onEditingChange?.(false);
     onDirtyChange?.(false);
-    onSaved?.();
+    onSaved?.(next, selection);
   }, [onDirtyChange, onEditingChange, onSaved]);
 
   const reloadCommitted = useCallback(async () => {
@@ -175,12 +170,12 @@ export function CanonicalRelationMatrixSection({
     }
   }, [matrix.rootId, saveState, settleSaved]);
 
-  const save = useCallback(async () => {
-    if (!editReady || !orderedChanges.length || saveState === "saving" || saveState === "readback" || saveState === "recovering") return;
-    const fingerprint = relationCommandFingerprint(matrix.rootId, matrix.matrixEtag, orderedChanges);
-    const command = commandRef.current?.fingerprint === fingerprint
+  const save = useCallback(async (selection?: DrawingWorkPartSelection) => {
+    if (!editReady || (!orderedChanges.length && !selection && !commandRef.current) || saveState === "saving" || saveState === "readback" || saveState === "recovering") return;
+    const fingerprint = relationCommandFingerprint(matrix.rootId, matrix.matrixEtag, orderedChanges) + (selection ? JSON.stringify(selection) : "");
+    const command = commandRef.current && (saveState === "ambiguous" || commandRef.current.fingerprint === fingerprint)
       ? commandRef.current
-      : { fingerprint, key: newIdempotencyKey(), expectedEtag: matrix.matrixEtag, changes: orderedChanges };
+      : { fingerprint, key: newIdempotencyKey(), expectedEtag: matrix.matrixEtag, changes: orderedChanges, selection };
     commandRef.current = command;
     setSaveState("saving");
     setError("");
@@ -194,7 +189,7 @@ export function CanonicalRelationMatrixSection({
           "idempotency-key": command.key,
           "x-pdm-workbench-contract": contractToken
         },
-        body: JSON.stringify({ changes: command.changes })
+        body: JSON.stringify({ changes: command.changes, selection: command.selection })
       });
       const body = await readJson(response);
       if (!response.ok) {
@@ -270,14 +265,30 @@ export function CanonicalRelationMatrixSection({
     else if (saveState === "stale") void recoverStale();
   }, [recoverStale, reloadCommitted, save, saveState]);
 
+  return { cells, setCells, canManage, editReady, activationMode, editing, saveState, error, errorRef,
+    changes, dirtyKeys, handleChange, save, cancel, recoveryActionLabel, handleRecovery };
+}
+
+export function CanonicalRelationMatrixSection(props: MatrixViewProps & EditorOptions) {
+  const editor = useCanonicalRelationMatrixEditor(props);
+  return <CanonicalRelationMatrixView {...props} editor={editor} />;
+}
+
+export function CanonicalRelationMatrixView({ matrix, onOpenDrawing, onOpenPart, onSelectPart, activeTarget,
+  editAction, createAction, className = "", heading, externalSave, editor }: MatrixViewProps & {
+    editor: ReturnType<typeof useCanonicalRelationMatrixEditor>;
+  }) {
+  const { cells, canManage, editReady, activationMode, editing, saveState, error, errorRef, changes,
+    dirtyKeys, handleChange, save, cancel, recoveryActionLabel, handleRecovery } = editor;
   return <section className={`canonical-drawer-matrix${className ? ` ${className}` : ""}`} data-relation-scope={matrix.rootCode} data-relation-state={saveState}>
-    <div className="canonical-drawer-section-heading"><h3>{matrix.rootCode} 全根號圖料關聯</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
+    {matrix.pendingPartIds?.length ? <span role="status">料號關聯待核准 · {matrix.pendingPartIds.length}</span> : null}
+    <div className="canonical-drawer-section-heading"><h3>{heading ?? `${matrix.rootCode} 全根號圖料關聯`}</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
     {matrix.issue ? <p className="canonical-error" role="alert" data-anomaly-code={matrix.issue.code}>{matrix.issue.message}</p> : null}
     {error ? <p className="canonical-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p> : null}
-    {matrix.rootId ? <RelationMatrixTable rootCode={matrix.rootCode} drawings={matrix.drawings.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} parts={matrix.parts.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} matrix={cells} editable={editReady && saveState === "idle"} dirtyKeys={dirtyKeys} onChange={handleChange} onOpenDrawing={onOpenDrawing} onOpenPart={onOpenPart} activeTarget={activeTarget} /> : matrix.issue ? null : <p className="pdm-relation-empty-line">目前尚未建立圖料根號，暫無可顯示的關聯矩陣。</p>}
+    {matrix.rootId ? <RelationMatrixTable rootCode={matrix.rootCode} drawings={matrix.drawings.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} parts={matrix.parts.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} matrix={cells} editable={editReady && saveState === "idle"} dirtyKeys={dirtyKeys} onChange={handleChange} onOpenDrawing={onOpenDrawing} onOpenPart={onOpenPart} onSelectPart={onSelectPart} activeTarget={activeTarget} /> : matrix.issue ? null : <p className="pdm-relation-empty-line">目前尚未建立圖料根號，暫無可顯示的關聯矩陣。</p>}
     {editReady && (changes.length > 0 || saveState !== "idle") ? <div className={`canonical-matrix-actions is-${saveState}`} data-save-state={saveState}>
       {saveState === "idle" ? <>
-        <button type="button" className="primary-button" disabled={!changes.length} onClick={() => void save()}>儲存關聯</button>
+        {externalSave ? null : <button type="button" className="primary-button" disabled={!changes.length} onClick={() => void save()}>儲存關聯</button>}
         <button type="button" className="secondary-button" onClick={cancel}>取消</button>
         <span role="status">已變更 {changes.length} 格</span>
       </> : recoveryActionLabel ? <button type="button" className="primary-button" onClick={handleRecovery}>{recoveryActionLabel}</button> : <LoadingIndicator>{saveState === "saving" ? "正在儲存…" : saveState === "readback" ? "正在確認儲存結果…" : "正在載入最新資料…"}</LoadingIndicator>}

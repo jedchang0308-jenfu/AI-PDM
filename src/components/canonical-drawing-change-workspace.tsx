@@ -1,9 +1,11 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DrawingAssemblyPackagePanel } from "./drawing-assembly-package-panel";
 import { WorkbenchDeleteAction } from "./draft-numbering-delete-action";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Files, History, LoaderCircle, ScanSearch, Send, XCircle } from "lucide-react";
@@ -22,10 +24,12 @@ import { isWorkspacePdf, selectWorkspacePreviewSource, workspaceCurrentSourceAss
 import { normalizeMediaType } from "@/lib/media-type";
 import { isReviewPackageRecognitionProjection } from "@/lib/pdm-review-package-contract";
 import type { DrawingRecognitionReviewProjection } from "@/lib/drawing-recognition-review-projection";
-import { parseNumberingIdentity } from "@/lib/numbering-identity";
+import { isManufacturingDrawingPurpose, parseNumberingIdentity } from "@/lib/numbering-identity";
+import { DrawingEarlyPartAction } from "./drawing-early-part-action";
 import { PdmEntityDetailDrawer } from "@/components/pdm-entity-detail-drawer";
 import { useRememberedDrawerWidth } from "@/components/pdm-detail-drawer";
-import { CanonicalRelationMatrixSection } from "@/components/canonical-relation-matrix-section";
+import { CanonicalRelationMatrixView, useCanonicalRelationMatrixEditor } from "@/components/canonical-relation-matrix-section";
+import { useDrawingPartSelection } from "./use-drawing-part-selection";
 import { CanonicalNumberingCreateAction } from "@/components/canonical-numbering-create-action";
 import type { CanonicalRelationMatrixProjection } from "@/lib/pdm-canonical-workbench-contract";
 import type { DrawingRevisionFileReadiness, DrawingRevisionTargetKind } from "@/lib/pdm-file-ownership";
@@ -71,6 +75,7 @@ export type DrawingWorkspacePayload = {
   changeImpactRequired?: boolean;
   changeImpactReset?: boolean;
   relatedParts?: Array<{ id: string; code: string; name: string | null }>;
+  releaseParts?: Array<{ id: string; number: string; record_status: string }>;
   assemblyPackage?: { applicable: boolean; canSubmit: boolean; reason: string | null };
   affectedParts?: Array<{ id: string; code: string; name: string | null }>;
   recognition?: DrawingRecognitionReviewProjection | { sessionId?: string; status?: string; conflictCount?: number; capturedAt?: string } | null;
@@ -78,6 +83,7 @@ export type DrawingWorkspacePayload = {
 type ResponseShape = { data: DrawingWorkspacePayload; meta: { contractToken: string } };
 type ChangeImpactState = "no_impact" | "suspected_impact" | "confirmed_impact";
 type DrawingWorkspaceView = DrawingDetailPreviewKind | "relations";
+const emptyRelationMatrix: CanonicalRelationMatrixProjection = { rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] };
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
 function apiCode(body: unknown) {
   const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
@@ -103,7 +109,7 @@ function isPdfEvidence(evidence: DrawingRecognitionEvidence) {
   return evidence.sourceRole === "pdf" || /\.pdf$/iu.test(evidence.fileName ?? "");
 }
 
-export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "drawing_revision_work", snapshotMode = false, embedded = false }: {
+export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "drawing_revision_work", snapshotMode = false, embedded = false, contained = false, relationView, headerActions }: {
   drawingId?: string;
   workId?: string | null;
   reviewRequestId?: string;
@@ -113,6 +119,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   fileReadContext?: PdmFileReadContext;
   snapshotMode?: boolean;
   embedded?: boolean;
+  contained?: boolean;
+  relationView?: ReactNode;
+  headerActions?: ReactNode;
 }) {
   const router = useRouter();
   const [data, setData] = useState<DrawingWorkspacePayload | null>(initialData ?? null);
@@ -123,6 +132,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const [busy, setBusy] = useState(false);
   const commandPending = useRef(false);
   const [saveNotice, setSaveNotice] = useState("");
+  const workspaceElement = useRef<HTMLDivElement>(null);
   const [terminalTransition, setTerminalTransition] = useState(false);
   const [error, setError] = useState("");
   const [loadErrorCode, setLoadErrorCode] = useState("");
@@ -207,25 +217,26 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     setError(nestedErrorMessage(body, fallback));
   }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (preserveDraftOnFailure = false) => {
     if (initialData) {
-      setData(initialData); setPayload(initialData.payload ?? {}); setPayloadDirty(initialData.changeImpactReset === true); setContractToken(""); setLoadErrorCode(""); setLoading(false); setReloadAvailable(false); return;
+      setData(initialData); setPayload(initialData.payload ?? {}); setPayloadDirty(initialData.changeImpactReset === true); setContractToken(""); setLoadErrorCode(""); setLoading(false); setReloadAvailable(false); return true;
     }
     if (!endpoint) {
       setData(null); setPayload({}); setContractToken(""); setLoadErrorCode("");
-      setLoading(false); setError("找不到圖號工作資料。"); setReloadAvailable(true); return;
+      setLoading(false); setError("找不到圖號工作資料。"); setReloadAvailable(true); return false;
     }
     const sequence = ++loadSequenceRef.current;
     loadControllerRef.current?.abort();
     const controller = new AbortController();
     loadControllerRef.current = controller;
-    setLoading(true); setError("");
+    if (!preserveDraftOnFailure) setLoading(true);
+    setError("");
     try {
       const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
       const body = await response.json().catch(() => null);
-      if (!draftScopeCurrent()) return;
-      if (sequence !== loadSequenceRef.current) return;
+      if (!draftScopeCurrent() || sequence !== loadSequenceRef.current) return false;
       if (!response.ok) {
+        if (preserveDraftOnFailure && response.status >= 500) return false;
         const code = apiCode(body) ?? "";
         setData(null); setPayload({}); setContractToken(""); setLoadErrorCode(code);
         setLoading(false);
@@ -233,18 +244,20 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           ? "圖面工作檔案資料讀取失敗，已暫停所有操作。請交由系統管理員修復後重新載入。"
           : nestedErrorMessage(body, "圖號工作資料目前無法載入。"));
         setReloadAvailable(true);
-        return;
+        return false;
       }
       const result = body as ResponseShape;
       if (result.data.entityType !== "drawing") {
         setData(null); setPayload({}); setContractToken(""); setLoadErrorCode("");
-        setLoading(false); setError("審核對象不是圖號資料。"); setReloadAvailable(true); return;
+        setLoading(false); setError("審核對象不是圖號資料。"); setReloadAvailable(true); return false;
       }
       setData(result.data); setPayload(result.data.payload ?? {}); setPayloadDirty(result.data.changeImpactReset === true); setContractToken(result.meta.contractToken); setLoadErrorCode(""); setLoading(false); setReloadAvailable(false);
+      return true;
     } catch (error) {
-      if (controller.signal.aborted || sequence !== loadSequenceRef.current) return;
+      if (controller.signal.aborted || sequence !== loadSequenceRef.current || preserveDraftOnFailure) return false;
       setData(null); setPayload({}); setContractToken(""); setLoadErrorCode("");
       setLoading(false); setError(error instanceof Error ? error.message : "圖號工作資料目前無法載入。"); setReloadAvailable(true);
+      return false;
     }
   }, [endpoint, initialData, draftScopeCurrent]);
   useEffect(() => {
@@ -260,8 +273,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     } else if (requested === "relations") setWorkspaceView("relations");
   }, [embedded]);
   useEffect(() => {
-    if (workspaceView === "relations" && data && !data.relationMatrix) setWorkspaceView(visualKind);
-  }, [data, visualKind, workspaceView]);
+    if (workspaceView === "relations" && data && !data.relationMatrix && !relationView) setWorkspaceView(visualKind);
+  }, [data, relationView, visualKind, workspaceView]);
   useEffect(() => {
     if (!evidenceLocationNotice) return;
     const timer = window.setTimeout(() => setEvidenceLocationNotice(null), 2_800);
@@ -273,15 +286,10 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     return () => window.clearTimeout(timer);
   }, [saveNotice]);
 
-  const canLeave = useUnsavedChangesGuard(payloadDirty || recognitionDirty || relationDirty || uploadPending);
   function leave() { if (!busy && canLeave()) router.push(safeReturn); }
   function selectWorkspaceView(next: DrawingWorkspaceView) {
     if (next === workspaceView) return;
-    if (relationDirty && next !== "relations") {
-      setError("請先儲存或取消料號關聯變更。");
-      return;
-    }
-    if (next === "relations" && (payloadDirty || recognitionDirty || uploadPending)) {
+    if (next === "relations" && uploadPending) {
       setError("請先儲存目前變更，再編輯料號關聯。");
       return;
     }
@@ -437,7 +445,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/decisions`, { method: "POST", headers: headers(), body: JSON.stringify({ decision }) });
       const body = await response.json().catch(() => null);
       if (!response.ok) { setTerminalTransition(false); setBusy(false); handleMutationFailure(body, "審核決策未完成。"); return; }
-      router.push(safeReturn || "/approvals");
+      notifyPdmApprovalInboxChanged();
+    router.push(safeReturn || "/approvals");
     } catch {
       setTerminalTransition(false); setBusy(false); setError("審核決策未完成，請檢查網路後再試。"); setReloadAvailable(true);
     }
@@ -587,6 +596,50 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   }, [canMutateContent, currentFiles, data, evidenceLocationNotice, fileReadContext, nativeTwoDFile, reviewRequestId, selectedEvidence, showEvidenceFocus, twoDSelection, uploadInputId]);
   const sourceAssetIds = useMemo(() => workspaceCurrentSourceAssetIds(currentFiles), [currentFiles]);
   const title = data?.identity?.code || drawingId || "圖號工作資料";
+  const matrix = data?.relationMatrix ?? emptyRelationMatrix;
+  const editableRelations = Boolean(data?.workId && canMutateContent && !reviewRequestId && !snapshotMode && !matrix.issue);
+  const relationEditor = useCanonicalRelationMatrixEditor({ matrix, contractToken,
+    mode: editableRelations ? "manage" : "readonly", activationMode: "immediate", onDirtyChange: setRelationDirty,
+    onReloadRequested: async (): Promise<boolean> => {
+      if (!(await load(true))) return false;
+      partSelection.reset();
+      return true;
+    },
+    onSaved: (updated, selection): void => {
+      const marker = selection && { partId: selection.partId };
+      setData(current => current && current.workId === data?.workId ? { ...current, relationMatrix: updated,
+        ...(selection && { rowVersion: selection.rowVersion + 1, payload: { ...current.payload, recognitionPartSelection: marker } }) } : current);
+      if (marker) setPayload(current => ({ ...current, recognitionPartSelection: marker }));
+      partSelection.committed();
+      if (!initialData && !recognitionDirty && (!payloadDirty || commandPending.current)) void load();
+    }
+  });
+  const saved = data?.payload.recognitionPartSelection;
+  const savedPartSelection = saved && typeof saved === "object" && "partId" in saved &&
+    (saved.partId === null || typeof saved.partId === "string") ? { partId: saved.partId } : null;
+  const partSelection = useDrawingPartSelection(JSON.stringify([data?.workId, matrix.rootId]), matrix,
+    title, relationEditor.cells, relationEditor.setCells, relationEditor.editReady && !busy && relationEditor.saveState === "idle", savedPartSelection);
+  const pendingRelations = Boolean(relationDirty || partSelection.pending);
+  const canLeave = useUnsavedChangesGuard(payloadDirty || recognitionDirty || pendingRelations || uploadPending);
+  const selectPart = (id: string) => partSelection.select(id);
+  async function saveWorkspace() {
+    if (!data || busy || commandPending.current) return;
+    if (relationEditor.recoveryActionLabel) return relationEditor.handleRecovery();
+    if (!pendingRelations) return saveDraft();
+    if (partSelection.issue) return;
+    commandPending.current = true;
+    setBusy(true);
+    try {
+      const work = await persistPayload(data.rowVersion);
+      if (!work.ok) return;
+      const drawing = matrix.drawings.find(item => item.number === title);
+      await relationEditor.save(drawing && data.workId ? { workId: data.workId, rowVersion: work.rowVersion,
+        drawingNumberId: drawing.id, partId: partSelection.id } : undefined);
+    } finally {
+      commandPending.current = false;
+      setBusy(false);
+    }
+  }
   const revisionLabel = text(data?.revision ?? payload.revision) || "—";
   const snapshotReadiness = payload.dev130FileReadinessSnapshot && typeof payload.dev130FileReadinessSnapshot === "object"
     ? payload.dev130FileReadinessSnapshot as unknown as DrawingRevisionFileReadiness : null;
@@ -610,7 +663,36 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const fffReady = !changeImpactRequired || fffStatesComplete
     && (!reasonRequired || Boolean(text(changeImpact.reasonCategory)))
     && (!confirmedImpact || Boolean(text(replacement?.sourcePartNumberId)) && Boolean(text(replacement?.reservedPartNumber)));
-  const submitReady = filesReady && formalFilesReady && fffReady && !assemblyBlocked;
+  function submitFromWorkspace() {
+    const hasManufacturingPart = data?.relationMatrix?.cells.some(cell =>
+      cell.drawingNumber === data.identity?.code && cell.relationType === "manufacturing_basis");
+    let target: "relations" | "two-d" = "two-d";
+    let section = "dev079-files-heading";
+    let message: string;
+    if (pendingRelations) {
+      target = "relations"; section = "dev079-relation-context-heading"; message = "請先儲存圖料關聯。";
+    } else if (recognitionDirty) {
+      section = "dev079-recognition-heading"; message = "請先儲存智慧辨識欄位。";
+    } else if (!filesReady || !formalFilesReady || assemblyBlocked) {
+      message = !filesReady ? "請補齊本版 2D 與 3D 主檔。" : !formalFilesReady ? "請確認正式版 PDF 與 DWG。" : "請先完成組立包設定。";
+    } else if (!fffReady) {
+      section = "dev079-impact-heading"; message = "請完成本版的 FFF 判定。";
+    } else if (isFormal && !hasManufacturingPart) {
+      target = "relations"; section = "dev079-relation-context-heading"; message = "請加入至少一個以本圖製造的料號。";
+    } else {
+      void ownerCommand("submit");
+      return;
+    }
+    // Keep draft controls mounted when the issue is on the current visual tab.
+    if (target === "relations" || workspaceView === "relations") setWorkspaceView(target);
+    setError(message);
+    requestAnimationFrame(() => {
+      const heading = workspaceElement.current?.querySelector<HTMLElement>(`#${section}`);
+      if (!heading) return;
+      heading.tabIndex = -1;
+      heading.focus();
+    });
+  }
   const returnLabel = reviewRequestId ? "返回審核清單" : "返回圖號清單";
   if (terminalTransition) return <div className={`dev079-workspace-loading${embedded ? "" : " is-fullscreen"}`} role="status"><LoaderCircle className="spin" size={20} />正在完成操作...</div>;
   if (localDraft.invalidated) return <div role="alert">身分或權限已變更，請重新開啟工作資料。</div>;
@@ -626,13 +708,13 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const relationCount = data.relatedParts?.length ?? 0;
   const activeRelationDrawingId = data.relationMatrix?.drawings.find((item) => item.number === data.identity?.code)?.id;
 
-  return <div className={`dev079-workspace${embedded ? " is-embedded" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
+  return <div ref={workspaceElement} className={`dev079-workspace${embedded ? " is-embedded" : contained ? " is-contained" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
     {embedded ? null : <header className="dev079-workspace-header dev079-drawing-workspace-header">
       <div className="dev079-workspace-mode-group">
         <button className="icon-button" type="button" onClick={leave} aria-label={returnLabel}><ArrowLeft size={18} /></button>
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
-          {data.relationMatrix ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
+          {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
         </div>
       </div>
       <div className="dev079-workspace-heading-copy dev079-drawing-workspace-heading-copy">
@@ -642,30 +724,40 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         <span className={`canonical-layer ${isFormal ? "is-production" : "is-rd"}`}>{isFormal ? "正式版" : "研發版"} {data.revision ?? text(payload.revision)}</span>
         <h1>{title}</h1>
       </div>
+      {headerActions ? <div className="dev079-workspace-header-actions">{headerActions}</div> : null}
     </header>}
     {localDraft.feedback}
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
-    {!canMutateContent ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
+    {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
     <div className="dev079-workspace-grid">
-      {workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
-        <CanonicalRelationMatrixSection
+      {workspaceView === "relations" && relationView ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
+        <CanonicalRelationMatrixView
+          externalSave
           matrix={data.relationMatrix}
-          contractToken={contractToken}
-          mode={canMutateContent && !reviewRequestId && !snapshotMode ? "manage" : "readonly"}
-          activationMode="immediate"
-          createAction={data.relationMatrix.rootId ? <CanonicalNumberingCreateAction
+          editor={{ ...relationEditor, cancel: () => { relationEditor.cancel(); partSelection.reset(); },
+            handleChange: change => {
+              relationEditor.handleChange(change);
+              if (change.drawingNumberId !== activeRelationDrawingId) return;
+              const part = matrix.parts.find(item => item.id === change.partNumberId);
+              if (part && change.relationType) partSelection.reflectRow(part.id, part.number);
+              else if (part?.id === partSelection.id) partSelection.reflectRow(null, "");
+            } }}
+          createAction={canMutateContent && !reviewRequestId && !snapshotMode && data.relationMatrix.rootId ? (data.workId && isManufacturingDrawingPurpose(parseNumberingIdentity(title).purposeCode) ? <DrawingEarlyPartAction
+            key={data.workId} rootCode={data.relationMatrix.rootCode} drawingCode={title} workId={data.workId}
+            disabled={busy || payloadDirty || pendingRelations || recognitionDirty || uploadPending}
+            onAllocated={async number => { partSelection.reflectRow(null, number); await load(); setSaveNotice(`已領取 ${number} 並關聯至本圖。`); }}
+          /> : <CanonicalNumberingCreateAction
             surface="drawing"
             rootCode={data.relationMatrix.rootCode}
             returnTo={typeof window === "undefined" ? undefined : `${window.location.pathname}${window.location.search}`}
             className="secondary-button"
             onBeforeNavigate={canLeave}
-          /> : null}
-          activeTarget={activeRelationDrawingId ? { entityType: "drawing", targetId: activeRelationDrawingId } : undefined}
-          onReloadRequested={async () => { await load(); return true; }}
-          onSaved={() => { setRelationDirty(false); void load(); }}
-          onDirtyChange={setRelationDirty}
+          />) : null}
+          activeTarget={partSelection.id ? { entityType: "part", targetId: partSelection.id } :
+            activeRelationDrawingId ? { entityType: "drawing", targetId: activeRelationDrawingId } : undefined}
           onOpenDrawing={(href) => { if (canLeave()) router.push(href); }}
-          onOpenPart={(href) => { if (canLeave()) router.push(href); }}
+          onOpenPart={editableRelations ? undefined : (href) => { if (canLeave()) router.push(href); }}
+          onSelectPart={editableRelations ? selectPart : undefined}
           className="dev079-workspace-relation-matrix"
         />
       </section> : <section className="dev079-workspace-visual" aria-label="圖面主視覺">{visualKind === "two-d" && !selectedEvidence && twoDSelection.requiresChoice ? <label className="dev122-pdf-source-choice"><span>PDF 圖面</span><select aria-label="本版次 PDF 圖面" value={twoDSelection.file?.id ?? ""} onChange={(event) => setPdfSelection({ contextKey: pdfContextKey, bindingId: event.target.value })}><option value="">請選擇</option>{twoDSelection.pdfs.map((file) => <option key={file.id} value={file.id}>{file.display_name || file.file_name || file.id}</option>)}</select></label> : null}<div className="dev079-visual-panel"><DrawingDetailPreview cards={previewCards} title={null} showHeader={false} showTabs={embedded} showTabFileNames showCardHeader={false} showFileName={false} layout="tabs" activeKind={visualKind} onActiveKindChange={selectVisualKind} /></div></section>}
@@ -673,9 +765,16 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         {workspaceView === "relations" ? <section className="dev079-unified-task-section dev079-relation-context" aria-labelledby="dev079-relation-context-heading">
           <h2 id="dev079-relation-context-heading" className="dev079-unified-task-heading"><FileText size={16} aria-hidden="true" />目前圖號</h2>
           <div className="dev079-relation-current"><strong>{title}</strong>{data.identity?.name ? <span>{data.identity.name}</span> : null}</div>
-          <div className="canonical-drawer-section-heading"><h3>已關聯料號 · {relationCount}</h3></div>
-          {data.relatedParts?.length ? <ul className="canonical-affected-part-list" aria-label="已關聯料號">{data.relatedParts.map((part) => <li key={part.id}><span><strong>{part.code}</strong>{part.name ? ` ${part.name}` : ""}</span></li>)}</ul> : <p className="canonical-empty">目前沒有直接關聯料號</p>}
-          <p className="canonical-note">儲存關聯後會重新載入判定範圍；若範圍改變，送審前須重新確認 FFF。</p>
+          {data.releaseParts ? <>
+            <h3>核准範圍</h3>
+            <ul className="canonical-affected-part-list" aria-label="核准範圍">
+              <li><strong>{title}</strong> 正式版 {data.revision}</li>
+              {data.releaseParts.map(part => <li key={part.id}><strong>{part.number}</strong> {part.record_status === "Draft" ? "首次發布" : ["Active", "Released"].includes(part.record_status) ? "沿用已發布料號" : "待確認狀態"}</li>)}
+            </ul>
+          </> : data.relatedParts?.length ? <>
+            <h3>已關聯料號 · {relationCount}</h3>
+            <ul className="canonical-affected-part-list" aria-label="已關聯料號">{data.relatedParts.map(part => <li key={part.id}><strong>{part.code}</strong>{part.name ? ` ${part.name}` : ""}</li>)}</ul>
+          </> : null}
         </section> : <>
         <section className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-labelledby="dev079-files-heading">
           <h2 id="dev079-files-heading" className="dev079-unified-task-heading"><Files size={16} aria-hidden="true" /><span>本版檔案</span></h2>
@@ -726,17 +825,17 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {confirmedImpact ? <div className="canonical-fff-replacement"><strong>不相容需指定替代料號</strong><label><span>替代料號</span><input value={text(replacement?.reservedPartNumber)} disabled={!canMutateContent} onChange={(event) => updateReplacement({ reservedPartNumber: event.target.value })} placeholder="例如 A0001-P01" /></label><label><span>料件類型</span><select value={text(replacement?.itemType) || "self_made"} disabled={!canMutateContent} onChange={(event) => updateReplacement({ itemType: event.target.value })}><option value="self_made">自製</option><option value="purchased">外購</option></select></label><small>來源料號沿用目前關聯清單的第一個正式料號；若資料已變更，送審會阻擋並要求重新整理。</small></div> : null}
           {!fffReady && canMutateContent ? <p className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請完成三軸判定，以及適用的原因與替代料號。</p> : null}
         </section> : null}
-        <section className="dev079-unified-task-section" aria-labelledby="dev079-recognition-heading">
+        </>}
+        <section hidden={Boolean(workspaceView === "relations" && !editableRelations)} className="dev079-unified-task-section" aria-labelledby="dev079-recognition-heading">
           <h2 id="dev079-recognition-heading" className="dev079-unified-task-heading"><ScanSearch size={16} aria-hidden="true" />智慧辨識</h2>
           {snapshotMode && recognitionSnapshot ? <div className="canonical-note" role="status"><strong>送審時辨識狀態：{recognitionSnapshot.status ?? "not_started"}</strong><span>{recognitionSnapshot.pdf?.provided ? `PDF 辨識：${recognitionSnapshot.pdf.adapterStatus ?? "not_started"}` : "未提供 PDF，因此未辨識圖框與圖面文字。"}</span>{recognitionSnapshot.errorSummary ? <span>{recognitionSnapshot.errorSummary}</span> : null}</div> : null}
           {snapshotMode ? isReviewPackageRecognitionProjection(data.recognition)
             ? <DrawingRecognitionWorkspacePanel drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId ?? ""} sourceAssetIds={sourceAssetIds} snapshotProjection={data.recognition} disabled />
             : <div className="canonical-note" title="這筆相容資料沒有完整辨識投影"><strong>辨識依據不完整</strong><span>{data.recognition && "status" in data.recognition && data.recognition.status ? `相容狀態：${data.recognition.status}` : "送審時沒有可用的完整辨識快照"}</span></div>
-            : data.revisionId ? <DrawingRecognitionWorkspacePanel drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
+            : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!canMutateContent && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
         </section>
-        </>}
       </div>
-      </div>{suppressFooter || workspaceView === "relations" ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
+      </div>{suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
         {recognitionDirty ? <span className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請先儲存智慧辨識欄位修改</span> : null}
         {saveNotice ? <span role="status">{saveNotice}</span> : null}
         {reviewRequestId ? <>
@@ -744,14 +843,17 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {canApprove ? <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><CheckCircle2 size={15} />核准</button> : null}
           <button className="secondary-button" type="button" disabled={busy} onClick={leave}>返回審核清單</button>
         </> : <>
-          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || !payloadDirty || recognitionDirty} onClick={() => void saveDraft()}>{busy ? "處理中…" : "儲存"}</button> : null}
+          {relationEditor.error && workspaceView !== "relations" ? <span role="alert">{relationEditor.error}</span> : null}
+          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || (!relationEditor.recoveryActionLabel && ((recognitionDirty && !pendingRelations) || Boolean(pendingRelations && partSelection.issue) || (!payloadDirty && !pendingRelations))) || relationEditor.saveState === "saving" || relationEditor.saveState === "readback"}
+            onClick={() => void saveWorkspace()}>
+            {relationEditor.recoveryActionLabel ?? (busy ? "處理中…" : "儲存")}</button> : null}
           {data.workId && !snapshotMode ? <WorkbenchDeleteAction code={data.identity?.code ?? title} entityType="drawing" version={revisionLabel} rootCode={rootCode} disabled={busy}
             workBlockedReason={canCancel ? null : "目前沒有可捨棄的編修，或你沒有捨棄權限。"}
             permanentBlockedReason={!canMutateContent || stale ? "目前為唯讀，無法永久刪除。" : !rootCode ? "找不到圖料根號，無法確認刪除範圍。" : null}
             onBeforeDelete={() => !busy && !commandPending.current}
             onDeleteWork={() => ownerCommand("cancel")}
             onPermanentDeleted={() => router.push(safeReturn)} /> : null}
-          {canSubmit ? <button className="primary-button" type="button" disabled={busy || uploadPending || recognitionDirty || !submitReady} onClick={() => void ownerCommand("submit")} title={recognitionDirty ? "請先儲存智慧辨識欄位修改" : !filesReady ? "請先重新上傳本版次的 2D 與 3D 主檔" : !formalFilesReady ? "請先補齊正式版 PDF 與 DWG" : !fffReady ? "請先完成 FFF 判定" : undefined}><Send size={15} />{isFormal ? "送出正式版" : "送審"}</button> : null}
+          {canSubmit ? <button className="primary-button" type="button" disabled={busy || uploadPending} onClick={submitFromWorkspace}><Send size={15} />送審</button> : null}
         </>}
       </div></footer>}</aside>
     </div>

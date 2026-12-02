@@ -1,5 +1,7 @@
 # SPEC-PDM-CANONICAL-NUMBER-CREATION-001：Canonical 統一建立編號
 
+> 2026-12-02 [DEV-133 領號入口目標契約](DEV-133-contextual-drawing-part-numbering.md)：工作台以「建圖面／建料件」呈現同一建立流程，圖內領號明確指定料件目標及來源圖。新入口的名稱、預設與落點以 DEV-133 為準，配號與追加仍沿用本規格。此為文件交接階段。
+
 狀態：`Local RD Implemented / Corrective QA-QC Passed / Production Release Gated`
 
 日期：2026-08-24

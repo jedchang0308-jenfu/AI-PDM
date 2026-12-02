@@ -16,5 +16,12 @@ export function canonicalLocalSandboxRequest(request: Request, config: LocalSand
     || requested.port !== configured.port
     || !loopback.has(requested.hostname) || !loopback.has(configured.hostname)
     || request.headers.get("host") !== configured.host) return request;
-  return new Request(new URL(`${requested.pathname}${requested.search}`, configured.origin), request);
+  const url = new URL(`${requested.pathname}${requested.search}`, configured.origin);
+  // Domain routes may parse their body before admitting the Principal. That
+  // admission needs only URL/method/headers; an already consumed body cannot
+  // be cloned or replayed. An unread body remains independently readable.
+  if (request.bodyUsed || request.body?.locked) {
+    return new Request(url, { method: request.method, headers: request.headers, signal: request.signal });
+  }
+  return new Request(url, request.clone());
 }

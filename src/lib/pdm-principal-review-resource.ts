@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql } from "@/lib/part-work-attachment-changes";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
@@ -9,7 +10,7 @@ import type {
   ReviewPackageFile,
   ReviewPackageRequestKind
 } from "@/lib/pdm-review-package-contract";
-import { reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
+import { PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
 import { verifyReviewPackageIntegrity } from "@/lib/pdm-review-package";
 import { canonicalCapabilityGroups, isDynamicRolePolicyInSnapshot,
   type PrincipalCapabilityGroup } from "@/lib/principal-resource-capability";
@@ -129,19 +130,19 @@ async function readCanonicalFiles(client: AsyncDatabaseClient, input: ReviewReso
   }
   return client.query<CanonicalReviewFile>(`
     SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
-      asset.content_hash, asset.hash_algorithm, asset.linked_entity_type,
-      asset.linked_entity_id, asset.document_category,
+      asset.content_hash, asset.hash_algorithm, 'part_number' AS linked_entity_type,
+      part.id AS linked_entity_id, asset.document_category,
       part.id AS binding_entity_id, part.id AS parent_entity_id,
-      (asset.deleted_at IS NOT NULL) AS inactive
+      (asset.deleted_at IS NOT NULL AND NOT ${partAttachmentRestorationBindingSql}) AS inactive
     FROM part_change_works work
     JOIN part_numbers part ON part.id = work.part_id AND part.company_id = work.company_id
-    JOIN file_assets asset ON asset.linked_entity_type = 'part_number'
-      AND asset.linked_entity_id = part.id
+    JOIN file_assets asset ON (asset.linked_entity_type = 'part_number' AND asset.linked_entity_id = part.id)
+      OR ${proposedAttachmentPartIdSql} = part.id
     WHERE work.id = :workId AND work.company_id = :companyId
       AND work.part_id = :entityId
-      AND (:includeInactive OR asset.deleted_at IS NULL)
+      AND (:includeInactive OR asset.deleted_at IS NULL OR ${partAttachmentRestorationBindingSql})
     ORDER BY asset.created_at DESC, asset.id DESC
-  `, { companyId: input.companyId, entityId: input.entityId, workId: input.workId, includeInactive });
+  `, { companyId: input.companyId, entityId: input.entityId, workId: input.workId, restorationWorkId: input.workId, uploadWorkId: input.workId, includeInactive });
 }
 
 function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPackageFile[],
@@ -229,7 +230,7 @@ function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPacka
 }
 
 async function resolveCanonicalResourceGroups(
-  tx: AsyncDatabaseClient, input: ReviewResourceInput
+  tx: AsyncDatabaseClient, input: ReviewResourceInput, strictSnapshot = true
 ): Promise<PrincipalCapabilityGroup[]> {
   if (tx.kind !== "postgres" || tx.transactionScope !== "postgres") {
     throw new Error("PRINCIPAL_REVIEW_RESOURCE_SNAPSHOT_REQUIRED");
@@ -237,8 +238,20 @@ async function resolveCanonicalResourceGroups(
   const envelope = verifyReviewPackageIntegrity(input.envelope, input.envelope.packageHash);
   const workspace = requirePrimaryTarget({ ...input, envelope });
   const frozenFiles = input.entityType === "drawing" ? workspace.files : workspace.attachments;
-  const rows = await readCanonicalFiles(tx, input, workspace.revisionId);
-  return validatedGroups(input, frozenFiles, rows);
+  const rows = await readCanonicalFiles(tx, input, workspace.revisionId, !strictSnapshot);
+  const groups = new Set(validatedGroups(input, frozenFiles, rows, strictSnapshot));
+  if (envelope.schemaVersion === PDM_FORMAL_RELEASE_PACKAGE_SCHEMA) {
+    const targets = new Map(envelope.targets.map(target => [target.targetKey, target]));
+    for (const member of envelope.manufacturing.members) {
+      if (!member.firstRelease) continue;
+      const partInput: ReviewResourceInput = { ...input, entityType: "part", entityId: member.partId,
+        requestKind: "part_change", workId: member.firstRelease.workId };
+      const part = targets.get(reviewPackageTargetKey("part", member.partId))!;
+      const attachments = await readCanonicalFiles(tx, partInput, null, !strictSnapshot);
+      for (const group of validatedGroups(partInput, part.workspace.attachments, attachments, strictSnapshot)) groups.add(group);
+    }
+  }
+  return [...groups];
 }
 
 /** Resolve parent plus model only from the verified submitted target's canonical attachments. */
@@ -246,7 +259,7 @@ export async function resolvePrincipalReviewResourceGroupsInSnapshot(
   tx: AsyncDatabaseClient, input: ReviewResourceInput
 ): Promise<PrincipalCapabilityGroup[]> {
   const parent = parentGroup(input.entityType);
-  if (!await isDynamicRolePolicyInSnapshot(tx)) return [parent];
+  if (input.envelope.schemaVersion !== PDM_FORMAL_RELEASE_PACKAGE_SCHEMA && !await isDynamicRolePolicyInSnapshot(tx)) return [parent];
   return resolveCanonicalResourceGroups(tx, input);
 }
 
@@ -275,18 +288,23 @@ export async function requirePrincipalReviewResourceCapabilitiesInSnapshot(
   const dynamic = verified.permissions
     ? verified.permissions.catalogVersion.startsWith("ai-pdm.role-policy.")
     : await isDynamicRolePolicyInSnapshot(tx);
-  if (!dynamic && !shared) return [parent];
-  const envelope = verifyReviewPackageIntegrity(input.envelope, input.envelope.packageHash);
-  const workspace = requirePrimaryTarget({ ...input, envelope });
+  const batch = input.envelope.schemaVersion === PDM_FORMAL_RELEASE_PACKAGE_SCHEMA;
+  if (!dynamic && !shared && !batch) return [parent];
+  const envelope = input.envelope;
   let groups: PrincipalCapabilityGroup[] = [parent];
-  if (dynamic) {
-    const files = input.entityType === "drawing" ? workspace.files : workspace.attachments;
-    const rows = await readCanonicalFiles(tx, input, workspace.revisionId, options.strictSnapshot === false);
-    groups = validatedGroups(input, files, rows, options.strictSnapshot ?? true);
+  if (dynamic || batch) {
+    groups = await resolveCanonicalResourceGroups(tx, input, options.strictSnapshot ?? true);
+  } else {
+    requirePrimaryTarget({ ...input, envelope: verifyReviewPackageIntegrity(envelope, envelope.packageHash) });
   }
   const release = shared ? envelope.decisionBasis.lifecycle?.intent : undefined;
   const permissions = [
     { permissionKind: "action" as const, permissionCode: "approval.request.decide", resourceGroup: parent },
+    ...(batch && groups.includes("part") ? [
+      { permissionKind: "action" as const, permissionCode: "approval.request.decide", resourceGroup: "part" as const },
+      { permissionKind: "action" as const, permissionCode: "numbering.publish", resourceGroup: "part" as const },
+      ...(shared ? [{ permissionKind: "action" as const, permissionCode: "approval.inbox.view", resourceGroup: "part" as const }] : [])
+    ] : []),
     ...(shared ? [{ permissionKind: "action" as const, permissionCode: "approval.inbox.view", resourceGroup: parent }] : []),
     ...(groups.includes("model")
       ? [{ permissionKind: "action" as const, permissionCode: "pdm.model.review", resourceGroup: "model" as const }]

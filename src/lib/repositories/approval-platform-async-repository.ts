@@ -1480,6 +1480,9 @@ export class AsyncApprovalPlatformRepository {
         AND (${shared ? `(:includeAssigned AND review.reviewer_user_id = :actorId) OR (
           review.reviewer_user_id IS NULL AND review.submitted_by IS NOT NULL
           AND (NOT review.requires_model_review OR :sharedModel)
+          AND (review.snapshot_payload->>'schemaVersion' IS DISTINCT FROM 'pdm-review-package-v3'
+               OR NOT jsonb_path_exists(review.snapshot_payload, '$.manufacturing.members[*] ? (@.masterStatus == "Draft")')
+               OR (:sharedPart AND :sharedPublishPart))
           AND ((review.entity_type = 'drawing' AND :sharedDrawing
                 AND (NOT review.requires_publish OR :sharedPublishDrawing))
                OR (review.entity_type = 'part' AND :sharedPart

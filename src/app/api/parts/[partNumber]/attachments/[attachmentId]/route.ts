@@ -36,14 +36,14 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ p
   if (access.response) return access.response;
   const { partNumber, attachmentId } = await params;
   try {
-    await executeMasterAttachmentCommandAsync({
+    const result = await executeMasterAttachmentCommandAsync({
       kind: "delete",
       entityType: "part_number",
       entityCode: decodeURIComponent(partNumber),
       attachmentId,
       reason: String(body.reason ?? "")
     }, access.metadata);
-    return NextResponse.json({ deleted: true });
+    return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "MASTER_ATTACHMENT_DELETE_FAILED";
     if (message.includes("PART_PREVIEW_ACTIVE_ASSET")) {

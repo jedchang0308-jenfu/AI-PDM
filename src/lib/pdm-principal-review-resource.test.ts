@@ -67,6 +67,28 @@ beforeEach(() => {
 });
 
 describe("canonical Principal review resources", () => {
+  it("requires the submitted Part's own publish permission even when drawing and CAD permissions are granted", async () => {
+    const drawing = input({ category: "pdf" });
+    const part = input({ entityType: "part", category: "cad_3d" });
+    const reviewInput = { ...drawing.reviewInput, envelope: {
+      ...drawing.reviewInput.envelope, schemaVersion: "pdm-review-package-v3",
+      targets: [...drawing.reviewInput.envelope.targets, ...part.reviewInput.envelope.targets],
+      manufacturing: { members: [{ partId: "part-one", firstRelease: { workId: "part-work-one" } },
+        { partId: "already-released", firstRelease: null }] }
+    } as ReviewPackageEnvelope };
+    vi.mocked(drawing.tx.query).mockResolvedValueOnce([drawing.canonical]).mockResolvedValueOnce([part.canonical]);
+    mocks.evaluate.mockImplementation(async (_tx, verified, permissions) => permissions.map((permission: { permissionCode: string; resourceGroup: string }) => ({
+      ...permission, principalId: verified.session.principalId,
+      allowed: !(permission.permissionCode === "numbering.publish" && permission.resourceGroup === "part")
+    })));
+    await expect(requirePrincipalReviewResourceCapabilitiesInSnapshot(drawing.tx, drawing.verified, reviewInput))
+      .rejects.toMatchObject({ status: 403 });
+    expect(drawing.tx.query).toHaveBeenCalledTimes(2);
+    expect(mocks.evaluate.mock.calls[0][2]).toEqual(expect.arrayContaining([
+      { permissionKind: "action", permissionCode: "pdm.model.review", resourceGroup: "model" },
+      { permissionKind: "action", permissionCode: "approval.request.decide", resourceGroup: "part" }
+    ]));
+  });
   it("derives drawing plus model from a valid CAD attachment even when it references the source revision", async () => {
     const fixture = input();
     await expect(resolvePrincipalReviewResourceGroupsInSnapshot(fixture.tx, fixture.reviewInput))

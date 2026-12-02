@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   buildReviewPackage: vi.fn(), reviewCreate: vi.fn(), reviewGet: vi.fn(),
   recordTerminalReceipt: vi.fn(), appendTrace: vi.fn(),
   parsePackage: vi.fn(), verifyPackage: vi.fn(),
+  sealBatch: vi.fn(),
   assertPackageRecognition: vi.fn(), assertFormalizationAllowed: vi.fn(),
   formalize: vi.fn(), beginApproval: vi.fn(), assertPrimaryRoot: vi.fn(),
   withVerified: vi.fn(), deleteObject: vi.fn(), readObject: vi.fn(), assertWorkFileSnapshot: vi.fn(),
@@ -72,9 +73,10 @@ vi.mock("@/lib/pdm-file-ownership", async (importOriginal) => ({
   evaluateDrawingRevisionFileReadiness: mocks.evaluateFileReadiness
 }));
 vi.mock("@/lib/pdm-review-package", async (importOriginal) => ({
+  // The native transaction suite exercises the real sealed envelope.
   ...await importOriginal<typeof import("@/lib/pdm-review-package")>(),
   buildReviewPackage: mocks.buildReviewPackage,
-  verifyReviewPackageIntegrity: mocks.verifyPackage,
+  verifyReviewPackageIntegrity: mocks.verifyPackage, sealFormalDrawingReview: mocks.sealBatch,
   assertReviewPackagePrimaryRoot: mocks.assertPrimaryRoot,
   assertReviewPackageRecognitionReady: mocks.assertPackageRecognition
 }));
@@ -119,10 +121,13 @@ const verified = {
 } as VerifiedPrincipalRequest;
 const client = { kind: "postgres", transactionScope: "postgres",
   queryOne: vi.fn(async (sql:unknown) => String(sql).includes("drawing_assembly_") ? null : ({ code: "DRAWING-ONE" })),
-  query: vi.fn(async () => []), execute: vi.fn(async () => undefined)
+  query: vi.fn(async (sql: string) => sql.includes("link.link_type = 'primary_manufacturing'")
+    ? [{ id: "part-one", number: "A0001-P01", record_status: "Released" }] : []), execute: vi.fn(async () => undefined)
 } as unknown as AsyncDatabaseClient;
 
 beforeEach(() => {
+  mocks.sealBatch.mockImplementation((envelope, members) => ({ ...envelope,
+    schemaVersion: "pdm-review-package-v3", manufacturing: { members: members.map((part: { partId: string }) => ({ ...part, firstRelease: null })) } }));
   vi.clearAllMocks();
   mocks.evaluate.mockResolvedValue([
     { allowed: true }, { allowed: false }, { allowed: true }, { allowed: false }
@@ -186,6 +191,12 @@ describe("principal drawing revision work read", () => {
     // queries and database commit/rollback execute the real application code.
     const schema = `
       CREATE TABLE drawing_revision_works(id TEXT, company_id TEXT, proposed_payload TEXT, updated_at TEXT);
+      CREATE TABLE drawings(id TEXT, company_id TEXT, formal_drawing_number_id TEXT, part_root_id TEXT);
+      CREATE TABLE drawing_numbers(id TEXT, company_id TEXT, part_root_id TEXT);
+      CREATE TABLE part_numbers(id TEXT, company_id TEXT, part_root_id TEXT, part_number TEXT, record_status TEXT);
+      CREATE TABLE drawing_part_links(drawing_number_id TEXT, part_number_id TEXT, link_type TEXT);
+      INSERT INTO drawings VALUES('drawing-one','company-one','drawing-num','root');
+      INSERT INTO drawing_numbers VALUES('drawing-num','company-one','root');
       CREATE TABLE drawing_revisions(id TEXT, company_id TEXT, lifecycle_state TEXT, updated_at TEXT);
       CREATE TABLE canonical_workbench_states(company_id TEXT,work_id TEXT,handling TEXT,row_version INTEGER,updated_at TEXT);
       CREATE TABLE drawing_revision_work_files(work_id TEXT,file_binding_id TEXT,ordinal INTEGER);
@@ -243,6 +254,12 @@ describe("principal drawing revision work read", () => {
         if (status !== "not_started") await actual.execute("INSERT INTO drawing_recognition_sources VALUES('company-one','session',:id)", { id });
       }
       if (["partial","failed","timeout"].includes(status)) await actual.execute("INSERT INTO drawing_recognition_adapter_results VALUES('adapter','company-one','session','pdf','browser-pdf-ocr.v1',:status,'[\"fixture diagnostic\"]','2026-11-23')", { status });
+      await actual.execute("INSERT INTO part_numbers VALUES('part-one','company-one','root','A0001-P01','Released')");
+      await actual.execute("INSERT INTO drawing_part_links VALUES('drawing-num','part-one','reference')");
+      await expect(new DrawingRevisionWorkService(actual).submit("work-one", actor, { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: `reference-${status}` }))
+        .rejects.toMatchObject({ code: "FORMAL_MANUFACTURING_PART_REQUIRED" });
+      expect(await actual.queryOne("SELECT handling FROM canonical_workbench_states")).toEqual({ handling: "owner" });
+      await actual.execute("UPDATE drawing_part_links SET link_type='primary_manufacturing' WHERE part_number_id='part-one'");
       await new DrawingRevisionWorkService(actual).submit("work-one", actor, { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: `formal-${status}` });
       const formal = JSON.parse((await actual.queryOne<{ proposed_payload: string }>("SELECT proposed_payload FROM drawing_revision_works"))!.proposed_payload);
       expect(formal.dev130FileReadinessSnapshot).toMatchObject({ targetKind: "formal", ready: true, warnings: [{ code: "FORMAL_2D_FILENAME_MISMATCH" }] });
@@ -334,6 +351,17 @@ describe("principal drawing revision work read", () => {
     expect(mocks.update).toHaveBeenCalledWith(client,
       expect.objectContaining({ companyId: "company-one", workId: "work-one",
         expectedRowVersion: 2 }));
+  });
+
+  it.each([null, "linked-part"])("preserves a relation owner's stored selection %s on ordinary draft saves", async partId => {
+    mocks.readWork.mockResolvedValueOnce({owner_user_id:"profile-one", predecessor_revision_id:null,
+      proposed_payload:{recognitionPartSelection:{partId}}});
+    await new DrawingRevisionWorkService(client).updatePrincipal("work-one",
+      {purposeCode:"RD", recognitionPartSelection:{partId:"other-part"}}, verified,
+      {contractToken:"contract-one",expectedRowVersion:2,idempotencyKey:"save-fields"});
+    expect(mocks.update).toHaveBeenCalledWith(client,expect.objectContaining({
+      payload:{purposeCode:"RD",recognitionPartSelection:{partId}}
+    }));
   });
 
   it.each(["update", "cancel"] as const)("allows a custom role's granted %s on another owner's work", async (command) => {
@@ -435,6 +463,10 @@ describe("principal drawing revision work read", () => {
         revisionId: string; claimId: string; lifecycle: typeof lifecycle; workRowVersion: number };
     };
     expect(packageInput.decisionBasis.lifecycle).toEqual(lifecycle);
+    expect(mocks.sealBatch).toHaveBeenCalledWith(expect.anything(), [{ partId: "part-one", masterStatus: "Released" }]);
+    expect(mocks.reviewCreate).toHaveBeenCalledWith(client, expect.objectContaining({
+      snapshotPayload: expect.objectContaining({ schemaVersion: "pdm-review-package-v3" })
+    }));
     expect(packageInput.decisionBasis.workRowVersion).toBe(2);
     expect(packageInput.decisionBasis.hash).toBe(reviewDecisionBasisHash({
       payload: packageInput.decisionBasis.payload,

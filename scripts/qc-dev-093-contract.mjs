@@ -34,6 +34,7 @@ const rootDrawingPartRoute = read("src/app/api/numbering/roots/[rootCode]/drawin
 const appendPolicyRoute = read("src/app/api/numbering/roots/[rootCode]/append-policy/route.ts");
 const numberingRepository = read("src/lib/repositories/numbering-repository.ts");
 const asyncNumberingRepository = read("src/lib/repositories/numbering-async-repository.ts");
+const memberAllocator = read("src/lib/numbering-member-allocation.ts");
 check("QA-093-008", ["建立新圖料", "加到既有圖料", "預估號碼", "duplicate-check", "Idempotency-Key"].every((value) => form.includes(value)), "progressive UI has required validation and retry elements");
 const routes = [
   "src/app/api/numbering/records/route.ts",
@@ -167,7 +168,13 @@ check("QA-093-109", appendPolicyRoute.includes("consensusStoredPartStructureType
 check("QA-093-110", appendPolicyRoute.includes("profileBlocked: false") && !form.includes("此圖料根號的料件資料不完整") && !appendPolicyRoute.includes('profileBlocked: inheritedPart.structureType === "unclassified"') && asyncNumberingRepository.includes('const structureType = input.structureType ?? "unclassified"'), "unclassified legacy profile remains appendable while the deferred classification boundary is explicit");
 const allocationFailure = canonicalNumberingCreateApiError(new Error("UNIQUE constraint failed: part_numbers.part_root_id, part_numbers.sequence_code"));
 const allocationUiError = normalizeCreateError(allocationFailure.status, allocationFailure);
-check("QA-093-111", asyncNumberingRepository.includes("allocateAvailablePartSequence") && asyncNumberingRepository.includes("FOR UPDATE") && asyncNumberingRepository.includes("numbering_recovery_reservations") && allocationFailure.status === 409 && allocationFailure.error === "NUMBERING_ALLOCATION_CONFLICT" && !allocationUiError.message.includes("UNIQUE") && !allocationUiError.message.includes("part_numbers"), `allocation=${JSON.stringify(allocationFailure)} ui=${allocationUiError.message}`);
+check("QA-093-111", asyncNumberingRepository.includes("await allocateMemberNumber(client,") && memberAllocator.includes("FOR UPDATE") && memberAllocator.includes("numbering_recovery_reservations") && allocationFailure.status === 409 && allocationFailure.error === "NUMBERING_ALLOCATION_CONFLICT" && !allocationUiError.message.includes("UNIQUE") && !allocationUiError.message.includes("part_numbers"), `allocation=${JSON.stringify(allocationFailure)} ui=${allocationUiError.message}`);
+const rdOnly = { scope: "new_root", content: "drawing", itemKind: "manufactured", purposeCode: "M", coreName: " 機座 " };
+check("DEV-132-RD-create", !validateCreateIntent(rdOnly).length &&
+  JSON.stringify(intentToRequest(rdOnly).body) === JSON.stringify({
+    coreName: "機座", itemKind: "manufactured", drawingOnly: true, drawingRequested: true,
+    drawingPurposeCode: "M", drawingPurposeDescription: ""
+  }), "standalone drawing sends its own intent with no part metadata");
 check("QA-093-095", checks.filter((item) => /^QA-093-(?:0(?:7[3-9]|8[0-9]|9[0-4]|98|99)|10[0-9]|11[01])$/u.test(item.id)).every((item) => item.ok), "corrective gate independently requires naming/disclosure, derivation, single-source specification, reason-free shared checkbox, quiet existing-root inheritance and collision-safe allocation");
 const failed = checks.filter((item) => !item.ok);
 console.log(JSON.stringify({ task: "DEV-093", passed: failed.length === 0, checks }, null, 2));

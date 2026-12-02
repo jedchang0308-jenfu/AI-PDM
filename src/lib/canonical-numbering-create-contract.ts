@@ -37,6 +37,7 @@ type ExistingRootFields = {
 };
 
 export type CanonicalNumberingCreateIntent =
+  | { scope: "new_root"; content: "drawing"; coreName: string; itemKind: "manufactured"; purposeCode: "M" }
   | ({ scope: "new_root"; content: "part"; coreName: string } & PurchasedPartCreateFields)
   | ({ scope: "new_root"; content: "drawing_part"; coreName: string; purposeCode: "M"; referencePurpose?: null } & ManufacturedPartCreateFields)
   | ({ scope: "new_root"; content: "drawing_part"; coreName: string; purposeCode: "R"; referencePurpose: string } & PurchasedPartCreateFields)
@@ -76,7 +77,8 @@ export function suggestCanonicalProductName(input: ProductNameSuggestionInput) {
 
 export type CreateResult = {
   root?: { id?: string; rootCode?: string };
-  partNumber?: { id?: string; partNumber?: string };
+  partNumber?: { id?: string; partNumber?: string } | null;
+  drawingWork?: { drawingId: string; workId: string };
   drawingNumber?: { id?: string; drawingNumber?: string } | null;
   reusedFromIdempotency?: boolean;
   pdmCompany?: { companyId: string; companyCode: string; displayName: string };
@@ -114,6 +116,7 @@ function normalizedDrawingFields(intent: DrawingCreateFields): DrawingCreateFiel
 
 export function normalizeCreateIntent(intent: CanonicalNumberingCreateIntent): CanonicalNumberingCreateIntent {
   if (intent.scope === "new_root") {
+    if (intent.content === "drawing") return { ...intent, coreName: intent.coreName.trim() };
     if (intent.content === "part") {
       return {
         ...intent,
@@ -168,8 +171,8 @@ export function validateCreateIntent(intent: CanonicalNumberingCreateIntent): st
   if (intent.scope === "new_root") {
     if (!intent.coreName.trim()) errors.push("請確認品名。");
     if (intent.coreName.trim().length > 300) errors.push("品名不可超過 300 個字元。");
-    if (intent.itemKind === "manufactured" && intent.content !== "drawing_part") {
-      errors.push("依圖製作件必須同時建立製造圖與料號。");
+    if (intent.itemKind === "manufactured" && intent.content !== "drawing_part" && intent.content !== "drawing") {
+      errors.push("依圖製作件建立料號時必須同時建立製造圖。");
     }
     if (intent.itemKind === "manufactured" && intent.content === "drawing_part" && intent.purposeCode !== "M") {
       errors.push("依圖製作件必須建立製造圖 M。");
@@ -181,7 +184,7 @@ export function validateCreateIntent(intent: CanonicalNumberingCreateIntent): st
     errors.push("請選擇圖料根號。");
   }
 
-  if (intent.scope === "new_root") validatePartFields(intent, errors);
+  if (intent.scope === "new_root" && intent.content !== "drawing") validatePartFields(intent, errors);
   if (intent.content !== "part") validateDrawingFields(intent, errors);
   return errors;
 }
@@ -210,9 +213,9 @@ export function intentToRequest(intent: CanonicalNumberingCreateIntent) {
       endpoint: "/api/numbering/records",
       body: {
         coreName: normalized.coreName,
-        ...partRequestBody(normalized),
-        drawingRequested: normalized.content === "drawing_part",
-        drawingPurposeCode: normalized.content === "drawing_part" ? normalized.purposeCode : undefined,
+        ...(normalized.content === "drawing" ? { itemKind: normalized.itemKind, drawingOnly: true } : partRequestBody(normalized)),
+        drawingRequested: normalized.content !== "part",
+        drawingPurposeCode: normalized.content !== "part" ? normalized.purposeCode : undefined,
         drawingPurposeDescription: normalized.content === "drawing_part" ? normalized.referencePurpose || "" : "",
       },
     } as const;

@@ -10,6 +10,7 @@ import type { DrawingPreviewSlotModel } from "@/lib/pdm-entity-detail-contract";
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
 import { buildCanonicalDrawingPreviewMap, previewJobWaitingState, resolveCanonicalDrawingPreview, selectCanonicalThreeDSource, selectCanonicalTwoDSource, type CanonicalPreviewProjection, type CanonicalPreviewSourceRow } from "@/lib/pdm-canonical-preview";
 import { canonicalNumberingItemKindLabel } from "@/lib/numbering-item-kind";
+import { readPartApprovedDrawingUsage } from "@/lib/part-approved-drawing-usage";
 import { isDrawingWorkbenchPreviewGalleryV1Enabled, isPartWorkbenchPreviewGalleryV1Enabled } from "@/lib/number-state-flow-feature";
 import { resolvePartPreviewsAsync } from "@/lib/pdm-part-preview";
 import { withPdmWorkbenchReadSnapshot } from "@/lib/repositories/pdm-workbench-read-snapshot";
@@ -159,11 +160,12 @@ export class PdmCanonicalWorkbenchService {
     });
     if (!record || record.entityType !== entityType) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料不存在", 404);
     const typed = record as CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType };
-    const [relationMatrix, recognition, history] = await Promise.all([
-      this.matrixForRecord(typed, actor.companyId), this.recognitionProjection(typed, actor.companyId),
-      entityType === "drawing" ? this.drawingHistory(actor.companyId, record.canonicalEntityId) : Promise.resolve([])
+    const [relationMatrix, recognition, history, approvedDrawingUsage] = await Promise.all([
+      this.matrixForRecord(typed, actor.companyId, undefined, typed.dataLayer === "part_work" ? actor.id : undefined), this.recognitionProjection(typed, actor.companyId),
+      entityType === "drawing" ? this.drawingHistory(actor.companyId, record.canonicalEntityId) : Promise.resolve([]),
+      entityType === "part" ? readPartApprovedDrawingUsage(this.client, actor.companyId, record.canonicalEntityId) : undefined
     ]);
-    return { data: { rowKey, rowVersion: record.rowVersion, relationMatrix, recognition, history } };
+    return { data: { rowKey, rowVersion: record.rowVersion, relationMatrix, recognition, history, approvedDrawingUsage } };
   }
 
   private async presentation(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, actor: CanonicalWorkbenchActor, primaryOnly = false): Promise<CanonicalWorkbenchDetailPresentation> {
@@ -172,7 +174,7 @@ export class PdmCanonicalWorkbenchService {
     const [{ fields, settingRowVersion }, files, matrix, recognition] = await Promise.all([
       details,
       this.files(record, actor.companyId),
-      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : details.then(({ rootId }) => this.matrixForRecord(record, actor.companyId, rootId)),
+      primaryOnly ? Promise.resolve({ rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] }) : details.then(({ rootId }) => this.matrixForRecord(record, actor.companyId, rootId, record.dataLayer === "part_work" ? actor.id : undefined)),
       primaryOnly ? Promise.resolve({ partAttributes: [], revisionMetadata: [], controlledNotes: [], engineeringEvidence: [] }) : this.recognitionProjection(record, actor.companyId)
     ]);
     const base = { surface: "drawer_minimal" as const, fields, files, recognition };
@@ -191,7 +193,8 @@ export class PdmCanonicalWorkbenchService {
       };
     }
     if (record.entityType === "part") {
-      if (!partPreviewEnabled) return { kind: "part", ...base, relationMatrix: matrix };
+      const approvedDrawingUsage = primaryOnly ? undefined : await readPartApprovedDrawingUsage(this.client, actor.companyId, record.canonicalEntityId);
+      if (!partPreviewEnabled) return { kind: "part", ...base, relationMatrix: matrix, approvedDrawingUsage };
       const previewMap = await resolvePartPreviewsAsync(this.client, {
         companyId: actor.companyId,
         partIds: [record.canonicalEntityId],
@@ -199,12 +202,20 @@ export class PdmCanonicalWorkbenchService {
       });
       const preview = previewMap[record.id];
       if (!preview) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號預覽資料不存在", 404);
+      const previewWork = this.client.kind === "postgres" && actor.permissions.manageAttachments
+        ? await this.client.queryOne<{ row_version: number; proposed_payload: { previewChange?: { fileAssetId: string | null } } }>(
+          `SELECT work.row_version, work.proposed_payload FROM part_change_works work
+           WHERE work.company_id = :companyId AND work.part_id = :partId AND work.owner_user_id = :actorId`,
+          { companyId: actor.companyId, partId: record.canonicalEntityId, actorId: actor.id }) : null;
       return {
         kind: "part",
+        approvedDrawingUsage,
         ...base,
         relationMatrix: matrix,
         preview,
         previewSourceControl: {
+          workRowVersion: previewWork ? Number(previewWork.row_version) : null,
+          pendingSource: previewWork?.proposed_payload.previewChange ? (previewWork.proposed_payload.previewChange.fileAssetId ? "custom_image" : "auto") : null,
           settingRowVersion,
           canManage: actor.permissions.manageAttachments === true,
           hasPrimaryManufacturingDrawing: preview.hasPrimaryManufacturingDrawing === true,
@@ -215,12 +226,12 @@ export class PdmCanonicalWorkbenchService {
     throw new CanonicalWorkbenchError("WORKBENCH_COMMAND_CONTRACT_RETIRED", "此工作台已退役，請使用編號搜尋", 410);
   }
 
-  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string, knownRootId?: string | null): Promise<CanonicalRelationMatrixProjection> {
+  private async matrixForRecord(record: CanonicalWorkbenchStateRecord & { entityType: WorkbenchEntityType }, companyId: string, knownRootId?: string | null, actorId?: string): Promise<CanonicalRelationMatrixProjection> {
     const repository = new RelationFormalAuthorityRepository(this.client);
     const rootId = knownRootId !== undefined ? knownRootId : await repository.rootForEntity({ companyId, entityType: record.entityType, entityId: record.canonicalEntityId });
     if (rootId) {
       try {
-        return await repository.getMatrix({ companyId, rootId });
+        return await repository.getMatrix({ companyId, rootId, actorId });
       } catch (error) {
         if (!(error instanceof CanonicalWorkbenchError) || error.code !== "WORKBENCH_RELATION_SCOPE_INVALID") throw error;
         const matrixEtag = crypto.createHash("sha256")

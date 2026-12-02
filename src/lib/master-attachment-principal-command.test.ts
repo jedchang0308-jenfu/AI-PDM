@@ -6,7 +6,9 @@ vi.mock("@/lib/pdm-review-lock", async (original) => ({ ...(await original<objec
 vi.mock("@/lib/platform-command-service", () => ({ executePdmCommandWithOutbox: mocks.command }));
 vi.mock("@/lib/db-async-provider", async (original) => ({ ...(await original<object>()), getAsyncDatabaseClient: () => mocks.database }));
 import { AsyncMasterAttachmentRepository } from "@/lib/repositories/master-attachment-async-repository";
-import { executeMasterAttachmentCommandAsync } from "@/lib/master-attachments-async";
+import { executeMasterAttachmentCommandAsync, executeMasterAttachmentUploadAsync } from "@/lib/master-attachments-async";
+import { PartChangeWorkService } from "@/lib/part-change-work";
+import { PartChangeWorkAsyncRepository } from "@/lib/repositories/part-change-work-async-repository";
 const context = { companyId: "company-one", profileId: "profile-one", principalId: "principal-one", profileVersion: 1 };
 function fixture() {
   const execute = vi.fn().mockResolvedValue(undefined);
@@ -62,6 +64,37 @@ const metadata = {
   principalAuthorization: { permissionCode: "numbering.attachments.manage", method: "DELETE" }
 } as unknown as PdmCommandMetadata;
 describe("attachment commands retain the established transaction/outbox owner", () => {
+  it("binds a released Part upload to its work and emits the proposal inside the receipt transaction", async () => {
+    const { client } = fixture();
+    const work = { companyId: context.companyId, actorId: context.profileId, workId: "work-one" };
+    const prepare = vi.spyOn(PartChangeWorkService.prototype, "prepareReleasedPartAttachmentWork").mockResolvedValue(work);
+    const row = { id: "stored", documentCategory: "other", fileExt: "txt" };
+    const save = vi.spyOn(AsyncMasterAttachmentRepository.prototype, "createMasterAttachment")
+      .mockResolvedValue(row as Awaited<ReturnType<AsyncMasterAttachmentRepository["createMasterAttachment"]>>);
+    const stage = vi.spyOn(PartChangeWorkAsyncRepository.prototype, "stageAttachmentChange")
+      .mockResolvedValue({ staged: true, workId: work.workId, rowVersion: 2 });
+    try {
+      mocks.command.mockImplementation(async command => {
+        const result = await command.execute(client, undefined, {
+          profile: { companyId: context.companyId, pdmUserId: context.profileId },
+          session: { principalId: context.principalId, profileVersion: 1 }
+        }, { validatedAttachmentCategory: "other" });
+        expect(command.event(result).eventType).toBe("pdm.master_attachment.addition_proposed");
+        return { result };
+      });
+      const file = new File(["sizing"], "spec.txt");
+      const result = await executeMasterAttachmentUploadAsync({ entityType: "part_number", entityCode: "P01", file, documentCategory: "other" }, metadata);
+      expect(result).toMatchObject({ workId: work.workId, staged: true });
+      const stored = save.mock.calls[0][0];
+      expect(stored).toMatchObject({ workId: work.workId, deferDriveSync: true, uploadedBy: context.profileId });
+      expect(prepare).toHaveBeenCalledWith(expect.anything(), "P01", stored.attachmentId);
+      expect(stage).toHaveBeenCalledWith(client, { ...work, attachmentId: stored.attachmentId, reason: "", kind: "add" });
+    } finally {
+      prepare.mockRestore();
+      save.mockRestore();
+      stage.mockRestore();
+    }
+  });
   it("passes the same verified request, exact permission and canonical principal to the command engine", async () => {
     mocks.command.mockResolvedValue({ result: { deleted: true }, reusedFromCommandReceipt: false });
     expect(await executeMasterAttachmentCommandAsync({ kind: "delete", entityType: "part_number", entityCode: "SAME-CODE", attachmentId: "asset-one" }, metadata)).toEqual({ deleted: true });

@@ -729,6 +729,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         const sections = await readJson(sectionsResponse) as { data: {
           rowVersion: number; relationMatrix: Detail["data"]["presentation"]["relationMatrix"];
           recognition: Detail["data"]["presentation"]["recognition"]; history: import("@/lib/pdm-canonical-workbench-contract").CanonicalDrawingHistory[];
+          approvedDrawingUsage?: import("@/lib/pdm-canonical-workbench-contract").CanonicalPartDetailPresentation["approvedDrawingUsage"];
         } };
         if (requestId !== detailRequestRef.current || controller.signal.aborted) return;
         if (!sectionsResponse.ok) { setDetail({ ...result, data: { ...result.data, sectionsError: errorMessage(sections, "補充明細載入失敗") } }); return; }
@@ -736,7 +737,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         setDetail({ ...result, data: { ...result.data, presentation: {
           ...result.data.presentation, relationMatrix: sections.data.relationMatrix,
           recognition: sections.data.recognition,
-          ...(result.data.presentation.kind === "drawing" ? { history: sections.data.history } : {})
+          ...(result.data.presentation.kind === "drawing" ? { history: sections.data.history } : { approvedDrawingUsage: sections.data.approvedDrawingUsage })
         } } });
       }
     } catch (requestError) {
@@ -811,7 +812,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             preview: result.preview,
             previewSourceControl: {
               ...current.data.presentation.previewSourceControl,
-              settingRowVersion: result.settingRowVersion
+              settingRowVersion: result.settingRowVersion,
+              workRowVersion: result.workRowVersion ?? null,
+              pendingSource: result.pendingSource ?? null
             }
           }
         }

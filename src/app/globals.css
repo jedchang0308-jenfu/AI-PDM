@@ -12823,12 +12823,17 @@ select.dropdown-select {
 .review-target-marker-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .review-target-marker-popover { position: absolute; z-index: 40; left: 50%; bottom: calc(100% + 8px); width: max-content; max-width: min(280px, 78vw); transform: translateX(-50%); border: 1px solid var(--border-subtle, #d0d5dd); border-radius: 8px; padding: 7px 9px; background: var(--surface, #fff); color: var(--text, #101828); box-shadow: 0 10px 24px rgba(16, 24, 40, .16); font-size: 12px; font-weight: 600; line-height: 1.4; text-align: left; white-space: normal; }
 
-.canonical-review-package { height: auto; min-height: 100dvh; overflow: visible; padding-bottom: 92px; }
-.canonical-review-package .dev079-workspace.is-embedded { height: auto; min-height: 640px; overflow: visible; padding-top: 0; background: transparent; }
-.canonical-review-package .dev079-workspace.is-embedded .dev079-workspace-grid { min-height: 640px; }
-.canonical-review-package .pdm-edit-page.is-embedded { min-height: 0; padding: 0; background: transparent; }
-.canonical-review-matrix-card { max-width: 1180px; margin: 0 auto 16px; }
-.canonical-review-drift-trigger { color: #b54708; }
+.canonical-review-package { padding: 0; gap: 0; }
+.canonical-review-content { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; flex-direction: column; overflow: auto; }
+.canonical-review-content > .dev079-workspace.is-contained { flex: 1 1 auto; min-height: 0; height: auto; padding: 0; gap: 0; }
+.canonical-review-content .pdm-edit-page.is-embedded { min-height: 0; padding: 0; background: transparent; }
+.canonical-review-comparison { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; background: var(--surface, #fff); }
+.canonical-review-content[hidden] { display: none; }
+.canonical-review-package > .canonical-review-decision-dock { position: static; flex: 0 0 auto; width: 100%; margin: 0; padding: 12px 16px; justify-content: flex-end; }
+.canonical-review-package .dev079-workspace-header-actions { flex: 0 0 auto; }
+@media (max-width: 900px) {
+  .canonical-review-package .dev079-workspace-header-actions { width: auto; flex-direction: row; align-items: center; align-self: flex-end; }
+}
 .review-snapshot-compare { max-width: 1180px; margin: 0 auto 16px; border: 1px solid var(--border-subtle, #e4e7ec); border-radius: 12px; padding: 16px; background: var(--surface, #fff); box-shadow: 0 12px 28px rgba(16, 24, 40, .10); }
 .review-compare-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .review-compare-header h2, .review-compare-pane h3 { margin: 2px 0; }
@@ -12843,8 +12848,6 @@ select.dropdown-select {
 .review-compare-pane pre { max-height: 300px; overflow: auto; margin: 8px 0 0; border-radius: 8px; padding: 10px; background: var(--surface, #fff); color: inherit; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-compare-mobile-switch { display: none; }
 .canonical-review-decision-dock { align-items: center; justify-content: space-between; }
-.canonical-review-decision-dock > div:first-child { display: grid; gap: 3px; }
-.canonical-review-decision-dock small { color: var(--text-muted, #667085); }
 .pdm-edit-page-action-dock-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 760px) {
   .canonical-review-decision-dock { align-items: stretch; flex-direction: column; }

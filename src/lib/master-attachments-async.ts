@@ -12,6 +12,8 @@ import {
   recoverStalePreviewJobsAsync
 } from "@/lib/preview-derivatives";
 import { AsyncMasterAttachmentRepository } from "@/lib/repositories/master-attachment-async-repository";
+import { PartChangeWorkService } from "@/lib/part-change-work";
+import { PartChangeWorkAsyncRepository } from "@/lib/repositories/part-change-work-async-repository";
 import type { MasterAttachmentEntityType, MasterAttachmentRecord } from "@/lib/repositories/master-attachment-repository";
 import { principalJobInitiatorFromVerifiedRequest, type PrincipalJobInitiator } from "@/lib/principal-job-authority";
 
@@ -183,6 +185,11 @@ export async function executeMasterAttachmentCommandAsync(input: {
         companyId: verified.profile.companyId, principalId: verified.session.principalId,
         profileId: verified.profile.pdmUserId, profileVersion: verified.session.profileVersion
       });
+      if (input.entityType === "part_number" && input.kind !== "preview") {
+        const staged = await new PartChangeWorkService(snapshot).changeReleasedPartAttachment(verified,
+          input.kind, input.entityCode, input.attachmentId, input.reason ?? "");
+        if (staged) return staged;
+      }
       if (input.kind === "delete") {
         await repository.softDeleteMasterAttachment({ ...input, deletedBy: verified.profile.pdmUserId });
         return { deleted: true };
@@ -198,8 +205,10 @@ export async function executeMasterAttachmentCommandAsync(input: {
         principalInitiator: principalJobInitiatorFromVerifiedRequest(verified),
         generatorProfile: "windows_solidworks_preview_worker", runFakeWorker: false });
     },
-    event: () => ({ aggregateType: "master_attachment", aggregateId: input.attachmentId,
-      eventType: `pdm.master_attachment.${input.kind}`, payload: input })
+    event: result => ({ aggregateType: "master_attachment", aggregateId: input.attachmentId,
+      eventType: result && "staged" in result
+        ? (input.kind === "restore" ? "pdm.master_attachment.restoration_proposed" : "pdm.master_attachment.removal_proposed")
+        : `pdm.master_attachment.${input.kind}`, payload: input })
   });
   return executed.result;
 }
@@ -255,11 +264,18 @@ export async function executeMasterAttachmentUploadAsync(input: {
         companyId:verified.profile.companyId,profileId:verified.profile.pdmUserId,
         principalId:verified.session.principalId,profileVersion:verified.session.profileVersion
       });
-      const attachment = await repository.createMasterAttachment({...input,attachmentId,
+      const work = input.entityType === "part_number"
+        ? await new PartChangeWorkService(snapshot).prepareReleasedPartAttachmentWork(verified, input.entityCode, attachmentId) : null;
+      const attachment = await repository.createMasterAttachment({...input,attachmentId, workId: work?.workId,
         documentCategory,
         file:new File([new Uint8Array(bytes)],input.file.name,{type:input.file.type}),
         uploadedBy:verified.profile.pdmUserId,deferDriveSync:true});
       if (!attachment) throw new Error("MASTER_ATTACHMENT_CREATE_FAILED");
+      if (work) {
+        const staged = await new PartChangeWorkAsyncRepository(snapshot).stageAttachmentChange(snapshot,
+          { ...work, attachmentId, reason: "", kind: "add" });
+        return { ...attachment, ...staged };
+      }
       if (isNativeSolidWorksPreviewSource(attachment.fileExt)) {
         await enqueuePreviewJobForAttachmentAsync(snapshot,{entityType:input.entityType,
           entityCode:input.entityCode,attachmentId,companyId:verified.profile.companyId,
@@ -271,7 +287,7 @@ export async function executeMasterAttachmentUploadAsync(input: {
       return decorated[0] ?? attachment;
     },
     event:attachment => ({aggregateType:"master_attachment",aggregateId:attachment.id,
-      eventType:"pdm.master_attachment.upload",payload:{...payload,documentCategory:attachment.documentCategory,
+      eventType:"staged" in attachment ? "pdm.master_attachment.addition_proposed" : "pdm.master_attachment.upload",payload:{...payload,documentCategory:attachment.documentCategory,
         attachmentId:attachment.id}})
   });
   return executed.result;

@@ -38,6 +38,8 @@ import {
 } from "@/lib/repositories/pdm-part-preview-async-repository";
 
 export type PartPreviewSourceControl = {
+  workRowVersion?: number | null;
+  pendingSource?: "custom_image" | "auto" | null;
   settingRowVersion: number;
   canManage: boolean;
   hasPrimaryManufacturingDrawing: boolean;
@@ -45,6 +47,10 @@ export type PartPreviewSourceControl = {
 };
 
 export type PartPreviewMutationResult = {
+  pendingSource?: "custom_image" | "auto";
+  staged?: boolean;
+  workId?: string;
+  workRowVersion?: number;
   preview: CanonicalPreviewProjection;
   settingRowVersion: number;
 };

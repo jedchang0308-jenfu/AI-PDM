@@ -4,15 +4,17 @@ import type { SqliteDatabase } from "@/lib/db-provider";
 
 /**
  * The only writer allowed to promote a part to assembly based on a native
- * SolidWorks assembly upload.  It deliberately derives the target from the
+ * SolidWorks assembly upload while the Part remains a draft. Released Parts
+ * retain their approved structure and only expose the evidence result.
+ * It deliberately derives the target from the
  * locked work/revision/formal relation; a client supplied part id is never
  * accepted.
  */
 export type SldasmAssemblyEvidenceResult = {
-  status: "promoted" | "already_assembly" | "no_target" | "blocked_relation";
+  status: "promoted" | "already_assembly" | "evidence_only" | "no_target" | "blocked_relation";
   targetPartNumberId: string | null;
   drawingNumberId: string | null;
-  reason?: "missing_primary_relation" | "ambiguous_primary_relation" | "cross_company_relation" | "terminal_part";
+  reason?: "missing_primary_relation" | "ambiguous_primary_relation" | "cross_company_relation" | "terminal_part" | "controlled_part";
 };
 
 type EvidenceRow = {
@@ -59,6 +61,7 @@ const EVIDENCE_SQL = `
      AND file.role = 'cad_3d'
      AND file.is_primary = 1
      AND file.removed_at IS NULL
+     AND asset.deleted_at IS NULL
      AND lower(asset.file_ext) = 'sldasm'
      AND drawing.purpose_code IN ('MA', 'M')
      AND drawing.is_primary_manufacturing = 1
@@ -108,6 +111,9 @@ function resultFromRows(rows: EvidenceRow[], crossCompany: boolean): SldasmAssem
   if (["Obsolete", "Merged"].includes(row.part_record_status)) {
     return { status: "blocked_relation", targetPartNumberId: null, drawingNumberId: row.drawing_number_id, reason: "terminal_part" };
   }
+  if (row.part_structure_type !== "assembly" && !["Draft", "NeedInfo"].includes(row.part_record_status)) {
+    return { status: "evidence_only", targetPartNumberId: row.part_id, drawingNumberId: row.drawing_number_id, reason: "controlled_part" };
+  }
   return {
     status: row.part_structure_type === "assembly" ? "already_assembly" : "promoted",
     targetPartNumberId: row.part_id,
@@ -125,7 +131,7 @@ export async function reconcileSldasmAssemblyEvidence(
   if (result.status !== "promoted" || !result.targetPartNumberId) return result;
   await client.execute(
     `UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP
-      WHERE id = :partId AND company_id = :companyId AND structure_type <> 'assembly'`,
+      WHERE id = :partId AND company_id = :companyId AND structure_type <> 'assembly' AND record_status IN ('Draft','NeedInfo')`,
     { companyId: input.companyId, partId: result.targetPartNumberId }
   );
   await client.execute(
@@ -148,7 +154,7 @@ export async function reconcileSldasmAssemblyEvidenceForDrawing(
   const selection = uniqueRows(rows);
   const result = resultFromRows(selection.rows, selection.crossCompany);
   if (result.status !== "promoted" || !result.targetPartNumberId) return result;
-  await client.execute(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = :partId AND company_id = :companyId AND structure_type <> 'assembly'`, { companyId: input.companyId, partId: result.targetPartNumberId });
+  await client.execute(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = :partId AND company_id = :companyId AND structure_type <> 'assembly' AND record_status IN ('Draft','NeedInfo')`, { companyId: input.companyId, partId: result.targetPartNumberId });
   await client.execute(`INSERT INTO audit_logs (id, submission_id, actor_id, action, detail_json, created_at) VALUES (:id, NULL, :actorId, 'pdm.sldasm.assembly_promoted', :detail, CURRENT_TIMESTAMP)`, {
     id: crypto.randomUUID(), actorId: input.actorId,
     detail: JSON.stringify({ companyId: input.companyId, drawingNumberId: input.drawingNumberId, targetPartNumberId: result.targetPartNumberId, evidence: "formal_primary_sldasm" })
@@ -165,7 +171,7 @@ export function reconcileSldasmAssemblyEvidenceSync(
   const selection = uniqueRows(rows);
   const result = resultFromRows(selection.rows, selection.crossCompany);
   if (result.status !== "promoted" || !result.targetPartNumberId) return result;
-  database.prepare(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = @partId AND company_id = @companyId AND structure_type <> 'assembly'`).run({ companyId: input.companyId, partId: result.targetPartNumberId });
+  database.prepare(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = @partId AND company_id = @companyId AND structure_type <> 'assembly' AND record_status IN ('Draft','NeedInfo')`).run({ companyId: input.companyId, partId: result.targetPartNumberId });
   database.prepare(`INSERT INTO audit_logs (id, submission_id, actor_id, action, detail_json, created_at) VALUES (@id, NULL, @actorId, 'pdm.sldasm.assembly_promoted', @detail, CURRENT_TIMESTAMP)`).run({ id: crypto.randomUUID(), actorId: input.actorId, detail: JSON.stringify({ companyId: input.companyId, workId: input.workId, targetPartNumberId: result.targetPartNumberId, drawingNumberId: result.drawingNumberId, evidence: "formal_primary_sldasm" }) });
   return result;
 }
@@ -178,7 +184,7 @@ export function reconcileSldasmAssemblyEvidenceForDrawingSync(
   const selection = uniqueRows(rows);
   const result = resultFromRows(selection.rows, selection.crossCompany);
   if (result.status !== "promoted" || !result.targetPartNumberId) return result;
-  database.prepare(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = @partId AND company_id = @companyId AND structure_type <> 'assembly'`).run({ companyId: input.companyId, partId: result.targetPartNumberId });
+  database.prepare(`UPDATE part_numbers SET structure_type = 'assembly', updated_at = CURRENT_TIMESTAMP WHERE id = @partId AND company_id = @companyId AND structure_type <> 'assembly' AND record_status IN ('Draft','NeedInfo')`).run({ companyId: input.companyId, partId: result.targetPartNumberId });
   database.prepare(`INSERT INTO audit_logs (id, submission_id, actor_id, action, detail_json, created_at) VALUES (@id, NULL, @actorId, 'pdm.sldasm.assembly_promoted', @detail, CURRENT_TIMESTAMP)`).run({ id: crypto.randomUUID(), actorId: input.actorId, detail: JSON.stringify({ companyId: input.companyId, drawingNumberId: input.drawingNumberId, targetPartNumberId: result.targetPartNumberId, evidence: "formal_primary_sldasm" }) });
   return result;
 }

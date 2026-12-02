@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   dynamic: vi.fn(), dynamicAuthorize: vi.fn(), recoverPreview: vi.fn(),
   readLatestPreview: vi.fn(), enqueuePreview: vi.fn(), isVerifiedLocalTestAdmin: vi.fn()
 }));
-const tx = { kind: "postgres", transactionScope: "postgres", queryOne: mocks.queryOne };
+const tx = { kind: "postgres", transactionScope: "postgres", queryOne: mocks.queryOne, query: vi.fn() };
 vi.mock("@/lib/db-async-provider", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/db-async-provider")>(),
   getAsyncDatabaseClient: () => tx
@@ -67,6 +67,8 @@ vi.mock("@/lib/preview-derivatives", async (importOriginal) => ({
 }));
 import { GET } from "@/app/api/pdm/file-assets/[fileAssetId]/route";
 import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
+import {reviewDecisionBasisHash,reviewPackageHash,reviewPackageWorkspaceEvidenceHash} from "@/lib/pdm-review-package";
+import type {ReviewPackageWorkspaceSnapshot} from "@/lib/pdm-review-package-contract";
 
 function request(context = "review_package") {
   const header = Buffer.from(JSON.stringify({
@@ -128,6 +130,109 @@ beforeEach(() => {
 });
 
 describe("principal review package file read", () => {
+  it.each([
+    { context: "review_package", frozenId: "asset-one", status: 200 },
+    { context: "review_package", frozenId: "another-asset", status: 404 },
+    { context: "part_attachment", frozenId: "asset-one", status: 404 },
+  ])("serves proposed upload bytes only in the assigned review: %j", async ({context, frozenId, status}) => {
+    const addition = { id: frozenId, name: "sheet.pdf", fileName: "sheet.pdf", revision: "", hash: source.content_hash, category: "other" };
+    const file = { bindingId: source.id, sourceFileAssetId: source.id, contentHash: source.content_hash };
+    mocks.getReview.mockResolvedValue({ requestKind: "part_change", canonicalEntityId: "part-one", workId: "work-one",
+      reviewerUserId: "profile-one", requestStatus: "pending", snapshotPayload: {}, snapshotHash: "package-hash" });
+    mocks.verifyPackage.mockReturnValue({ decisionBasis: { payload: { attachmentAdditions: [addition] } },
+      targets: [{ targetKey: "part:part-one", workspace: { files: [], attachments: [file] } }] });
+    mocks.queryOne.mockImplementation(async (sql, input) => {
+      if (sql.includes("SELECT snapshot_payload")) return { snapshot_payload: {}, snapshot_hash: "package-hash" };
+      if (sql.includes("upload_work.proposed_payload->'attachmentAdditions'") && input.uploadWorkId === "work-one" &&
+          input.uploadHash === source.content_hash && input.uploadCategory === "other" && input.companyId === "company-one") {
+        return { ...source, linked_entity_type: "part_number", linked_entity_id: "part-one", document_category: "other" };
+      }
+      return null;
+    });
+    const original = request(context);
+    const url = new URL(original.url);
+    url.searchParams.set("contextId", "part-one");
+    url.searchParams.set("bindingId", source.id);
+    const response = await GET(new Request(url, {headers: original.headers}), params);
+    expect(response.status).toBe(status);
+    if (status === 200) expect(await response.text()).toBe("review-file");
+    else expect(mocks.readObject).not.toHaveBeenCalled();
+  });
+  it.each([
+    { context: "review_package", frozenId: "asset-one", status: 200 },
+    { context: "review_package", frozenId: "another-asset", status: 404 },
+    { context: "part_attachment", frozenId: "asset-one", status: 404 },
+  ])("reads a deleted file only for its pending restoration: %j", async ({context, frozenId, status}) => {
+    const archived = { ...source, linked_entity_type: "part_number", linked_entity_id: "part-one", document_category: "other" };
+    const change = { id: frozenId, name: "drawing.pdf", hash: source.content_hash, reason: "restore", category: "other", deletedAt: "125.000000" };
+    const file = { bindingId: source.id, sourceFileAssetId: source.id, contentHash: source.content_hash };
+    mocks.getReview.mockResolvedValue({ requestKind: "part_change", canonicalEntityId: "part-one", workId: "work-one",
+      reviewerUserId: "profile-one", requestStatus: "pending", snapshotPayload: {}, snapshotHash: "package-hash" });
+    mocks.verifyPackage.mockReturnValue({ decisionBasis: { payload: { attachmentRestorations: [change] } },
+      targets: [{ targetKey: "part:part-one", workspace: { files: [], attachments: [file] } }] });
+    mocks.queryOne.mockImplementation(async (sql, input) => {
+      if (sql.includes("SELECT snapshot_payload")) return { snapshot_payload: {}, snapshot_hash: "package-hash" };
+      return sql.includes("jsonb_array_elements(restoration_work.proposed_payload") && input.restorationWorkId === "work-one"
+        && input.restorationDeletedAt === change.deletedAt && input.restorationHash === source.content_hash
+        && input.restorationCategory === "other" && input.companyId === "company-one" ? archived : null;
+    });
+    const original = request(context);
+    const url = new URL(original.url);
+    url.searchParams.set("contextId", "part-one");
+    url.searchParams.set("bindingId", source.id);
+    const response = await GET(new Request(url, {headers: original.headers}), params);
+    expect(response.status).toBe(status);
+    if (status === 200) expect(await response.text()).toBe("review-file");
+    else expect(mocks.readObject).not.toHaveBeenCalled();
+  });
+  it.each([
+    { partReview: false, frozenType: "part", status: 404 },
+    { partReview: true, frozenType: "drawing", status: 404 },
+    { partReview: true, frozenType: "part", status: 200 }
+  ])("checks the attachment's target in a formal drawing package ($partReview, $frozenType)", async test => {
+    const file: ReviewPackageWorkspaceSnapshot["attachments"][number] = {
+      id: source.id, bindingId: "binding-one", sourceFileAssetId: source.id, contentHash: source.content_hash,
+      fileName: "attachment.pdf", displayName: null, role: "other", mimeType: "application/pdf",
+      fileSize: 11, isPrimary: false, currentRevisionUpload: false, ordinal: 0
+    };
+    const workspace = (kind: "drawing" | "part", entityId: string, revisionId: string | null,
+      attachments: ReviewPackageWorkspaceSnapshot["attachments"]): ReviewPackageWorkspaceSnapshot => ({
+      kind, entityId, revisionId, identity: { code: kind === "drawing" ? "A0054-M01" : "A0054-P01",
+        name: "review fixture", revision: revisionId ? "1" : null, purposeCode: kind === "drawing" ? "M" : null, purposeDescription: null },
+      payload: {}, baselinePayload: null, recognition: null, files: [], attachments
+    });
+    const basis={payload:{},revisionId:"revision-one",claimId:null};
+    const matrix={rootId:"root-one",rootCode:"A0054",drawings:[],parts:[],cells:[]};
+    const targets=[
+      {targetKey:"drawing:drawing-one",scope:"submitted",markers:{submitted:true},workspace:workspace("drawing","drawing-one","revision-one",[])},
+      {targetKey:test.frozenType+":context-one",scope:"context_only",workspace:workspace(test.frozenType === "drawing" ? "drawing" : "part","context-one",null,[file])}
+    ].map(target=>({...target,evidenceHash:reviewPackageWorkspaceEvidenceHash(target.workspace)}));
+    const body = { schemaVersion: "pdm-review-package-v3", requestKind: "drawing_revision",root:{id:"root-one",code:"A0054"},
+      primaryTargetKey: "drawing:drawing-one", decisionBasis: {...basis,hash:reviewDecisionBasisHash(basis)},
+      matrix:{...matrix,evidenceHash:reviewPackageHash(matrix)},
+      manufacturing:{members:[],scopeHash:reviewPackageHash({rootId:"root-one",drawing:"drawing:drawing-one",revisionId:basis.revisionId,drawingDecisionHash:reviewDecisionBasisHash(basis),members:[]})},targets};
+    const envelope={...body,packageHash:reviewPackageHash(body)};
+    /* The nested real resource reader verifies hashes too. Keep the parser
+       fixture complete instead of returning only a discriminant. */
+    mocks.parsePackage.mockReturnValue({ kind: "v3",value:envelope });
+    mocks.verifyPackage.mockReturnValue(envelope);
+    mocks.getReview.mockResolvedValue({ requestKind: "drawing_revision", reviewerUserId: "profile-one",
+      canonicalEntityId: "drawing-one", workId: "work-one", requestStatus: "pending",
+      snapshotPayload: envelope, snapshotHash: envelope.packageHash });
+    tx.query.mockResolvedValue([]);
+    mocks.queryOne.mockImplementation(async sql => String(sql).includes("JOIN part_numbers part")
+      ? { ...source, linked_entity_type: "part_number", linked_entity_id: "context-one" } : null);
+    mocks.evaluate.mockImplementation(async (_tx, verified, permissions) => permissions.map(
+      (permission: { permissionCode: string; resourceGroup: string }) => ({ ...permission,
+        principalId: verified.session.principalId, allowed: permission.resourceGroup !== "part" || test.partReview })));
+    const url = new URL(request().url);
+    url.searchParams.set("contextId", "context-one");
+    const response = await GET(new Request(url, { headers: request().headers }), params);
+    expect(response.status).toBe(test.status);
+    if (test.status === 200) expect(await response.text()).toBe("review-file");
+    else expect(mocks.readObject).not.toHaveBeenCalled();
+  });
+
   it("rejects a legacy PDF with invalid bytes even when the caller supplies its hash as an ETag", async () => {
     mocks.queryOne.mockImplementation(async (sql) => String(sql).includes("SELECT snapshot_payload")
       ? { snapshot_payload: {}, snapshot_hash: "package-hash" } : { ...source, mime_type: "application/octet-stream" });
