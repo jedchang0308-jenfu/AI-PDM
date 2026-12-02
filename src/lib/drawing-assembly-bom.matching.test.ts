@@ -10,7 +10,7 @@ vi.mock("@/lib/principal-job-authority",()=>({parsePrincipalJobInitiator:()=>({p
 import {projectAssemblyAnalysisResult} from "./drawing-assembly-bom";
 beforeEach(()=>{state.allowed=true;state.localAdmin=false;});
 describe("assembly filename matching",()=>{
- const candidate={id:"part",part_number:"A0033-P01",drawing_number:null,root_code:"A0033"};
+ const candidate={id:"part",part_number:"A0033-P01",drawing_number:null,root_code:"A0033",record_status:"Draft"};
  const pkg={id:"pkg",company_id:"company",archive_sha256:"a".repeat(64),main_entry_key:"main",manifest_json:JSON.stringify({entries:[{entryKey:"part-file",relativePath:"Parts/A0033.SLDPRT"}]})} as AssemblyPackageRow;
  const row={occurrenceKey:"one",parentKey:"main",entryKey:"part-file",reference:"ignored.SLDPRT",configuration:"Default",quantity:"1",unit:"EA",disposition:"material"};
  const raw=(rows:unknown[])=>({mainEntryKey:"main",configurations:[{name:"Default",bom:{rows}}]}) as AssemblyAnalysisResult;
@@ -18,7 +18,7 @@ describe("assembly filename matching",()=>{
  it("matches a unique existing root from the verified manifest and aggregates repeated instances",async()=>{
   const db=client();const result=await projectAssemblyAnalysisResult(db,pkg,raw([row,{...row,occurrenceKey:"two"}]));
   expect(result.configurations[0].bom.rows).toHaveLength(1);
-  expect(result.configurations[0].bom.rows[0]).toMatchObject({partNumber:"A0033-P01",quantity:"2",disposition:"matched",sourceEvidence:{matchBasis:"exact_manifest_filename",matchedFilename:"A0033"}});
+  expect(result.configurations[0].bom.rows[0]).toMatchObject({partNumber:"A0033-P01",partRecordStatus:"Draft",quantity:"2",disposition:"matched",sourceEvidence:{matchBasis:"exact_manifest_filename",matchedFilename:"A0033"}});
   expect(db.query).toHaveBeenCalledWith(expect.stringContaining("p.company_id=:companyId"),expect.objectContaining({companyId:"company",n0:"A0033"}));
  });
  it("keeps multiple material variants ambiguous and unknown roots unresolved",async()=>{
@@ -34,7 +34,7 @@ describe("assembly filename matching",()=>{
  });
  it("does not query PDM materials without current read permission",async()=>{
   state.allowed=false;const db=client();const result=await projectAssemblyAnalysisResult(db,pkg,raw([row]));
-  expect(db.query).not.toHaveBeenCalled();expect(result.configurations[0].bom.rows[0].partId).toBeNull();
+  expect(db.query).not.toHaveBeenCalled();expect(result.configurations[0].bom.rows[0].partId).toBeNull();expect(result.configurations[0].bom.rows[0].partRecordStatus).toBeNull();
  });
  it("uses the explicitly enabled shared-daily administrator's published legacy operations",async()=>{
   state.allowed=false;state.localAdmin=true;

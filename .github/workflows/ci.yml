@@ -260,6 +260,33 @@ jobs:
           npm run qc:pdm-principal-account-boundary
           npm run qc:pdm-production-slice-numbering-draft
 
+      - name: Verify DEV-132 native transactions and signed API workspace
+        if: steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
+        timeout-minutes: 10
+        env:
+          DEV132_API_ACCEPTANCE: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm exec vitest run src/lib/drawing-assembly-bom.test.ts src/lib/drawing-assembly-bom.matching.test.ts src/components/drawing-assembly-bom-draft.test.tsx
+          if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV132_NATIVE_POSTGRES_UNAVAILABLE" }
+          $env:PDM_POSTGRES_BIN = $env:PGBIN
+          & (Join-Path $env:PGBIN "postgres.exe") --version
+          New-Item -ItemType Directory -Path .tmp -Force | Out-Null
+          node --conditions=react-server --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/qc-draft-numbering-delete-repository-postgres.mjs 2>&1 | Tee-Object -FilePath .tmp/dev132-ci-acceptance.log
+          if ($LASTEXITCODE -ne 0) { throw "DEV132_NATIVE_API_ACCEPTANCE_FAILED" }
+
+      - name: Retain DEV-132 acceptance evidence
+        if: always() && steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev132-native-api-${{ github.sha }}
+          path: |
+            .tmp/dev132-ci-acceptance.log
+            output/playwright/dev132-api/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Verify infrastructure package slice
         if: steps.slice.outputs.infrastructure == 'true' || steps.slice.outputs.full == 'true'
         run: |

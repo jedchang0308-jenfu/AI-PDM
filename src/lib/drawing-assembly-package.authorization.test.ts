@@ -4,9 +4,9 @@ import type { VerifiedPrincipalRequest } from "./jenfu-principal-request-guard";
 
 const fixture = vi.hoisted(() => ({
   evaluate: vi.fn(), readWork: vi.fn(), queryOne: vi.fn(), assertBasis: vi.fn(), bytes: vi.fn(),
-  evaluateJob: vi.fn(), admitJob: vi.fn(),
+  evaluateJob: vi.fn(), admitJob: vi.fn(), query:vi.fn(),
 }));
-const client = { kind: "postgres", transactionScope: "postgres", queryOne: fixture.queryOne } as unknown as AsyncDatabaseClient;
+const client = { kind: "postgres", transactionScope: "postgres", queryOne: fixture.queryOne,query:fixture.query } as unknown as AsyncDatabaseClient;
 const verified = { session: { contractVersion: "jenfu.ai-pdm-session.v2", principalId: "principal" },
   profile: { pdmUserId: "reader", companyId: "company" } } as VerifiedPrincipalRequest;
 vi.mock("./db-async-provider", () => ({ getAsyncDatabaseClient: () => client }));
@@ -42,6 +42,7 @@ beforeEach(() => {
     permissions.map(p => ({ ...p, ...(grants[p.permissionCode] ?? { allowed: false, roleCode: null }) })));
   fixture.readWork.mockResolvedValue({ id: "work", company_id: "company", revision_id: "revision", owner_user_id: "another-user", handling: "owner" });
   fixture.queryOne.mockResolvedValue(null);
+  fixture.query.mockResolvedValue([]);
   fixture.bytes.mockResolvedValue(null);
   fixture.evaluateJob.mockResolvedValue([{ allowed: true, roleCode: "new-job-editor" }]);
   fixture.admitJob.mockResolvedValue(undefined);
@@ -105,4 +106,24 @@ it("keeps the live initiator authority fence before background work", async () =
   await expect(requireAssemblyPackageJobAuthority(client, pkg)).rejects.toThrow("initiator revoked");
   expect(fixture.evaluateJob).not.toHaveBeenCalled();
   expect(fixture.assertBasis).not.toHaveBeenCalled();
+});
+
+it.each([true,false])("refreshes work BOM publication status only with Part view authority (%s)",async allowed=>{
+  const rows=[{rowKey:"row",configuration:"Default",partId:"part",partNumber:"A0054-P01",partRecordStatus:"Draft",disposition:"matched"}];
+  fixture.queryOne.mockImplementation(async(sql:string)=>sql.includes("drawing_assembly_analysis")?
+    {id:"analysis",draft_version:1,result_json:JSON.stringify({configurations:[{name:"Default",bom:{rows}}]}),overrides_json:"{}"}:
+    {id:"package",work_id:"work",revision_id:"revision",company_id:"company"});
+  fixture.query.mockResolvedValue([{id:"part",record_status:"Released"}]);
+  fixture.bytes.mockResolvedValue(allowed?null:new Response(null,{status:403}));
+  const result=await new DrawingAssemblyPackageService(client).bom("fixture",request,"work","package","Default");
+  if(allowed){
+    expect(result.data.rows[0]).toMatchObject({partId:"part",partRecordStatus:"Released"});
+    expect(fixture.query).toHaveBeenCalledWith(expect.stringContaining("company_id=:companyId"),{companyId:"company",p0:"part"});
+  } else {
+    expect(result.data.rows[0]).not.toHaveProperty("partId");
+    expect(result.data.rows[0]).not.toHaveProperty("partNumber");
+    expect(result.data.rows[0]).not.toHaveProperty("partRecordStatus");
+    expect(fixture.query).not.toHaveBeenCalled();
+  }
+  expect(rows[0].partRecordStatus).toBe("Draft");
 });

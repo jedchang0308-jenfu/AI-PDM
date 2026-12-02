@@ -447,3 +447,10 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 
 - 依使用者新增目標，owner workflow 加入固定 `candidate_only`。來源、CI、capsule、WIF、migration 與候選驗證照原契約執行，停止於 decision，不執行 activate／canonical／finalize；不新增 IAM 或任意 stage／目標輸入。相同執行器也拒絕候選模式呼叫切流方法；若清理時候選已被切為 active，拒絕自行改流量。
 - 權威契約見發布規格第 26.10 節。發布控制的四檔 114 案及額外 AI-PDM 精確 workflow 權限案例 1 案本機通過；包含完整候選前綴、activation stages 拒絕、inactive tag 清理、active drift 拒絕與既有 full／build-only 相容。原有負向 workflow mutation 首次因舊字串未命中而失敗，已改為針對現行條件實際變異，沒有刪除斷言。尚未執行正式候選部署或切流，PR #657 維持同一開發切片。
+
+### 2026-12-02 用途提醒、相依修補與 CI 驗收接線
+
+- 對照 AC-132-06 找到 BOM 草稿用途旁缺少非阻擋提醒。自動配對及人工選料保存發布狀態，工作 BOM 在同一授權讀取交易依同公司料號批次刷新狀態；Draft／NeedInfo 於原列顯示「料號尚未正式發布」，仍可選用途與儲存，沒有新增確認視窗。Released、排除列及未知歷史資料不誤標；無料號查看權時移除料號及其狀態，已封存審核 BOM 不隨現行狀態改寫。三檔 12 案通過；加入 Part 查看拒絕／現況刷新／來源不改寫後，共四檔 25 案通過，affected ESLint 與 app typecheck 通過。
+- 必要 CI `46910778405` 在相依 audit 首敗：鎖檔的 websocket-driver 0.7.5 與 websocket-extensions 0.1.4 落入公告範圍。依 [上游修補紀錄](https://github.com/faye/websocket-driver-node/blob/main/CHANGELOG.md) 只更新鎖檔中這兩筆至 0.8.3／0.3.0，保留其餘套件與原 audit 門檻；修正後 audit 回報零漏洞。既有失敗紀錄保留於 `.tmp/dev132-provider-first-failure.log`。
+- 同時發現既有本機 node_modules 的 websocket-driver 為 0.8.0，與原鎖檔 0.7.5 不同。先前乾淨追蹤檔建置只能證明當時來源與已安裝相依，不作新鎖檔的精確相依建置證明。必要 CI 使用 npm ci 安裝本次鎖檔並重新建置，不把舊本機證據升格為正式產物證明。
+- 將既有 opt-in native／簽署 API／Edge 驗收接到必要 Production Slice QC 的 application＋database 範圍，使用 runner 已安裝的 PGBIN，在輸出記錄版本；每次新建獨立 cluster／profile，不使用 runner 的預設資料庫或正式環境。保存 log 與桌面／窄版截圖。既有本機 PostgreSQL 18 結果與 provider runner 版本分別記錄；新增 CI 尚待實際結果，不預記 PASS。此路徑不需要採用本機容量風險例外。

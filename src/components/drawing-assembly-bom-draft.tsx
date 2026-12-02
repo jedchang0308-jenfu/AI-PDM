@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { assemblyRequest, AssemblyHttpError } from "@/lib/assembly-package-upload-client";
 
 type Row={rowKey:string;parentKey:string|null;entryKey:string|null;configuration:string;occurrenceKey?:string;reference?:string;componentName?:string;occurrences?:unknown[];
-  cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;disposition:string};
+  cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;partRecordStatus?:string|null;disposition:string};
 type Draft={rows:Row[];draftVersion:number;configuration:string};
 const statuses:Record<string,string>={matched:"實際用料（已配對）",excluded:"輔助繪圖（排除 BOM，保留檔案）",needs_record:"實際用料（待建檔）",needs_number:"實際用料（待編號）",
   quantity_unknown:"用量待確認",conflict:"配對衝突",needs_purpose:"用途待確認",needs_mapping:"待配對",material:"實際用料"};
@@ -110,6 +110,7 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
     {error && <p role="alert">{error}</p>}
     {draft && <><p>{draft.rows.length} 列 · {exceptions} 列待處理</p><ul className="canonical-record-list">
       {draft.rows.map(row=><li key={row.rowKey}><strong>{rowLabel(row)}</strong> <span>{row.quantity??"用量待確認"} {row.unit}{!editable && ` · ${statuses[row.disposition]??row.disposition}`}</span>
+        {row.partNumber && row.disposition!=="excluded" && ["Draft","NeedInfo"].includes(row.partRecordStatus??"") && <span className="status-badge warning" title="可供研發、試製及領料使用；正式用途請先核對發布狀態。">料號尚未正式發布</span>}
         <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}組態 {row.configuration}</small>
         {editable && <BomPurpose row={row} save={save}/>}
         {editable && <button className="ghost-button" type="button" onClick={()=>setEditing(editing===row.rowKey?null:row.rowKey)}>更正</button>}

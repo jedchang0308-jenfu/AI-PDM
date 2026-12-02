@@ -12,7 +12,7 @@ export type AssemblyBomRow = {
   rowKey: string; parentKey: string | null; entryKey: string | null; configuration: string;
   occurrencePath?: string; occurrenceKey?:string; cadPartNumber?: string | null; drawingNumber?: string | null;
   quantity: string | null; unit: string | null; disposition: string; partId?: string | null;
-  partNumber?: string | null; evidence?: unknown; [key: string]: unknown;
+  partNumber?: string | null; partRecordStatus?: string | null; evidence?: unknown; [key: string]: unknown;
 };
 export type AssemblyConfigurationResult = { name: string; references: NativeAssemblyAnalysisResult["configurations"][number]["references"]; bom: { rows: AssemblyBomRow[]; [key: string]: unknown } };
 export type AssemblyAnalysisResult = Omit<NativeAssemblyAnalysisResult,"configurations"> & {configurations:AssemblyConfigurationResult[]};
@@ -107,7 +107,7 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
   const filenames = new Map((manifest?.entries ?? []).filter(entry => !entry.directory).map(entry =>
     [entry.entryKey, entry.relativePath.split(/[\\/]/u).at(-1)!.replace(/\.(?:sldprt|sldasm)$/iu, "")]));
   const numbers = [...new Set(raw.configurations.flatMap(config => config.bom.rows.flatMap(row => [row.cadPartNumber, row.drawingNumber]).filter((value): value is string => typeof value === "string" && value.length > 0)))];
-  type Candidate = { id: string; part_number: string; drawing_number: string | null };
+  type Candidate = { id: string; part_number: string; drawing_number: string | null; record_status: string };
   const partsByNumber = new Map<string, Map<string, Candidate>>();
   const partsByDrawing = new Map<string, Map<string, Candidate>>();
   const partsByFilename = new Map<string, Map<string, Candidate>>();
@@ -121,7 +121,7 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
     const batch = numbers.slice(start, start + 500);
     const values = Object.fromEntries(batch.map((value, i) => [`n${i}`, value]));
     const placeholders = batch.map((_, i) => `:n${i}`).join(",");
-    const candidates = await client.query<Candidate>(`SELECT DISTINCT p.id,p.part_number,d.drawing_number FROM part_numbers p
+    const candidates = await client.query<Candidate>(`SELECT DISTINCT p.id,p.part_number,p.record_status,d.drawing_number FROM part_numbers p
       LEFT JOIN drawing_part_links relation ON relation.part_number_id=p.id
       LEFT JOIN drawing_numbers d ON d.id=relation.drawing_number_id AND d.company_id=p.company_id
       WHERE p.company_id=:companyId AND p.record_status NOT IN ('Obsolete','Merged','Cancelled')
@@ -137,7 +137,7 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
   for (let start = 0; canReadParts && start < filenameNumbers.length; start += 500) {
     const batch = filenameNumbers.slice(start, start + 500);
     const placeholders = batch.map((_, i) => `:n${i}`).join(",");
-    const candidates = await client.query<Candidate & { root_code: string | null }>(`SELECT DISTINCT p.id,p.part_number,d.drawing_number,r.root_code
+    const candidates = await client.query<Candidate & { root_code: string | null }>(`SELECT DISTINCT p.id,p.part_number,p.record_status,d.drawing_number,r.root_code
       FROM part_numbers p LEFT JOIN part_roots r ON r.id=p.part_root_id AND r.company_id=p.company_id
       LEFT JOIN drawing_part_links relation ON relation.part_number_id=p.id
       LEFT JOIN drawing_numbers d ON d.id=relation.drawing_number_id AND d.company_id=p.company_id
@@ -168,6 +168,7 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
       const disposition = excluded ? "excluded" : quantity === null ? "quantity_unknown" : conflicting ? "conflict" : match ? "matched" : !canReadParts && (row.cadPartNumber || row.drawingNumber) ? "needs_mapping" : row.cadPartNumber || row.drawingNumber ? "needs_record" : "needs_purpose";
       return { ...row, rowKey: keyMap.get(row.occurrenceKey)!, parentKey: row.parentKey ? keyMap.get(row.parentKey) ?? row.parentKey : null,
         quantity, partId: excluded ? null : match?.id ?? null, partNumber: excluded ? null : match?.part_number ?? null,
+        partRecordStatus: excluded ? null : match?.record_status ?? null,
         disposition, sourceEvidence: { packageId: pkg.id, archiveSha256: pkg.archive_sha256, mainEntryKey: source.main_entry_key, configuration: config.name, occurrencePath: row.occurrenceKey,
           ...(match && filename ? { matchBasis: "exact_manifest_filename", matchedFilename: filename } : {}) } };
     });

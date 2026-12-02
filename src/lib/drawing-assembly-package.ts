@@ -274,9 +274,9 @@ export class DrawingAssemblyPackageService {
           if(input.partId!==null) {
             const denied=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");if(denied) assemblyError("沒有料號查看權限",denied.status);
             if(typeof input.partId!=="string") assemblyError("料號無效",422);
-            const part=await tx.queryOne<{id:string;part_number:string}>(`SELECT id,part_number FROM part_numbers WHERE company_id=:companyId AND id=:id AND record_status NOT IN ('Obsolete','Merged','Cancelled')`,{companyId:work.company_id,id:input.partId});
-            if(!part) assemblyError("料號不存在",404);patch.partId=part.id;patch.partNumber=part.part_number;if(!("disposition" in input))patch.disposition="matched";
-          } else {patch.partNumber=null;if(!('disposition' in input)){const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;patch.disposition=row.cadPartNumber||row.drawingNumber?'needs_record':'needs_purpose';}}
+            const part=await tx.queryOne<{id:string;part_number:string;record_status:string}>(`SELECT id,part_number,record_status FROM part_numbers WHERE company_id=:companyId AND id=:id AND record_status NOT IN ('Obsolete','Merged','Cancelled')`,{companyId:work.company_id,id:input.partId});
+            if(!part) assemblyError("料號不存在",404);patch.partId=part.id;patch.partNumber=part.part_number;patch.partRecordStatus=part.record_status;if(!("disposition" in input))patch.disposition="matched";
+          } else {patch.partNumber=null;patch.partRecordStatus=null;if(!('disposition' in input)){const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;patch.disposition=row.cadPartNumber||row.drawingNumber?'needs_record':'needs_purpose';}}
         }
         if('quantity' in input && !('disposition' in input)) {
           const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
@@ -291,7 +291,19 @@ export class DrawingAssemblyPackageService {
       }
       const projected=assemblyBomProjection(result,overrides,configuration)!;
       const denial=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
-      if(denial) projected.rows=projected.rows.map(({partId:_partId,partNumber:_partNumber,...row})=>row as AssemblyBomRow);
+      if(denial) projected.rows=projected.rows.map(({partId:_partId,partNumber:_partNumber,partRecordStatus:_partRecordStatus,...row})=>row as AssemblyBomRow);
+      else {
+        // The work view uses current status; frozen review BOMs retain their
+        // captured evidence. Refresh old analysis too, without re-parsing CAD.
+        const ids=[...new Set(projected.rows.map(row=>row.partId).filter((id):id is string=>Boolean(id)))];
+        const statuses=new Map<string,string>();
+        for(let start=0;start<ids.length;start+=500) {
+          const batch=ids.slice(start,start+500),parameters=Object.fromEntries(batch.map((value,index)=>[`p${index}`,value]));
+          const rows=await tx.query<{id:string;record_status:string}>(`SELECT id,record_status FROM part_numbers WHERE company_id=:companyId AND id IN (${batch.map((_,index)=>`:p${index}`).join(",")})`,{companyId:work.company_id,...parameters});
+          for(const row of rows)statuses.set(row.id,row.record_status);
+        }
+        projected.rows=projected.rows.map(row=>({...row,partRecordStatus:row.partId?statuses.get(row.partId)??null:null}));
+      }
       return {data:{packageId:id,configuration,draftVersion:Number(analysis.draft_version)+(input?1:0),...projected}};
     });
   }
