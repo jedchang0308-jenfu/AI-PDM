@@ -882,6 +882,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const reads = new Set(['readJson', 'readBytes', 'readOwnerSourceProof', 'readOwnerRun', 'getService', 'getRevision'])
     transport = { ...originalTransport }
     for (const name of asyncMethods) if (typeof originalTransport[name] === 'function') transport[name] = async (...args) => {
+      if (workflowAuthority.executionMode === 'candidate_only' && ['setTraffic','activatePrincipalOnly','rollbackTraffic'].includes(name)) fail('CANDIDATE_ONLY_TRAFFIC_DENIED')
       currentExecutionDeadline(intent)
       const result = reads.has(name) ? await runAiPdmEvidenceContext(createAiPdmEvidenceContext(), () => originalTransport[name](...args)) : await originalTransport[name](...args)
       currentExecutionDeadline(intent)
@@ -1308,6 +1309,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const facts = candidate.value.facts
     let service = await transport.getService(profile)
     if (transport.effectiveRevision(service) === facts.candidateRevision) {
+      if (workflowAuthority.executionMode === 'candidate_only') fail('CANDIDATE_ONLY_TRAFFIC_DRIFT')
       // Existing Principal-only DB-free maintenance recovery retains its own
       // exact proof/readback path; ordinary application rollback needs v2.
       if (!requiresPrincipalOnlyRuntimeAuthority(intent)) {

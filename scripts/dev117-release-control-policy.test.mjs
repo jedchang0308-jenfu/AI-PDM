@@ -34,6 +34,9 @@ test('daily full release accepts only ordinary modes and classifies special path
   assert.equal(requiresPrincipalOnlyMigrationFence({ ...intent, principalOnlyRecovery: {}, principalOnlyFenceRef: {} }), true)
   assert.equal(requiresPrincipalOnlyRuntimeAuthority({ ...intent, principalOnlyRecovery: {}, principalOnlyFenceRef: {} }), true)
   assert.equal(classifyReleaseMode({ intent, executionMode: 'build_only' }), 'build_only')
+  assert.equal(classifyReleaseMode({ intent, executionMode: 'candidate_only' }), 'candidate_only')
+  assert.equal(assertDailyReleaseMode({mode:'candidate_only',workflowRef:'jedchang0308-jenfu/AI-PDM/.github/workflows/deploy-ai-pdm-independent-production.yml@refs/heads/main'}),true)
+  assert.equal(normalizeReleaseEvidence({intent,source,receipts,executionMode:'candidate_only',now:'2026-10-21T00:00:00.000Z'}).mode,'candidate_only')
   assert.throws(() => assertDailyReleaseMode({ mode: 'program_only', workflowRef: 'jedchang0308-jenfu/AI-PDM/.github/workflows/deploy-ai-pdm-independent-production.yml@refs/heads/main' }), /SPECIAL_RELEASE_MODE_OUTSIDE_DAILY_PATH/u)
   const requiredWorkflowRef = 'jedchang0308-jenfu/AI-PDM/.github/workflows/deploy-ai-pdm-independent-production.yml@refs/heads/main'
   assert.throws(() => assertDailyReleaseMode({ mode: 'full_release', workflowRef: '', requiredWorkflowRef }), /DAILY_RELEASE_WORKFLOW_CONTEXT_INVALID/u)

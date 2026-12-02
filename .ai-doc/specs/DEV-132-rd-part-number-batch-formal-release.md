@@ -441,3 +441,9 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 測試環境套用既有 073／088／091／109 與固定測試管理員遷移，從正式 SQL 還原 Principal、catalog、sandbox metadata 的 runtime ACL，並讀回確認 runtime 無權更新自己的帳戶、active catalog 或目標 metadata。保留實際非空、外鍵及受控資料 guard，不以放寬權限掩蓋失敗。`DEV132_API_ACCEPTANCE` 預設不開啟，不改既有 DEV-127 fixture 預設路徑。
 - 本輪完整 runner 共 19 組通過；紀錄 `.tmp/dev132-api-acceptance-handoff.log`，畫面在 `output/playwright/dev132-api/`。每次測試的 Edge、Next 子程序與 port、建置暫存及 PostgreSQL 由 runner 清理，固定測試帳戶與隨機本機金鑰隨該次資料庫／profile 一起移除，容量租約已釋放。原 25 項分母不變，仍須收斂 exact-source CI 與部署候選驗證後才更新交付狀態。
 - 精確提交 `39ad49398` 的乾淨工作樹建置及 FULL 32 組通過；API 畫面驗證初次遇到 Next dev 權限端點編譯 10.6 秒，超過產品既有 10 秒權限讀取期限，因此領號入口保持關閉。原始逾時保留於 `.tmp/dev132-clean-api.log`；runner 改在開啟畫面前，以真實登入請求完成權限端點編譯並確認建立／關聯權限。未拉長產品期限、預填前端權限、略過 API 或取消拒絕規則；該工作樹的 API 結果在重驗前仍為未通過。
+- 額外乾淨 API 重驗被容量預檢阻擋後曾誤啟動，已立即中止並清除該次 cluster／profile／Next 暫存，未把中止記為通過。保留原成功 API 19 組證據；相關 Drawing／Part／辨識／驗證器程式與 `39ad49398` 相同，工作區唯一 CSS 差異只刪除未使用於此流程的 `.clean-home*` 規則。乾淨建置與 32 組證據另存 `output/qa/dev132-clean-source-39ad/`，沒有以容量問題略過 required CI。
+
+### 2026-12-02 不切流候選交付邊界
+
+- 依使用者新增目標，owner workflow 加入固定 `candidate_only`。來源、CI、capsule、WIF、migration 與候選驗證照原契約執行，停止於 decision，不執行 activate／canonical／finalize；不新增 IAM 或任意 stage／目標輸入。相同執行器也拒絕候選模式呼叫切流方法；若清理時候選已被切為 active，拒絕自行改流量。
+- 權威契約見發布規格第 26.10 節。發布控制的四檔 114 案及額外 AI-PDM 精確 workflow 權限案例 1 案本機通過；包含完整候選前綴、activation stages 拒絕、inactive tag 清理、active drift 拒絕與既有 full／build-only 相容。原有負向 workflow mutation 首次因舊字串未命中而失敗，已改為針對現行條件實際變異，沒有刪除斷言。尚未執行正式候選部署或切流，PR #657 維持同一開發切片。

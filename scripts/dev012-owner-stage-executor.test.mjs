@@ -795,6 +795,31 @@ test('build-only preparation has no live mutation and a later exact-source run r
   await assert.rejects(executeOwnerStage({...input,environment:{...environment,GITHUB_SHA:'b'.repeat(40)},stage:'build'}))
 })
 
+test('candidate-only verifies the inactive revision and rejects every activation stage', async () => {
+  const h=recordedHarness()
+  const {input}=await authorizedRecordedInput(h,'REL-CANDIDATE-ONLY')
+  const environment={...input.environment,OWNER_EXECUTION_MODE:'candidate_only'}
+  h.transport.setTraffic=async()=>{throw Error('CANDIDATE_MUST_NOT_SWITCH_TRAFFIC')}
+  for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify','decision']) await executeOwnerStage({...input,environment,stage})
+  assert.equal(h.transport.effectiveRevision(h.service()),previousRevision)
+  assert.ok(h.service().trafficStatuses.some(row=>row.tag===candidateTag||String(row.tag??'').startsWith('candidate-')))
+  for(const stage of ['activate','canonical','finalize']) await assert.rejects(executeOwnerStage({...input,environment,stage}),/CANDIDATE_ONLY_STAGE_DENIED/u)
+  await executeOwnerStage({...input,environment,stage:'rollback'})
+  assert.equal(h.transport.effectiveRevision(h.service()),previousRevision)
+  assert.equal(h.service().trafficStatuses.some(row=>row.tag),false)
+})
+
+test('candidate-only cleanup rejects active-candidate drift instead of changing traffic', async () => {
+  const h=recordedHarness()
+  const {input}=await authorizedRecordedInput(h,'REL-CANDIDATE-ONLY-DRIFT')
+  for(const stage of ['prepare','build','migrate','candidate','entrypoint','verify','decision','activate']) await executeOwnerStage({...input,stage})
+  let switched=false
+  h.transport.setTraffic=async()=>{switched=true;throw Error('UNEXPECTED_TRAFFIC_WRITE')}
+  await assert.rejects(executeOwnerStage({...input,environment:{...input.environment,OWNER_EXECUTION_MODE:'candidate_only'},stage:'rollback'}),/CANDIDATE_ONLY_TRAFFIC_DRIFT/u)
+  assert.equal(switched,false)
+  assert.equal(h.transport.effectiveRevision(h.service()),candidateRevision)
+})
+
 test('build-only continuation revalidates current prerequisites and live baseline before migration', async () => {
   for (const scenario of ['prerequisite','revision','entrypoint']) {
     const h=recordedHarness()

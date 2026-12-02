@@ -677,6 +677,14 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 
 主控先確認其他 owner 的發布屏障、全域登出及補送在正式已生效且驗證，再用新受保護來源將快照值改為 `1`。prepare 與 activate 核對現役 predecessor 的接收設定，首次快照切換的原生 rollback 回到接收版。若正式快照需刻意停用，以正常 owner release 將快照回到 `0` 並保留接收器，才依 pending 狀態評估上游回復。兩次不新增 IAM、Secret、workflow 參數或手動正規化正式資料；migration 與既有撤銷紀錄不倒退。
 
+### 26.10 Inactive candidate delivery（2026-12-02）
+
+使用者要求 DEV-132 部署正式環境但不切流。既有 owner workflow 新增封閉的 `executionMode=candidate_only`；沿用相同 immutable capsule、exact merged main、required CI、WIF、service-wide concurrency 與既有 app-owned 身分，不新增 stage／目標／環境／SQL／命令輸入或 IAM 權限。
+
+- `build_only` 行為不變。`full_release` 仍為預設並沿原順序完成。`candidate_only` 僅執行 `prepare → build → migrate → candidate → entrypoint → verify → decision`，保留已驗證、0% 一般流量的 exact candidate；`activate-readback` job 不執行，因此不執行 activate、canonical 或完整發布 finalize／catalog upgrade。
+- Source validator 檢查新模式及固定 job 條件；執行器亦拒絕 candidate-only 呼叫 activate／canonical／finalize，不依賴 UI 選項隱藏。交通切換方法在候選執行範圍拒絕；失敗清理可移除自己的 inactive tag、還原自己的入口基準。若發現候選已成為 active，報 `CANDIDATE_ONLY_TRAFFIC_DRIFT`，不在此模式自行切換一般流量。
+- 特殊 migration／Principal-only／recovery authority 不因新模式放寬；normalizer 仍分別判定。候選驗證成功只代表 inactive candidate ready，不能記成已切流或完整正式發布。後續切流需有使用者授權，走既有 full owner 流程及有效 machine evidence。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。

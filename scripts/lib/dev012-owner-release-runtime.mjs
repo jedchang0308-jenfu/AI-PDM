@@ -102,6 +102,7 @@ export function ownerWorkflowAuthority(profile, intent, environment, { stage = n
     environment.GITHUB_WORKFLOW_REF === migrationOnlyRef
   const executionMode = environment.OWNER_EXECUTION_MODE ?? 'full_release'
   const workerPurpose = executionMode === 'build_only' ? 'build_only'
+    : executionMode === 'candidate_only' ? 'candidate_only'
     : executionMode === 'full_release' ? 'full' : null
   return {
     expectedRef,
@@ -111,12 +112,14 @@ export function ownerWorkflowAuthority(profile, intent, environment, { stage = n
     executionMode,
     workerPurpose,
     fullWorkflowAllowed: primaryWorkflow || appliedContinuationWorkflow,
-    workflowAllowed: workerPurpose !== null && (primaryWorkflow || appliedContinuationWorkflow || migrationStageWorkflow),
+    workflowAllowed: workerPurpose !== null && (executionMode === 'candidate_only' ? primaryWorkflow : primaryWorkflow || appliedContinuationWorkflow || migrationStageWorkflow),
   }
 }
 
 export function assertProtectedGitHubContext(profile, intent, environment, options = {}) {
   const authority = ownerWorkflowAuthority(profile, intent, environment, options)
+  if (authority.executionMode === 'candidate_only' && options.stage
+    && !['prepare','build','migrate','candidate','entrypoint','verify','decision','rollback'].includes(options.stage)) fail('CANDIDATE_ONLY_STAGE_DENIED')
   if (environment.GITHUB_ACTIONS !== 'true' || !environment.ACTIONS_ID_TOKEN_REQUEST_URL || !environment.GOOGLE_OAUTH_ACCESS_TOKEN) fail('PROTECTED_WORKFLOW_REQUIRED')
   if (environment.GITHUB_REPOSITORY !== profile.application.repository || environment.GITHUB_SHA !== intent.sourceRevision || environment.GITHUB_WORKFLOW_SHA !== intent.sourceRevision || !authority.workflowAllowed || environment.GITHUB_REF !== authority.expectedRef || environment.GITHUB_EVENT_NAME !== 'workflow_dispatch') fail('GITHUB_SOURCE_AUTHORITY_MISMATCH')
   if (!H40.test(environment.GITHUB_SHA ?? '') || !/^[0-9]+$/u.test(environment.GITHUB_REPOSITORY_ID ?? '') || !/^[0-9]+$/u.test(environment.GITHUB_REPOSITORY_OWNER_ID ?? '') || !/^[0-9]+$/u.test(environment.GITHUB_RUN_ID ?? '') || !/^[0-9]+$/u.test(environment.GITHUB_RUN_ATTEMPT ?? '')) fail('GITHUB_PUBLISHER_IDENTITY_MISSING')
