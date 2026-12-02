@@ -11,6 +11,8 @@ import { createPdmCommand, type PdmCommandMetadata } from "@/lib/platform-comman
 import { evaluatePrincipalWorkspacePermissionsInSnapshot, type PrincipalWorkspaceDecision } from "@/lib/jenfu-principal-permission-service";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { hasPdmNonOwnerEditScope } from "@/lib/pdm-edit-scope-policy";
+import { splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
+import { hasHandoffWorkConflict } from "@/lib/drawing-recognition-work-conflict";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { sha256Canonical } from "@/lib/drawing-recognition-hash";
 import {
@@ -36,6 +38,7 @@ type HandoffInput = {
   expectedRowVersion: number;
   expectedSourceSetFingerprint: string;
   expectedRelationScopeFingerprint: string;
+  expectedWorkScopeFingerprint?: string;
   draft: unknown;
   metadata: PdmCommandMetadata;
   access?: DrawingRecognitionPartWorkAccess;
@@ -44,7 +47,7 @@ type HandoffInput = {
   faultInjector?: (point: "after_target_mutation" | "before_event" | "before_link" | "before_session", targetIndex?: number) => void | Promise<void>;
 };
 
-type PlannedField = { fieldKey: HandoffFieldKey; intent: HandoffIntent; value: string | null; sourceCandidateId?: string | null; conflictResolution?: HandoffOverride["conflictResolution"] };
+type PlannedField = { fieldKey: HandoffFieldKey; intent: HandoffIntent; value: string | null; sourceCandidateId?: string | null; sourceCandidateIds?: string[]; conflictResolution?: HandoffOverride["conflictResolution"] };
 
 function text(value: unknown) { return typeof value === "string" ? value.trim() : ""; }
 function equal(a: unknown, b: unknown) { return sha256Canonical(a) === sha256Canonical(b); }
@@ -129,12 +132,16 @@ function draftEntries(draft: HandoffDraft, eligible: Map<string, HandoffScopePar
   for (const entry of draft.overrides) {
     if (!eligible.has(entry.partId)) throw error("RECOGNITION_HANDOFF_PART_INVALID", "個別設定的料號不在目前圖面關聯範圍。", 422);
     const key = `${entry.partId}:${entry.fieldKey}`;
+    const previous = overrides.get(key);
+    if (previous && !equal([previous.intent, previous.value, previous.conflictResolution], [entry.intent, entry.value ?? null, entry.conflictResolution])) {
+      throw error("RECOGNITION_HANDOFF_SOURCE_CONFLICT", "同一料號欄位收到不同的人工選值，請重新確認。", 422);
+    }
     overrides.set(key, { fieldKey: entry.fieldKey, intent: entry.intent, value: entry.value ?? null, conflictResolution: entry.conflictResolution });
   }
   return { common, overrides };
 }
 
-async function deriveRecognitionPlan(input: {
+export async function deriveRecognitionPlan(input: {
   client: AsyncDatabaseClient;
   sessionId: string;
   companyId: string;
@@ -148,45 +155,79 @@ async function deriveRecognitionPlan(input: {
   const overrides = new Map<string, PlannedField>();
   const candidateLink = new Map<string, string>();
   const blockers: string[] = [];
+  const ownerConflicts: Array<{ candidateId: string; fieldKey: HandoffFieldKey; value: string }> = [];
+  const options = new Map<string, { partId: string | null; fieldKey: HandoffFieldKey; entries: PlannedField[] }>();
+  const collect = (key: string, partId: string | null, entry: PlannedField) => {
+    const group = options.get(key) ?? { partId, fieldKey: entry.fieldKey, entries: [] };
+    group.entries.push(entry);
+    options.set(key, group);
+  };
   for (const candidate of projection.candidates) {
     if (candidate.category !== "part_attribute") continue;
+    if (candidate.reviewState === "ignored" || candidate.reviewState === "deferred") continue;
     const fieldKey = normalizeHandoffFieldKey(candidate.fieldKey);
     if (!fieldKey || !text(candidate.proposedValue ?? candidate.normalizedValue)) continue;
     const value = text(candidate.proposedValue ?? candidate.normalizedValue);
-    const candidateEntry = { fieldKey, intent: value === "無" ? "not_applicable" as const : "value" as const, value };
+    const candidateEntry = { fieldKey, intent: "value" as const, value };
     const observations = candidate.observations ?? [];
-    const resolutions = observations.length
-      ? observations.map((observation) => resolveHandoffEvidenceOwner({
+    const resolutions = (observations.length ? observations : candidate.proposedOwnerId || candidate.applicabilityScope !== "overall" ? [{ rawText: null, configurationName: null }] : [])
+      .map((observation) => resolveHandoffEvidenceOwner({
           rawText: observation.rawText,
           configurationName: observation.configurationName,
           applicabilityScope: candidate.applicabilityScope,
           candidateOwnerId: candidate.proposedOwnerId,
+          candidateOwnerVerified: candidate.proposedOwnerType === "part_number"
+            && ["accepted", "corrected", "mapped"].includes(candidate.reviewState)
+            && partMap.has(candidate.proposedOwnerId ?? ""),
           eligibleParts: eligible
-        }))
-      : [];
+        }));
     const resolved = [...new Set(resolutions.filter((resolution): resolution is Extract<typeof resolution, { kind: "resolved" }> => resolution.kind === "resolved").map((resolution) => resolution.partId))];
     const unresolved = resolutions.some((resolution) => resolution.kind === "unresolved");
-    if (unresolved && resolved.length === 0 && candidate.applicabilityScope !== "overall") {
+    if (unresolved && resolved.length === 0) {
       blockers.push(`欄位「${fieldKey}」缺少可驗證的料號歸屬`);
+      ownerConflicts.push({ candidateId: candidate.id, fieldKey, value });
       continue;
     }
     if (resolved.length > 1) {
       blockers.push(`欄位「${fieldKey}」有多個可能的料號歸屬`);
+      ownerConflicts.push({ candidateId: candidate.id, fieldKey, value });
       continue;
     }
     if (resolved.length === 1) {
       const key = `${resolved[0]}:${fieldKey}`;
-      overrides.set(key, { ...candidateEntry, sourceCandidateId: candidate.id });
-      candidateLink.set(key, candidate.id);
+      collect(key, resolved[0], { ...candidateEntry, sourceCandidateId: candidate.id });
     } else if (!unresolved && (candidate.applicabilityScope === "overall" || resolutions.some((resolution) => resolution.kind === "overall") || observations.length === 0)) {
-      ensureFieldPlan(common, { ...candidateEntry, sourceCandidateId: candidate.id });
-      candidateLink.set(`common:${fieldKey}`, candidate.id);
+      collect(`common:${fieldKey}`, null, { ...candidateEntry, sourceCandidateId: candidate.id });
     }
   }
   const explicit = draftEntries(input.draft, partMap);
-  for (const [key, entry] of explicit.common) common.set(key, entry);
-  for (const [key, entry] of explicit.overrides) overrides.set(key, entry);
-  return { common, overrides, candidateLink, blockers };
+  const sourceConflicts: Array<{ partId: string | null; fieldKey: HandoffFieldKey; options: Array<{ value: string | null; intent: HandoffIntent; candidateIds: string[] }> }> = [];
+  for (const [key, group] of [...options.entries()].sort(([a],[b]) => a.localeCompare(b))) {
+    const values = new Map<string, { entry: PlannedField; ids: string[] }>();
+    for (const entry of group.entries) {
+      const identity = sha256Canonical([entry.intent, entry.value]);
+      const value = values.get(identity) ?? { entry, ids: [] };
+      if (entry.sourceCandidateId) value.ids.push(entry.sourceCandidateId);
+      values.set(identity, value);
+    }
+    const manual = group.partId ? explicit.overrides.get(key) : explicit.common.get(group.fieldKey);
+    if (!manual && values.size > 1) {
+      sourceConflicts.push({ partId: group.partId, fieldKey: group.fieldKey,
+        options: [...values.values()].map(({ entry, ids }) => ({ value: entry.value, intent: entry.intent, candidateIds: [...new Set(ids)].sort() }))
+          .sort((a,b) => String(a.value).localeCompare(String(b.value))) });
+      blockers.push(`欄位「${group.fieldKey}」有不同辨識值，請選擇本次使用值`);
+      continue;
+    }
+    const selected = manual ?? group.entries[0];
+    const ids = values.get(sha256Canonical([selected.intent, selected.value]))?.ids ?? [];
+    const entry = { ...selected, sourceCandidateId: [...ids].sort()[0] ?? null, sourceCandidateIds: [...new Set(ids)].sort() };
+    if (group.partId) overrides.set(key, entry);
+    else common.set(group.fieldKey, entry);
+    if (entry.sourceCandidateId) candidateLink.set(key, entry.sourceCandidateId);
+  }
+  for (const [key, entry] of explicit.common) if (!options.has(`common:${key}`)) common.set(key, entry);
+  for (const [key, entry] of explicit.overrides) if (!options.has(key)) overrides.set(key, entry);
+  return { common, overrides, candidateLink, blockers, sourceConflicts, ownerConflicts };
 }
 
 function plannedFor(partId: string, common: Map<string, PlannedField>, overrides: Map<string, PlannedField>) {
@@ -197,14 +238,17 @@ function plannedFor(partId: string, common: Map<string, PlannedField>, overrides
 
 export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) {
   const client = input.client ?? getAsyncDatabaseClient();
-  const draft = parseHandoffDraft(input.draft);
+  let draft: HandoffDraft;
+  try { draft = parseHandoffDraft(input.draft); }
+  catch { throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "帶入欄位設定無效，請重新確認。", 400); }
   const draftHash = handoffDraftHash(draft);
   const command = createPdmCommand({
     commandName: DRAWING_RECOGNITION_HANDOFF_COMMAND,
     schemaVersion: 2,
     idempotencyKey: input.metadata.idempotencyKey,
     actor: input.metadata.actor,
-    payload: { sessionId: input.sessionId, expectedRowVersion: input.expectedRowVersion, expectedSourceSetFingerprint: input.expectedSourceSetFingerprint, expectedRelationScopeFingerprint: input.expectedRelationScopeFingerprint, draftHash }
+    payload: { sessionId: input.sessionId, expectedRowVersion: input.expectedRowVersion, expectedSourceSetFingerprint: input.expectedSourceSetFingerprint, expectedRelationScopeFingerprint: input.expectedRelationScopeFingerprint,
+      ...(input.expectedWorkScopeFingerprint ? { expectedWorkScopeFingerprint: input.expectedWorkScopeFingerprint } : {}), draftHash }
   });
   const execution = await executePdmCommandWithOutbox({
     client,
@@ -213,6 +257,7 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
     idempotencyPayload: command.payload,
     principalRequest: input.metadata.principalRequest,
     principalAuthorization: input.metadata.principalAuthorization,
+    inVerifiedSnapshot: input.metadata.inVerifiedSnapshot,
     execute: async (tx, primaryDecision, verified) => {
       const access = verified
         ? await requirePrincipalHandoffAccess({ tx, verified, primaryDecision,
@@ -224,10 +269,13 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
       if (!scope.session) throw error("RECOGNITION_SESSION_NOT_FOUND", "找不到辨識工作。", 404);
       if (!scope.parts) throw error("RECOGNITION_HANDOFF_SCOPE_LIMIT", "關聯料號超過一次移交上限，請拆分圖面工作。", 422);
       if (Number(scope.session.row_version) !== input.expectedRowVersion) throw error("RECOGNITION_SESSION_STALE", "辨識內容已更新，請重新載入後再試。", 409);
-      if (!["review_ready", "extraction_partial", "ready_to_formalize", "formalized"].includes(scope.session.status)) throw error("RECOGNITION_HANDOFF_NOT_READY", "辨識工作尚未準備好移交。", 409);
+      if (!["review_ready", "extraction_partial", "ready_to_formalize"].includes(scope.session.status)) throw error("RECOGNITION_HANDOFF_NOT_READY", "請先開啟辨識編輯，再移交新的修改。", 409);
       const sourceBasis = await new DrawingRecognitionAsyncRepository(tx).readCurrentSourceBasis({ companyId: input.companyId, sourceContextType: scope.session.source_context_type, sourceContextId: scope.session.source_context_id });
       if (sourceBasis.sourceSetFingerprint !== input.expectedSourceSetFingerprint || sourceBasis.sourceSetFingerprint !== scope.session.source_set_fingerprint) throw error("RECOGNITION_SOURCE_SET_STALE", "辨識來源檔案已變更，請重新辨識後再試。", 409);
       if (scope.relationScopeFingerprint !== input.expectedRelationScopeFingerprint) throw error("RECOGNITION_RELATION_SCOPE_STALE", "圖面關聯料號已變更，請重新載入後再試。", 409);
+      if (input.expectedWorkScopeFingerprint && scope.workScopeFingerprint !== input.expectedWorkScopeFingerprint) {
+        throw error("RECOGNITION_HANDOFF_WORK_CONFLICT", "料號工作已更新，請重新載入並確認工作值。", 409);
+      }
       const plan = await deriveRecognitionPlan({ client: tx, sessionId: input.sessionId, companyId: input.companyId, eligibleParts: scope.parts, draft });
       if (plan.blockers.length) throw error("RECOGNITION_HANDOFF_OWNER_UNRESOLVED", `${plan.blockers.slice(0, 3).join("；")}。`, 422);
       const partRepo = new PartChangeWorkAsyncRepository(tx);
@@ -242,30 +290,30 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
       const mutations: PartWorkBatchMutation[] = [];
       for (const part of [...scope.parts].sort((a, b) => a.id.localeCompare(b.id))) {
         const fields = plannedFor(part.id, plan.common, plan.overrides);
-        let plannedPayload = validatePartChangePayload(part.workPayload ?? part.formalPayload);
+        let plannedPayload = validatePartChangePayload(part.workPayload ? splitPartWorkPayload(part.workPayload).fields : part.formalPayload);
         const basePayload = validatePartChangePayload(part.formalPayload);
-        const currentWorkPayload = part.workPayload ? validatePartChangePayload(part.workPayload) : null;
-        const explicitlyApplied = new Set<string>();
+        const currentWorkPayload = part.workPayload ? validatePartChangePayload(splitPartWorkPayload(part.workPayload).fields) : null;
         for (const entry of fields.values()) {
           const beforeFormal = valueForField(basePayload as unknown as Record<string, unknown>, entry.fieldKey);
           const beforeWork = valueForField((currentWorkPayload ?? basePayload) as unknown as Record<string, unknown>, entry.fieldKey);
-          if (currentWorkPayload && !equal(beforeWork, beforeFormal) && !equal(beforeWork, entry.value)) {
+          if (currentWorkPayload && hasHandoffWorkConflict(beforeFormal as string | null, beforeWork as string | null, entry.value)) {
             if (entry.conflictResolution === "keep_work") continue;
             if (entry.conflictResolution !== "use_recognition") throw error("RECOGNITION_HANDOFF_WORK_CONFLICT", `料號 ${part.partNumber} 的「${entry.fieldKey}」已有不同工作值，請先選擇保留或套用辨識值。`, 409);
           }
           plannedPayload = applyHandoffIntent(plannedPayload, entry.fieldKey, entry.intent, entry.value);
-          explicitlyApplied.add(entry.fieldKey);
           const after = valueForField(plannedPayload as unknown as Record<string, unknown>, entry.fieldKey);
           if (!equal(beforeWork, after)) {
             const candidateId = entry.sourceCandidateId ?? plan.candidateLink.get(`${part.id}:${entry.fieldKey}`) ?? plan.candidateLink.get(`common:${entry.fieldKey}`) ?? null;
             appliedChanges.push({ partId: part.id, partNumber: part.partNumber, fieldKey: entry.fieldKey, intent: entry.intent, value: entry.value, origin: entry.sourceCandidateId ? "recognition" : "manual", candidateId });
-            if (candidateId) links.push({ candidateId, targetId: part.id, fieldKey: entry.fieldKey, beforeValue: beforeWork === null ? null : String(beforeWork), afterValue: after === null ? null : String(after), changeKind: entry.intent === "not_applicable" ? "not_applicable" : equal(beforeWork, beforeFormal) ? (beforeFormal === null ? "create" : "update") : "update" });
+            for (const sourceId of entry.sourceCandidateIds?.length ? entry.sourceCandidateIds : candidateId ? [candidateId] : []) {
+              links.push({ candidateId: sourceId, targetId: part.id, fieldKey: entry.fieldKey, beforeValue: beforeWork === null ? null : String(beforeWork), afterValue: after === null ? null : String(after), changeKind: entry.intent === "not_applicable" ? "not_applicable" : equal(beforeWork, beforeFormal) ? (beforeFormal === null ? "create" : "update") : "update" });
+            }
           }
         }
         const formalEqual = equal(plannedPayload, basePayload);
         const workEqual = currentWorkPayload ? equal(plannedPayload, currentWorkPayload) : false;
-        if (formalEqual) {
-          targets.push({ partId: part.id, partNumber: part.partNumber, result: currentWorkPayload ? "already_in_work" : "already_current", workId: part.workId, rowVersion: part.workRowVersion });
+        if (!currentWorkPayload && formalEqual) {
+          targets.push({ partId: part.id, partNumber: part.partNumber, result: "already_current", workId: part.workId, rowVersion: part.workRowVersion });
           continue;
         }
         if (currentWorkPayload && workEqual) {
@@ -351,10 +399,19 @@ export async function getDrawingRecognitionPartWorkHandoffProjection(input: { se
     return [...fields.values()].some((entry) => !equal(valueForField((part.workPayload ?? part.formalPayload) as Record<string, unknown>, entry.fieldKey), entry.value));
   }).length;
   return {
-    applicationScope: { drawingId: scope.session.drawing_id, eligibleParts: scope.parts.map(({ id, partNumber, partName, partRootId }) => ({ id, partNumber, partName, partRootId })), eligiblePartCount: scope.parts.length, relationScopeFingerprint: scope.relationScopeFingerprint },
+    applicationScope: { drawingId: scope.session.drawing_id, eligibleParts: scope.parts.map(({ id, partNumber, partName, partRootId }) => ({ id, partNumber, partName, partRootId })), eligiblePartCount: scope.parts.length, relationScopeFingerprint: scope.relationScopeFingerprint, workScopeFingerprint: scope.workScopeFingerprint },
+    workValues: scope.parts.filter(part => part.workPayload).flatMap(part => Object.keys(labels).map(field => ({
+      partId: part.id, partNumber: part.partNumber, fieldKey: field,
+      formalValue: valueForField(part.formalPayload, field as HandoffFieldKey) as string | null,
+      workValue: valueForField(part.workPayload!, field as HandoffFieldKey) as string | null
+    }))),
     commonFields,
     exceptions,
-    handoffControl: { state: plan.blockers.length ? "blocked" : workMutationCount ? "ready" : "synchronized", workMutationCount, unchangedCount: scope.parts.length - workMutationCount, blockers: plan.blockers.slice(0, 3) },
+    sourceConflicts: plan.sourceConflicts,
+    ownerConflicts: plan.ownerConflicts,
+    handoffControl: { state: plan.blockers.length ? "blocked" : workMutationCount ? "ready" : "synchronized", workMutationCount,
+      unchangedCount: scope.parts.length - workMutationCount, blockers: plan.blockers.slice(0, 3),
+      otherBlockerCount: plan.blockers.length - plan.sourceConflicts.length },
     destination: scope.parts[0] ? { partId: scope.parts[0].id, path: partWorkDestination(scope.parts[0].id, scope.parts[0].workId) } : { partId: null, path: "/numbering/drawings" }
   };
 }

@@ -49,7 +49,7 @@ function gate(id, condition, detail) {
 const primaryBefore = snapshot();
 try {
   run("C01-C08", process.execPath, [...nodeArgs, "scripts/qc-dev-110-contract.mjs"]);
-  run("R01-R16", process.execPath, [...nodeArgs, "scripts/qc-dev-110-repository.mjs"]);
+  run("R01-R26", process.execPath, [...nodeArgs, "scripts/qc-dev-110-repository.mjs"]);
   run("P01-P08", process.execPath, [...nodeArgs, "scripts/qc-dev-110-postgres.mjs"]);
   run("B01-B16", process.execPath, ["scripts/qc-dev-110-browser-real.mjs"]);
   run("I01-I08", process.execPath, ["scripts/qc-dev-110-integration.mjs"]);
@@ -59,7 +59,7 @@ try {
   const postgres = report("postgres");
   const browser = report("browser");
   const integration = report("integration");
-  gate("G01", contractPass && repository?.status === "PASS" && repository?.denominator === 16, "contract plus SQLite R01-R16 reports are complete");
+  gate("G01", contractPass && repository?.status === "PASS" && repository?.denominator === 26, "contract plus SQLite R01-R26 reports are complete");
   gate("G02", postgres?.status === "PASS" && postgres?.denominator === 8, "PostgreSQL P01-P08 provider/lock/rollback evidence is complete");
   gate("G03", browser?.status === "PASS" && browser?.denominator === 16 && integration?.status === "PASS" && integration?.denominator === 8, "real browser B01-B16 and integration I01-I08 evidence are complete");
 
@@ -78,7 +78,7 @@ try {
   const report = {
     runner: "aggregate",
     status: failures.length ? "FAIL" : "PASS",
-    denominator: 60,
+    denominator: 70,
     checks,
     failures,
     evidenceDir,

@@ -61,7 +61,7 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
               AND work_state.work_id = work.id AND work_state.data_layer = 'part_work'
         WHERE drawing.id = :drawingId AND drawing.company_id = :companyId
           AND part.part_root_id = drawing.part_root_id
-          AND formal_state.id IS NOT NULL
+          AND (formal_state.id IS NOT NULL OR (part.record_status IN ('Draft', 'NeedInfo') AND work_state.id IS NOT NULL))
           AND part.record_status NOT IN ('Obsolete', 'Merged', 'MainDrawingInvalid')
         ORDER BY part.part_number, part.id
         LIMIT ${DRAWING_RECOGNITION_HANDOFF_MAX_PARTS + 1}`,
@@ -87,6 +87,10 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
       drawingId: session.drawing_id,
       parts: parts.map((part) => ({ id: part.id, partNumber: part.partNumber, partRootId: part.partRootId, recordStatus: "current", formalRowVersion: part.formalRowVersion }))
     });
-    return { session, parts, relationScopeFingerprint, relationId: session.drawing_id };
+    const workScopeFingerprint = sha256Canonical(parts.map(part => ({
+      id: part.id, formalRowVersion: part.formalRowVersion, formalPayload: part.formalPayload,
+      workId: part.workId, workRowVersion: part.workRowVersion, workPayload: part.workPayload, handling: part.workHandling
+    })));
+    return { session, parts, relationScopeFingerprint, workScopeFingerprint, relationId: session.drawing_id };
   }
 }

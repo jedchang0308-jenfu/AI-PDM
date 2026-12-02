@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { CanonicalWorkbenchError, canonicalErrorEnvelope } from "@/lib/pdm-canonical-workbench-contract";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
-import { recognitionJsonBody } from "@/lib/drawing-recognition-api";
-import { requireSafeRecognitionId } from "@/lib/drawing-recognition-contract";
+import { recognitionJsonBody, recognitionErrorResponse } from "@/lib/drawing-recognition-api";
+import { DrawingRecognitionError, requireSafeRecognitionId } from "@/lib/drawing-recognition-contract";
 import { verifyCanonicalWorkbenchCommandContract } from "@/lib/pdm-workbench-authority-control";
 import { requireNumberingPlatformCommandAsync } from "@/lib/platform-command-context";
 import { handoffDrawingRecognitionToPartWorks } from "@/lib/drawing-recognition-part-work-handoff";
@@ -26,6 +26,8 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
     const sourceFingerprint = String(body.expectedSourceSetFingerprint ?? body.expected_source_set_fingerprint ?? "").trim();
     const relationFingerprint = String(body.expectedRelationScopeFingerprint ?? body.expected_relation_scope_fingerprint ?? "").trim();
     if (!sourceFingerprint || !relationFingerprint) throw inputError("缺少目前來源或關聯料號版本。");
+    const workFingerprint = String(body.expectedWorkScopeFingerprint ?? "").trim();
+    if (!workFingerprint) throw inputError("缺少目前料號工作版本，請重新載入。");
     const { sessionId: rawSessionId } = await context.params;
     const sessionId = requireSafeRecognitionId(rawSessionId, "RECOGNITION_SESSION_ID_INVALID");
     const result = await handoffDrawingRecognitionToPartWorks({
@@ -35,11 +37,13 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       expectedRowVersion,
       expectedSourceSetFingerprint: sourceFingerprint,
       expectedRelationScopeFingerprint: relationFingerprint,
+      expectedWorkScopeFingerprint: workFingerprint,
       draft: { commonValues: body.commonValues ?? body.common_values, overrides: body.overrides },
       metadata: access.metadata
     });
     return NextResponse.json({ handoff: result }, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
+    if (error instanceof DrawingRecognitionError) return recognitionErrorResponse(error, "part-work-handoff");
     if (error instanceof CanonicalWorkbenchError) {
       const envelope = canonicalErrorEnvelope(error);
       return NextResponse.json(envelope.body, { status: envelope.status, headers: { "cache-control": "private, no-store" } });

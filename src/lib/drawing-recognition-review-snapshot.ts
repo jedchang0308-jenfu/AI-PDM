@@ -101,7 +101,7 @@ type PartOwnerTargetRow = {
   owner_source: RecognitionPartOwnerTarget["source"];
 };
 
-type HandoffEventRow = { session_id: string; result_json: string };
+type HandoffEventRow = { id: string; session_id: string; result_json: string; target_fingerprints_json: string | Record<string, unknown> };
 
 function list(prefix: string, values: string[]) {
   return {
@@ -220,16 +220,17 @@ function projectionFor(
   if (handoffEvent) {
     try {
       const parsed = JSON.parse(handoffEvent.result_json) as Record<string, unknown>;
+      const fingerprints = parseJsonValue<Record<string, unknown>>(handoffEvent.target_fingerprints_json, {});
       if (parsed.schemaVersion === 2 && (parsed.destinationKind === "part_work" || parsed.destination === "part_work")) {
         const targets = Array.isArray(parsed.targets) ? parsed.targets : [];
         handoff = {
           schemaVersion: 2,
           destination: "part_work",
-          relationScopeFingerprint: typeof parsed.relationScopeFingerprint === "string" ? parsed.relationScopeFingerprint : "",
+          relationScopeFingerprint: typeof fingerprints.relationScopeFingerprint === "string" ? fingerprints.relationScopeFingerprint.trim() : "",
           eligiblePartCount: Number(parsed.eligiblePartCount ?? 0),
           workMutationCount: Number(parsed.workMutationCount ?? 0),
           unchangedCount: Number(parsed.unchangedCount ?? 0),
-          eventId: typeof parsed.eventId === "string" ? parsed.eventId : handoffEvent.session_id,
+          eventId: handoffEvent.id,
           targets: targets.filter((target): target is Record<string, unknown> => Boolean(target && typeof target === "object")).map((target) => ({
             partId: String(target.partId ?? ""), partNumber: String(target.partNumber ?? ""),
             result: ["created", "updated", "already_current", "already_in_work"].includes(String(target.result)) ? String(target.result) as DrawingRecognitionPartWorkHandoffProjection["targets"][number]["result"] : "already_current",
@@ -346,7 +347,7 @@ export async function readDrawingRecognitionReviewProjections(
       JOIN number_candidate_reservations reservation ON reservation.id = draft.candidate_reservation_id
         AND reservation.company_id = drawing.company_id AND reservation.reservation_state = 'active'
       WHERE drawing.company_id = :companyId AND drawing.id IN (${drawingList.sql})`, { companyId: input.companyId, ...drawingList.params }),
-    client.query<HandoffEventRow>(`SELECT session_id, result_json FROM drawing_recognition_formalization_events WHERE company_id = :companyId AND session_id IN (${sessionList.sql})`, sessionParams)
+    client.query<HandoffEventRow>(`SELECT id, session_id, result_json, target_fingerprints_json FROM drawing_recognition_formalization_events WHERE company_id = :companyId AND session_id IN (${sessionList.sql})`, sessionParams)
   ]);
   const handoffBySession = new Map(handoffEvents.map((event) => [event.session_id, event]));
   const partOwnerTargetsByDrawing = new Map<string, RecognitionPartOwnerTarget[]>();

@@ -118,10 +118,12 @@ export type DrawingRecognitionPartWorkHandoffProjection = {
   targets: Array<{ partId: string; partNumber: string; result: "created" | "updated" | "already_current" | "already_in_work"; workId?: string | null; rowVersion?: number | null }>;
 };
 
-export function isDrawingRecognitionPartWorkHandoffProjection(value: unknown): value is DrawingRecognitionPartWorkHandoffProjection {
+export function isDrawingRecognitionPartWorkHandoffProjection(value: unknown, options?: { allowHistoricalMissingFingerprint?: boolean }): value is DrawingRecognitionPartWorkHandoffProjection {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Record<string, unknown>;
-  return candidate.schemaVersion === 2 && candidate.destination === "part_work" && typeof candidate.relationScopeFingerprint === "string" && Number.isInteger(candidate.eligiblePartCount);
+  return candidate.schemaVersion === 2 && candidate.destination === "part_work" && typeof candidate.relationScopeFingerprint === "string"
+    && (Boolean(candidate.relationScopeFingerprint.trim()) || options?.allowHistoricalMissingFingerprint === true)
+    && Number.isInteger(candidate.eligiblePartCount);
 }
 
 type ReviewGroupInput = Omit<RecognitionReviewScope, "observations"> & {

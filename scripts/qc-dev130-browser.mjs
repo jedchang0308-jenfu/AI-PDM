@@ -6,6 +6,7 @@ import {build} from 'vite';
 import {chromium} from 'playwright';
 import { NUMBERING_PAGE_PERMISSION_CODES, NUMBERING_ACTION_PERMISSION_CODES } from '../src/lib/numbering-permission-codes.ts';
 import {checkDrawingPartSelection} from './lib/dev132-drawing-part-browser.mjs';
+import {checkRecognitionHandoff} from './lib/dev132-recognition-handoff-browser.mjs';
 
 // Real application components and CSS, with explicit API projection fixtures.
 // This verifies presentation and interactions; it is not server/authorization evidence.
@@ -53,7 +54,7 @@ try{
   const origin=`http://127.0.0.1:${server.address().port}`;
   console.log(JSON.stringify({project:root,purpose:'DEV-130 actual workspace presentation with fixture API projections',port:server.address().port,ownerPid:process.pid,cleanup:'close own Edge, listener, temporary bundle'}));
   browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
-  for(const width of [1440,390])for(const scenario of ['research','formal','formal-ready']){
+  for(const width of process.env.DEV132_HANDOFF_ONLY ? [] : [1440,390])for(const scenario of ['research','formal','formal-ready']){
     const page=await browser.newPage({viewport:{width,height:900}});page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`${origin}/?kind=${scenario.startsWith('formal')?'formal':'research'}${scenario==='formal-ready'?'&ready=1':''}&view=two-d`);
     await page.getByRole('heading',{name:'A0001-M01',exact:true}).waitFor();
@@ -89,7 +90,7 @@ try{
     await page.screenshot({path:path.join(output,`${scenario}-${width}.png`),fullPage:true});
     results.push({scenario,width,passed:true});await page.close();
   }
-  for (const width of [1440,390]) {
+  for (const width of process.env.DEV132_HANDOFF_ONLY ? [] : [1440,390]) {
     const page = await browser.newPage({viewport:{width,height:900}});
     page.on('pageerror',error=>errors.push(error.message));
     try { await checkDrawingPartSelection(page,origin,fixture('research')); }
@@ -97,8 +98,17 @@ try{
     results.push({scenario:'part-relation-sync',width,passed:true});
     await page.close();
   }
+  for (const width of [1440,390]) for (const mode of ['keep_work','use_recognition','source_choice','stale_work','zero_parts','assign_owner','reopen']) {
+    const page = await browser.newPage({viewport:{width,height:900}});
+    page.on('pageerror',error=>errors.push(error.message));
+    try {
+      const readback = await checkRecognitionHandoff(page,origin,fixture('research'),mode,path.join(output,`recognition-${mode}-${width}.png`));
+      results.push({scenario:'recognition-handoff',width,passed:true,...readback});
+    } catch(error) { console.error({width,mode,content:(await page.locator('body').innerText()).slice(-2200)}); throw error; }
+    finally { await page.close(); }
+  }
   assert.deepEqual(errors,[]);
-  await fs.writeFile(path.join(output,'result.json'),JSON.stringify({scope:'UI fixture projection only; server and authorization require separate evidence',results,calls,errors},null,2));
+  await fs.writeFile(path.join(output,process.env.DEV132_HANDOFF_ONLY?'result-handoff.json':'result.json'),JSON.stringify({scope:'UI fixtures; recognition-handoff adds real isolated SQLite domain transactions and persisted readback. Next route and Principal admission require separate evidence.',results,calls,errors},null,2));
   console.log(JSON.stringify({passed:results.length,output}));
 }finally{
   await browser?.close();if(server?.listening)await new Promise(resolve=>server.close(resolve));

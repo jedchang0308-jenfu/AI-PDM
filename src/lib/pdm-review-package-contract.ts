@@ -172,7 +172,8 @@ export function isReviewPackageRecognitionProjection(value: unknown): value is D
     && Array.isArray(value.sources) && value.sources.every(jsonValue)
     && Array.isArray(value.candidateDecisions) && value.candidateDecisions.every(jsonValue)
     && Array.isArray(value.fields) && value.fields.every(jsonValue)
-    && (!("handoff" in value) || value.handoff === null || isDrawingRecognitionPartWorkHandoffProjection(value.handoff));
+    // Persisted historical snapshots remain readable; new submissions apply the strict guard.
+    && (!("handoff" in value) || value.handoff === null || isDrawingRecognitionPartWorkHandoffProjection(value.handoff, { allowHistoricalMissingFingerprint: true }));
 }
 
 function validRecognition(value: unknown) {

@@ -13,6 +13,7 @@ import {
 } from "@/components/drawing-recognition-pdf-ocr";
 import { TextHint } from "@/components/compact-hints";
 import { getStatusDisplay } from "@/lib/status-display";
+import { hasHandoffWorkConflict } from "@/lib/drawing-recognition-work-conflict";
 import type { DrawingRecognitionReviewProjection, RecognitionReviewField } from "@/lib/drawing-recognition-review-projection";
 import styles from "./drawing-recognition-workspace-panel.module.css";
 
@@ -31,6 +32,7 @@ export type DrawingRecognitionEvidence = {
 
 type Observation = DrawingRecognitionEvidence & {
   id: string;
+  rawValue?: string | null;
   sourceId: string;
   confidenceBand: string;
   sourceFileName?: string | null;
@@ -109,11 +111,14 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   reviewFields?: RecognitionReviewField[];
   sessionPurpose?: "recognition" | "rerun" | "amendment";
   evidenceOriginSessionId?: string | null;
-  applicationScope?: { eligibleParts: Array<{ id: string; partNumber: string; partName: string; partRootId: string }>; eligiblePartCount: number; relationScopeFingerprint: string };
+  applicationScope?: { eligibleParts: Array<{ id: string; partNumber: string; partName: string; partRootId: string }>; eligiblePartCount: number; relationScopeFingerprint: string; workScopeFingerprint?: string };
+  workValues?: Array<{ partId: string; partNumber: string; fieldKey: string; formalValue: string | null; workValue: string | null }>;
   contractToken?: string | null;
   commonFields?: Array<{ fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string; exceptionCount: number }>;
   exceptions?: Array<{ partId: string; partNumber: string; fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string }>;
-  handoffControl?: { state: string; workMutationCount: number; unchangedCount: number; blockers: string[] };
+  sourceConflicts?: Array<{ partId: string | null; fieldKey: string; options: Array<{ value: string | null; intent: string; candidateIds: string[] }> }>;
+  ownerConflicts?: Array<{ candidateId: string; fieldKey: string; value: string }>;
+  handoffControl?: { state: string; workMutationCount: number; unchangedCount: number; blockers: string[]; otherBlockerCount?: number };
 };
 
 type NativeMetadataHealth = {
@@ -401,6 +406,7 @@ export function DrawingRecognitionWorkspacePanel({
   const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries((immutableSession?.candidates ?? []).map((candidate) => [candidate.id, candidate.proposedValue ?? ""])));
   const [handoffCommonDraft, setHandoffCommonDraft] = useState<Record<string, string>>({});
   const [handoffOverrideDraft, setHandoffOverrideDraft] = useState<Record<string, string>>({});
+  const [handoffWorkChoices, setHandoffWorkChoices] = useState<Record<string, { resolution: "keep_work" | "use_recognition"; value: string | null; workFingerprint: string }>>({});
   const [newException, setNewException] = useState<{ fieldKey: string; partId: string; value: string } | null>(null);
   const loadedSourceContextRef = useRef<string | null>(null);
   const latestLoadAbortRef = useRef<AbortController | null>(null);
@@ -408,6 +414,7 @@ export function DrawingRecognitionWorkspacePanel({
   const amendmentIdempotencyKeyRef = useRef<string | null>(null);
   const cancelAmendmentIdempotencyKeyRef = useRef<string | null>(null);
   const handoffIdempotencyKeyRef = useRef<string | null>(null);
+  const handoffRequestFingerprintRef = useRef<string | null>(null);
   const sourceKey = useMemo(() => [...sourceAssetIds].filter(Boolean).sort().join("|"), [sourceAssetIds]);
   const stableSourceAssetIds = useMemo(() => sourceKey ? sourceKey.split("|") : [], [sourceKey]);
   const visibleCandidates = useMemo(() => session?.candidates.filter((candidate) => !isHiddenCandidate(candidate)) ?? [], [session]);
@@ -452,6 +459,24 @@ export function DrawingRecognitionWorkspacePanel({
   const handoffExceptions = useMemo(() => session?.exceptions ?? [], [session?.exceptions]);
   const hasHandoffDraftChanges = Object.keys(handoffCommonDraft).length > 0
     || Object.keys(handoffOverrideDraft).length > 0;
+  const sourceChoicesComplete = Boolean(session?.sourceConflicts?.length) && session?.handoffControl?.otherBlockerCount === 0
+    && (session?.sourceConflicts ?? []).every(conflict => Boolean(conflict.partId
+      ? handoffOverrideDraft[`${conflict.partId}:${conflict.fieldKey}`]?.trim() : handoffCommonDraft[conflict.fieldKey]?.trim()));
+  const handoffBlocked = session?.handoffControl?.state === "blocked" && !sourceChoicesComplete;
+  const workConflicts = (session?.workValues ?? []).flatMap(work => {
+    const key = `${work.partId}:${work.fieldKey}`;
+    const exception = handoffExceptions.find(entry => entry.partId === work.partId && entry.fieldKey === work.fieldKey);
+    const common = session?.commonFields?.find(entry => entry.fieldKey === work.fieldKey);
+    const value = key in handoffOverrideDraft ? handoffOverrideDraft[key].trim() || null
+      : exception ? exception.value : work.fieldKey in handoffCommonDraft ? handoffCommonDraft[work.fieldKey].trim() || null
+      : common?.value;
+    return value !== undefined && hasHandoffWorkConflict(work.formalValue, work.workValue, value) ? [{ ...work, key, value }] : [];
+  });
+  const workChoiceFor = (conflict: (typeof workConflicts)[number]) => {
+    const choice = handoffWorkChoices[conflict.key];
+    return choice?.value === conflict.value && choice.workFingerprint === session?.applicationScope?.workScopeFingerprint ? choice.resolution : "";
+  };
+  const workConflictBlocked = workConflicts.some(conflict => !workChoiceFor(conflict));
   const hasUnresolvedPartOwner = useMemo(() => displayReviewGroups.some((group) => Boolean(group.blockingReason)) || visibleCandidates.some(requiresPartOwner), [displayReviewGroups, visibleCandidates]);
   const hasDecisionsToSave = visibleReviewGroups.some((group) => {
     const modified = group.memberCandidateIds.some((id) => {
@@ -471,6 +496,7 @@ export function DrawingRecognitionWorkspacePanel({
     setDrafts(Object.fromEntries(next.candidates.map((candidate) => [candidate.id, candidate.proposedValue ?? ""])));
     setHandoffCommonDraft({});
     setHandoffOverrideDraft({});
+    setHandoffWorkChoices({});
     setNewException(null);
   }, []);
 
@@ -694,15 +720,45 @@ export function DrawingRecognitionWorkspacePanel({
     }
   }
 
+  async function assignCandidateOwner(candidateId: string, partId: string) {
+    if (!session || disabled || busy || snapshotMode || !eligibleParts.some(part => part.id === partId)) return;
+    setBusy(true); setError("");
+    const pendingCommon = handoffCommonDraft, pendingOverrides = handoffOverrideDraft;
+    try {
+      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/decisions`, {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedRowVersion: session.rowVersion,
+          decisions: [{ candidateId, action: "reassign", ownerType: "part_number", ownerId: partId, applicabilityScope: "per_part" }] })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(messageFrom(body, "料號歸屬無法儲存，請重新確認。"));
+      await loadSession(session.id, true);
+      setHandoffCommonDraft(pendingCommon); setHandoffOverrideDraft(pendingOverrides);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "料號歸屬無法儲存。"); }
+    finally { setBusy(false); }
+  }
+
   async function handoffPartWorks() {
-    if (!session || disabled || busy || !session.applicationScope || session.status === "formalized" && !hasHandoffDraftChanges) return;
+    if (!session || disabled || busy || !session.applicationScope || session.status === "formalized") return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const idempotencyKey = handoffIdempotencyKeyRef.current ?? `recognition-part-work-handoff:${session.id}:${session.rowVersion}`;
+      const fingerprint = JSON.stringify([session.id, session.rowVersion, session.applicationScope.workScopeFingerprint, handoffCommonDraft, handoffOverrideDraft, handoffWorkChoices]);
+      if (handoffRequestFingerprintRef.current !== fingerprint) {
+        handoffIdempotencyKeyRef.current = null;
+        handoffRequestFingerprintRef.current = fingerprint;
+      }
+      const idempotencyKey = handoffIdempotencyKeyRef.current ?? `recognition-part-work-handoff:${crypto.randomUUID()}`;
       handoffIdempotencyKeyRef.current = idempotencyKey;
-      const normalizeEntry = (entry: { fieldKey: string; value: string | null }) => ({ fieldKey: entry.fieldKey, intent: entry.value === "無" ? "not_applicable" : entry.value?.trim() ? "value" : "clear", value: entry.value });
+      const normalizeEntry = (entry: { fieldKey: string; value: string | null }) => ({ fieldKey: entry.fieldKey, intent: entry.value?.trim() ? "value" : "clear", value: entry.value });
+      const overrides = new Map(Object.entries(handoffOverrideDraft).map(([key, value]) => {
+        const separator = key.lastIndexOf(":");
+        return [key, { partId: key.slice(0, separator), ...normalizeEntry({ fieldKey: key.slice(separator + 1), value }), conflictResolution: null as string | null }];
+      }));
+      for (const conflict of workConflicts) {
+        overrides.set(conflict.key, { partId: conflict.partId, ...normalizeEntry({ fieldKey: conflict.fieldKey, value: conflict.value }), conflictResolution: workChoiceFor(conflict) });
+      }
       const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/handoff`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": session.contractToken ?? "" },
@@ -710,11 +766,9 @@ export function DrawingRecognitionWorkspacePanel({
           expectedRowVersion: session.rowVersion,
           expectedSourceSetFingerprint: (session as Session & { sourceSetFingerprint?: string }).sourceSetFingerprint,
           expectedRelationScopeFingerprint: session.applicationScope.relationScopeFingerprint,
+          expectedWorkScopeFingerprint: session.applicationScope.workScopeFingerprint,
           commonValues: Object.entries(handoffCommonDraft).map(([fieldKey, value]) => normalizeEntry({ fieldKey, value })),
-          overrides: Object.entries(handoffOverrideDraft).map(([key, value]) => {
-            const separator = key.lastIndexOf(":");
-            return { partId: key.slice(0, separator), ...normalizeEntry({ fieldKey: key.slice(separator + 1), value }) };
-          })
+          overrides: [...overrides.values()]
         })
       });
       const body = await response.json().catch(() => ({}));
@@ -832,12 +886,17 @@ export function DrawingRecognitionWorkspacePanel({
 
   function renderHandoffField(field: (typeof handoffFieldRows)[number]) {
     const { fieldKey, label } = field;
-    const readOnly = disabled || busy || snapshotMode || eligibleParts.length === 0;
+    const readOnly = disabled || busy || snapshotMode || session?.status === "formalized" || eligibleParts.length === 0;
     const commonValue = handoffCommonDraft[fieldKey] ?? field.value;
     const singlePart = eligibleParts.length === 1 ? eligibleParts[0] : null;
     const singleException = singlePart && handoffExceptions.find((entry) => entry.partId === singlePart.id && entry.fieldKey === fieldKey);
     const singleOverrideKey = singleException ? `${singleException.partId}:${fieldKey}` : null;
-    const value = singleOverrideKey ? handoffOverrideDraft[singleOverrideKey] ?? singleException?.value ?? "" : commonValue;
+    const originalValues = [...new Set(visibleCandidates.filter(candidate => canonicalDisplayFieldKey(candidate.fieldKey) === fieldKey)
+      .flatMap(candidate => candidate.observations.length
+        ? candidate.observations.map(observation => observation.rawValue ?? observation.rawText)
+        : [candidate.proposedValue ?? ""]).filter(Boolean))];
+    const value = eligibleParts.length === 0 ? originalValues.join(" ／ ")
+      : singleOverrideKey ? handoffOverrideDraft[singleOverrideKey] ?? singleException?.value ?? "" : commonValue;
     const sources = new Map<string, ReviewGroup["observations"][number]>();
     for (const group of displayReviewGroups) {
       if (canonicalDisplayFieldKey(group.fieldKey) !== fieldKey) continue;
@@ -869,11 +928,47 @@ export function DrawingRecognitionWorkspacePanel({
     return (
       <article key={fieldKey} className="dev079-recognition-candidate" data-recognition-field-key={fieldKey}>
         <header><strong>{label}</strong></header>
+        {eligibleParts.length > 0 && session?.ownerConflicts?.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
+          <label key={conflict.candidateId}>
+            <span>{conflict.value}</span>
+            <select aria-label={`${label} ${conflict.value}適用料號`} disabled={readOnly} value=""
+              onChange={event => void assignCandidateOwner(conflict.candidateId, event.target.value)}>
+              <option value="">選擇適用料號</option>{eligibleParts.map(part => <option key={part.id} value={part.id}>{part.partNumber}</option>)}
+            </select>
+          </label>
+        ))}
+        {session?.sourceConflicts?.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => {
+          const key = conflict.partId ? `${conflict.partId}:${fieldKey}` : fieldKey;
+          const partNumber = eligibleParts.find(part => part.id === conflict.partId)?.partNumber ?? "共用";
+          const selected = conflict.partId ? handoffOverrideDraft[key] ?? "" : handoffCommonDraft[key] ?? "";
+          return <label key={key}>{partNumber}<select aria-label={`${partNumber} ${label}辨識選值`} disabled={readOnly}
+            value={selected} onChange={event => {
+              const value = event.target.value;
+              handoffIdempotencyKeyRef.current = null;
+              if (conflict.partId) setHandoffOverrideDraft(current => ({ ...current, [key]: value }));
+              else setHandoffCommonDraft(current => ({ ...current, [key]: value }));
+            }}><option value="">請選擇辨識值</option>{conflict.options.map(option =>
+              <option key={option.value ?? ""} value={option.value ?? ""}>{option.value}</option>)}</select></label>;
+        })}
         <div className="dev079-recognition-value-row">
           <label>
             <input aria-label={`${label}帶入值`} value={value} readOnly={readOnly} onChange={(event) => updateValue(event.target.value)} />
           </label>
         </div>
+        {workConflicts.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
+          <label key={conflict.key}>
+            <span>{conflict.partNumber} · 工作值 {conflict.workValue ?? "空白"} → 本次值 {conflict.value ?? "空白"}</span>
+            <select aria-label={`${conflict.partNumber} ${label}工作值衝突`} disabled={readOnly} value={workChoiceFor(conflict)}
+              onChange={event => {
+                const resolution = event.target.value;
+                if (resolution !== "keep_work" && resolution !== "use_recognition") return;
+                setHandoffWorkChoices(current => ({ ...current, [conflict.key]: { resolution, value: conflict.value,
+                  workFingerprint: session?.applicationScope?.workScopeFingerprint ?? "" } }));
+              }}>
+              <option value="">選擇使用值</option><option value="keep_work">保留工作值</option><option value="use_recognition">使用辨識值</option>
+            </select>
+          </label>
+        ))}
         {sources.size > 0 ? (
           <details className={styles.fieldDetails}>
             <summary>辨識來源</summary>
@@ -1006,6 +1101,8 @@ export function DrawingRecognitionWorkspacePanel({
             onRetry={disabled ? undefined : () => void rerunNativeMetadata()}
             retryDisabled={busy || hasDraftChanges}
           />
+          {snapshotMode && snapshotProjection?.handoff && !snapshotProjection.handoff.relationScopeFingerprint?.trim()
+            ? <p className="canonical-note">歷史移交關聯範圍未記錄</p> : null}
           {visibleCandidates.length > 0 || session.applicationScope ? (
             <>
               <div className="dev079-recognition-sections">
@@ -1123,9 +1220,9 @@ export function DrawingRecognitionWorkspacePanel({
                     <span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
                     {session.handoffControl?.blockers.map((blocker) => <span key={blocker}>{blocker}</span>)}
                   </div>
-                  <button type="button" className="primary-button" disabled={busy || eligibleParts.length === 0 || session.handoffControl?.state === "blocked" || session.status === "formalized" && !hasHandoffDraftChanges} onClick={() => void handoffPartWorks()}>
+                  {session.status === "formalized" ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void openAmendment()}>編輯辨識</button> : <button type="button" className="primary-button" disabled={busy || eligibleParts.length === 0 || handoffBlocked || workConflictBlocked} onClick={() => void handoffPartWorks()}>
                     {busy ? "儲存並帶入中…" : "儲存並帶入料號工作"}
-                  </button>
+                  </button>}
                 </div>
               ) : null}
               {!session.applicationScope && !snapshotMode && !disabled ? (

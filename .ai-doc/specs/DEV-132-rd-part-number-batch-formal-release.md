@@ -390,3 +390,21 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 十二項針對性測試覆蓋四個入口的草稿、已發布及終止狀態。隔離 PostgreSQL 使用可編輯研發圖的檔案綁定驗證受控料號保持原值且工作數不增加、草稿可推定，以及已刪除來源失效；樣本放在獨立交易中回滾。這是檔案綁定與主檔寫入邊界驗證。
 - 既有無視窗瀏覽器入口以 1440 與 390 像素寬度通過八個 API 投影互動情境，包含研發／正式檔案提示、辨識料號與矩陣雙向同步、切頁重開及版本衝突復原。測試網址比對改為讀取 pathname，支援工作視圖的查詢參數。完整真實 API 發布操作與整體切片檢查仍待完成。
 - 提交 `50b00d554` 的切片規劃結果為 FULL。既有 `run-production-slice-tests.mjs` 通過環境預檢及全部 32 組本機契約檢查，結果為 LOCAL／PASS，證據位於 `output/qa/dev132-assembly-boundary/production-slice-50b00d5540a8-24492-1796208425671.json`。此輪亦通過 TypeScript 檢查。應用程式建置、完整真實 API 發布操作及必要 provider CI 仍待完成。
+
+### 2026-12-02 辨識移交修復與分層驗證
+
+- 已先套用忽略／暫緩決定，再建立四個欄位的移交計畫。`TBD`、`無` 保持文字值。同一料號同欄位的異值保留為選項，不依來源順序覆寫；相同值保留全部候選 ID。
+- 修正工作值與正式基準不同、但本次選值等於正式基準時被誤判為無需更新的問題。工作實際由 316 回到 304，異動連結記錄相同的前後值；已是 304 時零更新。既有工作的附件、預覽及關聯提案仍由 Part owner 保留，不被辨識欄位更新清掉。
+- 合法範圍納入只有 `part_work` 的研發 Draft／NeedInfo。伺服器重驗已人工核對的候選 owner 必須在當前製造關聯中；組態名稱不必包含完整料號。畫面可在既有決策入口指定料號歸屬，選完重新讀取範圍；零製造料號仍直接顯示原文，重開不需領號。
+- 畫面顯示工作值與本次值，提供「保留工作值／使用辨識值」。請求攜帶個別欄位決定與預覽時的工作指紋，後端重驗；其他人修改後，舊決定整批拒絕。修正同一 session 換請求鍵反覆移交的問題：完成請求仍可依原收據重送，新的修改改從「編輯辨識」建立 amendment，不覆寫原事件。
+- 審核投影從當次事件的 `target_fingerprints_json` 讀取關聯指紋。現行關聯變動後仍讀回原值；既有封存快照不改寫。歷史缺值可讀、明示未記錄，新送審的空白／空白字元指紋不通過完整性檢查。
+
+| 證據層 | 本輪實際結果與限制 |
+|---|---|
+| 聚焦 Vitest | 4 檔、27 案通過：規劃、正反 Principal 傳遞、HTTP 請求版本及既有面板權限。授權邊界使用測試替身，不能宣稱真實登入驗收。新增案例已接入既有 recognition CI 步驟。 |
+| SQLite repository | `qc-dev-110-repository.mjs` 的 R01–R26 通過，含來源選值、316→304、零更新、故障回滾、Draft 範圍、工作漂移及事件指紋。使用獨立歷史 SQLite fixture；補齊 fixture mapping 及移除過期欄位，沒有放寬產品權限或資料約束。 |
+| Native PostgreSQL | `qc-draft-numbering-delete-repository-postgres.mjs` 共 18 組通過，新增移交回復基準、無變更、版本漂移、晚期故障回滾及沒有 formal state 的 Draft。使用獨立叢集與測試權限快照；登入／token admission 不在此證據內。fixture 的 namespace move 改沿用遷移 062 原始 guard 定義，修正舊函式仍引用 public 的測試問題。 |
+| Mounted browser | `qc-dev130-browser.mjs` 的辨識切片在 1440、390 寬各 7 案通過，共 14 案：保留／採用、異值選擇、工作漂移、零料號原文、指定歸屬、重開 amendment。實際元件送出的請求內容接到真實隔離 SQLite domain transaction，並讀回工作／事件；HTTP transport 與身分是 fixture，未宣稱 Next route＋真實 Principal 全鏈驗收。證據為 `output/playwright/dev130/result-handoff.json`，區域截圖 `recognition-*-390.png` 等。原有八個工作區案例另有既有適用證據。 |
+| 自查 | 本輪 affected ESLint 與 db-boundary 通過。隔離建置首次發現 client 帶入 `node:crypto`，已把共用比較移到無伺服器依賴的純函式；後次編譯通過、型別檢查指出原文欄位缺型別，已補 `Observation.rawValue`。失敗建置均保住主資料並清理暫存，修正後完整建置另記結果。 |
+
+**仍待完成。** 第 13 節維持原 25 項分母。上述局部證據不代替正常 Next API＋Principal 的完整圖料發布操作、受控舊圖版晚綁料號後的按需移交驗收、事件進入實際送審包的逐值比對，以及本切片必要 provider CI。主工作樹另有既有未提交修改，本輪未納入提交或發布。未操作正式環境、正式 migration、Secret、IAM 或流量。

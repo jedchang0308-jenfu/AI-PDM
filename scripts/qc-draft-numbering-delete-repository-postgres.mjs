@@ -123,6 +123,16 @@ try {
           replace(relation.signature::text,'public.','ai_pdm_core.'));
       END LOOP;
     END $move$`)
+  // The namespace move also replaces these guards. Moving a function alone
+  // leaves historical public-qualified names in its body. Use the exact
+  // production declarations, without pulling unrelated contract catalog views
+  // into this deliberately bounded repository fixture.
+  const namespaceMigration = fs.readFileSync(path.join(pgDir, '062_dev010_neutral_schema_boundary.sql'), 'utf8')
+  for (const name of ['dev079_reject_reconciliation_mutation', 'dev079_enforce_recognition_part_owner']) {
+    const declaration = namespaceMigration.match(new RegExp(`CREATE OR REPLACE FUNCTION ai_pdm_core\\.${name}\\(\\)[\\s\\S]*?\\$function\\$;`))?.[0]
+    assert.ok(declaration, `official namespace guard declaration missing: ${name}`)
+    await admin.query(declaration)
+  }
   await admin.query(fs.readFileSync(path.join(pgDir, '065_dev121_principal_security_subject.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '079_dev122_canonical_review_lifecycle.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '082_dev122_openswx_auxiliary_jobs.sql'), 'utf8'))
@@ -575,6 +585,9 @@ try {
   const { checkReleasedPartEdit } = await import('./lib/dev132-released-part-postgres.mjs')
   await checkReleasedPartEdit(database, allocationRepository, owner, published)
   mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
+  const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
+  await checkRecognitionHandoffPostgres(database, owner, published)
+  mark('DEV-132 native recognition restores divergent work, keeps no-op unchanged, rejects stale work and rolls back late failure')
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {
