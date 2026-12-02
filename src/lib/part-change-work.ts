@@ -332,7 +332,7 @@ export class PartChangeWorkService {
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_REQUEST_STALE", "重新開啟目前審核項目", 409);
     }
     const parsedPackage = parseReviewPackageSnapshot(locked.snapshotPayload);
-    if (parsedPackage.kind === "invalid") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
+    if (parsedPackage.kind === "invalid" || parsedPackage.kind === "v3") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "此審核包無法由單一料號決策處理", 409);
     if (principalOnly && parsedPackage.kind !== "v2") {
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
     }

@@ -6,6 +6,7 @@ import {
 } from "@/lib/drawing-recognition-review-projection";
 
 export const PDM_REVIEW_PACKAGE_SCHEMA = "pdm-review-package-v2" as const;
+export const PDM_FORMAL_RELEASE_PACKAGE_SCHEMA = "pdm-review-package-v3" as const;
 export const PDM_REVIEW_PACKAGE_MAX_TARGETS = 200;
 export const PDM_REVIEW_PACKAGE_MAX_CELLS = 2_500;
 export const PDM_REVIEW_PACKAGE_MAX_BYTES = 8_000_000;
@@ -102,8 +103,19 @@ export type ReviewPackageDecisionBasis = {
   claimId: string | null;
 };
 
-export type ReviewPackageEnvelope = {
-  schemaVersion: typeof PDM_REVIEW_PACKAGE_SCHEMA;
+export type FormalReleaseMember = {
+  partId: string;
+  masterStatus: "Draft" | "Released" | "Active";
+  workspaceHash: string;
+  firstRelease: null | {
+    workId: string;
+    workRowVersion: number;
+    lifecycle: ReviewPackageLifecycleBasis;
+    decisionHash: string;
+  };
+};
+
+type ReviewPackageBody = {
   submittedAt: string;
   requestKind: ReviewPackageRequestKind;
   primaryTargetKey: ReviewPackageTargetKey;
@@ -115,8 +127,16 @@ export type ReviewPackageEnvelope = {
   packageHash: string;
 };
 
+type SingleReviewPackage = ReviewPackageBody & { schemaVersion: typeof PDM_REVIEW_PACKAGE_SCHEMA };
+export type FormalReleasePackage = ReviewPackageBody & {
+  schemaVersion: typeof PDM_FORMAL_RELEASE_PACKAGE_SCHEMA;
+  manufacturing: { members: FormalReleaseMember[]; scopeHash: string };
+};
+export type ReviewPackageEnvelope = SingleReviewPackage | FormalReleasePackage;
+
 export type ReviewPackageParseResult =
-  | { kind: "v2"; value: ReviewPackageEnvelope }
+  | { kind: "v2"; value: SingleReviewPackage }
+  | { kind: "v3"; value: FormalReleasePackage }
   | { kind: "legacy"; value: unknown }
   | { kind: "invalid"; code: "WORKBENCH_REVIEW_PACKAGE_INVALID"; reason: string };
 
@@ -247,10 +267,46 @@ function validDecisionBasis(value: unknown): value is ReviewPackageDecisionBasis
     && nullableString(value.revisionId) && nullableString(value.claimId);
 }
 
+function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, matrix: ReviewPackageMatrix, targets: ReviewPackageTarget[]) {
+  if (!object(value) || !exactKeys(value, ["members", "scopeHash"]) || typeof value.scopeHash !== "string"
+    || !SHA256.test(value.scopeHash) || !Array.isArray(value.members) || !value.members.length) return false;
+  const manufacturingAxes = new Set(matrix.cells.filter(cell => cell.drawingNumberId === primary.axisId
+    && cell.relationType === "manufacturing_basis").map(cell => cell.partNumberId));
+  if (value.members.length !== manufacturingAxes.size) return false;
+  const parts = new Map(targets.filter(target => target.workspace.kind === "part").map(target => [target.workspace.entityId, target]));
+  const workIds = new Set<string>();
+  const submitted = new Set([primary.targetKey]);
+  for (const member of value.members) {
+    if (!object(member) || !exactKeys(member, ["partId", "masterStatus", "workspaceHash", "firstRelease"])
+      || typeof member.partId !== "string") return false;
+    const part = parts.get(member.partId);
+    if (!part || !manufacturingAxes.delete(part.axisId) || part.evidenceHash !== member.workspaceHash) return false;
+    if (member.masterStatus === "Active" || member.masterStatus === "Released") {
+      if (member.firstRelease !== null) return false;
+      continue;
+    }
+    const first = member.firstRelease;
+    if (member.masterStatus !== "Draft" || !object(first) || !exactKeys(first, ["workId", "workRowVersion", "lifecycle", "decisionHash"])
+      || typeof first.workId !== "string" || !first.workId || workIds.has(first.workId)
+      || !Number.isSafeInteger(first.workRowVersion) || Number(first.workRowVersion) < 1
+      || typeof first.decisionHash !== "string" || !SHA256.test(first.decisionHash)) return false;
+    const life = first.lifecycle;
+    if (!object(life) || !exactKeys(life, ["intent", "masterId", "masterStatus", "masterHash", "formalRowVersion"])
+      || life.intent !== "first_release" || life.masterId !== member.partId || life.masterStatus !== "Draft"
+      || typeof life.masterHash !== "string" || !SHA256.test(life.masterHash)
+      || !Number.isSafeInteger(life.formalRowVersion) || Number(life.formalRowVersion) < 1) return false;
+    workIds.add(first.workId);
+    submitted.add(part.targetKey);
+  }
+  return targets.every(target => submitted.has(target.targetKey) === (target.scope === "submitted"));
+}
+
 export function parseReviewPackageSnapshot(value: unknown): ReviewPackageParseResult {
   if (!object(value) || !("schemaVersion" in value)) return { kind: "legacy", value };
-  if (value.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA) return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "unknown-schema" };
-  if (!exactKeys(value, ["decisionBasis", "matrix", "packageHash", "primaryTargetKey", "requestKind", "root", "schemaVersion", "submittedAt", "targets"])) return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "envelope-shape" };
+  const batch = value.schemaVersion === PDM_FORMAL_RELEASE_PACKAGE_SCHEMA;
+  if (!batch && value.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA) return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "unknown-schema" };
+  const keys = ["decisionBasis", "matrix", "packageHash", "primaryTargetKey", "requestKind", "root", "schemaVersion", "submittedAt", "targets"];
+  if (!exactKeys(value, batch ? [...keys, "manufacturing"] : keys)) return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "envelope-shape" };
   if (!new Set(["drawing_revision", "drawing_rd_void", "part_change"]).has(String(value.requestKind))
     || typeof value.submittedAt !== "string" || !ISO_DATE.test(value.submittedAt)
     || typeof value.primaryTargetKey !== "string" || !/^(drawing|part):.+/u.test(value.primaryTargetKey)
@@ -300,11 +356,22 @@ export function parseReviewPackageSnapshot(value: unknown): ReviewPackageParseRe
   if (!primary || primary.scope !== "submitted" || !primary.markers.submitted || value.targets.some((target) => (target.scope === "submitted") !== target.markers.submitted)) {
     return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "scope" };
   }
-  return { kind: "v2", value: value as ReviewPackageEnvelope };
+  if (batch) {
+    const basis = value.decisionBasis;
+    if (value.requestKind !== "drawing_revision" || primary.workspace.kind !== "drawing" || basis.kind !== "drawing_revision_work"
+      || basis.lifecycle?.intent !== "production_release" || !basis.workRowVersion || !basis.claimId || !basis.revisionId
+      || primary.workspace.revisionId !== basis.revisionId || value.root.id !== value.matrix.rootId || value.root.code !== value.matrix.rootCode
+      || !validManufacturingScope(value.manufacturing, primary, value.matrix, value.targets)) {
+      return { kind: "invalid", code: "WORKBENCH_REVIEW_PACKAGE_INVALID", reason: "manufacturing-scope" };
+    }
+    return { kind: "v3", value: value as FormalReleasePackage };
+  }
+  return { kind: "v2", value: value as SingleReviewPackage };
 }
 
 export function isReviewPackageEnvelope(value: unknown): value is ReviewPackageEnvelope {
-  return parseReviewPackageSnapshot(value).kind === "v2";
+  const kind = parseReviewPackageSnapshot(value).kind;
+  return kind === "v2" || kind === "v3";
 }
 
 export function reviewPackageTargetKey(entityType: ReviewPackageEntityType, targetId: string): ReviewPackageTargetKey {

@@ -159,9 +159,10 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
           ? { permissionKind: "action" as const, permissionCode: `pdm.${input.resourceGroup}.review` }
           : reviewerPermission];
       const publishGroup = input.resourceGroup ?? selectedGroups.find(group => group !== "model");
+      const publishGroups = [...new Set([publishGroup, ...selectedGroups.filter(group => group !== "model")])];
       const permissions = [...reviews, ...(input.requirePublish
-        ? [{ permissionKind: "action" as const, permissionCode: dynamic && publishGroup
-          ? `pdm.${publishGroup}.publish` : "numbering.publish" }] : [])];
+        ? publishGroups.map(group => ({ permissionKind: "action" as const, permissionCode: dynamic && group
+          ? `pdm.${group}.publish` : "numbering.publish" })) : [])];
       const inputs = permissions.map(permission => ({
         actor, ...permission, workspaceCode: input.companyId,
         projectCode: null, rolePriority: effectivePriority

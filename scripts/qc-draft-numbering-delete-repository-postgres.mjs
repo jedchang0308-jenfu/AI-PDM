@@ -529,6 +529,29 @@ try {
   })
   mark('DEV-132 standalone drawing has editable 0.1 and no part; first linked Draft allocation rolls back or replays without duplication')
 
+  const { prepareFormalReleaseParts } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-work.ts')).href)
+  const { PartChangeWorkAsyncRepository } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/part-change-work-async-repository.ts')).href)
+  const prepare = { companyId: owner.companyId, drawingId, ownerUserId: owner.userId, canEditNonOwned: false }
+  await assert.rejects(prepareFormalReleaseParts(database, prepare), { code: 'WORKBENCH_AUTHORITY_MISMATCH' })
+  const [prepared] = await database.transaction(tx => prepareFormalReleaseParts(tx, prepare))
+  assert.equal(prepared.partId, earlyAllocation.partNumber.id)
+  assert.equal(prepared.lifecycle.intent, 'first_release')
+  await database.transaction(tx => new PartChangeWorkAsyncRepository(tx).update(tx, {
+    companyId: owner.companyId, workId: prepared.workId, expectedRowVersion: prepared.workRowVersion,
+    payload: { ...prepared.payload, partName: 'updated before batch submit' }
+  }))
+  const [updated] = await database.transaction(tx => prepareFormalReleaseParts(tx, prepare))
+  assert.equal(updated.workId, prepared.workId)
+  assert.equal(updated.workRowVersion, prepared.workRowVersion + 1)
+  assert.equal(updated.payload.partName, 'updated before batch submit')
+  await assert.rejects(database.transaction(tx => prepareFormalReleaseParts(tx, { ...prepare, ownerUserId: 'other-owner' })), { status: 403 })
+  const retained = await database.queryOne('SELECT owner_user_id, lifecycle_intent FROM part_change_works WHERE id=:id', { id: prepared.workId })
+  assert.deepEqual(retained, { owner_user_id: owner.userId, lifecycle_intent: 'edit' })
+  await database.execute("UPDATE canonical_workbench_states SET handling='review_owner' WHERE work_id=:id", { id: prepared.workId })
+  await assert.rejects(database.transaction(tx => prepareFormalReleaseParts(tx, prepare)), { code: 'WORKBENCH_ROW_VERSION_CONFLICT' })
+  assert.equal((await database.queryOne('SELECT handling FROM canonical_workbench_states WHERE work_id=:id', { id: prepared.workId })).handling, 'review_owner')
+  mark('DEV-132 batch preparation keeps latest Part payload and work version, preserves intent and cannot steal another review or owner')
+
   const { validateDrawingChangeImpactForWork, hydrateDrawingChangeImpactForWork } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-change-impact.ts')).href)
   const impactInput = { companyId: owner.companyId, drawingId, revisionId: 'revision-under-test', predecessorRevisionId: 'previous',
     releasedPartsOnly: true, impact: null, mode: 'submit' }
@@ -536,6 +559,8 @@ try {
   assert.equal((await hydrateDrawingChangeImpactForWork(database, impactInput)).relatedParts[0].id, earlyAllocation.partNumber.id)
   await assert.rejects(validateDrawingChangeImpactForWork(database, { ...impactInput, releasedPartsOnly: false }), { code: 'DRAWING_FFF_INCOMPLETE' })
   await database.execute("UPDATE part_numbers SET record_status='Released' WHERE company_id=:company AND id=:id", { company: owner.companyId, id: earlyAllocation.partNumber.id })
+  assert.deepEqual(await database.transaction(tx => prepareFormalReleaseParts(tx, prepare)),
+    [{ partId: prepared.partId, masterStatus: 'Released' }])
   await assert.rejects(validateDrawingChangeImpactForWork(database, impactInput), { code: 'DRAWING_FFF_INCOMPLETE' })
   const approvedImpact = await validateDrawingChangeImpactForWork(database, { ...impactInput,
     impact: { formState: 'no_impact', fitState: 'no_impact', functionState: 'no_impact' } })

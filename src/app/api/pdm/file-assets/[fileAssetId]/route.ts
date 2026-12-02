@@ -230,7 +230,7 @@ async function verifyReviewScope(input: {
       try { snapshotPayload = JSON.parse(snapshotPayload) as unknown; } catch { return null; }
     }
     const parsedSnapshot = parseReviewPackageSnapshot(snapshotPayload);
-    if (parsedSnapshot.kind === "invalid") return null;
+    if (parsedSnapshot.kind === "invalid" || parsedSnapshot.kind === "v3") return null;
     if (parsedSnapshot.kind === "v2") {
       let packageValue;
       try { packageValue = verifyReviewPackageIntegrity(snapshotPayload, review.snapshot_hash); } catch { return null; }

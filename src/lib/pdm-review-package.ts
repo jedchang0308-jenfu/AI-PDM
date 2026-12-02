@@ -10,6 +10,8 @@ import { readDrawingRecognitionReviewProjections } from "@/lib/drawing-recogniti
 import type { DrawingRecognitionReviewProjectionBody } from "@/lib/drawing-recognition-review-projection";
 import type { PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import type {
+  FormalReleaseMember,
+  FormalReleasePackage,
   ReviewPackageLifecycleBasis,
   ReviewPackageEntityType,
   ReviewPackageEnvelope,
@@ -18,7 +20,7 @@ import type {
   ReviewPackageTarget,
   ReviewPackageWorkspaceSnapshot
 } from "@/lib/pdm-review-package-contract";
-import { PDM_REVIEW_PACKAGE_MAX_BYTES, PDM_REVIEW_PACKAGE_MAX_CELLS, PDM_REVIEW_PACKAGE_MAX_TARGETS, PDM_REVIEW_PACKAGE_SCHEMA, isReviewPackageRecognitionProjection, parseReviewPackageSnapshot, reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
+import { PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, PDM_REVIEW_PACKAGE_MAX_BYTES, PDM_REVIEW_PACKAGE_MAX_CELLS, PDM_REVIEW_PACKAGE_MAX_TARGETS, PDM_REVIEW_PACKAGE_SCHEMA, isReviewPackageRecognitionProjection, parseReviewPackageSnapshot, reviewPackageTargetKey } from "@/lib/pdm-review-package-contract";
 import { isDrawingRecognitionPartWorkHandoffProjection } from "@/lib/drawing-recognition-review-projection";
 
 type BuildInput = {
@@ -541,7 +543,7 @@ export function compareReviewTarget(snapshot: ReviewPackageTarget, current: Revi
 
 export function reviewPackageDecisionBasis(value: unknown) {
   const parsed = parseReviewPackageSnapshot(value);
-  return parsed.kind === "v2" ? parsed.value.decisionBasis : null;
+  return parsed.kind === "v2" || parsed.kind === "v3" ? parsed.value.decisionBasis : null;
 }
 
 export function assertReviewPackageRecognitionReady(value: ReviewPackageEnvelope) {
@@ -645,7 +647,7 @@ export const assertDrawingRecognitionWriteReady = assertDrawingRecognitionSubmis
 
 export function verifyReviewPackageIntegrity(value: unknown, expectedSnapshotHash: string) {
   const parsed = parseReviewPackageSnapshot(value);
-  if (parsed.kind !== "v2") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
+  if (parsed.kind !== "v2" && parsed.kind !== "v3") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
   const { packageHash, ...body } = parsed.value;
   const calculated = reviewPackageHash(body);
   if (calculated !== packageHash || calculated !== expectedSnapshotHash) {
@@ -667,7 +669,62 @@ export function verifyReviewPackageIntegrity(value: unknown, expectedSnapshotHas
     || decisionHash !== parsed.value.decisionBasis.hash) {
     throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INTEGRITY_FAILED", "審核包證據雜湊驗證失敗", 409);
   }
+  if (parsed.kind === "v3") {
+    const { members, scopeHash } = parsed.value.manufacturing;
+    const targets = new Map(parsed.value.targets.map(target => [target.targetKey, target]));
+    if (formalReleaseScopeHash(parsed.value, members) !== scopeHash || members.some(member => {
+      if (!member.firstRelease) return false;
+      const part = targets.get(reviewPackageTargetKey("part", member.partId))!;
+      return reviewDecisionBasisHash({ payload: part.workspace.payload, lifecycle: member.firstRelease.lifecycle,
+        workRowVersion: member.firstRelease.workRowVersion }) !== member.firstRelease.decisionHash;
+    })) throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INTEGRITY_FAILED", "圖面與料號的首次發布基準驗證失敗", 409);
+  }
   return parsed.value;
+}
+
+function formalReleaseScopeHash(envelope: ReviewPackageEnvelope, members: FormalReleaseMember[]) {
+  return reviewPackageHash({ rootId: envelope.root.id, drawing: envelope.primaryTargetKey,
+    revisionId: envelope.decisionBasis.revisionId, drawingDecisionHash: envelope.decisionBasis.hash, members });
+}
+
+/** Input comes from locked manufacturing links, Draft works and their current master baselines in the submit transaction. */
+export type FormalReleasePartInput =
+  | { partId: string; masterStatus: "Released" | "Active" }
+  | { partId: string; masterStatus: "Draft"; workId: string; workRowVersion: number;
+      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
+
+export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[]): FormalReleasePackage {
+  if (envelope.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA || envelope.requestKind !== "drawing_revision"
+    || envelope.targets.some(target => target.scope === "submitted" && target.targetKey !== envelope.primaryTargetKey)) {
+    throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "圖面送審基準無效", 409);
+  }
+  verifyReviewPackageIntegrity(envelope, envelope.packageHash);
+  const targets = new Map(envelope.targets.map(target => [target.targetKey, target]));
+  const members: FormalReleaseMember[] = [...parts].sort((left, right) => left.partId.localeCompare(right.partId)).map(part => {
+    const key = reviewPackageTargetKey("part", part.partId);
+    const target = targets.get(key);
+    if (!target) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "送審料號缺少關聯快照", 409);
+    if (part.masterStatus !== "Draft") {
+      return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash: target.evidenceHash, firstRelease: null };
+    }
+    const workspace = { ...target.workspace, payload: part.payload };
+    const workspaceHash = reviewPackageWorkspaceEvidenceHash(workspace);
+    targets.set(key, { ...target, workspace, evidenceHash: workspaceHash, scope: "submitted",
+      markers: { ...target.markers, submitted: true, change: { kind: "lifecycle", paths: ["lifecycle"] } } });
+    return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash, firstRelease: {
+      workId: part.workId, workRowVersion: part.workRowVersion, lifecycle: part.lifecycle,
+      decisionHash: reviewDecisionBasisHash({ payload: part.payload, lifecycle: part.lifecycle, workRowVersion: part.workRowVersion })
+    } };
+  });
+  const { packageHash: _previous, ...original } = envelope;
+  const body = { ...original, schemaVersion: PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, targets: [...targets.values()],
+    manufacturing: { members, scopeHash: formalReleaseScopeHash(envelope, members) } };
+  const sealed = { ...body, packageHash: reviewPackageHash(body) };
+  if (Buffer.byteLength(JSON.stringify(sealed), "utf8") > PDM_REVIEW_PACKAGE_MAX_BYTES) {
+    throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包內容大小超過上限", 422);
+  }
+  verifyReviewPackageIntegrity(sealed, sealed.packageHash);
+  return sealed;
 }
 
 /** The immutable lifecycle intent and its source baseline are part of the decision. */

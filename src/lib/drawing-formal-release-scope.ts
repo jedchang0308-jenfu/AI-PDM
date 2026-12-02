@@ -2,7 +2,7 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 
 /** The review owner reads this set from the current drawing, never from submitted form data. */
-export async function readDrawingReleaseParts(client: AsyncDatabaseClient, companyId: string, drawingId: string) {
+export async function readDrawingReleaseParts(client: AsyncDatabaseClient, companyId: string, drawingId: string, lock = false) {
   return client.query<{ id: string; number: string; record_status: string }>(
     `SELECT part.id, part.part_number AS number, part.record_status
        FROM drawings drawing
@@ -12,12 +12,12 @@ export async function readDrawingReleaseParts(client: AsyncDatabaseClient, compa
        JOIN part_numbers part ON part.id = link.part_number_id AND part.company_id = number.company_id
          AND part.part_root_id = number.part_root_id
       WHERE drawing.id = :drawingId AND drawing.company_id = :companyId
-      ORDER BY part.id`, { drawingId, companyId }
+      ORDER BY part.id${lock && client.kind === "postgres" ? " FOR UPDATE OF part" : ""}`, { drawingId, companyId }
   );
 }
 
-export async function requireDrawingReleaseParts(client: AsyncDatabaseClient, companyId: string, drawingId: string) {
-  const parts = await readDrawingReleaseParts(client, companyId, drawingId);
+export async function requireDrawingReleaseParts(client: AsyncDatabaseClient, companyId: string, drawingId: string, lock = false) {
+  const parts = await readDrawingReleaseParts(client, companyId, drawingId, lock);
   if (!parts.length) {
     throw new CanonicalWorkbenchError("FORMAL_MANUFACTURING_PART_REQUIRED", "請在圖料關聯加入至少一個以本圖製造的料號。", 422);
   }
