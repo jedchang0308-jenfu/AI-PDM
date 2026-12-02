@@ -76,11 +76,26 @@ function button(label: string) {
 }
 
 describe("review decision feedback", () => {
+  it.each(["approve", "return_for_correction"])("notifies the persisted sidebar after successful %s", async decision => {
+    const changed = vi.fn();
+    window.addEventListener("approval-inbox-changed", changed);
+    try {
+      fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
+        ? json({ data: { acknowledged: true } })
+        : json({ data: { snapshot: target, drift: { status: "unchanged", changed: false, changedSections: [], currentEvidenceHash: "snapshot-one" } }, meta: { contractToken: "contract-one" } }));
+      await act(async () => root.render(<CanonicalReviewPackageWorkspace requestId="review-one" initialShell={shell} initialContractToken="contract-one" />));
+      await act(async () => button(decision === "approve" ? "核准" : "退回修改").click());
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(navigation.push).toHaveBeenCalled();
+    } finally { window.removeEventListener("approval-inbox-changed", changed); }
+  });
+
   it.each([
     [{ error: "permission_not_granted" }, "目前帳號沒有此審核的決策權限。請公司管理員確認有效的工作區指派與 approval.request.decide 權限；權限更新後重新整理本頁。"],
     [{ error: { message: "送審基準已更新，請重新整理。" } }, "送審基準已更新，請重新整理。"],
     [{ error: "unknown_error" }, "審核決策未完成。"]
   ])("retains the package, selection and current page after a rejected decision: %j", async (body, message) => {
+    const dispatch = vi.spyOn(window, "dispatchEvent");
     fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
       ? json(body, 403)
       : json({ data: { snapshot: target, drift: { status: "unchanged", changed: false, changedSections: [], currentEvidenceHash: "snapshot-one" } }, meta: { contractToken: "contract-one" } }));
@@ -92,6 +107,7 @@ describe("review decision feedback", () => {
     expect(button("核准").disabled).toBe(false);
     expect(navigation.push).not.toHaveBeenCalled();
     expect(navigation.replace).not.toHaveBeenCalled();
+    expect(dispatch.mock.calls.filter(([event]) => event.type === "approval-inbox-changed")).toHaveLength(0);
     expect(window.location.pathname).toBe("/approvals/review-one");
     expect(window.location.search).toContain("activeTarget=drawing%3Adrawing-one");
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;

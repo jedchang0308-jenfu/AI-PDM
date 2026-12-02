@@ -1,6 +1,6 @@
 "use client";
 
-import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount, clearPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
+import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
 
 import Link from "next/link";
 import { usePdmPermissions } from "@/components/pdm-permission-provider";
@@ -178,16 +178,18 @@ export function SidebarNav() {
       return;
     }
     let cancelled = false;
+    let countRequestSequence = 0;
     const loadPendingApprovalCount = () => {
+      const requestSequence = ++countRequestSequence;
       fetchPendingPdmApprovalCount()
         .then((response) => (response.ok ? response.json() : null))
         .then((body: { summary?: { pending?: number } } | null) => {
-          if (cancelled) return;
+          if (cancelled || requestSequence !== countRequestSequence) return;
           const pending = typeof body?.summary?.pending === "number" ? body.summary.pending : 0;
           setPendingApprovalCount(pending);
         })
         .catch(() => {
-          if (!cancelled) setPendingApprovalCount(null);
+          if (!cancelled && requestSequence === countRequestSequence) setPendingApprovalCount(null);
         });
     };
     const refreshOnVisible = () => {
@@ -195,7 +197,7 @@ export function SidebarNav() {
     };
 
     loadPendingApprovalCount();
-    const refreshAfterChange = () => { clearPendingPdmApprovalCount(); loadPendingApprovalCount(); };
+    const refreshAfterChange = () => { loadPendingApprovalCount(); };
     window.addEventListener("approval-inbox-changed", refreshAfterChange);
     document.addEventListener("visibilitychange", refreshOnVisible);
 

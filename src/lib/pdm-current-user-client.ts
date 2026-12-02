@@ -29,6 +29,11 @@ export async function fetchCurrentPdmUser(): Promise<Response> {
 let countGeneration = 0;
 let pendingCount: { response: Promise<Response>; expiresAt: number } | null = null;
 export function clearPendingPdmApprovalCount() { countGeneration++; pendingCount = null; }
+/** Refresh persisted shell UI only after an approval-changing command succeeds. */
+export function notifyPdmApprovalInboxChanged() {
+  clearPendingPdmApprovalCount();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("approval-inbox-changed"));
+}
 subscribePdmPermissionInvalidation(clearPendingPdmApprovalCount);
 subscribePdmMutationInvalidation(clearPendingPdmApprovalCount);
 

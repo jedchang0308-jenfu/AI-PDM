@@ -1,5 +1,7 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
@@ -133,6 +135,7 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
         : nestedErrorMessage(body, "審核決策未完成。"));
       return;
     }
+    notifyPdmApprovalInboxChanged();
     router.push(safeReturn);
   }
 

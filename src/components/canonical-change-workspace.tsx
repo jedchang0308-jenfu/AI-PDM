@@ -1,5 +1,7 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Download, Save, Send, XCircle } from "lucide-react";
@@ -115,6 +117,7 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
     setBusy(true); setError("");
     const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/decisions`, { method: "POST", headers: commandHeaders(), body: JSON.stringify({ decision }) }); const body = await response.json().catch(() => null); setBusy(false);
     if (!response.ok) { setError(nestedErrorMessage(body, "審核決策未完成。")); return; }
+    notifyPdmApprovalInboxChanged();
     router.push(safeReturn || "/approvals");
   }
 

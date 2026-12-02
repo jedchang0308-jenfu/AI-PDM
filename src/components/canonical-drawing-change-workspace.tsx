@@ -1,5 +1,7 @@
 "use client";
 
+import { notifyPdmApprovalInboxChanged } from "@/lib/pdm-current-user-client";
+
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
@@ -440,7 +442,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/decisions`, { method: "POST", headers: headers(), body: JSON.stringify({ decision }) });
       const body = await response.json().catch(() => null);
       if (!response.ok) { setTerminalTransition(false); setBusy(false); handleMutationFailure(body, "審核決策未完成。"); return; }
-      router.push(safeReturn || "/approvals");
+      notifyPdmApprovalInboxChanged();
+    router.push(safeReturn || "/approvals");
     } catch {
       setTerminalTransition(false); setBusy(false); setError("審核決策未完成，請檢查網路後再試。"); setReloadAvailable(true);
     }
