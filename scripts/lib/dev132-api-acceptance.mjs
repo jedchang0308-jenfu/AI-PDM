@@ -73,7 +73,8 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
   await admin.query(`INSERT INTO ai_pdm_core.companies(id,company_code,display_name) VALUES ('company-jenfu','JENFU','DEV132 isolated company') ON CONFLICT DO NOTHING`);
   const install=spawnSync(process.execPath,['scripts/install-local-test-admin.mjs','--install'],{cwd:root,windowsHide:true,encoding:'utf8',timeout:30000,
     env:{...process.env,NODE_ENV:'development',JENFU_LOCAL_SANDBOX_ROOT:sandboxRoot,PDM_LOCAL_TEST_ADMIN_INSTALL_URL:connectionString}});
-  assert.equal(install.status,0,'fixed local test administrator installation failed');
+  const installCode=(install.stderr??'').match(/\b(?:LOCAL_TEST_ADMIN|JENFU_LOCAL_SANDBOX)_[A-Z0-9_]+\b/u)?.[0]??'INSTALLER_PROCESS_FAILURE';
+  assert.equal(install.status,0,'fixed local test administrator installation failed: '+installCode);
   await admin.query(`GRANT USAGE ON SCHEMA ai_pdm_core,ai_pdm_contract TO jenfu_ai_pdm_runtime;
     GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
     GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;`);

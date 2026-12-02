@@ -15,7 +15,9 @@ import { randomBytes } from 'node:crypto'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pgDir = path.join(root, 'db', 'postgres')
-const taskRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aipdm-draft-delete-repo-pg-'))
+// Hosted Windows TEMP can use an 8.3 alias. Build the isolated profile from
+// its real path so the existing no-alias target checks remain intact.
+const taskRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aipdm-draft-delete-repo-pg-'))
 const cluster = path.join(taskRoot, 'cluster')
 process.env.PDM_DATA_DIR = path.join(taskRoot, 'data')
 process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')

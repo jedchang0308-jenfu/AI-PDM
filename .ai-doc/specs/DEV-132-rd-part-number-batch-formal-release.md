@@ -457,3 +457,7 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - CI `46913735367` 通過 audit 後，lint 指出領號元件 render 讀取 ref。改由 state 驅動原因欄位／取消入口，保留同步送出鎖與不確定結果的原請求鍵；沿用既有 workId key，在切換工作時重建元件，避免把另一張圖的領號意圖帶過去。新增回覆遺失後同 key／body 重送、確定拒絕後取消及無權限不顯示的元件回歸，兩檔 6 案通過，保留該次 CI 原始失敗。
 - 候選流程健檢修正：prepare 封存原服務 control；成功 decision 為 CANDIDATE_READY，重驗原一般流量及 0% tag 後 CAS 還原原 serving head，避免後續發布被未完成 head 卡住。相同候選 capsule 即使改用 full mode，也因缺 GO 拒絕 activate；失敗清理保留原 serving head。原 37 案加上未知 CAS 回覆、外部 control／traffic 漂移及壞基準拒絕案例均保留；本輪聚焦四個候選測試通過，完整 affected gate 與 provider CI 另記實際結果。
 - CI `46915500398` 另保留審核檔案 fixture 的兩項失敗：巢狀的實際完整性 reader 取得了只含 kind、缺 value 的 parser 替身，拋 TypeError。fixture 改提供帶 decision／matrix／workspace／manufacturing 雜湊的完整投影，不改產品 guard、404／200 斷言或 Part 審核權要求；原 47 案全數通過。CI 的 native／API 步驟在相依安裝成功後可獨立收集結果，其他 required case 失敗仍維持整個 job 失敗，不因繼續驗證改判通過。
+
+- CI `46918996021`：隔離 PostgreSQL 必要檢查通過；Production Slice QC 保留附件測試替身與 API 安裝前置的失敗。native 步驟的 15 項前端／BOM 案例及 PostgreSQL 17.12 的 18 組交易案例通過，簽署 API 階段停在測試管理員安裝，尚未視為通過。
+- 附件 fixture 補齊 verified Principal；新增僅附件管理權可列已刪除清單但不查工作提案、具工作查閱權時僅讀本人還原提案的正反案例，與審核檔案測試共 54 案通過。Hosted Windows 的 TEMP 曾呈現 8.3 別名，獨立叢集根目錄改由 realpath 建立，不放寬既有 no-alias guard；安裝失敗只輸出已去識別的錯誤分類，後續 CI 確認實際結果。
+- 本機依 CI 原命令補查角色／權限及應用程式兩個步驟的 15 組，全部通過，結果 `.tmp/dev132-local-ci-results.json`；每組使用獨立資料／檔案目錄。此次 affected lint 通過；以上為 RD 地端證據，required provider CI 仍須通過，未操作正式 migration、候選部署或流量。
