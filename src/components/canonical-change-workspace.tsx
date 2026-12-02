@@ -170,7 +170,7 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
         </div>
         {extraFormalAttributes.length > 0 ? <div className={styles.formalAttributes}><h3>其他已確認屬性</h3><dl>{extraFormalAttributes.map((attribute) => <div key={attribute.key}><dt>{attribute.label}</dt><dd>{attribute.applicabilityState === "not_applicable" ? "無" : attribute.value || "—"}</dd></div>)}</dl></div> : null}
       </section>
-      <section className="pdm-edit-page-card"><div className="pdm-edit-page-card-heading"><div><h2>附件</h2>{data.readonly && fileReadContext !== "review_package" ? <p className="canonical-note">此處顯示目前有效的附件。</p> : null}</div>{!data.readonly && (canManageAttachments || permissionPending) && data.identity?.code ? <button className="secondary-button" type="button" disabled={!canManageAttachments} aria-busy={permissionState.kind === "loading" ? true : undefined} onClick={manageAttachments}>管理附件</button> : null}</div><SimpleFiles records={data.attachments} attachmentContext={{ entityId: data.entityId, reviewRequestId }} context={fileReadContext} /></section>
+      <section className="pdm-edit-page-card"><div className="pdm-edit-page-card-heading"><div><h2>附件</h2>{data.readonly && fileReadContext !== "review_package" ? <p className="canonical-note">此處顯示目前有效的附件。</p> : null}</div>{!data.readonly && (canManageAttachments || permissionPending) && data.identity?.code ? <button className="secondary-button" type="button" disabled={!canManageAttachments} aria-busy={permissionState.kind === "loading" ? true : undefined} onClick={manageAttachments}>管理附件</button> : null}</div>{data.readonly && data.payload.previewChange && typeof data.payload.previewChange === "object" ? <p role="status">{"fileAssetId" in data.payload.previewChange && data.payload.previewChange.fileAssetId ? "核准後更換料號預覽" : "核准後恢復主要製造圖"}</p> : null}<SimpleFiles records={data.attachments} attachmentContext={{ entityId: data.entityId, reviewRequestId }} context={fileReadContext} /></section>
     </> : null}
   </PdmEditPageFrame>;
 }
@@ -187,7 +187,7 @@ function SimpleFiles({ records, attachmentContext, context = "part_attachment" }
       contextId: attachmentContext.entityId, bindingId, reviewRequestId: attachmentContext.reviewRequestId }) : null;
     return <li key={id || String(index)}><div>
       <strong>{text(row.display_name) || fileName}</strong>
-      <span>{[text(row.role) || text(row.mime_type), row.pending_removal && "核准後移除", row.pending_restoration && "核准後還原", row.pending_addition && "核准後新增"].filter(Boolean).join(" · ")}</span>
+      <span>{[text(row.role) || text(row.mime_type), row.pending_removal && "核准後移除", row.pending_restoration && "核准後還原", row.pending_addition && "核准後新增", row.pending_preview && "核准後用作預覽"].filter(Boolean).join(" · ")}</span>
     </div>{href ? <a className="canonical-file-download" href={href} download={fileName} aria-label={`下載 ${fileName}`}>
       <Download size={15} aria-hidden="true" />下載</a> : null}</li>;
   })}</ul>;

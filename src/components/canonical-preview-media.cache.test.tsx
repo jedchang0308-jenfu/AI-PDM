@@ -95,6 +95,32 @@ it("the actual preview source control clears image bytes when restoring the draw
   expect(host.querySelector("img")).not.toBeNull();
 });
 
+it("shows a pending reset while retaining the effective image and sends the work version", async () => {
+  const preview = { state: "ready" as const, media: { href, mode: "image" as const, fileName: "preview.png" },
+    sourceType: "custom_image" as const, sourceLabel: "自訂圖片", sourceDrawingNumber: null, sourceRevision: null, alt: "預覽" };
+  const result = { preview, staged: true, workId: "work", workRowVersion: 4, settingRowVersion: 2 };
+  const committed = vi.fn();
+  const read = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url) === "/api/numbering/permissions") return permission();
+    if (String(url).endsWith("/reset")) {
+      expect(JSON.parse(String(init?.body))).toEqual({ expectedRowVersion: 2, expectedWorkVersion: 3 });
+      return Response.json({ data: result });
+    }
+    return picture();
+  });
+  vi.stubGlobal("fetch", read);
+  await act(async () => root.render(<PdmPermissionProvider>
+    <CanonicalPreviewMedia media={{ href, mode: "image", title: "預覽" }} />
+    <PartPreviewSourceControl partNumber="P-1" preview={preview}
+      control={{ settingRowVersion: 2, workRowVersion: 3, canManage: true, hasPrimaryManufacturingDrawing: true, disabledReason: null }}
+      onCommitted={committed} />
+  </PdmPermissionProvider>));
+  await act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "使用主要製造圖")!.click());
+  expect(committed).toHaveBeenCalledWith(result);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("主要製造圖待核准恢復");
+  expect(host.querySelector("img")).not.toBeNull();
+});
+
 it("hides a previous account's image on logout and reads again for the next account", async () => {
   const read = serve();
   await render();

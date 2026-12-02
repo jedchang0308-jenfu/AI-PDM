@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
+import { changePartPreview } from '../../src/lib/part-preview-change.ts'
 import { AsyncMasterAttachmentRepository, UPDATE_ASYNC_MASTER_ATTACHMENT_RESTORE_SQL } from '../../src/lib/repositories/master-attachment-async-repository.ts'
 import { readCurrentReviewTarget } from '../../src/lib/pdm-review-package.ts'
 import { PartChangeWorkService } from '../../src/lib/part-change-work.ts'
@@ -37,7 +39,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
       permissions:{catalogVersion:'ai-pdm.role-policy.dev132-test',scopes:[['global',null]],
         permissions:Object.fromEntries(actions.map(action=>['action:'+action+':2',[[0,true,'role','dev132-fixture']]]))}}
   }
-  const editor = actor(userId,'qc-principal',['numbering.workspace.create','numbering.workspace.update','numbering.workspace.cancel','numbering.candidate.review.submit'])
+  const editor = actor(userId,'qc-principal',['numbering.attachments.manage','numbering.workspace.create','numbering.workspace.update','numbering.workspace.cancel','numbering.candidate.review.submit'])
   const reviewer = actor(reviewerId,'qc-dev132-review-principal',['approval.request.decide','approval.inbox.view'])
   const transact = fn => database.transaction(tx => fn(new PartChangeWorkService(tx)),{isolationLevel:'serializable'})
   const token = await issueCanonicalWorkbenchContract(database,{companyId,actorId:userId})
@@ -196,9 +198,49 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     const appliedUpload = await approveUpload()
     assert.deepEqual(await approveUpload(),appliedUpload)
     assert.deepEqual(await currentIds(null),[attachmentId,uploadId].sort())
+    const pixels = await sharp({create:{width:64,height:64,channels:3,background:'#123456'}}).png().toBuffer()
+    const image = new File([pixels],'part.png',{type:'image/png'})
+    const preview = (key, expectedRowVersion, expectedWorkVersion, file) => database.transaction(tx =>
+      changePartPreview(tx,editor,{partNumber,expectedRowVersion,expectedWorkVersion,idempotencyKey:'dev132-preview-'+key,file}),
+      {isolationLevel:'serializable'})
+    const setting = () => database.queryOne('SELECT source_mode,file_asset_id,row_version FROM part_preview_settings WHERE company_id=:companyId AND part_number_id=:partId',{companyId,partId})
+    assert.equal(await setting(),null)
+    await assert.rejects(database.transaction(tx=>changePartPreview(tx,actor(userId,'qc-principal',[]),
+      {partNumber,expectedRowVersion:0,expectedWorkVersion:null,idempotencyKey:'dev132-preview-denied',file:image}),
+      {isolationLevel:'serializable'}),{status:403})
+    assert.equal(await database.queryOne('SELECT id FROM part_change_works WHERE part_id=:partId',{partId}),null)
+    const proposal = await preview('upload',0,null,image)
+    assert.equal(proposal.staged,true)
+    assert.equal(await setting(),null)
+    assert.deepEqual(await preview('upload',0,null,image),proposal)
+    await assert.rejects(preview('stale-work',0,null,image),{code:'WORKBENCH_ROW_VERSION_CONFLICT'})
+    const previewSubmit = await transact(service=>service.submitPrincipal(proposal.workId,editor,command('preview-submit',proposal.workRowVersion)))
+    await transact(service=>service.decidePrincipal(previewSubmit.requestId,'return_for_correction',reviewer,
+      command('preview-return',previewSubmit.rowVersion,reviewToken)))
+    assert.equal(await setting(),null)
+    const previewReturned = await parts.readWork(database,companyId,proposal.workId)
+    const replacement = await preview('replace',0,Number(previewReturned.row_version),image)
+    const replaced = await parts.readWork(database,companyId,proposal.workId)
+    assert.equal(replaced.proposed_payload.attachmentAdditions.length,1)
+    assert.equal(Number(replacement.workRowVersion),Number(replaced.row_version))
+    const previewResent = await transact(service=>service.submitPrincipal(proposal.workId,editor,command('preview-resubmit',Number(replaced.row_version))))
+    await transact(service=>service.decidePrincipal(previewResent.requestId,'approve',reviewer,command('preview-approve',previewResent.rowVersion,reviewToken)))
+    const effectiveCustom = await setting()
+    assert.equal(effectiveCustom.source_mode,'custom_image')
+    const reset = await preview('reset',Number(effectiveCustom.row_version),null)
+    assert.deepEqual(await setting(),effectiveCustom)
+    const resetSubmit = await transact(service=>service.submitPrincipal(reset.workId,editor,command('reset-submit',reset.workRowVersion)))
+    await database.execute('UPDATE part_preview_settings SET row_version=row_version+1 WHERE company_id=:companyId AND part_number_id=:partId',{companyId,partId})
+    await assert.rejects(transact(service=>service.decidePrincipal(resetSubmit.requestId,'approve',reviewer,
+      command('reset-approve',resetSubmit.rowVersion,reviewToken))),{code:'WORKBENCH_ROW_VERSION_CONFLICT'})
+    assert.equal((await setting()).source_mode,'custom_image')
+    await database.execute('UPDATE part_preview_settings SET row_version=row_version-1 WHERE company_id=:companyId AND part_number_id=:partId',{companyId,partId})
+    await transact(service=>service.decidePrincipal(resetSubmit.requestId,'approve',reviewer,command('reset-approve',resetSubmit.rowVersion,reviewToken)))
+    assert.equal((await setting()).source_mode,'auto')
+    assert.equal((await setting()).file_asset_id,null)
     const abandoned = await upload('dev132-cancelled-upload','cancel.txt')
     await transact(service=>service.cancelPrincipal(abandoned.workId,editor,command('upload-cancel',abandoned.rowVersion)))
-    assert.deepEqual(await currentIds(null),[attachmentId,uploadId].sort())
+    assert.deepEqual(await currentIds(null),[attachmentId,uploadId,effectiveCustom.file_asset_id].sort())
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared

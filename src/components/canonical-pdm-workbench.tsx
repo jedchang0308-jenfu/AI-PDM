@@ -812,7 +812,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             preview: result.preview,
             previewSourceControl: {
               ...current.data.presentation.previewSourceControl,
-              settingRowVersion: result.settingRowVersion
+              settingRowVersion: result.settingRowVersion,
+              workRowVersion: result.workRowVersion ?? null,
+              pendingSource: result.pendingSource ?? null
             }
           }
         }

@@ -256,9 +256,9 @@ export class PartChangeWorkService {
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const snapshotPayload = typeof locked.proposed_payload === "string"
       ? JSON.parse(locked.proposed_payload) as PartChangePayload : locked.proposed_payload;
-    const { restorations, additions } = splitPartWorkPayload(snapshotPayload);
+    const { restorations, additions, previewChange } = splitPartWorkPayload(snapshotPayload);
     await validatePartAttachmentRestorations(tx, companyId, locked.part_id, locked.id, restorations);
-    await validatePartAttachmentAdditions(tx, companyId, locked.part_id, locked.id, additions);
+    await validatePartAttachmentAdditions(tx, companyId, locked.part_id, locked.id, additions, previewChange);
     const workRowVersion = principalOnly ? Number(locked.row_version) : undefined;
     const snapshotHash = reviewDecisionBasisHash({ payload: snapshotPayload, lifecycle, workRowVersion });
     const packagePayload = principalOnly || reviewPackageV2WriteEnabled()

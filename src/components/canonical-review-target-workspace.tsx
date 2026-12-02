@@ -82,6 +82,8 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
         pending_removal: pendingRemovals.has(file.id),
         pending_restoration: pendingRestorations.has(file.id),
         pending_addition: pendingAdditions.has(file.id),
+        pending_preview: Boolean(snapshot.payload.previewChange && typeof snapshot.payload.previewChange === "object" &&
+          "fileAssetId" in snapshot.payload.previewChange && snapshot.payload.previewChange.fileAssetId === file.id),
         mime_type: file.mimeType,
         file_size: file.fileSize
       })),

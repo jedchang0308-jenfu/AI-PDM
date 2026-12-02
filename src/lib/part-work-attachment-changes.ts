@@ -1,10 +1,12 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
+import { PdmPartPreviewAsyncRepository } from "@/lib/repositories/pdm-part-preview-async-repository";
 
 export type PartAttachmentRemoval = { id: string; name: string; hash: string; reason: string };
 export type PartAttachmentRestoration = PartAttachmentRemoval & { deletedAt: string; category: string };
 export type PartAttachmentAddition = { id: string; name: string; hash: string; category: string; fileName: string; revision: string };
-export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[]; additions: PartAttachmentAddition[] };
+export type PartPreviewChange = { baseVersion: number; fileAssetId: string | null };
+export type PartAttachmentChanges = { removals: PartAttachmentRemoval[]; restorations: PartAttachmentRestoration[]; additions: PartAttachmentAddition[]; previewChange?: PartPreviewChange };
 
 /** Resolve a staged upload only inside its owning review, with its frozen file identity. */
 export const proposedAttachmentPartIdSql = `(SELECT upload_work.part_id FROM part_change_works upload_work
@@ -29,7 +31,7 @@ export function splitPartWorkPayload(value: unknown) {
   if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號工作資料格式無效，請重新載入", 409);
   }
-  const { attachmentRemovals = [], attachmentRestorations = [], attachmentAdditions = [], ...fields } = stored as Record<string, unknown>;
+  const { attachmentRemovals = [], attachmentRestorations = [], attachmentAdditions = [], previewChange, ...fields } = stored as Record<string, unknown>;
   const validChanges = (entries: unknown): entries is PartAttachmentRemoval[] => Array.isArray(entries) && entries.every(file =>
     file && typeof file.id === "string" && typeof file.name === "string" &&
     /^[0-9a-f]{64}$/i.test(file.hash) && typeof file.reason === "string");
@@ -41,17 +43,24 @@ export function splitPartWorkPayload(value: unknown) {
       "category" in file && typeof file.category === "string")) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號附件變更資料無效，請重新載入", 409);
   }
-  return { fields, removals: attachmentRemovals, restorations: attachmentRestorations as PartAttachmentRestoration[], additions: attachmentAdditions as PartAttachmentAddition[] };
+  if (previewChange !== undefined && (!previewChange || typeof previewChange !== "object" ||
+    !("baseVersion" in previewChange) || typeof previewChange.baseVersion !== "number" || !Number.isSafeInteger(previewChange.baseVersion) || previewChange.baseVersion < 0 ||
+    !("fileAssetId" in previewChange) || (previewChange.fileAssetId !== null &&
+      !(typeof previewChange.fileAssetId === "string" && attachmentAdditions.some(file => file.id === previewChange.fileAssetId && file.category === "part_preview_image"))))) {
+    throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "預覽圖變更資料無效，請重新載入", 409);
+  }
+  return { fields, removals: attachmentRemovals, restorations: attachmentRestorations as PartAttachmentRestoration[], additions: attachmentAdditions as PartAttachmentAddition[],
+    previewChange: previewChange as PartPreviewChange | undefined };
 }
 
-export function withPartAttachmentChanges<T>(fields: T, { removals, restorations, additions }: PartAttachmentChanges) {
+export function withPartAttachmentChanges<T>(fields: T, { removals, restorations, additions, previewChange }: PartAttachmentChanges) {
   return { ...fields, ...(removals.length ? { attachmentRemovals: removals } : {}),
     ...(restorations.length ? { attachmentRestorations: restorations } : {}),
-    ...(additions.length ? { attachmentAdditions: additions } : {}) };
+    ...(additions.length ? { attachmentAdditions: additions } : {}), ...(previewChange ? { previewChange } : {}) };
 }
 
 /** A newly uploaded file belongs to this work until the approval transaction publishes it. */
-export async function readProposedPartAttachment(tx: AsyncDatabaseClient, companyId: string, partId: string, workId: string, id: string) {
+export async function readProposedPartAttachment(tx: AsyncDatabaseClient, companyId: string, partId: string, workId: string, id: string, previewAssetId?: string | null) {
   const row = await tx.queryOne<PartAttachmentAddition & { duplicate: boolean }>(
     `SELECT asset.id, COALESCE(NULLIF(asset.display_name, ''), asset.file_name) AS name, asset.file_name AS "fileName",
       COALESCE(asset.revision, '') AS revision, asset.content_hash AS hash, asset.document_category AS category,
@@ -67,18 +76,27 @@ export async function readProposedPartAttachment(tx: AsyncDatabaseClient, compan
         AND asset.deleted_at IS NULL FOR UPDATE OF asset`, { companyId, partId, workId, id });
   if (!row || !/^[0-9a-f]{64}$/i.test(row.hash)) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "找不到待新增的附件，請重新載入", 409);
   const { duplicate, ...file } = row;
-  if (duplicate) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "相同分類與版次已有同名附件", 409);
+  if (previewAssetId === id && file.category !== "part_preview_image") throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "指定檔案不是預覽圖", 409);
+  if (duplicate && previewAssetId !== id) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "相同分類與版次已有同名附件", 409);
   return file;
 }
 
 export async function validatePartAttachmentAdditions(tx: AsyncDatabaseClient, companyId: string, partId: string,
-  workId: string, additions: PartAttachmentAddition[]) {
+  workId: string, additions: PartAttachmentAddition[], previewChange?: PartPreviewChange) {
+  if (previewChange) await assertPartPreviewVersion(tx, companyId, partId, previewChange.baseVersion);
   for (const change of additions) {
-    const file = await readProposedPartAttachment(tx, companyId, partId, workId, change.id);
+    const file = await readProposedPartAttachment(tx, companyId, partId, workId, change.id, previewChange?.fileAssetId);
     if (file.hash !== change.hash || file.fileName !== change.fileName || file.revision !== change.revision ||
       file.name !== change.name || file.category !== change.category) {
       throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "待新增附件已變更，請退回修改", 409);
     }
+  }
+}
+
+export async function assertPartPreviewVersion(tx: AsyncDatabaseClient, companyId: string, partId: string, expected: number) {
+  const setting = await new PdmPartPreviewAsyncRepository(tx).getSetting({ companyId, partId, lock: true });
+  if (Number(setting?.row_version ?? 0) !== expected) {
+    throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "有效預覽圖已變更，請重新載入後再確認", 409);
   }
 }
 

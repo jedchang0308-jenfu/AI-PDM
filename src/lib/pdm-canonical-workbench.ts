@@ -202,6 +202,11 @@ export class PdmCanonicalWorkbenchService {
       });
       const preview = previewMap[record.id];
       if (!preview) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號預覽資料不存在", 404);
+      const previewWork = this.client.kind === "postgres" && actor.permissions.manageAttachments
+        ? await this.client.queryOne<{ row_version: number; proposed_payload: { previewChange?: { fileAssetId: string | null } } }>(
+          `SELECT work.row_version, work.proposed_payload FROM part_change_works work
+           WHERE work.company_id = :companyId AND work.part_id = :partId AND work.owner_user_id = :actorId`,
+          { companyId: actor.companyId, partId: record.canonicalEntityId, actorId: actor.id }) : null;
       return {
         kind: "part",
         approvedDrawingUsage,
@@ -209,6 +214,8 @@ export class PdmCanonicalWorkbenchService {
         relationMatrix: matrix,
         preview,
         previewSourceControl: {
+          workRowVersion: previewWork ? Number(previewWork.row_version) : null,
+          pendingSource: previewWork?.proposed_payload.previewChange ? (previewWork.proposed_payload.previewChange.fileAssetId ? "custom_image" : "auto") : null,
           settingRowVersion,
           canManage: actor.permissions.manageAttachments === true,
           hasPrimaryManufacturingDrawing: preview.hasPrimaryManufacturingDrawing === true,

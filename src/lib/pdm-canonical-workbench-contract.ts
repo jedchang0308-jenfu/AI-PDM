@@ -168,6 +168,8 @@ export type CanonicalPartDetailPresentation = CanonicalLinkedDetailBase & {
   approvedDrawingUsage?: { drawingNumber: string; revision: string; revisionId: string; href: string | null }[];
   preview?: CanonicalPreviewProjection;
   previewSourceControl?: {
+    workRowVersion?: number | null;
+    pendingSource?: "custom_image" | "auto" | null;
     settingRowVersion: number;
     canManage: boolean;
     hasPrimaryManufacturingDrawing: boolean;
