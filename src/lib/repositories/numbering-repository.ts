@@ -375,6 +375,8 @@ export type AddDrawingAndPartToRootInput = {
 };
 
 export type AddPartNumberToRootResult = {
+  partRowKey?: string;
+  drawingWork?: { drawingId: string; workId: string };
   root: PartRootRecord;
   partNumber: PartNumberRecord;
   linkedDrawing: DrawingNumberRecord | null;
@@ -383,6 +385,8 @@ export type AddPartNumberToRootResult = {
 };
 
 export type AddDrawingNumberToRootResult = {
+  partRowKey?: string;
+  drawingWork?: { drawingId: string; workId: string };
   root: PartRootRecord;
   drawingNumber: DrawingNumberRecord;
   linkedPart: PartNumberRecord | null;
@@ -391,6 +395,8 @@ export type AddDrawingNumberToRootResult = {
 };
 
 export type AddDrawingAndPartToRootResult = {
+  partRowKey?: string;
+  drawingWork?: { drawingId: string; workId: string };
   root: PartRootRecord;
   drawingNumber: DrawingNumberRecord;
   partNumber: PartNumberRecord;

@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {parseCanonicalRowKey} from '../../src/lib/pdm-canonical-workbench-contract.ts';
+
+// Reuses the marked, disposable DEV132 cluster and real signed local Principal.
+// All requests and navigation use the actual Next app; no network/auth stubs.
+export async function checkDev133NumberingBrowser({browser,cookie,origin,database,root,request}) {
+  const output=path.join(root,'output/playwright/dev133');fs.mkdirSync(output,{recursive:true});
+  // Compile the real dev routes before the UI's bounded permission request.
+  // This is functional acceptance, not a cold-compiler latency benchmark.
+  for(const endpoint of ['/numbering/drawings','/parts','/numbering/search','/numbering/create?from=drawing&goal=guided',
+    '/api/production-slice/status','/api/numbering/drawings/workbench?limit=100&includePreviews=false&includeTotals=false&sort=asc',
+    '/api/parts/workbench?limit=100&includePreviews=false&includeTotals=false&sort=asc','/api/numbering/permissions']) await request(endpoint);
+  const context=await browser.newContext({viewport:{width:1440,height:1000},hasTouch:true});
+  const separator=cookie.indexOf('=');
+  await context.addCookies([{name:cookie.slice(0,separator),value:cookie.slice(separator+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
+  const page=await context.newPage();page.setDefaultTimeout(120000);
+  const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
+
+  const checks=[];
+  const mark=value=>{checks.push(value);process.stdout.write('DEV133 '+value+'\n');};
+  const count=async()=>database.queryOne(`SELECT (SELECT count(*)::int FROM part_roots WHERE company_id='company-jenfu') AS roots,
+    (SELECT count(*)::int FROM part_numbers WHERE company_id='company-jenfu') AS parts,
+    (SELECT count(*)::int FROM drawing_numbers WHERE company_id='company-jenfu') AS drawings`);
+  async function responseForCreate(action) {
+    const pending=page.waitForResponse(response=>response.request().method()==='POST'&&/\/api\/numbering\/(records|roots\/[^/]+\/(parts|drawings|drawing-part))$/u.test(new URL(response.url()).pathname));
+    await action(); const response=await pending;
+    const body=await response.json();assert.ok(response.ok(),`create failed ${response.status()}: ${body.code??body.error}`);return body;
+  }
+  const editName=async name=>{await page.getByLabel('主要名詞',{exact:true}).fill(name);await page.getByRole('button',{name:'套用此品名',exact:true}).click();};
+  async function newItem({surface,name,purchased=false,reference=false,part=true}) {
+    await page.goto(origin+surface,{waitUntil:'domcontentloaded',timeout:120000});
+    await page.getByRole('link',{name:'建新料件及編號',exact:true}).click();
+    await page.getByRole('heading',{name:'建新料件及編號',exact:true}).waitFor({timeout:45000});
+    const entry=new URL(page.url());assert.equal(entry.searchParams.get('goal'),'guided');assert.equal(entry.searchParams.get('returnTo'),surface);
+    assert.equal(await page.getByRole('radio',{name:'是',exact:true}).isChecked(),true);
+    if(purchased) await page.getByLabel('料件類型').selectOption('purchased');
+    else if(!part) await page.getByRole('radio',{name:'否',exact:true}).check();
+    if(reference){await page.getByLabel('需要參考圖').check();await page.getByLabel('參考圖用途',{exact:true}).fill('供應商尺寸參考');}
+    if(purchased)assert.equal(await page.getByRole('radio',{name:'是',exact:true}).count(),0);
+    await editName(name);
+    const label=purchased?(reference?'建立料件及參考圖':'建立料件'):part?'建立料件及製造圖':'建立研發圖面';
+    await page.getByRole('button',{name:label,exact:true}).waitFor();
+    const before=await count();
+    const detailResponse=part?page.waitForResponse(response=>/\/api\/parts\/workbench\/cw_[^/]+$/u.test(new URL(response.url()).pathname)
+      &&new URL(response.url()).searchParams.get('sections')==='primary'):null;
+    const result=await responseForCreate(()=>page.getByRole('button',{name:label,exact:true}).click());
+    const after=await count();
+    assert.equal(after.roots-before.roots,1);assert.equal(after.parts-before.parts,part?1:0);assert.equal(after.drawings-before.drawings,purchased&&!reference?0:1);
+    if(part){assert.ok(result.partRowKey);await page.waitForURL(url=>url.pathname==='/parts'&&url.searchParams.get('detail')===result.partRowKey);
+      await page.locator('.pdm-detail-drawer').waitFor();
+      const detail=await detailResponse;assert.equal(detail.status(),200,'new Part must actually be readable, not merely open an empty drawer');
+      assert.equal((await detail.json()).data.row.code,result.partNumber.partNumber);
+      const actual=await database.queryOne('SELECT canonical_entity_id FROM canonical_workbench_states WHERE id=:id',{id:parseCanonicalRowKey(result.partRowKey)});assert.equal(actual.canonical_entity_id,result.partNumber.id);
+    }else{assert.ok(result.drawingWork);await page.waitForURL(url=>url.pathname.includes('/workspace')&&url.searchParams.get('workId')===result.drawingWork.workId);}
+    await page.screenshot({path:path.join(output,name+'.png'),fullPage:true});
+    mark(`${name}: actual codes, links and destination verified`);return result;
+  }
+  try {
+    const drawing=await newItem({surface:'/numbering/drawings',name:'DEV133-drawing-only',part:false});
+    await newItem({surface:'/parts',name:'DEV133-purchased',purchased:true});
+    await newItem({surface:'/numbering/search',name:'DEV133-reference',purchased:true,reference:true});
+    const manufactured=await newItem({surface:'/parts',name:'DEV133-manufactured'});
+    const relations=await database.queryOne('SELECT count(*)::int AS count FROM drawing_part_links WHERE part_number_id=:part AND drawing_number_id=:drawing',
+      {part:manufactured.partNumber.id,drawing:manufactured.drawingNumber.id});assert.equal(relations.count,1);
+    const rootCode=drawing.root.rootCode;
+    await page.goto(`${origin}/numbering/create?from=drawing&goal=drawing&root=${rootCode}`);
+    const second=await responseForCreate(()=>page.getByRole('button',{name:'同根號下新增圖號',exact:true}).click());
+    assert.equal(second.root.rootCode,rootCode);assert.ok(second.drawingNumber.drawingNumber.endsWith('M02'));assert.ok(second.drawingWork?.workId);
+    await page.waitForURL(url=>url.searchParams.get('workId')===second.drawingWork.workId);
+    mark('existing root adds M02 and opens its exact work');
+    for(const selectDrawing of [true,false]) {
+      await page.goto(`${origin}/numbering/create?from=drawing&goal=part&root=${rootCode}`);
+      const select=page.getByLabel('製造圖（選填）',{exact:true});await select.waitFor();await page.waitForFunction(()=>!document.querySelector('select')?.disabled);
+      assert.equal(await select.inputValue(),'');
+      if(selectDrawing)await select.selectOption(second.drawingNumber.drawingNumber);
+      const before=await count();const created=await responseForCreate(()=>page.getByRole('button',{name:'同根號下新增料號',exact:true}).click());
+      const after=await count();assert.equal(after.parts-before.parts,1);assert.equal(after.drawings-before.drawings,0);assert.equal(after.roots,before.roots);
+      const links=await database.query('SELECT drawing_number_id FROM drawing_part_links WHERE part_number_id=:id',{id:created.partNumber.id});
+      assert.equal(links.length,selectDrawing?1:0);if(selectDrawing)assert.equal(links[0].drawing_number_id,second.drawingNumber.id);
+      await page.waitForURL(url=>url.pathname==='/parts'&&url.searchParams.get('detail')===created.partRowKey);
+      mark(selectDrawing?'selected M02 only receives new Part':'blank creates only Part with zero links');
+    }
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:900});await page.goto(`${origin}/numbering/create?from=drawing&goal=guided`);
+      const trigger=page.getByRole('button',{name:'是否要建料號說明',exact:true});await trigger.focus();
+      await page.getByRole('note').filter({hasText:'BOM'}).waitFor();await page.keyboard.press('Escape');
+      assert.equal(await trigger.getAttribute('aria-expanded'),'false');assert.equal(await trigger.evaluate(element=>document.activeElement===element),true);
+      await trigger.tap();await page.getByRole('button',{name:'關閉是否要建料號說明',exact:true}).click();
+      assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+      const bounds=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));assert.ok(bounds.scroll<=bounds.width+1,'no horizontal overflow');
+      await page.screenshot({path:path.join(output,`guided-${width}.png`),fullPage:true});mark(`keyboard, touch help and width ${width}`);
+    }
+    // Same real authenticated command replays the identical created IDs and row navigation.
+    const payload={coreName:'DEV133 API replay',itemKind:'purchased',drawingRequested:false};
+    const before=await count();const created=await request('/api/numbering/records',payload,201,{'idempotency-key':'dev133-api-replay'});
+    const replay=await request('/api/numbering/records',payload,201,{'idempotency-key':'dev133-api-replay'});
+    assert.equal(created.result.partRowKey,replay.result.partRowKey);assert.equal(created.result.partNumber.id,replay.result.partNumber.id);
+    const after=await count();assert.equal(after.parts-before.parts,1);mark('signed HTTP replay returns exact original Part and canonical row');
+    fs.writeFileSync(path.join(output,'result.json'),JSON.stringify({status:'PASS',scope:'isolated real API, database and Edge; no production or human usability acceptance',checks},null,2));
+  } catch(error) {
+    await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}).catch(()=>{});
+    fs.writeFileSync(path.join(output,'failure.json'),JSON.stringify({message:error.message,pageErrors,url:new URL(page.url()).pathname,text:(await page.locator('body').innerText()).slice(0,6000)},null,2));
+    throw error;
+  } finally {await context.close();}
+}

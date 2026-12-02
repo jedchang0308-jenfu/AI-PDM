@@ -1,0 +1,10 @@
+.page :global(.canonical-create-form) > .fields { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 22px; background: transparent; border-radius: 0; }
+.page :global(.canonical-create-section), .page :global(.canonical-create-form fieldset) { border: 0; padding: 0; background: transparent; border-radius: 0; }
+.page :global(.canonical-create-scope), .page :global(.canonical-create-preview) { border-block: 1px solid #d6e0ea; padding-block: 14px; }
+.page :global(.canonical-create-choice-row label) { display: inline-flex; align-items: center; gap: 8px; }
+.page :global(.canonical-create-header h1) { font-size: clamp(26px, 3vw, 32px); }
+.help { display: inline-flex; position: relative; margin-inline-start: .4rem; vertical-align: middle; }
+.helpButton { display: inline-grid; place-items: center; border: 1px solid #9baaba; color: #53677c; background: transparent; border-radius: 50%; width: 1.25rem; height: 1.25rem; padding: 0; font-size: .8rem; cursor: help; }
+.helpContent { position: fixed; z-index: 20; box-sizing: border-box; width: min(19rem, 65vw); max-height: calc(100vh - 16px); overflow: auto; padding: .75rem 1.8rem .75rem .75rem; background: #fff; color: #24364a; border: 1px solid #d1dae4; border-radius: .4rem; box-shadow: 0 4px 15px #18334d26; font-size: .85rem; font-weight: normal; line-height: 1.6; white-space: normal; }
+.helpContent button { position: absolute; inset-block-start: .1rem; inset-inline-end: .3rem; border: 0; background: transparent; font-size: 1.2rem; cursor: pointer; }
+.helpButton:focus-visible, .helpContent button:focus-visible { outline: 2px solid #087f85; outline-offset: 2px; }

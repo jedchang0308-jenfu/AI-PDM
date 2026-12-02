@@ -748,6 +748,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
             onAllocated={async number => { partSelection.reflectRow(null, number); await load(); setSaveNotice(`已領取 ${number} 並關聯至本圖。`); }}
           /> : <CanonicalNumberingCreateAction
             surface="drawing"
+            goal="part"
             rootCode={data.relationMatrix.rootCode}
             returnTo={typeof window === "undefined" ? undefined : `${window.location.pathname}${window.location.search}`}
             className="secondary-button"

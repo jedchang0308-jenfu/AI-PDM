@@ -94,6 +94,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     AND NOT has_table_privilege('jenfu_ai_pdm_runtime','ai_pdm_core.active_role_catalog','UPDATE') AS safe`);
   assert.equal(aclReadback.safe,true,'runtime authority and sandbox metadata must remain protected');
   const distDir='.tmp/dev132-api-'+sandboxId,logPath=path.join(root,'.tmp',sandboxId+'-next.log');
+  fs.mkdirSync(path.dirname(logPath),{recursive:true});
   const output=fs.openSync(logPath,'w');
   const environment={...process.env,NODE_ENV:'development',PDM_NEXT_DIST_DIR:distDir,
     PDM_DATA_DIR:dataDirectory,PDM_REPOSITORY_DIR:repositoryDirectory,PDM_DB_PROVIDER:'postgres',PDM_POSTGRES_URL:runtimeUrl.href,
@@ -152,6 +153,12 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     assert.equal(permissions.result.actions['numbering.create'],true);
     assert.equal(permissions.result.actions['numbering.link_variant'],true);
     browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
+    if(process.env.DEV133_API_ACCEPTANCE==='1') {
+      const {checkDev133NumberingBrowser}=await import('./dev133-numbering-browser.mjs');
+      await checkDev133NumberingBrowser({browser,cookie,origin,database,root,request});
+      process.stdout.write(JSON.stringify({apiAcceptance:{status:'PASS',scope:'DEV133 numbering; DEV132 recognition and workspace suite not selected',identity:'signed local test Principal'}})+'\n');
+      return;
+    }
     const screenshots=path.join(root,'output/playwright/dev132-api');fs.mkdirSync(screenshots,{recursive:true});
     for(const width of [1440,390]) {
       const context=await browser.newContext({viewport:{width,height:900}});
@@ -165,7 +172,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
         await allocate.waitFor();
         if(width===1440) {
           await allocate.click();
-          await page.getByRole('button',{name:'確認領號',exact:true}).click();
+          await page.getByRole('button',{name:'建立料號並連結此圖',exact:true}).click();
           await page.getByRole('tab',{name:'圖料關聯 · 1',exact:true}).waitFor();
           const linked=await database.queryOne(`SELECT count(*)::int AS count FROM drawing_part_links link JOIN drawing_numbers drawing
             ON drawing.id=link.drawing_number_id JOIN part_numbers part ON part.id=link.part_number_id

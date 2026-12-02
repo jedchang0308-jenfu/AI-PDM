@@ -4,6 +4,19 @@ import type { NumberingStructureType } from "@/lib/numbering-structure-type";
 export type CreateContent = "part" | "drawing" | "drawing_part";
 export type CreateScope = "new_root" | "existing_root";
 export type CreatePurposeCode = "M" | "R";
+export type CreateGoal = "guided" | CreateContent;
+
+export function safeCreateReturnTo(value: string | null | undefined) {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/u.test(value)) return "";
+  try { return new URL(value, "https://pdm.local").origin === "https://pdm.local" ? value : ""; }
+  catch { return ""; }
+}
+
+export function resolveCreateGoal(value: string | undefined, legacyFrom?: string): CreateGoal {
+  if (["guided", "part", "drawing", "drawing_part"].includes(value ?? "")) return value as CreateGoal;
+  // Old deep links keep their original capability; new entrypoints pass guided.
+  return legacyFrom === "drawing" ? "drawing" : "part";
+}
 
 export type PartCreateFields = {
   itemKind: CanonicalNumberingItemKind;
@@ -41,7 +54,7 @@ export type CanonicalNumberingCreateIntent =
   | ({ scope: "new_root"; content: "part"; coreName: string } & PurchasedPartCreateFields)
   | ({ scope: "new_root"; content: "drawing_part"; coreName: string; purposeCode: "M"; referencePurpose?: null } & ManufacturedPartCreateFields)
   | ({ scope: "new_root"; content: "drawing_part"; coreName: string; purposeCode: "R"; referencePurpose: string } & PurchasedPartCreateFields)
-  | ({ scope: "existing_root"; content: "part" } & ExistingRootFields)
+  | ({ scope: "existing_root"; content: "part"; linkDrawingNumber?: string | null; sourceDrawingWorkId?: string | null } & ExistingRootFields)
   | ({ scope: "existing_root"; content: "drawing" } & ExistingRootFields & DrawingCreateFields)
   | ({ scope: "existing_root"; content: "drawing_part" } & ExistingRootFields & DrawingCreateFields);
 
@@ -80,6 +93,7 @@ export type CreateResult = {
   partNumber?: { id?: string; partNumber?: string } | null;
   drawingWork?: { drawingId: string; workId: string };
   drawingNumber?: { id?: string; drawingNumber?: string } | null;
+  partRowKey?: string;
   reusedFromIdempotency?: boolean;
   pdmCompany?: { companyId: string; companyCode: string; displayName: string };
 };
@@ -152,7 +166,8 @@ export function normalizeCreateIntent(intent: CanonicalNumberingCreateIntent): C
     return { ...intent, ...existingFields, ...normalizedDrawingFields(intent) };
   }
   if (intent.content === "part") {
-    return { ...intent, ...existingFields };
+    return { ...intent, ...existingFields, linkDrawingNumber: intent.linkDrawingNumber?.trim() || null,
+      sourceDrawingWorkId: intent.sourceDrawingWorkId?.trim() || null };
   }
   return { ...intent, ...existingFields, ...normalizedDrawingFields(intent) };
 }
@@ -185,6 +200,7 @@ export function validateCreateIntent(intent: CanonicalNumberingCreateIntent): st
   }
 
   if (intent.scope === "new_root" && intent.content !== "drawing") validatePartFields(intent, errors);
+  if (intent.scope === "existing_root" && intent.content === "part" && intent.sourceDrawingWorkId && !intent.linkDrawingNumber) errors.push("缺少來源製造圖。");
   if (intent.content !== "part") validateDrawingFields(intent, errors);
   return errors;
 }
@@ -229,7 +245,10 @@ export function intentToRequest(intent: CanonicalNumberingCreateIntent) {
   if (normalized.content === "part") {
     return {
       endpoint: `/api/numbering/roots/${root}/parts`,
-      body: common,
+      body: { ...common, sourceEntrypoint: normalized.sourceDrawingWorkId ? "drawing_workspace" : common.sourceEntrypoint,
+        linkRelationType: normalized.linkDrawingNumber ? "primary_manufacturing" : "none",
+        ...(normalized.linkDrawingNumber ? { linkDrawingNumber: normalized.linkDrawingNumber } : {}),
+        ...(normalized.sourceDrawingWorkId ? { sourceDrawingWorkId: normalized.sourceDrawingWorkId } : {}) },
     } as const;
   }
   if (normalized.content === "drawing") {
@@ -242,6 +261,26 @@ export function intentToRequest(intent: CanonicalNumberingCreateIntent) {
     endpoint: `/api/numbering/roots/${root}/drawing-part`,
     body: { ...drawingRequestBody(normalized), ...common, linkRelationType: "auto" },
   } as const;
+}
+
+export function createResultDestination(intent: CanonicalNumberingCreateIntent, result: CreateResult, returnTo = "") {
+  if (intent.content !== "drawing" && result.partNumber?.partNumber) {
+    const query = new URLSearchParams({ query: result.partNumber.partNumber });
+    if (result.partRowKey) query.set("detail", result.partRowKey);
+    return `/parts?${query}`;
+  }
+  if (result.drawingWork) {
+    const query = new URLSearchParams({ workId: result.drawingWork.workId });
+    const safeReturn = safeCreateReturnTo(returnTo);
+    if (safeReturn) query.set("returnTo", safeReturn);
+    return `/numbering/drawings/${encodeURIComponent(result.drawingWork.drawingId)}/workspace?${query}`;
+  }
+  return `/numbering/drawings?${new URLSearchParams({ query: result.drawingNumber?.drawingNumber ?? result.root?.rootCode ?? "" })}`;
+}
+
+export function createIntentLabel(intent: CanonicalNumberingCreateIntent) {
+  if (intent.scope === "existing_root") return intent.content === "part" ? "同根號下新增料號" : intent.content === "drawing" ? "同根號下新增圖號" : "同根號下新增圖號及料號";
+  return intent.content === "drawing" ? "建立研發圖面" : intent.content === "part" ? "建立料件" : intent.purposeCode === "R" ? "建立料件及參考圖" : "建立料件及製造圖";
 }
 
 export function normalizeCreateError(status: number, body: unknown): { code: CreateErrorCode; message: string } {

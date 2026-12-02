@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const fixture = vi.hoisted(() => ({ push: vi.fn(), clear: vi.fn(), invalidated: false }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }) }));
+vi.mock("./use-pdm-local-draft", () => ({ usePdmLocalDraft: () => ({ invalidated: fixture.invalidated, feedback: null, isCurrent: () => !fixture.invalidated, clear: fixture.clear }) }));
+import { CanonicalNumberingCreateForm } from "./canonical-numbering-create-form";
+let root: Root, host: HTMLDivElement;
+let post: ReturnType<typeof vi.fn<(url: string, options: RequestInit) => Promise<Response>>>;
+let fetcher: ReturnType<typeof vi.fn<(url: string, options?: RequestInit) => Promise<Response>>>;
+beforeEach(() => {
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fixture.push.mockReset(); fixture.clear.mockReset(); fixture.invalidated = false;
+  post = vi.fn();
+  fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === "POST") return post(url, options);
+    if (url.includes("append-policy")) return Response.json({ root: { rootCode: "A0054", coreName: "固定座" }, nextNumbers: { part: "A0054-P03", drawingM: "A0054-M03" } });
+    if (url === "/api/numbering/roots/A0054") return Response.json({ root: { coreName: "固定座" }, drawingNumbers: [
+      { drawingNumber: "A0054-M01", purposeCode: "M", recordStatus: "draft" }, { drawingNumber: "A0054-M02", purposeCode: "M", recordStatus: "draft" },
+      { drawingNumber: "A0054-R01", purposeCode: "R", recordStatus: "draft" }, {drawingNumber:"A0054-M99",purposeCode:"M",recordStatus:"Obsolete"}] });
+    if (url.includes("series-codes")) return Response.json({ seriesCodeOptions: [] });
+    const params = new URL(url, "http://localhost").searchParams;
+    return Response.json({ estimated: true, content: params.get("content"), purposeCode: params.get("purposeCode"), root: "A0001", part: params.get("content") === "drawing" ? null : "A0001-P01", drawing: params.get("content") === "part" ? null : "A0001-M01" });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+async function mount(existing = false) { await act(async () => root.render(<CanonicalNumberingCreateForm initialGoal={existing ? "part" : "guided"} initialRoot={existing ? "A0054" : ""} initialFrom="drawing" />)); }
+async function submit() { await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); }
+async function input(label: string, value: string) {
+  const field = (label === "品名" ? host.querySelector(".canonical-create-confirmed-name") : [...host.querySelectorAll("label")].find(item => item.textContent?.startsWith(label)))!.querySelector("input,select") as HTMLInputElement;
+  await act(async () => { Object.getOwnPropertyDescriptor(field.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); });
+}
+it("defaults to manufactured with Part; only applicable answers affect the request and no similarity request runs", async () => {
+  await mount(); expect(host.querySelector<HTMLInputElement>('input[name="includePart"][checked]')?.value).toBe("on");
+  await input("主要名詞", "固定座"); await input("品名", "固定座");
+  expect(host.textContent).toContain("建立料件及製造圖");
+  await act(async () => (host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1]).click());
+  expect(host.textContent).toContain("建立研發圖面");
+  post.mockResolvedValue(Response.json({ root: { rootCode: "A0001" }, drawingNumber: { drawingNumber: "A0001-M01" }, drawingWork: { drawingId: "d", workId: "w" } }, { status: 201 }));
+  await submit(); expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ drawingOnly: true, drawingPurposeCode: "M" });
+  expect(fixture.push).toHaveBeenCalledWith(expect.stringContaining("/d/workspace?workId=w"));
+  expect(fetcher.mock.calls.some(([url]) => url.includes("duplicate-check"))).toBe(false);
+});
+it("selected M02 is explicit, Reference is absent, and blank never auto-selects M01", async () => {
+  await mount(true); const select = host.querySelector("select")!;
+  expect(select.value).toBe(""); expect(select.textContent).not.toContain("R01"); expect(select.textContent).not.toContain("M99");
+  await input("製造圖", "A0054-M02");
+  expect(host.textContent).toContain("將連結：A0054-M02");
+  post.mockResolvedValue(Response.json({ root: { rootCode: "A0054" }, partNumber: { partNumber: "A0054-P03" }, partRowKey: "row-actual" }, { status: 201 }));
+  await submit(); expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ linkDrawingNumber: "A0054-M02", linkRelationType: "primary_manufacturing" });
+  expect(fixture.push).toHaveBeenCalledWith("/parts?query=A0054-P03&detail=row-actual");
+});
+it("unknown write freezes fields and reuses the exact key/body even after a later denial", async () => {
+  await mount(true);
+  post.mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce(Response.json({ error: "denied" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ root: { rootCode: "A0054" }, partNumber: { partNumber: "A0054-P03" } }));
+  await submit(); expect(host.querySelector("fieldset:disabled")).not.toBeNull();
+  await submit(); expect(host.querySelector("fieldset:disabled")).not.toBeNull();
+  await submit(); expect(post.mock.calls).toHaveLength(3);
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0]); expect(post.mock.calls[2]).toEqual(post.mock.calls[0]);
+  expect(fixture.clear).toHaveBeenCalledTimes(1);
+});
+it("a definitive validation rejection preserves text and allows correction", async () => {
+  await mount(true); post.mockResolvedValue(Response.json({ error: "ROOT_LOCKED" }, { status: 409 })); await submit();
+  expect(host.querySelector("fieldset:disabled")).toBeNull(); expect(host.textContent).toContain("目前不可追加"); expect(fixture.clear).not.toHaveBeenCalled();
+});
+it.each([{purchased:false,reference:false,label:"建立料件及製造圖",purpose:"M"},
+  {purchased:true,reference:false,label:"建立料件",purpose:undefined},
+  {purchased:true,reference:true,label:"建立料件及參考圖",purpose:"R"}])("$label has the exact applicable payload and opens the new Part", async scenario => {
+  await mount();
+  if(scenario.purchased) {
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1].click());
+    await input("料件類型","purchased");
+    expect(host.querySelector('input[name="includePart"]')).toBeNull();
+    if(scenario.reference) {
+      await act(async () => ([...host.querySelectorAll('label')].find(label=>label.textContent==='需要參考圖')!.querySelector('input') as HTMLInputElement).click());
+      await input("參考圖用途","供應商尺寸");
+    }
+  }
+  await input("主要名詞","軸承");await input("品名","軸承");expect(host.textContent).toContain(scenario.label);
+  post.mockResolvedValue(Response.json({root:{rootCode:"A0001"},partNumber:{partNumber:"A0001-P01"},partRowKey:"part-row"}));
+  await submit();const body=JSON.parse(String(post.mock.calls[0][1].body));
+  expect(body.itemKind).toBe(scenario.purchased?"purchased":"manufactured");expect(body.drawingRequested).toBe(!scenario.purchased||scenario.reference);
+  expect(body.drawingPurposeCode).toBe(scenario.purpose);expect(body.drawingOnly).toBeUndefined();
+  expect(fixture.push).toHaveBeenCalledWith("/parts?query=A0001-P01&detail=part-row");
+});
+it("synchronous double submit sends only one command",async()=>{
+  await mount(true);let acknowledge!:(response:Response)=>void;
+  post.mockImplementation(()=>new Promise(resolve=>{acknowledge=resolve;}));
+  await act(async()=>{const form=host.querySelector('form')!;form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+  expect(post).toHaveBeenCalledTimes(1);
+  await act(async()=>acknowledge(Response.json({root:{rootCode:"A0054"},partNumber:{partNumber:"A0054-P03"}})));
+  expect(fixture.push).toHaveBeenCalledTimes(1);
+});
+it("question buttons do not steal the label from their input or select",async()=>{
+  await mount();
+  for(const prefix of ['料件類型','品名尾碼']){
+    const label=[...host.querySelectorAll('label')].find(label=>label.textContent?.startsWith(prefix))!;
+    expect(label.control).toBe(label.querySelector('select,input'));expect(label.control?.tagName).not.toBe('BUTTON');
+  }
+});
+it("an account change cannot retry an unknown command as a different actor",async()=>{
+  await mount(true);post.mockRejectedValue(new Error('unknown'));
+  await submit();expect(post).toHaveBeenCalledTimes(1);fixture.invalidated=true;
+  await mount(true);await submit();expect(post).toHaveBeenCalledTimes(1);expect(host.textContent).toContain('登入身分已變更');
+});
