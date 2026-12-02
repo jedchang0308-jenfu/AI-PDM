@@ -41,6 +41,8 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
   const [loading, setLoading] = useState(!initialShell);
   const [targetLoading, setTargetLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const decisionSending = useRef(false);
+  const decisionKeys = useRef(new Map<string, string>());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [comparison, setComparison] = useState<ComparisonData | null>(null);
@@ -125,18 +127,35 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
   }
 
   async function decide(decision: "approve" | "return_for_correction") {
-    if (!shell || busy) return;
+    if (!shell || decisionSending.current || !shell.actions.some(action => action.key === decision)) return;
+    const fingerprint = JSON.stringify([requestId, shell.packageHash, shell.rowVersion, decision]);
+    const key = decisionKeys.current.get(fingerprint) ?? crypto.randomUUID();
+    decisionKeys.current.set(fingerprint, key);
+    decisionSending.current = true;
     setBusy(true); setError("");
-    const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/decisions`, { method: "POST", headers: { "content-type": "application/json", "if-match": `"${shell.rowVersion}"`, "idempotency-key": crypto.randomUUID(), "x-pdm-workbench-contract": contractToken }, body: JSON.stringify({ decision }) });
-    const body = await response.json().catch(() => null); setBusy(false);
-    if (!response.ok) {
-      setError(body?.error === "permission_not_granted"
-        ? "目前帳號沒有此審核的決策權限。請公司管理員確認有效的工作區指派與 approval.request.decide 權限；權限更新後重新整理本頁。"
-        : nestedErrorMessage(body, "審核決策未完成。"));
-      return;
+    try {
+      const response = await fetch(`/api/pdm/review-requests/${encodeURIComponent(requestId)}/decisions`, { method: "POST",
+        headers: { "content-type": "application/json", "if-match": `"${shell.rowVersion}"`,
+          "idempotency-key": key, "x-pdm-workbench-contract": contractToken }, body: JSON.stringify({ decision }) });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(body?.error === "permission_not_granted" || body?.code === "permission_not_granted"
+          ? "目前帳號沒有此審核的決策權限。"
+          : nestedErrorMessage(body, "審核決策未完成。"));
+        return;
+      }
+      if (body?.data?.acknowledged !== true) {
+        setError("尚未收到審核結果，請重試相同操作。");
+        return;
+      }
+      notifyPdmApprovalInboxChanged();
+      router.push(safeReturn);
+    } catch {
+      setError("尚未收到審核結果，請重試相同操作。");
+    } finally {
+      decisionSending.current = false;
+      setBusy(false);
     }
-    notifyPdmApprovalInboxChanged();
-    router.push(safeReturn);
   }
 
   const activeSummary = targetByKey.get(activeKey as ReviewPackageTargetKey) ?? targets[0] ?? null;
@@ -166,9 +185,9 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
         <button ref={compareButtonRef} className={`secondary-button${target?.drift.changed ? " canonical-review-drift-trigger" : ""}`}
           title={target?.drift.changed ? "目前資料與送審快照不同" : undefined} type="button" disabled={busy || !target}
           onClick={() => void compareTarget()}><CircleAlert size={15} />檢查差異</button>
-        <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button>
-        <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />
-          {partCount ? `核准圖面及 ${partCount} 個料號` : "核准"}</button>
+        {shell.actions.some(action => action.key === "return_for_correction") ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button> : null}
+        {shell.actions.some(action => action.key === "approve") ? <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><ShieldCheck size={15} />
+          {partCount ? `核准圖面及 ${partCount} 個料號` : "核准"}</button> : null}
       </div>
     </footer>
   </main>;
