@@ -17,7 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pgDir = path.join(root, 'db', 'postgres')
 // Hosted Windows TEMP can use an 8.3 alias. Build the isolated profile from
 // its real path so the existing no-alias target checks remain intact.
-const taskRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aipdm-draft-delete-repo-pg-'))
+const taskRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'aipdm-draft-delete-repo-pg-'))
 const cluster = path.join(taskRoot, 'cluster')
 process.env.PDM_DATA_DIR = path.join(taskRoot, 'data')
 process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')
@@ -34,8 +34,8 @@ let database
 function native(name, args) {
   const executable = path.join(bin, process.platform === 'win32' ? `${name}.exe` : name)
   const result = spawnSync(executable, args, { cwd: root, encoding: 'utf8', windowsHide: true,
-    timeout: 45_000, stdio: name === 'pg_ctl' ? 'ignore' : 'pipe' })
-  if (result.error || result.status !== 0) throw new Error(`${name} failed: ${(result.stderr || result.stdout || result.error?.message || '').trim()}`)
+    timeout: name === 'initdb' ? 120_000 : 45_000, stdio: name === 'pg_ctl' ? 'ignore' : 'pipe' })
+  if (result.error || result.status !== 0) throw new Error(`${name} failed${result.error?.code ? ' [' + result.error.code + ']' : ''}: ${(result.stderr || result.stdout || result.error?.message || '').trim()}`)
   return String(result.stdout ?? '').trim()
 }
 
@@ -622,10 +622,13 @@ try {
     if (port && !(await released(port))) { process.stderr.write(`port ${port} remains occupied after cluster stop\n`); process.exitCode = 1 }
   }
   if (!started || (port && await released(port))) {
-    const resolvedTemp = path.resolve(os.tmpdir())
+    const resolvedTemp = fs.realpathSync.native(os.tmpdir())
     const resolvedTask = path.resolve(taskRoot)
     const relative = path.relative(resolvedTemp, resolvedTask)
-    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) fs.rmSync(resolvedTask, { recursive: true, force: true })
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+      try { fs.rmSync(resolvedTask, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }) }
+      catch (error) { process.stderr.write(`task temp cleanup failed: ${error.code}\n`); process.exitCode = 1 }
+    }
     else { process.stderr.write('task temp root escaped OS temp; retained for inspection\n'); process.exitCode = 1 }
   }
 }

@@ -461,3 +461,5 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - CI `46918996021`：隔離 PostgreSQL 必要檢查通過；Production Slice QC 保留附件測試替身與 API 安裝前置的失敗。native 步驟的 15 項前端／BOM 案例及 PostgreSQL 17.12 的 18 組交易案例通過，簽署 API 階段停在測試管理員安裝，尚未視為通過。
 - 附件 fixture 補齊 verified Principal；新增僅附件管理權可列已刪除清單但不查工作提案、具工作查閱權時僅讀本人還原提案的正反案例，與審核檔案測試共 54 案通過。Hosted Windows 的 TEMP 曾呈現 8.3 別名，獨立叢集根目錄改由 realpath 建立，不放寬既有 no-alias guard；安裝失敗只輸出已去識別的錯誤分類，後續 CI 確認實際結果。
 - 本機依 CI 原命令補查角色／權限及應用程式兩個步驟的 15 組，全部通過，結果 `.tmp/dev132-local-ci-results.json`；每組使用獨立資料／檔案目錄。此次 affected lint 通過；以上為 RD 地端證據，required provider CI 仍須通過，未操作正式 migration、候選部署或流量。
+- 續查清理端仍以 TEMP 別名比對 canonical 子目錄，會在安全停止服務後誤報越界並保留暫存。已統一清理根目錄為 realpath。使用本任務空白目錄及實際 Windows junction 重現原比對拒絕，修正後僅允許原目錄內的子目錄；測試目錄已移除。未放寬相對路徑、非絕對及停止／port 釋放檢查。初次受 sandbox EPERM 阻擋，經工具核准的主機重播通過；原阻擋不記為產品失敗。
+- Provider `46922249658` 已取得明確分類 `LOCAL_TEST_ADMIN_PROFILE_LINK_FORBIDDEN`，一般同步 realpath 仍保留 8.3 名稱。以實際 `C:/VIBECO~1/AI_PDM` 重現後，改用 `fs.realpathSync.native`，確認結果與安裝器 promises.realpath 相同；不修改安裝器保護。自動 run `46922373519` 獨立停在 initdb post-bootstrap 約 45 秒，未執行 API；其初始化期限單獨調整為 120 秒，其他 native 操作仍為 45 秒，錯誤保留系統分類，清理失敗另記而不蓋掉第一項錯誤。兩輪原始 log 均保留，後續 required CI 仍待通過。
