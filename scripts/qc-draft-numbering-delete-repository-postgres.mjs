@@ -11,6 +11,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import pg from 'pg'
+import { randomBytes } from 'node:crypto'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pgDir = path.join(root, 'db', 'postgres')
@@ -21,6 +22,7 @@ process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')
 const log = path.join(taskRoot, 'postgres.log')
 const bin = path.resolve(process.env.PDM_POSTGRES_BIN?.trim() || 'C:\\Program Files\\PostgreSQL\\18\\bin')
 const checks = []
+const apiSandboxId = process.env.DEV132_API_ACCEPTANCE === '1' ? 'dev132-'+randomBytes(8).toString('hex') : null
 const { Client } = pg
 let port
 let started = false
@@ -81,9 +83,19 @@ try {
   native('initdb', ['-D', cluster, '--auth-local=trust', '--auth-host=trust', '--username=postgres', '--encoding=UTF8', '--no-locale', '--no-sync'])
   native('pg_ctl', ['-D', cluster, '-l', log, '-o', `-p ${port} -h 127.0.0.1 -c max_connections=16`, '-w', 'start'])
   started = true
-  const connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`
+  let connectionString = `postgresql://postgres@127.0.0.1:${port}/postgres`
   admin = new Client({ connectionString, application_name: 'aipdm-draft-delete-repository-admin' })
   await admin.connect()
+  if (apiSandboxId) {
+    const name = 'jenfu_local_'+apiSandboxId.replaceAll('-','_')
+    assert.match(name,/^jenfu_local_dev132_[a-f0-9]{16}$/)
+    await admin.query(`CREATE DATABASE "${name}"`)
+    await admin.query(`COMMENT ON DATABASE "${name}" IS 'ai-pdm.dev132-api-fixture.v1:${apiSandboxId}'`)
+    await admin.end()
+    connectionString = `postgresql://postgres@127.0.0.1:${port}/${name}`
+    admin = new Client({ connectionString, application_name:'aipdm-dev132-api-fixture-admin' })
+    await admin.connect()
+  }
   await admin.query(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
     CREATE ROLE jenfu_ai_pdm_runtime NOLOGIN;
     CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
@@ -590,6 +602,11 @@ try {
   const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
   await checkRecognitionHandoffPostgres(database, owner, published, allocationRepository)
   mark('DEV-132 native recognition restores divergent work, rejects drift, rolls back late failure and freezes source-only RD evidence')
+  if (apiSandboxId) {
+    const { checkDev132ApiAcceptance } = await import('./lib/dev132-api-acceptance.mjs')
+    await checkDev132ApiAcceptance({admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})
+    mark('DEV-132 signed local Principal session exercises actual Next API routes and isolated business readback')
+  }
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
 } catch (error) {

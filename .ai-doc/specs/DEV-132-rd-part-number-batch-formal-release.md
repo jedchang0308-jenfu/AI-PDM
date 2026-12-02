@@ -430,3 +430,13 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 現行聚焦測試 9 檔 80 案通過；另有原生 PostgreSQL 18 組通過，包含事件 Principal 讀回、受控來源晚綁、原始候選不變、移交歸屬快照、移除現行關聯後仍保留依據、後續編輯、重送及取消。辨識瀏覽器八種情境各於桌面／390 寬度執行，來源與移交交易使用隔離資料；HTTP transport／登入仍為 fixture，不能當作真實登入與 Next API 全鏈驗收。
 - 新增 fixture 的原始失敗已保留在本機測試紀錄；來源改為在圖版核准前綁定，依正式欄位型別與允許值建立，不停用受控資料保護。原 25 項產品驗收分母不變；下一步仍須完成真實 API／Principal 操作與 required CI。
 - 交付範圍更新：使用者已要求 DEV-132 完成後部署正式候選但不切流；其後另建獨立工作樹完成 DEV-133，僅地端交付。此授權不代表目前已完成產品驗收、部署或切流。
+- 此切片提交 `d0a71a314d51e8dafb4747b051237e84174cebcb`；planner v4 選定 application／authorization／database／recognition 等受影響範圍，執行 planner、database、authorization 三組，結果 LOCAL／PASS，證據 `output/qa/dev132-controlled-evidence/production-slice-d0a71a314d51-16240-1796220158039.json`。另一次目前來源的隔離建置通過（artifact／primary／cleanup 均 true），主資料指紋維持 `37eb1dba3d34a63bed3f68c96b5b1c311b4545722bb35d58e21ba352bff360d7`；未提交的其他任務 app 修改仍包含在本機建置中，不能當作 exact clean-commit 發布產物。兩次建置的容量租約皆已釋放。
+
+### 2026-12-02 實際登入、API 與工作區驗證
+
+- 新增 opt-in 入口：`DEV132_API_ACCEPTANCE=1` 搭配既有 `qc-draft-numbering-delete-repository-postgres.mjs`。同一 runner 建立有獨立名稱及 marker 的一次性資料庫，再啟動專用 Next dev 與無視窗 Edge；不使用 1020／1021、正式資料、正式帳戶或上游系統。固定本機測試管理員經原有安裝器與登入 API 簽發 session，沒有替換 Principal guard 或 command transaction。
+- 驗證通過：未登入建立拒絕、實際登入與核身、Drawing-only 建立後零 Part、相同 key 重送維持原工作、實際工作讀取、1440／390 寬度的真實工作區及提前領號；資料庫讀回僅一筆製造關聯。畫面可見品名改讀根號品名，工作區及新審核快照不再拿用途說明充當品名，舊快照不改寫。
+- 移交辨識輸入明示為 fixture；其後 GET、預覽 POST、移交 POST、相同 key 重送、實際 Part work 讀回與事件 Principal 皆經真實 HTTP／登入驗證。預覽零事件，成功後材質為 SUS304，來源候選仍未被改寫歸屬，重送沿用原事件。這是本機簽署身分與實際路由證據，沒有宣稱正式使用者、跨系統任用或原生 CAD 擷取已驗收。
+- 實際 API 找到並修正本機網址別名轉換的失效：領域路由已讀 POST body 後，驗證器再次用該 body 建立 Request，會拋 TypeError 並回 503。現在只在未消耗時獨立複製 body；已消耗時沿用方法與 header 驗證來源，不重送 body。兩種情況與偽造 Host 的回歸通過，暫時呼叫位置診斷已移除。與品名相關的三檔 60 案通過，affected ESLint 通過。
+- 測試環境套用既有 073／088／091／109 與固定測試管理員遷移，從正式 SQL 還原 Principal、catalog、sandbox metadata 的 runtime ACL，並讀回確認 runtime 無權更新自己的帳戶、active catalog 或目標 metadata。保留實際非空、外鍵及受控資料 guard，不以放寬權限掩蓋失敗。`DEV132_API_ACCEPTANCE` 預設不開啟，不改既有 DEV-127 fixture 預設路徑。
+- 本輪完整 runner 共 19 組通過；紀錄 `.tmp/dev132-api-acceptance-handoff.log`，畫面在 `output/playwright/dev132-api/`。每次測試的 Edge、Next 子程序與 port、建置暫存及 PostgreSQL 由 runner 清理，固定測試帳戶與隨機本機金鑰隨該次資料庫／profile 一起移除，容量租約已釋放。原 25 項分母不變，仍須收斂 exact-source CI 與部署候選驗證後才更新交付狀態。

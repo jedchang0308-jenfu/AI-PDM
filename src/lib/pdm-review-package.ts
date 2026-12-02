@@ -148,8 +148,10 @@ async function partAttachments(client: AsyncDatabaseClient, input: { companyId: 
 }
 
 async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId: string; drawingId: string; primary?: Pick<BuildInput, "companyId" | "workId"> }) : Promise<ReviewPackageWorkspaceSnapshot | null> {
-  const drawing = await client.queryOne<{ id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; part_root_id: string }>(
-    `SELECT id, drawing_number, purpose_code, purpose_description, part_root_id FROM drawings WHERE id = :drawingId AND company_id = :companyId`, input
+  const drawing = await client.queryOne<{ id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; core_name: string | null; part_root_id: string }>(
+    `SELECT drawing.id, drawing.drawing_number, drawing.purpose_code, drawing.purpose_description, drawing.part_root_id, root.core_name
+      FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
+      WHERE drawing.id = :drawingId AND drawing.company_id = :companyId`, input
   );
   if (!drawing) return null;
   const latest = await client.queryOne<{ id: string; revision: string; policy_snapshot_json: string | null }>(
@@ -193,7 +195,7 @@ async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId
   return {
     kind: "drawing",
     entityId: drawing.id,
-    identity: { code: drawing.drawing_number, name: drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
+    identity: { code: drawing.drawing_number, name: drawing.core_name?.trim() || drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
     revisionId,
     payload: payload as ReviewPackageWorkspaceSnapshot["payload"],
     baselinePayload: baselinePayload as ReviewPackageWorkspaceSnapshot["baselinePayload"],
@@ -272,7 +274,7 @@ async function buildMatrix(client: AsyncDatabaseClient, companyId: string, rootI
   };
 }
 
-type DrawingBatchRow = { id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null };
+type DrawingBatchRow = { id: string; drawing_number: string; purpose_code: string | null; purpose_description: string | null; core_name: string | null };
 type DrawingRevisionBatchRow = { id: string; drawing_id: string; revision: string; policy_snapshot_json: string | null };
 type DrawingWorkBatchRow = { proposed_payload: string | Record<string, unknown>; revision_id: string; target_label: string; drawing_id: string; predecessor_revision_id: string | null };
 async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { companyId: string; drawingIds: string[]; primary: BuildInput }) {
@@ -280,7 +282,9 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
   if (!ids.length) return new Map<string, ReviewPackageWorkspaceSnapshot>();
   const params = inParams("drawing", ids, { companyId: input.companyId });
   const [drawings, revisions] = await Promise.all([
-    client.query<DrawingBatchRow>(`SELECT id, drawing_number, purpose_code, purpose_description FROM drawings WHERE company_id = :companyId AND id IN (${inClause("drawing", ids)})`, params),
+    client.query<DrawingBatchRow>(`SELECT drawing.id, drawing.drawing_number, drawing.purpose_code, drawing.purpose_description, root.core_name
+      FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
+      WHERE drawing.company_id = :companyId AND drawing.id IN (${inClause("drawing", ids)})`, params),
     client.query<DrawingRevisionBatchRow>(`SELECT id, drawing_id, revision, policy_snapshot_json FROM drawing_revisions WHERE company_id = :companyId AND drawing_id IN (${inClause("drawing", ids)}) ORDER BY drawing_id, updated_at DESC, id DESC`, params)
   ]);
   const latestRevision = new Map<string, DrawingRevisionBatchRow>();
@@ -357,7 +361,7 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
     const recognition = revisionId ? recognitionProjections.get(`${id}:${revisionId}`) ?? null : null;
     result.set(id, {
       kind: "drawing", entityId: id,
-      identity: { code: drawing.drawing_number, name: drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
+      identity: { code: drawing.drawing_number, name: drawing.core_name?.trim() || drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
       revisionId, payload: payload as ReviewPackageWorkspaceSnapshot["payload"], baselinePayload: baselinePayload as ReviewPackageWorkspaceSnapshot["baselinePayload"], changeImpactRequired: impactProjection.changeImpactRequired, relatedParts: impactProjection.relatedParts, affectedParts: impactProjection.affectedParts, files, attachments: [],
       recognition: recognition ? sealRecognitionProjection(recognition) : null
     });

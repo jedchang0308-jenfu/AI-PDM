@@ -333,7 +333,10 @@ export class DrawingRevisionWorkService {
       canReturn: false
     } : interactionState;
     const [drawing, files, relationMatrix] = await Promise.all([
-      this.client.queryOne(`SELECT drawing_number AS code, purpose_code, purpose_description AS name FROM drawings WHERE id = :drawingId AND company_id = :companyId`, { drawingId: work.drawing_id, companyId: actor.companyId }),
+      this.client.queryOne(`SELECT drawing.drawing_number AS code, drawing.purpose_code,
+        COALESCE(NULLIF(TRIM(root.core_name), ''), drawing.purpose_description) AS name
+        FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
+        WHERE drawing.id = :drawingId AND drawing.company_id = :companyId`, { drawingId: work.drawing_id, companyId: actor.companyId }),
       this.client.query<DrawingWorkReadinessFileRow & { display_name: string; drawing_revision_id: string; current_revision_upload: number }>(`SELECT binding.file_binding_id AS id, file.source_file_asset_id, file.display_name, file.role,
           file.drawing_revision_id, file.is_primary, asset.file_name, asset.file_ext, asset.mime_type, asset.file_size,
           asset.content_hash,
