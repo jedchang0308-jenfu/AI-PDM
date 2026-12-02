@@ -2013,6 +2013,12 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-133-contextual-drawing-part-numbering"></a>
+
+- ◇ DEV-133 [交付點] [RD Contract Ready／待實作驗收] 建圖面與建料件的共用領號流程
+  - 目標：由使用者的建立目標決定產物，由來源決定所屬組與返回落點。新組一次配根號，既有組直接追加。
+  - 工程交接與七項待驗收案例見[開發文件](specs/DEV-133-contextual-drawing-part-numbering.md)。沿用 DEV-093 配號與 DEV-132 圖中領號能力，下一步為 RD 估工與入口整合設計。
+
 <a id="dev-132-rd-part-number-batch-formal-release"></a>
 
 - ◇ DEV-132 [交付點] [Human Decisions Confirmed／UI Baseline Approved／RD Contract Ready／Not Implemented] [P1] 研發提前領料號與正式圖料同批發布
