@@ -142,6 +142,11 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     const workRead=await request('/api/pdm/drawing-revision-works/'+encodeURIComponent(work.workId));
     assert.equal(workRead.result.data.readonly,false);
     assert.equal(workRead.result.data.identity.name,'DEV132 real API Drawing only');
+    // Compile/admit this real endpoint before the UI's bounded 10-second
+    // permission fetch. Next dev compilation is not production request latency.
+    const permissions=await request('/api/numbering/permissions');
+    assert.equal(permissions.result.actions['numbering.create'],true);
+    assert.equal(permissions.result.actions['numbering.link_variant'],true);
     browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
     const screenshots=path.join(root,'output/playwright/dev132-api');fs.mkdirSync(screenshots,{recursive:true});
     for(const width of [1440,390]) {

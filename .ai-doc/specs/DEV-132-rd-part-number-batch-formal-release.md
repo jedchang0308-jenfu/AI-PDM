@@ -440,3 +440,4 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - 實際 API 找到並修正本機網址別名轉換的失效：領域路由已讀 POST body 後，驗證器再次用該 body 建立 Request，會拋 TypeError 並回 503。現在只在未消耗時獨立複製 body；已消耗時沿用方法與 header 驗證來源，不重送 body。兩種情況與偽造 Host 的回歸通過，暫時呼叫位置診斷已移除。與品名相關的三檔 60 案通過，affected ESLint 通過。
 - 測試環境套用既有 073／088／091／109 與固定測試管理員遷移，從正式 SQL 還原 Principal、catalog、sandbox metadata 的 runtime ACL，並讀回確認 runtime 無權更新自己的帳戶、active catalog 或目標 metadata。保留實際非空、外鍵及受控資料 guard，不以放寬權限掩蓋失敗。`DEV132_API_ACCEPTANCE` 預設不開啟，不改既有 DEV-127 fixture 預設路徑。
 - 本輪完整 runner 共 19 組通過；紀錄 `.tmp/dev132-api-acceptance-handoff.log`，畫面在 `output/playwright/dev132-api/`。每次測試的 Edge、Next 子程序與 port、建置暫存及 PostgreSQL 由 runner 清理，固定測試帳戶與隨機本機金鑰隨該次資料庫／profile 一起移除，容量租約已釋放。原 25 項分母不變，仍須收斂 exact-source CI 與部署候選驗證後才更新交付狀態。
+- 精確提交 `39ad49398` 的乾淨工作樹建置及 FULL 32 組通過；API 畫面驗證初次遇到 Next dev 權限端點編譯 10.6 秒，超過產品既有 10 秒權限讀取期限，因此領號入口保持關閉。原始逾時保留於 `.tmp/dev132-clean-api.log`；runner 改在開啟畫面前，以真實登入請求完成權限端點編譯並確認建立／關聯權限。未拉長產品期限、預填前端權限、略過 API 或取消拒絕規則；該工作樹的 API 結果在重驗前仍為未通過。
