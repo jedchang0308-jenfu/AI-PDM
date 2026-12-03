@@ -427,6 +427,70 @@ test('ordinary abort producer and prepare certify the native released Principal 
   await assert.rejects(executeOwnerStage(result.input),/PREPARE_BASELINE_MISMATCH/)
 })
 
+function ordinaryPreCandidateAbortFixture() {
+  const h = ordinaryAbortFixture()
+  h.profile.migrations = { jobName: 'ai-pdm-prod-migration-runner' }
+  const { failed, objects, controlCore, ownerRun } = h
+  objects.delete(failed.paths.candidate)
+  objects.delete(failed.paths.entrypoint)
+  h.revisions.delete(failed.revision)
+  controlCore.candidateRevision = null
+  h.control()
+  ownerRun.createdAt = '2026-09-30T00:00:00Z'
+  ownerRun.updatedAt = '2026-09-30T00:05:00Z'
+  const facts = {
+    ...objects.get(failed.paths.terminal).value.facts,
+    failureSignal: { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' },
+    entrypointRecovery: { changed: false, result: 'NOT_REQUIRED' },
+  }
+  const rollback = failed.seal('rollback', {
+    ...facts, recoveryOrder: ['TRAFFIC_ROLLBACK', 'TAG_CLEANUP', 'ENTRYPOINT_BASELINE_RESTORE'],
+  }, failed.migrationAdmission.ref)
+  failed.seal('terminal', facts, rollback.ref)
+  const missingRevision = `${h.profile.target.serviceName}-${controlCore.inputFingerprint.slice(0, 12)}`
+  const getRevision = h.transport.getRevision
+  h.transport.getRevision = async (profile, name) => {
+    const revision = await getRevision(profile, name)
+    if (revision) return revision
+    throw Object.assign(new Error('Cloud Run revision not found'), { code: 'MISSING' })
+  }
+  return { h, missingRevision }
+}
+
+test('candidate baseline abort after a verified migration admits a fresh prepare against the released serving revision', async () => {
+  const { h } = ordinaryPreCandidateAbortFixture()
+  const previousControl = h.control().ref.sha256
+  const next = await ordinaryNextRelease(h)
+  const prepare = await executeOwnerStage(next.input)
+  const basis = prepare.value.facts.preActivationAbortBasis
+  assert.equal(basis.schemaVersion, 'ai-pdm.principal-pre-candidate-abort-basis.v1')
+  assert.equal(basis.previousRevision, previousRevision)
+  assert.deepEqual(basis.stageRefs.migrationAdmission, h.failed.migrationAdmission.ref)
+  assert.equal(basis.stageRefs.candidate, undefined)
+  assert.equal(h.objects.get('gs://'+bucket+'/control/active.json').ref.sha256, previousControl)
+})
+
+test('candidate baseline abort refuses stage receipts, a partially created revision, and uncertain provider readback', async () => {
+  for (const alter of [
+    ({ h }) => h.objects.set(h.failed.paths.candidate, h.failed.candidate),
+    ({ h, missingRevision }) => h.revisions.set(missingRevision, {}),
+    ({ h, missingRevision }) => {
+      const getRevision = h.transport.getRevision
+      h.transport.getRevision = (profile, name) => {
+        if (name === missingRevision) throw Object.assign(new Error('DENIED'), { code: 'DENIED' })
+        return getRevision(profile, name)
+      }
+    },
+    ({ h }) => { h.ownerRun.updatedAt = '2026-09-30T00:01:00Z' },
+  ]) {
+    const fixture = ordinaryPreCandidateAbortFixture()
+    const { h } = fixture
+    alter(fixture)
+    await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /DEV121_PREACTIVATION_CONTINUATION_INVALID|DENIED/)
+    assert.equal(h.calls.puts, 0)
+  }
+})
+
 test('applied-continuation refresh facade carries the exact owner run through real routine-authority validation',async()=>{
   const h=ordinaryAbortFixture(), originalReadOwnerRun=h.transport.readOwnerRun
   let ownerRunReads=0

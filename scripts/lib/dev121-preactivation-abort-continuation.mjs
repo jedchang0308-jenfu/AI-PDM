@@ -929,15 +929,12 @@ async function optionalOrdinaryStage(read, uri) {
 }
 // The same immutable ordinary stages are checked for the current abort and
 // the one allowed historical ordinary predecessor. Control is never an input.
-async function readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, paths, terminal, read }) {
-  const [prepare, migration, migrationAdmission, candidate, deployment, entry, rollback] = await Promise.all([
-    read(paths.prepare), read(paths.migrate), read(paths.migrationAdmission), read(paths.candidate),
-    read(paths.deployment), read(paths.entrypoint), read(paths.rollback),
+async function readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, paths, terminal, read, beforeCandidate = false }) {
+  const [prepare, migration, migrationAdmission, deployment, rollback] = await Promise.all([
+    read(paths.prepare), read(paths.migrate), read(paths.migrationAdmission), read(paths.deployment), read(paths.rollback),
   ])
   const prepareFacts = sealOrdinaryStage(prepare, 'prepare', intent, profile)
   const migrationAdmissionFacts = sealOrdinaryStage(migrationAdmission, 'migrate', intent, profile)
-  const candidateFacts = sealOrdinaryStage(candidate, 'candidate', intent, profile)
-  const entryFacts = sealOrdinaryStage(entry, 'entrypoint', intent, profile)
   const rollbackFacts = sealOrdinaryStage(rollback, 'rollback', intent, profile)
   const terminalFacts = sealOrdinaryStage(terminal, 'terminal', intent, profile)
   const repair = migration.value?.schemaVersion === 'aipdm.paused-app-repair-migration-association.v1'
@@ -955,19 +952,9 @@ async function readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, p
     || migrationAdmissionFacts.manifestSha256 !== intent.migrationManifestSha256
     || migrationAdmissionFacts.sourceRevision !== intent.sourceRevision
     || !same(migrationAdmissionFacts.migrationReceiptRef, migration.ref)
-    || !same(candidate.value.previousReceiptRef, migrationAdmission.ref)
-    || !same(candidateFacts.migrationAdmissionRef, migrationAdmission.ref)
-    || !same(candidateFacts.migrationReceiptRef, migration.ref)
-    || !same(candidateFacts.deploymentCapsuleRef, deployment.ref) || candidateFacts.previousRevision !== intent.previousRevision
-    || !traffic(candidateFacts.beforeTraffic, intent.previousRevision)
     || !same(deployment.value.releaseIntentRef, baselineIntentRef) || deployment.value.releaseIntentSha256 !== baselineIntentRef.sha256
     || deployment.value.ownerApplicationId !== profile.application.id || deployment.value.sourceRevision !== intent.sourceRevision
-    || deployment.value.deadlineAt !== intent.deadlineAt || candidateFacts.artifactDigest !== deployment.value.artifactDigest
-    || !same(entry.value.previousReceiptRef, candidate.ref) || entryFacts.canonicalOrigin !== profile.target.canonicalOrigin
-    || entryFacts.updateMask !== 'ingress,defaultUriDisabled,invokerIamDisabled'
-    || entryFacts.templateSha256Before !== entryFacts.templateSha256After || entryFacts.trafficSha256Before !== entryFacts.trafficSha256After
-    || !/^[a-f0-9]{64}$/u.test(entryFacts.templateSha256Before ?? '') || !/^[a-f0-9]{64}$/u.test(entryFacts.trafficSha256Before ?? '')
-    || !same(rollback.value.previousReceiptRef, entry.ref) || !same(terminal.value.previousReceiptRef, rollback.ref)
+    || deployment.value.deadlineAt !== intent.deadlineAt || !same(terminal.value.previousReceiptRef, rollback.ref)
     || terminalFacts.previousRevision !== intent.previousRevision || rollbackFacts.previousRevision !== intent.previousRevision
     || terminalFacts.databaseDisposition !== databaseDisposition || rollbackFacts.databaseDisposition !== databaseDisposition
     || !same(terminalFacts.migrationAdmissionRef, migrationAdmission.ref)
@@ -976,9 +963,34 @@ async function readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, p
     || !same(rollbackFacts.migrationEvidenceRef, migration.ref)
     || rollbackFacts.result !== 'PRE_ACTIVATION_ABORTED'
     || !same(terminalFacts.entrypointRecovery, rollbackFacts.entrypointRecovery)
-    || !['BASELINE_ALREADY_ACTIVE', 'BASELINE_RESTORED'].includes(rollbackFacts.entrypointRecovery?.result)
-    || rollbackFacts.entrypointRecovery.changed !== (rollbackFacts.entrypointRecovery.result === 'BASELINE_RESTORED')
     || !same(rollbackFacts.recoveryOrder, ['TRAFFIC_ROLLBACK', 'TAG_CLEANUP', 'ENTRYPOINT_BASELINE_RESTORE'])) fail()
+  const common = { prepare, migration, migrationAdmission, deployment, rollback, terminal,
+    prepareFacts, migrationAdmissionFacts, terminalFacts, repair, databaseDisposition, fingerprint }
+  if (beforeCandidate) {
+    if (repair || prepareFacts.preActivationAbortBasis
+      || migration.value.applied !== 0 || !Number.isSafeInteger(migration.value.ledgerCount)
+      || migration.value.ledgerCount < 1 || migration.value.replayed !== migration.value.ledgerCount
+      || !same(rollbackFacts.failureSignal, terminalFacts.failureSignal)
+      || !same(terminalFacts.entrypointRecovery, { changed: false, result: 'NOT_REQUIRED' })
+      || !same(rollback.value.previousReceiptRef, migrationAdmission.ref)) fail()
+    await assertAbsentStages(read, paths, ['candidate', 'entrypoint', 'verify', 'decision', 'activate', 'canonical', 'finalize'])
+    return { ...common, optionalRefs: { migrationAdmission: migrationAdmission.ref } }
+  }
+  const [candidate, entry] = await Promise.all([read(paths.candidate), read(paths.entrypoint)])
+  const candidateFacts = sealOrdinaryStage(candidate, 'candidate', intent, profile)
+  const entryFacts = sealOrdinaryStage(entry, 'entrypoint', intent, profile)
+  if (!same(candidate.value.previousReceiptRef, migrationAdmission.ref)
+    || !same(candidateFacts.migrationAdmissionRef, migrationAdmission.ref)
+    || !same(candidateFacts.migrationReceiptRef, migration.ref)
+    || !same(candidateFacts.deploymentCapsuleRef, deployment.ref) || candidateFacts.previousRevision !== intent.previousRevision
+    || !traffic(candidateFacts.beforeTraffic, intent.previousRevision) || candidateFacts.artifactDigest !== deployment.value.artifactDigest
+    || !same(entry.value.previousReceiptRef, candidate.ref) || entryFacts.canonicalOrigin !== profile.target.canonicalOrigin
+    || entryFacts.updateMask !== 'ingress,defaultUriDisabled,invokerIamDisabled'
+    || entryFacts.templateSha256Before !== entryFacts.templateSha256After || entryFacts.trafficSha256Before !== entryFacts.trafficSha256After
+    || !/^[a-f0-9]{64}$/u.test(entryFacts.templateSha256Before ?? '') || !/^[a-f0-9]{64}$/u.test(entryFacts.trafficSha256Before ?? '')
+    || !same(rollback.value.previousReceiptRef, entry.ref)
+    || !['BASELINE_ALREADY_ACTIVE', 'BASELINE_RESTORED'].includes(rollbackFacts.entrypointRecovery?.result)
+    || rollbackFacts.entrypointRecovery.changed !== (rollbackFacts.entrypointRecovery.result === 'BASELINE_RESTORED')) fail()
   await assertAbsentStages(read, paths, ['activate', 'canonical', 'finalize'])
   const verify = await optionalOrdinaryStage(read, paths.verify)
   const decision = await optionalOrdinaryStage(read, paths.decision)
@@ -1005,9 +1017,7 @@ async function readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, p
       || facts.candidateRevision !== candidateFacts.candidateRevision || facts.artifactDigest !== candidateFacts.artifactDigest) fail()
     optionalRefs.decision = decision.ref
   }
-  return { prepare, migration, migrationAdmission, candidate, deployment, entry, rollback, terminal,
-    prepareFacts, migrationAdmissionFacts, candidateFacts,
-    terminalFacts, repair, databaseDisposition, fingerprint, verify, decision, optionalRefs }
+  return { ...common, candidate, entry, candidateFacts, verify, decision, optionalRefs }
 }
 function assertOrdinaryOwnerWindow(evidence, run) {
   if (!evidence.verify && !evidence.decision) return
@@ -1024,7 +1034,7 @@ async function readOrdinaryAbortObservation({ profile, transport, baselineIntent
   const failed = await transport.readOwnerSourceProof({ profile, sourceRevision: intent.sourceRevision,
     refs: { prepare: evidence.prepare.ref, migrate: evidence.migration.ref, terminal: null }, verifyProvider })
   assertOrdinarySourceProof(failed.proof, intent, baselineIntentRef, evidence.repair ? 'migration_evidence_only' : 'migration_only', profile)
-  if (failed.proof.artifactDigest !== evidence.candidateFacts.artifactDigest
+  if (failed.proof.artifactDigest !== evidence.deployment.value.artifactDigest
     || failed.proof.prepare?.ref !== evidence.prepare.ref.uri || failed.proof.prepare.sha256 !== evidence.prepare.ref.sha256
     || failed.proof.migrate?.ref !== evidence.migration.ref.uri || failed.proof.migrate.sha256 !== evidence.migration.ref.sha256
     || (verifyProvider && (failed.provider?.status !== 'BUILD_IMAGE_VERIFIED'
@@ -1047,7 +1057,9 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
     return readPrebuildAbort({ profile, transport, baselineIntentRef, intent, paths, terminal, terminalFacts, control, service, read, seal, verifyProvider,
       postAbortLedgerReadbackRef, principalOnlyFenceRef, principalOnlyRecovery })
   }
-  const evidence = await readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, paths, terminal, read })
+  const beforeCandidate = terminalFacts.databaseDisposition === 'FORWARD_APPLIED'
+    && same(terminalFacts.failureSignal, { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' })
+  const evidence = await readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, paths, terminal, read, beforeCandidate })
   const { prepare, migration, candidate, deployment, entry, rollback, prepareFacts, candidateFacts, repair, fingerprint, optionalRefs } = evidence
   const anchor = await transport.readJson(intent.baselineIntentRef, bucket, ['receipts'])
   const keys = ['schemaVersion', 'inputFingerprint', 'ownerApplicationId', 'service', 'controlBucket', 'releaseId', 'sourceRevision',
@@ -1060,7 +1072,7 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
     || control.result !== 'PRE_ACTIVATION_ABORTED' || control.inputFingerprint !== fingerprint
     || control.ownerApplicationId !== profile.application.id || control.service !== profile.target.serviceName || control.controlBucket !== bucket
     || control.releaseId !== intent.releaseId || control.sourceRevision !== intent.sourceRevision || control.sourceLockSha256 !== intent.sourceLockRef.sha256
-    || control.previousRevision !== intent.previousRevision || control.candidateRevision !== candidateFacts.candidateRevision
+    || control.previousRevision !== intent.previousRevision || control.candidateRevision !== (candidateFacts?.candidateRevision ?? null)
     || control.candidateRevision === intent.previousRevision || !/^[1-9][0-9]*$/u.test(runId)
     || control.deadlineAt !== intent.deadlineAt || !Number.isFinite(Date.parse(control.deadlineAt))
     || !Number.isFinite(Date.parse(control.leaseExpiresAt)) || Date.parse(control.leaseExpiresAt) >= Date.now()) fail()
@@ -1069,6 +1081,7 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
     || run.event !== 'workflow_dispatch' || run.headSha !== intent.sourceRevision) fail()
   assertOrdinaryOwnerWindow(evidence, run)
   const failed = await readOrdinaryAbortObservation({ profile, transport, baselineIntentRef, intent, evidence, verifyProvider })
+  if (beforeCandidate) currentMigrationBinding({ profile, intent, paths, migration, deployment, run, failed })
   if ((failed.proof?.databaseDisposition === 'HISTORICAL_EVIDENCE_REUSED') !== repair) fail()
   if (repair) {
     if (failed.proof.migrationVerified !== false || failed.proof.databaseLiveState !== 'UNKNOWN' || failed.proof.currentDatabaseReadPerformed !== false || failed.proof.evidenceScope !== 'MIGRATION_INPUT_EQUIVALENT_NO_EXECUTION') fail()
@@ -1098,7 +1111,7 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
         const graph = await readAiPdmObservationInputs(observation.proof)
         if (!graph.repair && !graph.appliedMigrationOnly) fail()
       }
-      if (failed.proof.artifactDigest !== candidateFacts.artifactDigest || released.proof.candidateRevision !== intent.previousRevision
+      if (released.proof.candidateRevision !== intent.previousRevision
         || (verifyProvider && [failed, released].some(row => row.provider?.status !== 'BUILD_IMAGE_VERIFIED'
           || row.provider.sourceRevision !== row.proof.sourceRevision || row.provider.artifactDigest !== row.proof.artifactDigest))
         || !same(anchorPrepare.value.facts?.prerequisiteRefs?.runtimeConfig, anchorIntent.runtimeConfigRef)
@@ -1127,15 +1140,18 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
         invokerIamDisabled: value.invokerIamDisabled === true, uri: value.uri, urls: [...(value.urls ?? [])].sort() })
       if (!same(entrySnapshot(service), entrySnapshot(prepareFacts.entrypointBaseline))) fail()
       transport.assertCanonicalEntrypoint(profile, service)
-      const [retainedRevision, candidateRevision] = await Promise.all([
-        transport.getRevision(profile, intent.previousRevision), transport.getRevision(profile, candidateFacts.candidateRevision),
-      ])
+      const retainedRevision = await transport.getRevision(profile, intent.previousRevision)
       const readyImage = (revision, name, image) => revision?.name === `${service.name}/revisions/${name}`
         && revision.conditions?.find(row => row.type === 'Ready')?.state === 'CONDITION_SUCCEEDED'
         && revision.containers?.filter(row => row.name === profile.runtime.containerName).length === 1
         && revision.containers.find(row => row.name === profile.runtime.containerName).image === image
-      if (!readyImage(retainedRevision, intent.previousRevision, released.proof.artifactDigest)
-        || !readyImage(candidateRevision, candidateFacts.candidateRevision, failed.proof.artifactDigest)) fail()
+      if (!readyImage(retainedRevision, intent.previousRevision, released.proof.artifactDigest)) fail()
+      if (beforeCandidate) {
+        await assertMissing(revision => transport.getRevision(profile, revision), `${profile.target.serviceName}-${fingerprint.slice(0, 12)}`)
+      } else {
+        const candidateRevision = await transport.getRevision(profile, candidateFacts.candidateRevision)
+        if (!readyImage(candidateRevision, candidateFacts.candidateRevision, failed.proof.artifactDigest)) fail()
+      }
       const retainedEnvironment = retainedRevision.containers.find(row => row.name === profile.runtime.containerName).env ?? []
       if (new Set(retainedEnvironment.map(row => row.name)).size !== retainedEnvironment.length
         || Object.entries(principalModes).some(([name, value]) => retainedEnvironment.find(row => row.name === name)?.value !== value)) fail()
@@ -1146,9 +1162,11 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
           || !same(basis.scaling, service.scaling) || basis.retainedEnvironmentSha256 !== sha256(canonicalize(retainedEnvironment))) fail()
       }
       return { kind: 'PRINCIPAL_ORDINARY_ABORT', currentActiveRevision: intent.previousRevision, result: 'PRE_ACTIVATION_ABORTED',
-        authorityBasis: { schemaVersion: 'ai-pdm.principal-ordinary-abort-basis.v1', failedIntentRef: baselineIntentRef,
+        authorityBasis: { schemaVersion: beforeCandidate ? 'ai-pdm.principal-pre-candidate-abort-basis.v1' : 'ai-pdm.principal-ordinary-abort-basis.v1',
+          failedIntentRef: baselineIntentRef,
           releasedIntentRef, failedProof: failed.proof, releasedProof: released.proof,
-          stageRefs: { prepare: prepare.ref, migration: migration.ref, candidate: candidate.ref, deployment: deployment.ref, entrypoint: entry.ref,
+          stageRefs: { prepare: prepare.ref, migration: migration.ref, deployment: deployment.ref,
+            ...(candidate && { candidate: candidate.ref, entrypoint: entry.ref }),
             rollback: rollback.ref, terminal: terminal.ref, runtimeConfig: anchorRuntime.ref, ...optionalRefs },
           controlSha256, inputFingerprint: fingerprint, ownerRunRef: control.ownerRunRef, serviceUid: service.uid,
           previousRevision: intent.previousRevision, retainedArtifactDigest: released.proof.artifactDigest,
