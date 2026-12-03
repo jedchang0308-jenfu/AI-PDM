@@ -24,11 +24,18 @@ const traceFile=path.join(base,'pdm-query-trace.jsonl'),contexts=[],measurementR
 const save=async(file,value)=>fs.writeFile(path.join(folder,file),JSON.stringify(value,null,2),{mode:0o600})
 const trace=async()=>{const data=await fs.readFile(traceFile,'utf8').catch(e=>{if(e.code==='ENOENT')return '';throw e});return data.trim()?data.trim().split('\n').map(JSON.parse):[]}
 const stats=rows=>({effective:rows.filter(r=>r.kind==='effective-authority').length,upstreamSql:rows.filter(r=>r.kind==='upstream-sql'||r.kind==='effective-authority').length,upstreamHttp:rows.filter(r=>r.kind==='upstream-http').length,localSql:rows.filter(r=>r.kind==='local-sql').length})
+async function liveWorkerPid(){
+ try{
+  const owner=await promisify(execFile)('powershell.exe',['-NoProfile','-Command','(Get-NetTCPConnection -LocalPort 12020 -State Listen).OwningProcess | ConvertTo-Json -Compress'],{windowsHide:true,timeout:10000})
+  const raw=JSON.parse(owner.stdout),ids=[...new Set(Array.isArray(raw)?raw:[raw])]
+  if(ids.length!==1||!Number.isInteger(ids[0])||ids[0]<1)throw new Error()
+  return ids[0]
+ }catch{throw new Error('NOT_RUN_SERVER_WORKER_NOT_READY')}
+}
 async function measured(action,{login=false,drain}={}){
  const before=await trace();if(!before.some(r=>r.kind==='hook-ready'))throw new Error('NOT_RUN_MEASUREMENT_NOT_ENABLED')
  const hookHash=createHash('sha256').update(await fs.readFile(path.join(helperRoot,'pdm-call-trace.mjs'))).digest('hex')
- const owner=await promisify(execFile)('powershell.exe',['-NoProfile','-Command','(Get-NetTCPConnection -LocalPort 12020 -State Listen).OwningProcess | ConvertTo-Json -Compress'],{windowsHide:true,timeout:10000})
- const workerPid=JSON.parse(owner.stdout);if(!before.some(r=>r.kind==='hook-ready'&&r.pid===workerPid&&r.hookSha256===hookHash))throw new Error('NOT_RUN_ACTUAL_WORKER_HOOK_NOT_READY')
+ const workerPid=await liveWorkerPid();if(!before.some(r=>r.kind==='hook-ready'&&r.pid===workerPid&&r.hookSha256===hookHash))throw new Error('NOT_RUN_ACTUAL_WORKER_HOOK_NOT_READY')
  const functionBefore=await captureFunctionCounts(),value=await action()
  const actionEvidence=path.join(base,'window-'+windowId+'-'+phase+'-action-'+Date.now()+'.json')
  await fs.writeFile(actionEvidence,JSON.stringify({phase,windowId,status:'ACTION_RESULT_CAPTURED_NOT_ACCEPTANCE_PASS',value},null,2),{flag:'wx'});measurementReceipts.push(actionEvidence)
@@ -37,9 +44,12 @@ async function measured(action,{login=false,drain}={}){
  // counters; positive control must then be physically visible, never inferred.
  await new Promise(resolve=>setTimeout(resolve,1300));if(drain)await drain()
  const functionAfter=await captureFunctionCounts(),deltas=functionDelta(functionBefore,functionAfter)
- const rows=(await trace()).slice(before.length),counts=stats(rows)
+ const all=await trace(),rows=all.slice(before.length),counts=stats(rows),workerPidAfter=await liveWorkerPid()
+ const sourcePids=[...new Set(rows.filter(row=>row.kind.endsWith('sql')||row.kind==='effective-authority').map(row=>row.pid))]
+ const countsByPid=sourcePids.map(pid=>({pid,...stats(rows.filter(row=>row.pid===pid))}))
  const countEvidence=path.join(base,'window-'+windowId+'-'+phase+'-counts-'+Date.now()+'.json')
- await fs.writeFile(countEvidence,JSON.stringify({phase,windowId,status:'OBSERVED_COUNTS_BEFORE_ASSERTIONS',counts,workerPid,hookHash,functionBeforeAt:functionBefore.at,functionAfterAt:functionAfter.at,nestedFunctionDeltas:deltas.filter(row=>row.calls)},null,2),{flag:'wx'});measurementReceipts.push(countEvidence)
+ await fs.writeFile(countEvidence,JSON.stringify({phase,windowId,status:'OBSERVED_COUNTS_BEFORE_ASSERTIONS',counts,workerPid,workerPidAfter,countsByPid,hookHash,functionBeforeAt:functionBefore.at,functionAfterAt:functionAfter.at,nestedFunctionDeltas:deltas.filter(row=>row.calls)},null,2),{flag:'wx'});measurementReceipts.push(countEvidence)
+ if(workerPidAfter!==workerPid||sourcePids.some(pid=>!before.some(r=>r.kind==='hook-ready'&&r.pid===pid&&r.hookSha256===hookHash)))throw new Error('NOT_RUN_SERVER_GENERATION_CHANGED')
  assert.equal(counts.effective,login?1:0,'effective permission resolutions')
  if(login){
   const effective=deltas.filter(row=>row.schema==='orgmaster_contract'&&row.name==='read_ai_pdm_principal_effective_grants_v6').reduce((sum,row)=>sum+row.calls,0)
@@ -48,7 +58,7 @@ async function measured(action,{login=false,drain}={}){
   assert.equal(counts.upstreamSql,0,'general upstream authorization SQL');assert.equal(counts.upstreamHttp,0,'general upstream HTTP');assert(counts.localSql>0,'PG hook must observe the protected operations')
   assert.equal(deltas.reduce((sum,row)=>sum+row.calls,0),0,'nested upstream-capable SQL function calls')
  }
- return {value,counts,workerPid,hookHash,nestedFunctionDeltas:deltas.filter(row=>row.calls),functionBeforeAt:functionBefore.at,functionAfterAt:functionAfter.at,traceStart:before.length,traceEnd:before.length+rows.length}
+ return {value,counts,workerPid,workerPidAfter,countsByPid,hookHash,nestedFunctionDeltas:deltas.filter(row=>row.calls),functionBeforeAt:functionBefore.at,functionAfterAt:functionAfter.at,traceStart:before.length,traceEnd:before.length+rows.length}
 }
 async function context(file){const ctx=await request.newContext({storageState:file,timeout:30000});contexts.push(ctx);return ctx}
 async function call(ctx,url,{method='GET',data,headers={}}={}){
