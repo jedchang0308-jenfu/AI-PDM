@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:net'
+import pg from 'pg'
+import { installDev127ConsumerFixture } from './lib/dev127-consumer-postgres-fixture.mjs'
+
+const temporary=mkdtempSync(join(tmpdir(),'pdm-dev021-'))
+const data=join(temporary,'cluster'), bin='C:/Program Files/PostgreSQL/18/bin'
+const port=await new Promise((resolve,reject)=>{
+  const server=createServer();server.once('error',reject)
+  server.listen(0,'127.0.0.1',()=>{const port=server.address().port;server.close(()=>resolve(port))})
+})
+function run(name,args) {
+  const result=spawnSync(join(bin,name+'.exe'),args,{windowsHide:true,encoding:'utf8',
+    stdio:name==='pg_ctl'?'ignore':'pipe'})
+  assert.equal(result.status,0,result.stderr || result.stdout)
+}
+let started=false, owner, admin
+const checks=[]
+try {
+  run('initdb',['-D',data,'-A','trust','-U','postgres','--no-locale','-E','UTF8'])
+  run('pg_ctl',['-D',data,'-l',join(temporary,'pg.log'),'-o',`-h 127.0.0.1 -p ${port} -c shared_buffers=16MB`,'-w','start'])
+  started=true
+  console.log(JSON.stringify({project:process.cwd(),purpose:'DEV-021 standalone native session component',
+    port,cluster:data,cleanup:'close clients, stop exact cluster, remove task directory'}))
+  admin=new pg.Client({host:'127.0.0.1',port,user:'postgres',database:'postgres'})
+  await admin.connect()
+  await admin.query('CREATE DATABASE jenfu_local_dev021_component')
+  owner=new pg.Client({host:'127.0.0.1',port,user:'postgres',database:'jenfu_local_dev021_component'})
+  await owner.connect()
+  await owner.query(`CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
+    CREATE ROLE jenfu_ai_pdm_runtime LOGIN;
+    CREATE ROLE jenfu_platform_runtime NOLOGIN; CREATE ROLE jenfu_orgmaster_runtime NOLOGIN;
+    CREATE ROLE jenfu_r1_verifier NOLOGIN;`)
+  await installDev127ConsumerFixture(owner,{installConsumer:false})
+  await owner.query(`ALTER TABLE ai_pdm_core.users ADD COLUMN display_name text,ADD COLUMN email text,
+    ADD COLUMN password_hash text,ADD COLUMN role text,ADD COLUMN account_status text,ADD COLUMN system_role_enabled integer;
+    ALTER TABLE ai_pdm_core.principal_accounts ADD COLUMN minimum_assurance text DEFAULT 'aal1';
+    ALTER TABLE ai_pdm_core.principal_session_records ADD COLUMN assurance_policy_hash text,
+      ADD COLUMN permission_snapshot jsonb,ADD COLUMN revoke_reason text;
+    GRANT SELECT ON ai_pdm_core.users,ai_pdm_core.principal_accounts TO jenfu_ai_pdm_runtime;
+    GRANT SELECT,INSERT,UPDATE ON ai_pdm_core.principal_session_records TO jenfu_ai_pdm_runtime;`)
+  const consumer=readFileSync(new URL('../db/postgres/096_dev127_platform_super_admin_consumer.sql',import.meta.url),'utf8')
+  await owner.query(consumer.slice(consumer.indexOf('CREATE VIEW ai_pdm_contract.v_application_role_catalog_v3'),
+    consumer.indexOf('-- Source-protected installation command:')))
+  await owner.query('GRANT SELECT ON ai_pdm_contract.v_application_role_catalog_v3 TO jenfu_ai_pdm_runtime')
+  await owner.query("CREATE TABLE ai_pdm_core.role_priority_versions(status text); INSERT INTO ai_pdm_core.role_priority_versions VALUES('active')")
+  const revocation=readFileSync(new URL('../db/postgres/104_dev121_principal_session_revocation.sql',import.meta.url),'utf8')
+  await owner.query(revocation.slice(revocation.indexOf('CREATE FUNCTION ai_pdm_core.lock_principal_session_catalog_v1'),
+    revocation.indexOf('CREATE FUNCTION ai_pdm_core.revoke',revocation.indexOf('CREATE FUNCTION ai_pdm_core.lock_principal_session_catalog_v1'))))
+  const installed=spawnSync(process.execPath,['scripts/install-local-host-people.mjs'],{encoding:'utf8',windowsHide:true,
+    env:{...process.env,PDM_LOCAL_HOST_INSTALL_URL:`postgresql://postgres@127.0.0.1:${port}/jenfu_local_dev021_component`}})
+  assert.equal(installed.status,0,installed.stderr)
+  Object.assign(process.env,{NODE_ENV:'development',PDM_LOCAL_HOST_MODE:'standalone',
+    PDM_DB_PROVIDER:'postgres',PDM_POSTGRES_URL:`postgresql://jenfu_ai_pdm_runtime:test@127.0.0.1:${port}/jenfu_local_dev021_component`,
+    PDM_PUBLIC_BASE_URL:'http://localhost:12021',PDM_SESSION_REVOCATION_ENABLED:'1',PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED:'1',
+    PDM_SESSION_ISSUER:'pdm-component',PDM_SESSION_AUDIENCE:'ai-pdm',PDM_SESSION_CURRENT_KEY_ID:'component',
+    PDM_SESSION_CURRENT_SECRET:'c'.repeat(43),PDM_POSTGRES_POOLER_MODE:'off'})
+  const local=await import('../src/lib/local-host.ts')
+  const http=await import('../src/lib/jenfu-principal-http.ts')
+  const guard=await import('../src/lib/jenfu-principal-request-guard.ts')
+  const permissions=await import('../src/lib/jenfu-principal-permission-service.ts')
+  globalThis.fetch=()=>{throw new Error('CENTRAL_DISABLED')}
+  const request=(token='',method='POST')=>new Request('http://localhost:12021/api/auth/local-host',{method,
+    headers:{origin:'http://localhost:12021',...(token?{cookie:local.localHostSessionCookie(token).split(';')[0]}:{})}})
+  const token=await local.loginLocalHost(request(),'engineer')
+  const input=await http.principalRequestInput(token,request(token,'GET'))
+  await guard.withVerifiedJenfuPrincipalRequest(input,async(tx,actor)=>{
+    const decisions=await permissions.evaluatePrincipalResourcePermissionsInSnapshot(tx,actor,[
+      {permissionKind:'action',permissionCode:'numbering.workspace.update',resourceGroup:'drawing'}
+    ],{workspaceCode:'company-jenfu'})
+    assert.equal(decisions[0].allowed,true)
+    const foreign=await permissions.evaluatePrincipalResourcePermissionsInSnapshot(tx,actor,[
+      {permissionKind:'action',permissionCode:'numbering.workspace.update',resourceGroup:'drawing'}
+    ],{workspaceCode:'another-company'})
+    assert.equal(foreign[0].allowed,false)
+  })
+  checks.push('native-login-reload-role-company-scope-central-disabled')
+  await owner.query("UPDATE ai_pdm_core.local_host_test_people SET active=false WHERE id='engineer'")
+  await assert.rejects(guard.withVerifiedJenfuPrincipalRequest(input,async()=>true),{code:'auth_session_invalid'})
+  await assert.rejects(local.loginLocalHost(request(),'engineer'),/LOCAL_HOST_PERSON_DISABLED/)
+  checks.push('assignment-change-revokes-native-session-and-disabled-person-denied')
+  const adminToken=await local.loginLocalHost(request(),'administrator')
+  assert.equal((await local.logoutLocalHost(request(adminToken))).status,200)
+  const adminInput=await http.principalRequestInput(adminToken,request(adminToken,'GET'))
+  await assert.rejects(guard.withVerifiedJenfuPrincipalRequest(adminInput,async()=>true),{code:'auth_session_invalid'})
+  checks.push('administrator-native-login-logout-revocation')
+  console.log(JSON.stringify({status:'PASS',checks,environment:'disposable PostgreSQL component, synthetic catalog',
+    productDrawingAndAttachmentJourney:'NOT_RUN'}))
+} finally {
+  const {closeAsyncDatabaseClient}=await import('../src/lib/db-async-provider.ts')
+  await closeAsyncDatabaseClient()
+  await owner?.end()
+  await admin?.end()
+  if(started) run('pg_ctl',['-D',data,'-m','fast','-w','stop'])
+  const evidence={checks,clusterStopped:true,taskDirectory:temporary}
+  writeFileSync('.tmp/dev021-postgres-component-result.json',JSON.stringify(evidence,null,2))
+  if(!temporary.startsWith(join(tmpdir(),'pdm-dev021-'))) throw new Error('CLEANUP_TARGET_INVALID')
+  rmSync(temporary,{recursive:true,force:true})
+}

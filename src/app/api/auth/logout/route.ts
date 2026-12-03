@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { localHostMode, logoutLocalHost } from "@/lib/local-host";
 import { createAuditLogAsync } from "@/lib/audit-async";
 import { createFirebaseHostingLogoutCookie, createLogoutCookie, getSessionCookieToken } from "@/lib/auth";
 import { getAuthMode, getJenfuPlatformAuthMode } from "@/lib/auth-config";
@@ -20,6 +21,10 @@ import { canonicalLocalSandboxRequest } from "@/lib/auth/local-sandbox-request";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  if (localHostMode()) {
+    try { return await logoutLocalHost(request); }
+    catch { return NextResponse.json({ code: "local_host_logout_failed" }, { status: 403 }); }
+  }
   if (isLocalTestAdminRequested()) {
     try { return await logoutLocalTestAdmin(request); }
     catch (error) {

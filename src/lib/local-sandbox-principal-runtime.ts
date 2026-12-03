@@ -4,6 +4,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
   assertFixtureEnvelope,
+  assertLocalSandboxRequest,
   canonicalJson,
   constantEquals,
   contractDigest,
@@ -19,6 +20,7 @@ import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async
 import { hashJenfuPrincipalSessionId, JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import type { PlatformSessionKeyRing } from "@/lib/platform-session-v2";
 import { createLocalListenerVerifier } from "./auth/local-sandbox-listener.mjs";
+import { canonicalLocalSandboxRequest } from "@/lib/auth/local-sandbox-request";
 import { validateLocalSandboxResetTarget } from "./local-sandbox-reset-target.mjs";
 import { JENFU_PRINCIPAL_SESSION_CONTRACT_VERSION } from "@/lib/jenfu-principal-session";
 import {
@@ -534,6 +536,29 @@ export function createLocalPrincipalSessionKeyRing(profile: Pick<LocalRuntimePro
 
 function bindingPorts(database: AsyncDatabaseClient): LocalSandboxPrincipalBindingPort {
   return new LocalSandboxPrincipalBindingRepository(database);
+}
+
+/** Daily authenticated requests use the production Session guard below this boundary.
+ * Keep the development/cloud exclusion and actual local database binding, but do
+ * not make ordinary reads depend on fixture/reset/listener/Platform conformance.
+ * The full loader remains for login and explicit cross-system contract tests.
+ */
+export async function getLocalSandboxPrincipalRequestRuntime(request: Request,
+  environment: Record<string, string | undefined> = process.env) {
+  if (!localLaneEnabled(environment)) fail("LOCAL_SANDBOX_DISABLED");
+  const profile = await readProfile(environment);
+  const config = assertEnvironmentMatches(profile, environment);
+  assertLocalSandboxRequest(canonicalLocalSandboxRequest(request, config), config, {
+    browserMutation: !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase()),
+    listenAddress: config.bindHost,
+  });
+  const database = getAsyncDatabaseClient();
+  if (database.kind !== "postgres") fail("LOCAL_SANDBOX_STORE_UNAVAILABLE");
+  const connection = await database.queryOne<{ database_name: string; runtime_role: string; server_address: string }>(
+    "SELECT current_database() AS database_name,current_user AS runtime_role,host(inet_server_addr()) AS server_address");
+  if (connection?.database_name !== config.databaseName || connection.runtime_role !== config.runtimeRole ||
+    !isLoopbackHost(connection.server_address)) fail("LOCAL_SANDBOX_STORE_TARGET_MISMATCH");
+  return { config, database, keyRing: createLocalPrincipalSessionKeyRing(profile) };
 }
 
 export async function getLocalSandboxPrincipalRuntime(environment: Record<string, string | undefined> = process.env): Promise<LocalSandboxPrincipalRuntime> {

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { getLocalSandboxPrincipalRuntime } from "./local-sandbox-principal-runtime";
+import { getLocalSandboxPrincipalRuntime, getLocalSandboxPrincipalRequestRuntime } from "./local-sandbox-principal-runtime";
 
 const boundary = vi.hoisted(() => ({ listener: vi.fn(), database: vi.fn() }));
 vi.mock("./auth/local-sandbox-listener.mjs", () => ({ createLocalListenerVerifier: () => boundary.listener }));
@@ -37,6 +37,35 @@ it.each(["integrated", "standalone"] as const)("loads a fixed shared-daily profi
     expect(boundary.listener).toHaveBeenCalledWith(expect.objectContaining({ mode, origin: environment.JENFU_LOCAL_SANDBOX_ORIGIN,
       platformOrigin: environment.JENFU_LOCAL_SANDBOX_PLATFORM_ORIGIN }));
     expect(boundary.database).not.toHaveBeenCalled();
+    boundary.listener.mockClear();
+    const queryOne = vi.fn().mockResolvedValue({ database_name: "jenfu_local_shared_daily",
+      runtime_role: "local_runtime", server_address: "127.0.0.1" });
+    boundary.database.mockReturnValue({ kind: "postgres", queryOne });
+    const request = new Request(`${environment.JENFU_LOCAL_SANDBOX_ORIGIN}/api/numbering/permissions`);
+    // No fixtures.json or target metadata exists. Daily requests need the
+    // shared Session guard and actual local DB binding, not conformance state.
+    const daily = await getLocalSandboxPrincipalRequestRuntime(request, environment);
+    expect(daily.config.mode).toBe(mode);
+    expect(queryOne).toHaveBeenCalledTimes(1);
+    expect(boundary.listener).not.toHaveBeenCalled();
+    for (const connection of [
+      { database_name: "production", runtime_role: "local_runtime", server_address: "127.0.0.1" },
+      { database_name: "jenfu_local_shared_daily", runtime_role: "formal_runtime", server_address: "127.0.0.1" },
+      { database_name: "jenfu_local_shared_daily", runtime_role: "local_runtime", server_address: "10.0.0.5" },
+    ]) {
+      queryOne.mockResolvedValueOnce(connection);
+      await expect(getLocalSandboxPrincipalRequestRuntime(request, environment)).rejects.toThrow("LOCAL_SANDBOX_STORE_TARGET_MISMATCH");
+    }
+    queryOne.mockClear();
+    for (const forbidden of [{ NODE_ENV: "production" }, { K_SERVICE: "ai-pdm-prod" },
+      { JENFU_IDENTITY_ISSUER: "https://production.example.test" }]) {
+      await expect(getLocalSandboxPrincipalRequestRuntime(request, { ...environment, ...forbidden })).rejects.toThrow("LOCAL_SANDBOX_FORMAL_AUTH_FORBIDDEN");
+    }
+    expect(queryOne).not.toHaveBeenCalled();
+    await expect(getLocalSandboxPrincipalRequestRuntime(new Request("http://external.example.test/api/numbering/permissions"), environment)).rejects.toThrow();
+    await expect(getLocalSandboxPrincipalRequestRuntime(new Request(`${environment.JENFU_LOCAL_SANDBOX_ORIGIN}/api/test`,
+      { method: "POST", headers: { origin: "https://external.example.test" } }), environment)).rejects.toThrow();
+    expect(queryOne).not.toHaveBeenCalled();
   } finally {
     if (path.dirname(root) !== temporaryRoot || !path.basename(root).startsWith("pdm-mode-profile-")) throw new Error("TEST_CLEANUP_TARGET_INVALID");
     await rm(root, { recursive: true, force: true });

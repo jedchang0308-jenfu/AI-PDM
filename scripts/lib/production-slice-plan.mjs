@@ -94,6 +94,7 @@ const RD_PERMISSION_DATABASE = [
 ]
 
 const AUTHORIZATION = [
+  /^contracts\/local-host-handoff\/v1\//u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
   /^contracts\/orgmaster-administration\/v1\//u,
@@ -137,6 +138,8 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^scripts\/(?:install-)?local-host(?:\.test)?\.mjs$/u,
+  /^scripts\/install-local-host-people\.mjs$/u,
   /^scripts\/qc-review-workspace-layout-browser\.mjs$/u,
   /^scripts\/qc-dev130-(?:browser|postgres)\.mjs$/u,
   /^scripts\/qc-daily-fluency-browser\.mjs$/u,

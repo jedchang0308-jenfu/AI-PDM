@@ -1,5 +1,25 @@
 # DEV-126：AI-PDM 地端 SSO、單一前端權限來源與無感換頁
 
+## DEV-021 本機雙入口候選（2026-12-03，開發中）
+
+工作樹為 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
+
+正常命令為 `npm run local:host`，整合由同一工作樹執行 `npm run local:host -- --integrated`。兩者要求環境中的 `PDM_LOCAL_HOST_BINDING` 指向私有絕對 JSON。預設 origin 分別為 1021、1020，隔離驗收可在 binding 的 origins 明確綁定其他 loopback 埠。程序只啟目前 App。舊 `dev:local` 保留原控制器入口。
+
+私有 binding v1 包含 `version:1`、`databaseUrl`（本機低權限 runtime）、`dataDirectory`、`repositoryDirectory`、`origins:{standalone,integrated}`、`sessionKeys:{standalone,integrated}`（各自至少 32-byte base64url）、`platformOrigin` 與該 client 專用 `callerToken`。資料服務由 `dataServiceCli` 指向自有安裝工具的 cli.mjs，`dataServiceBinding` 指向 Platform §7.1 的 binding。啟動及停止分別 acquire/release 同 consumer 及 lease。外部管理 PG 可明式設 `dataServiceMode:"external"` 省略工具，啟停由外部管理者負責。
+
+單機人員由 `npm run local:host:install-people` 在明確的 `PDM_LOCAL_HOST_INSTALL_URL`（本機 postgres owner，資料庫名稱限 jenfu_local_*）安裝 local-only 111 及預建人員。App runtime 只有讀取人員、精確登入鎖定函式與原生工作階段權限。人員為本系統管理員、測試研發、測試採購，角色來自當前 PDM published catalog。角色／停用更新會遞增本地版本並在同一交易撤銷該人員工作階段。單機 issuer、帳戶、Employee 與兩模式 cookie 分開。一次登入生成正常權限快照，資源與公司判權共用產品邏輯。
+
+整合 callback 為 `http://localhost:1020/api/auth/jenfu-sso/callback`，走產品 `/api/sso/authorize → /api/sso/token`。Google 與中央測試同樣一次使用 local caller token 交換，依回應版本讀取產品 v2 或 `jenfu.local-host-handoff.v1`。中央測試保留 Principal／Employee／mappingRevision／authEpoch，登入交易核對精確 assignmentVersion。權限／審核人投影及先撤銷後發布沿 DEV-015。
+
+中央需提供該測試 Principal 的 typed identity、有效發布任用、mappingRevision、PDM runtime／migrator 原有精確 contract 權限，以及撤銷派送／本地審核人初載。主控需把本候選納入隔離 suite，並綁同一 PG 及 data/repository、獨立 session keys、caller token 與精確 callback。此切片不自行建立 OrgMaster 任用。
+
+目前 focused unit 9 files／121 tests 通過，TypeScript 通過，affected ESLint 零錯誤、三個登入導覽既有警告。真實隔離 PostgreSQL component 三組通過，含正常 native session 登入／重載／公司範圍、任用停用同交易撤銷與管理員登出。component 使用合成 PDM catalog 及既有測試表，中央 HTTP 完全停用；它只支持身分與判權機制。收據及完整 logs 在本工作樹 `.tmp/dev021-postgres-component-result.json`、`.tmp/dev021-postgres-r4.log`、`.tmp/dev021-focused-tests.log`。前次 isolated build 通過，後續 scope／relay 增量正在重新 build。
+
+反向撤銷使用已複製的 Platform `contracts/local-host-handoff/v1/relay.mjs`，版本 `jenfu.local-host-relay.v1`，launcher 以私有 binding 的 `relayFile` 設定 `JENFU_LOCAL_HOST_RELAY_FILE` 並固定 `JENFU_LOCAL_HOST_MODE`。receiver 只接受 platform → ai-pdm 的已登錄精確路徑，需在 receiver file 各列 dispatch、readback 與需要時的 reviewer-bootstrap 路徑，並保存該方向 tokenHash。登入 callerToken 與 relay token 分開。現有 typed command、CAS、source readback、receipt 與 reviewer projection 不變。receiver regression 已驗正確 caller 回既有 receipt、錯誤 token／Host／path 先拒絕、Cloud Run 模式拒絕。launcher 同步開啟既有 reviewer authority 及 shared-work write flags。
+
+完整正常圖號建版、附件上下載／另一模式讀回、無權修改與送審、兩模式啟停共存、真人 Google 與 required CI 尚待完成。主控隔離 suite 尚需提供上述中央任用與一致資料綁定，才可執行整鏈。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收，temporary PostgreSQL 均已停止且測試叢集已移除。
+
 - 現行切片（2026-10-29）：§13的local Principal sandbox契約已進入實作；使用者已接受本次四工作樹建立容量風險，現於新的獨立writer開發。下列既有source／SSO結果為前階段；不延伸為新切片產品或發布PASS。
 
 - 文件成熟度：Implemented and Locally Validated。

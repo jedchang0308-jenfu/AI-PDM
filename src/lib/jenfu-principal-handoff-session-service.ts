@@ -21,6 +21,8 @@ export async function issueSessionForPrincipalHandoff(input: {
   keyRing: PlatformSessionKeyRing;
   trustPolicy: GoogleWorkspaceMfaTrustPolicy;
   nowMs?: number;
+  expectedAssignmentVersion?: number;
+  expectedMappingVersion?: number;
   /** Local-only owner projection, after native first-login admission and before signing. */
   synchronizeLocalAccountLifecycle?: (snapshot: AsyncDatabaseClient) => Promise<void>;
 }) {
@@ -48,6 +50,7 @@ export async function issueSessionForPrincipalHandoff(input: {
     await snapshot.execute("SET LOCAL lock_timeout = '2s'");
     const typed = await new JenfuPrincipalAdmissionRepository(snapshot)
       .requireActiveTypedPrincipal(handoff.identity.identityIssuer, handoff.identity.identitySubject);
+    if (input.expectedMappingVersion !== undefined && typed.mappingVersion !== input.expectedMappingVersion) throw new Error("STALE_HANDOFF");
     const state = await new JenfuAuthEpochRepository(snapshot)
       .readCanonicalPrincipalState(handoff.identity.principalId);
     const accountRepository = new JenfuPrincipalAccountRepository(snapshot);
@@ -143,6 +146,8 @@ export async function issueSessionForPrincipalHandoff(input: {
     };
     const permissions = usePermissions ? await createPrincipalSessionPermissions(snapshot, permissionActor,
       account.accountType, provisionAuthority, sessionHash) : null;
+    if (input.expectedAssignmentVersion !== undefined &&
+      permissions?.snapshot.assignmentVersion !== input.expectedAssignmentVersion) throw new Error("STALE_HANDOFF");
     // A proof may expire while the transaction is waiting on producer reads.
     // Test clocks stay fixed; production rechecks the wall clock before write.
     const issuanceNowMs = input.nowMs ?? Date.now();

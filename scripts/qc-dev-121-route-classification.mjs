@@ -82,6 +82,8 @@ const identityProtocolRoutes = new Map([
   ["GET /api/auth/jenfu-sso/start", "jenfuSsoStart"],
   ["POST /api/auth/local-quick-login", "issueLocalPrincipalQuickLoginSession"],
   ["POST /api/auth/local-test-admin", "issueLocalTestAdminSession"],
+  ["GET /api/auth/local-host", "localHostPeople"],
+  ["POST /api/auth/local-host", "loginLocalHost"],
   ["GET /api/auth/local-sandbox/callback", "issueLocalSandboxPrincipalSession"],
   ["GET /api/auth/local-sandbox/start", "createLocalSandboxLoginState"],
   ["GET /api/auth/login", "ensureDemoUserAsync"],
