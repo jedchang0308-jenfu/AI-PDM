@@ -686,6 +686,8 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 - 特殊 migration／Principal-only／recovery authority 不因新模式放寬；normalizer 仍分別判定。候選驗證成功只代表 inactive candidate ready，不能記成已切流或完整正式發布。後續切流需有使用者授權，走既有 full owner 流程及有效 machine evidence。
 - 候選模式的 prepare 另凍結已核對的 FINALIZED／RELEASED serving control，必須與 intent 的 previous revision 及 baseline ref 相符。decision 只封存 `CANDIDATE_READY`，不產生可啟用的 GO；再重驗原 revision 仍供應全部一般流量、候選 tag 仍為 0%，以精確 generation CAS 還原原 serving control，並讀回確認。未知寫入只讀回，不重送 CAS；外部 control／traffic 漂移拒絕覆寫。候選失敗完成自己的 tag／入口清理後，也還原該 serving control；不因停放候選而把 active head 永久留在發布進行中。後續正式切流使用新 full capsule，不把本次 CANDIDATE_READY 當 GO。
 
+- 完整發布若因 `CANDIDATE_BASELINE_INVALID` 在建立候選前中止，下一次可用新 capsule 啟動。續接先核對已終止的 owner workflow、無新增遷移的完整原生 migration 收據與 admission 連結、候選及後續收據確實不存在，以及 Cloud Run 無該輪候選 revision。以原已正式發行的 capsule 驗證目前的服務仍由原 revision 承接 100% 流量、入口設定與權限模式一致、候選標籤已清空。新一輪仍執行正常發布驗證及切流。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。
