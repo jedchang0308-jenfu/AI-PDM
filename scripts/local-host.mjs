@@ -50,7 +50,21 @@ if (process.argv.includes('--check')) {
     repositoryDirectory:binding.repositoryDirectory,callback:mode === 'integrated' ? origin+'/api/auth/jenfu-sso/callback' : null}))
 } else {
   const execute = promisify(execFile)
-  let lease
+  let lease, child, stopping = false, shutdownSent = false
+  function shutdown() {
+    stopping = true
+    if (child?.connected && !shutdownSent) {
+      shutdownSent = true
+      child.send('shutdown', error => { if (error) console.error('LOCAL_HOST_CHILD_SHUTDOWN_SEND_FAILED') })
+    }
+  }
+  const onMessage = message => { if (message === 'shutdown') shutdown() }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+  if (process.send) {
+    process.on('message', onMessage)
+    process.once('disconnect', shutdown)
+  }
   const consumer = 'ai-pdm:'+mode+':'+createHash('sha256').update(path.resolve(root).toLowerCase()).digest('hex').slice(0,16)+':'+randomUUID()
   const dataCommand = async (command, extra = []) => {
     if (!path.isAbsolute(binding.dataServiceCli ?? '') || !path.isAbsolute(binding.dataServiceBinding ?? '')) {
@@ -60,14 +74,14 @@ if (process.argv.includes('--check')) {
       '--consumer',consumer,'--worktree',root,...extra],{windowsHide:true,timeout:30000})
     return JSON.parse(result.stdout)
   }
+  try {
   if (binding.dataServiceCli) {
     lease = await dataCommand('acquire')
     if (lease.host !== database.hostname || Number(lease.port) !== Number(database.port || 5432)) {
-      await dataCommand('release',['--lease',lease.lease])
       throw new Error('LOCAL_HOST_DATA_SERVICE_TARGET_MISMATCH')
     }
   } else if (binding.dataServiceMode !== 'external') throw new Error('LOCAL_HOST_DATA_SERVICE_BINDING_REQUIRED')
-  try {
+  if (!stopping) {
   // Match dev:server's existing predev step when starting Next directly.
   await execute(process.execPath,['scripts/prepare-dev-082-ocr-assets.mjs'],{cwd:root,windowsHide:true,timeout:30000})
   // An external database is owned by its provider. This launcher only starts the App.
@@ -78,14 +92,24 @@ if (process.argv.includes('--check')) {
     socket.once('error',reject)
     socket.once('timeout',()=>{socket.destroy();reject(new Error('LOCAL_HOST_DATABASE_UNAVAILABLE'))})
   })
-  const child=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','--webpack','--hostname','127.0.0.1','--port',endpoint.port],
-    {cwd:root,env,stdio:'inherit',windowsHide:true})
-  for (const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>child.kill(signal))
+  }
+  if (!stopping) {
+  child=spawn(process.execPath,['scripts/local-host-next.mjs','dev','--webpack','--hostname','127.0.0.1','--port',endpoint.port],
+    {cwd:root,env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:true})
   await new Promise((resolve,reject)=>{
     child.once('error',reject)
     child.once('exit',code=>{process.exitCode=code ?? 1;resolve()})
   })
+  }
   } finally {
-    if (lease) await dataCommand('release',['--lease',lease.lease])
+    try {
+      if (lease) await dataCommand('release',['--lease',lease.lease])
+    } finally {
+      process.off('SIGINT', shutdown)
+      process.off('SIGTERM', shutdown)
+      process.off('message', onMessage)
+      process.off('disconnect', shutdown)
+      if (process.connected) process.disconnect()
+    }
   }
 }

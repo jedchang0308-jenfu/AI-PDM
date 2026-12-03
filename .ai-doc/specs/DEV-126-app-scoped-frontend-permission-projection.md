@@ -4,6 +4,18 @@
 
 ### 共同隔離資料庫與正常圖號附件實鏈
 
+2026-12-03 Windows 程序關閉增量：PDM owner script 依 Platform 現行 `shutdown:{channel:"ipc",message:"shutdown"}` 接受原始字串，只有啟動它時開出的 Node ChildProcess IPC channel 可傳入；沒有 HTTP 停止入口、port-to-PID 猜測或 stop file。控制器應直接啟 `scripts/local-host.mjs` 並帶 `stdio:["ignore",logFd,logFd,"ipc"]`，以該 ChildProcess handle `send("shutdown")`，等待實際 exit。父 IPC 斷線與互動 SIGINT／SIGTERM 沿同一清理流程；無關物件／字串忽略，重複 shutdown 不重送清理。
+
+此能力僅適用更新後新啟動的 ChildProcess；既有 12021 舊 runtime 為主控驗收保留，未原地掛接或假稱支援新 IPC。主控更新自己的整合 entry 時，讀取 owner `handoff.json` 的 `shutdown` 欄位；12020 仍由主控依原 fingerprint 控制及在適當時機重啟，本 owner 不停止它。
+
+Windows 的 `child.kill("SIGTERM")` 會直接終止目標，原 wrapper 因而不能保證 lease cleanup。新 `scripts/local-host-next.mjs` 只把私有 IPC 轉成該程序內 Next CLI 的既有 SIGTERM handler；Next 保留自身 worker 的停止／等待責任。wrapper 先等待 Next child exit，再用本次 acquire 回來的原 binding／consumer／lease release，等待完成後才關閉父 IPC 並結束。啟動期間的 stop 會避免再啟 Next；release 失敗會非零退出，不宣稱成功。未新增公開管理端口或跨程序廣域終止權。
+
+focused 入口與 IPC 回歸涵蓋兩模式、無關／重複訊息、父斷線、acquire 中停止、Next handler 初始化中停止，以及 release 失敗；收據為 `.tmp/dev021-integration/ipc-tests-final.log`。另以 Windows 真實 Next 16.4.6 與自己安裝的 data-service 1.0.1、原 external PG53461，啟額外隨機埠 54663 實測：wrapper14552／CLI42808／server42276 共三個 exact process fingerprints 全退出；原 lease 移除、listener 釋放，shutdown 至退出1190ms；外部 PG 及其他保留 consumer 的 lease 不變。結果在 `.tmp/dev021-integration/ipc-real-receipt.json`、`ipc-real-smoke.log` 與 `ipc-smoke/runtime.log`。該 smoke runtime 已結束；原 12021、12020、資料與 session 均未停止或重建。先前圖號／附件／預覽證據沿用，中央 App admin 與撤銷整鏈由主控／OrgMaster 組合。
+
+同輪發現中央 scenarios 已有 `pdm-admin`，故以正常 PDM 按鈕 → Portal 人員選擇 → PKCE 登入，native me 兩次200，但「App 系統管理員全權」預期未通過（3/5頁、20/51動作拒絕）。只讀自己 native snapshot 與既有 OrgMaster versioned readers 後確認，該 identity 對應 `local-catalog-pdm-admin`／`employee-local-catalog-pdm-admin`，有效任用其實是業務角色 `role-pdm-admin`／`pdm_admin`，catalog v7、assignmentVersion=3、sourceVersion=9，source_grant_id／admin_catalog_sha256／role_definition_hash 均 null。native snapshot 的 applicationAdministrator=null、canManageRolePolicy=false 與上游一致；這不是已驗到有效 App 系統管理員被錯誤降權。
+
+中央精確待辦：由 OrgMaster owner 經既有任用流程提供 `application_system_admin(ai-pdm)` 的真實有效投影，stableRoleId=`role-application-system-admin`、global/null、sourceGrantId非空，catalogVersion=`ai-pdm.administration.2026-12-01.v2`、adminCatalogSha256及roleDefinitionHash均為 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`；沿正常先撤銷後發布，再新登入。PDM 不把原業務 `pdm_admin` 角色、人物標籤或前端 flag 自動升為 App 系統管理員。原失敗與只讀診斷保留於 `.tmp/dev021-integration/central-admin-receipt.json`、`central-admin-diagnostic.json`；`.tmp/dev021-integration/private/integrated-admin-browser-state.json` 保留這次正常登入 session，供主控觀察後續撤銷，不得輸出 cookie。本輪沒有改中央任用／投影或其他 core。
+
 2026-12-03 本輪由主控接入 Portal `http://localhost:12000`、PDM 整合 `12020` 與單機 `12021`。兩模式同用 OrgMaster owner 管理的 disposable PostgreSQL `127.0.0.1:53461/jenfu_local_shared_daily`，已核對實際 data_directory 為 OrgMaster 工作樹 `.codex-tmp/dev021-pg`；未接日常 PG。PDM 使用原低權限 `local_pdm_runtime_d126_20261029`，只安裝自己的 local-only 111／112 及三名本機人員，保留既有 schema／catalog v7／資料。原本地附件 19 files／5,141,454 bytes 複製至本工作樹隔離 repository；既有 GCS placeholder 保留，未讀取正式雲端附件。
 
 精確非秘密交接為本工作樹 `.tmp/dev021-integration/handoff.json`。兩模式 binding、環境檔與 relay 方向 token 交接位於同目錄 `private/`，不可將其內容放入 Git、log 或聊天。callback 固定 `http://localhost:12020/api/auth/jenfu-sso/callback`，兩模式 session key／issuer／cookie 分離，data/repository 共用本工作樹 `.tmp/dev021-integration/data`、`repository`。自有 data-service 1.0.1 安裝位置與 external binding 沿上方交接；PG 啟停責任仍由 OrgMaster owner 保留。
