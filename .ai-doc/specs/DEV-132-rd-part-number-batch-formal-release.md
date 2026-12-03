@@ -1,6 +1,6 @@
 # DEV-132：研發提前領料號與正式圖料同批發布
 
-Status: `UI Baseline Approved / Implementation In Progress / Not Released`
+Status: `Implementation Merged / Inactive Production Candidate Deployed / General Traffic Unchanged`
 Date: 2026-12-02
 Owner: Dev PM
 Source ID: `DEV-PDM-RD-PART-NUMBER-BATCH-FORMAL-RELEASE-001`
@@ -467,3 +467,18 @@ PDM 已存在的引用、匯出或用途選擇入口，若使用未發布料號�
 - CI `46926717530` 在 PostgreSQL 17.12 的 native 18 組與簽署 API／Edge 工作區全 19 組通過，證據已下載 `.tmp/dev132-provider-api-26cf/`，完整 log `.tmp/dev132-provider-seventh-full.log`。地端明確 fixture 亦以 PostgreSQL 18 全 19 組通過，log `.tmp/dev132-api-explicit-features.log`；自己的 Next／PG ports、profile／輸出及容量租約已清理。這些沒有宣稱正式使用者或原生 CAD 擷取驗收。
 - 同輪後段的 DEV-079 靜態契約有四個過期 oracle：仍要求舊 submitReady、relationDirty 接線、v2-only reader 及每次新建的決策 key。依 DEV-130 的送審後定位、DEV-132 v2／v3 相容及既有穩定重送契約修正，保留檔案／FFF／未儲存辨識阻擋、Principal-only route、不可變快照與同一決策同 key 的檢查，不刪除測項或改判舊失敗。修正後整份契約通過，審核決策／錯誤復原兩檔 24 案通過；後段 infrastructure／preview-recognition／shared-release 的 11 組原 CI 命令全部本機通過，結果 `.tmp/dev132-remaining-ci-results.json`。required job 仍因該輪原始失敗標為 failure；建置及下一次 CI 尚待完成。
 - 本輪額外型別檢查指出審核檔案 fixture 的 workspace 缺 identity／payload／baselinePayload／recognition 等必要欄位。改為建立完整型別的 workspace 與 attachment，不使用 unknown／強制轉型避開檢查。原 47 項允許／拒絕斷言、affected lint 及完整 `typecheck:app` 通過，log `.tmp/dev132-typed-review-fixture.log`、`.tmp/dev132-current-typecheck.log`。沒有改動產品路由、完整性 guard 或缺權限時的 404。
+
+
+## 15. 已合併與正式候選部署（2026-12-03）
+
+本節更新第 14 節各時點的待辦，不改寫原始失敗或將較早的 pending 記錄當成目前狀態。PR [#657](https://github.com/jedchang0308-jenfu/AI-PDM/pull/657) 已合併，合併來源為 `a193a3e2d223837e82bc81d5d99f14881daf2ac5`。PR 精確來源與合併後 main 的兩項必要檢查均通過；合併後檢查為 [46933535969](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/46933535969)。保護規則維持 required PR、兩項 CI、零 bypass、不允許 force push／刪除。
+
+- 發布 `AIPDM-DEV132-CAND-20261203-01` 的 [owner run 46934389828](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/46934389828) 成功，模式為 `candidate_only`。候選 revision 為 `ai-pdm-prod-3a5dae3141e3`，smoke PASS，決策為 `CANDIDATE_READY`；activate-readback 未執行。不是一般流量發布。
+- 唯讀 [service-state run 46935475731](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/46935475731) 於 UTC `2026-12-02T18:04:25.364Z` 實際確認：原 serving revision `ai-pdm-prod-c44b9ea703f9` 為 **100%**，候選為 **0%**，無 reconciling。此診斷沒有 runtime 或 database mutation。
+- 候選通過後，原 serving control 已 CAS 還原且與執行前完全相同。原 head 仍為 `AIPDM-MAIN-20261201-OPT-01`，不是未完成候選 head。候選的通知、GCS writer 及 outbox consumer 均禁用；沒有變更 IAM 或 Secret／credential。
+- migration admission PASS。native 結果為 **applied 0、replayed 51、ledger 51、boundary PASS**，本次沒有新增套用 migration；不以外層 disposition 名稱推論有 schema 變更。
+- 不可變 capsule：`gs://jenfu-platform-prod-aipdm-release/receipts/releases/AIPDM-DEV132-CAND-20261203-01/release-intent.json`，SHA-256 `1d6f33c4fa2edbe1bfc79c1f1754541c96a44fdcd3b398ae83219c501f4b2229`。stage ref／hash、原 serving control 與唯讀 service-state 收據整理於主工作樹 `.tmp/dev132-delivery-checkpoint.json`。
+
+第 13 節的 25 項驗收分母保留。Provider CI 已驗證精確鎖檔建置、native PostgreSQL 及實際簽署 Principal／API／Edge 範圍；隔離 API 使用的是合成辨識來源，沒有宣稱原生 CAD 擷取或正式真人全流程驗收。候選 smoke 也不等於所有業務情境正式驗收。一般流量切換不在本次範圍；日後若要切流，依既有 full owner 流程建立新的授權 capsule，不能重用 `CANDIDATE_READY` 作為 GO。
+
+DEV-133 已另外建立 `codex/dev133-contextual-numbering` 工作樹，基於上述合併 SHA，僅做本機開發與驗證。DEV-133 的新改動沒有包含在本候選中。

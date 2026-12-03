@@ -1,3 +1,4 @@
+import { withNumberingCreateNavigation } from "@/lib/numbering-create-navigation";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { checkDraftNumberingDelete, draftNumberingDeleteFingerprint, type DraftNumberingDeleteActor, type DraftNumberingMemberTarget } from "@/lib/draft-numbering-delete-policy";
@@ -101,6 +102,7 @@ export async function createNumberingRecordAsync(input: CreateNumberingRecordInp
   partNumber: PartNumberRecord | null;
   drawingNumber: DrawingNumberRecord | null;
   drawingWork?: { drawingId: string; workId: string };
+  partRowKey?: string;
 }> {
   const companyId = input.companyId?.trim();
   if (!companyId) throw new Error("PDM_COMPANY_ID_REQUIRED");
@@ -134,7 +136,7 @@ export async function createNumberingRecordAsync(input: CreateNumberingRecordInp
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
     serializable: true,
-    execute: (transactionClient, _decision, verified) => new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).createNumberingRecord(input),
+    execute: async (transactionClient, _decision, verified) => withNumberingCreateNavigation(transactionClient, await new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).createNumberingRecord(input)),
     event: (result) => ({
       aggregateType: "part_root",
       aggregateId: result.root.id,
@@ -335,11 +337,11 @@ export async function addDrawingNumberToRootAsync(
     command,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
-    execute: (transactionClient, _decision, verified) =>
-      new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addDrawingNumberToRoot({
+    execute: async (transactionClient, _decision, verified) =>
+      withNumberingCreateNavigation(transactionClient, await new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addDrawingNumberToRoot({
         ...input,
         idempotencyKey: commandMetadata.idempotencyKey
-      }),
+      })),
     event: (result) => ({
       aggregateType: "part_root",
       aggregateId: result.root.id,
@@ -384,11 +386,11 @@ export async function addPartNumberToRootAsync(
     command,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
-    execute: (transactionClient, _decision, verified) =>
-      new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addPartNumberToRoot({
+    execute: async (transactionClient, _decision, verified) =>
+      withNumberingCreateNavigation(transactionClient, await new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addPartNumberToRoot({
         ...input,
         idempotencyKey: commandMetadata.idempotencyKey
-      }),
+      })),
     event: (result) => ({
       aggregateType: "part_root",
       aggregateId: result.root.id,
@@ -434,11 +436,11 @@ export async function addDrawingAndPartToRootAsync(
     command,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
-    execute: (transactionClient, _decision, verified) =>
-      new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addDrawingAndPartToRoot({
+    execute: async (transactionClient, _decision, verified) =>
+      withNumberingCreateNavigation(transactionClient, await new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).addDrawingAndPartToRoot({
         ...input,
         idempotencyKey: commandMetadata.idempotencyKey
-      }),
+      })),
     event: (result) => ({
       aggregateType: "part_root",
       aggregateId: result.root.id,

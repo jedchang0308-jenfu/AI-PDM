@@ -20,7 +20,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="zh-Hant">
       <body>
-        <PdmPermissionProvider><div className="app-shell">
+        <PdmPermissionProvider localReadWait={process.env.NODE_ENV === "development" &&
+          process.env.PDM_LOCAL_PRINCIPAL_SANDBOX === "1" && !process.env.K_SERVICE && !process.env.K_REVISION}><div className="app-shell">
           <SidebarNav />
           <main className="main">{children}</main>
         </div></PdmPermissionProvider>

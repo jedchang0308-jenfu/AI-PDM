@@ -36,7 +36,7 @@ export async function pdmPermissionFetch(input: RequestInfo | URL, init?: Reques
 }
 
 export type PdmPermissionState =
-  | { kind: "loading" }
+  | { kind: "loading"; slow?: boolean }
   | { kind: "ready"; projection: PdmPermissionProjectionV1 }
   | { kind: "unauthenticated" }
   | { kind: "unavailable"; code: string; retryable: boolean };
@@ -52,27 +52,62 @@ export function isPdmPermissionProjection(value: unknown): value is PdmPermissio
 }
 
 /** Instance-owned memory. No browser storage and no cache shared between users/Apps. */
-export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fetch(...args), timeoutMs = 10000) {
+export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fetch(...args), timeoutMs = 10000, slowAfterMs?: number) {
   let state: PdmPermissionState = { kind: "loading" };
   let generation = 0;
   let controller: AbortController | null = null;
   let flight: Promise<void> | null = null;
   let flightReason: PdmPermissionInvalidationReason | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let requestTimer: ReturnType<typeof setTimeout> | null = null;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineAt: number | null = null;
+  const retryDelays = [1000, 3000];
   const subscribers = new Set<() => void>();
   function publish(next: PdmPermissionState) { state = next; subscribers.forEach(listener => listener()); }
-  function clear() { generation++; controller?.abort(); controller = null; flight = null; flightReason = undefined; }
-  function load(reason?: PdmPermissionInvalidationReason): Promise<void> {
+  function clear() {
+    generation++; controller?.abort(); controller = null; flight = null; flightReason = undefined;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    if (requestTimer !== null) clearTimeout(requestTimer);
+    if (slowTimer !== null) clearTimeout(slowTimer);
+    retryTimer = null;
+    requestTimer = slowTimer = null;
+    deadlineAt = null;
+  }
+  function load(reason?: PdmPermissionInvalidationReason, attempt = 0): Promise<void> {
     if (flight) return flight;
+    if (retryTimer !== null) return Promise.resolve();
     flightReason = reason;
     const version = generation;
     const request = new AbortController();
     controller = request;
+    if (slowAfterMs !== undefined && deadlineAt === null) deadlineAt = Date.now() + timeoutMs;
+    const remainingMs = deadlineAt === null ? timeoutMs : Math.max(0, deadlineAt - Date.now());
+    function fail(code: string, retryable: boolean) {
+      // Only this read is retried. Never reuse a stale grant or replay a command.
+      if (retryable && attempt < retryDelays.length && !(slowAfterMs !== undefined && code === "permission_timeout")) {
+        const retryGeneration = generation;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (retryGeneration === generation) void load(reason, attempt + 1);
+        }, Math.min(retryDelays[attempt], deadlineAt === null ? Infinity : Math.max(0, deadlineAt - Date.now())));
+      }
+      publish({ kind: "unavailable", code, retryable });
+    }
+    if (remainingMs <= 0) {
+      clear(); fail("permission_timeout", true); return Promise.resolve();
+    }
     publish({ kind: "loading" });
+    const slow = slowAfterMs === undefined ? null : setTimeout(() => {
+      if (version === generation && state.kind === "loading") publish({ kind: "loading", slow: true });
+    }, Math.max(0, slowAfterMs - (timeoutMs - remainingMs)));
+    slowTimer = slow;
     const timeout = setTimeout(() => {
       if (version !== generation) return;
       clear();
-      publish({ kind: "unavailable", code: "permission_timeout", retryable: true });
-    }, timeoutMs);
+      fail("permission_timeout", true);
+    }, remainingMs);
+    requestTimer = timeout;
     flight = (async () => {
       try {
         const response = await fetcher("/api/numbering/permissions", {
@@ -80,17 +115,28 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
         });
         if (version !== generation) return;
         if (response.status === 401) { publish({ kind: "unauthenticated" }); return; }
-        if (!response.ok) { publish({ kind: "unavailable", code: "permission_dependency_unavailable", retryable: true }); return; }
-        const body: unknown = await response.json();
+        if (!response.ok) {
+          fail("permission_dependency_unavailable", response.status === 408 || response.status === 429 || response.status >= 500);
+          return;
+        }
+        let body: unknown;
+        try { body = await response.json(); }
+        catch {
+          if (version === generation) fail("permission_contract_mismatch", false);
+          return;
+        }
         if (version !== generation) return;
         publish(isPdmPermissionProjection(body)
           ? { kind: "ready", projection: body }
-          : { kind: "unavailable", code: "permission_contract_mismatch", retryable: true });
+          : { kind: "unavailable", code: "permission_contract_mismatch", retryable: false });
       } catch {
-        if (version === generation) publish({ kind: "unavailable", code: "permission_dependency_unavailable", retryable: true });
+        if (version === generation) fail("permission_dependency_unavailable", true);
       } finally {
         clearTimeout(timeout);
-        if (version === generation) { flight = null; controller = null; flightReason = undefined; }
+        if (slow !== null) clearTimeout(slow);
+        if (requestTimer === timeout) requestTimer = null;
+        if (slowTimer === slow) slowTimer = null;
+        if (version === generation) { flight = null; controller = null; if (retryTimer === null) flightReason = undefined; }
       }
     })();
     return flight;
@@ -100,10 +146,11 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
     subscribe(listener: () => void) { subscribers.add(listener); return () => { subscribers.delete(listener); }; },
     ensure() { return state.kind === "loading" ? load() : Promise.resolve(); },
     retry() { clear(); return load(); },
+    cancel() { clear(); publish({ kind: "unavailable", code: "permission_cancelled", retryable: true }); },
     invalidate(reason: PdmPermissionInvalidationReason) {
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
-      if (reason === "forbidden" && flight && flightReason === "forbidden") return;
+      if (reason === "forbidden" && (flight || retryTimer !== null) && flightReason === "forbidden") return;
       clear(); void load(reason);
     },
     dispose() { clear(); publish({ kind: "unauthenticated" }); }

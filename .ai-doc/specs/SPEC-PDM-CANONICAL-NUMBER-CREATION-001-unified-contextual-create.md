@@ -541,3 +541,12 @@ Gate：QA-093-108～111、兩輪fresh-session existing-root UI無五項重複設
 - Phase 093-J～L已完成：existing-root只顯示根號、建立內容、必要M／R欄、必要追加原因、單行「將建立」及一個主要動作；五項Part profile不進UI與canonical request，server在transaction內完整繼承。`unclassified`以UI提示＋repository雙層fail closed；desktop與320px rendered evidence均通過且無水平溢位。
 - Phase 093-L allocator corrective已完成：Part配置在root-scoped lock內以正式號碼與recovery reservation重算最低可用號，sequence counter只作同步游標、不再作唯一權威；API技術錯誤已封裝。兩輪stale-counter fault injection皆證明UI預估P02、API結果P02與DB P02一致。
 - 本機corrective scope已完成並通過focused QA/QC；父canonical command既有permission／company／idempotency／concurrency guard維持不變。正式PostgreSQL migration rehearsal、production data reconciliation、deploy與release不包含在本完成判定，仍須獨立授權。
+
+
+## DEV-133 已核定介面修訂（2026-12-03）
+
+目前建號介面及相容性檢查以 [DEV-133](DEV-133-contextual-drawing-part-numbering.md) 的最新決議為準。三個一般入口統一為「建新料件及編號」；來源只決定返回位置，產物由共用意圖決定。新根號的依圖製作件以「是否要建料號」推導純圖或圖料，外購件以「需要參考圖」推導。沿用根號領料號的製造圖預設留白，明選 M02 只連到 M02。
+
+本次明確取代前文的自動相似品名查重與候選鄰近顯示要求：輸入品名不觸發查詢，僅保留使用者主動搜尋圖料根號。名稱欄位改為「建議品名／套用此品名／品名」，提交仍只有一個 `coreName` 權威。既有唯一編碼、欄位 allowlist、公司／授權、根號可追加、交易／重送及併發配號保護不變。舊查重 API 不因本次 UI 收斂而改寫或撤銷。
+
+`qc-dev-093-contract.mjs` 保留原 native case ID；008、073、085、099、104、108 依本決議更新 UI oracle，098 另要求類型位置確實存在，避免缺少標籤時因 indexOf=-1 誤判。QA-093-095 仍彙總上述要求，沒有刪除既有資料安全或併發斷言。歷史 browser fixture 保留原來源語意；本次產品驗證採 DEV-133 的真實簽署 Principal／Next／隔離 PostgreSQL／Edge 路徑，不把歷史 fixture 當成現行產品驗收。
