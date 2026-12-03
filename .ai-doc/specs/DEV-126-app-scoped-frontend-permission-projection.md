@@ -22,6 +22,8 @@
 
 後續 owner 邊界收斂另驗 DB owner 及 PDM schema owner 的實際連線拒絕，保留 runtime 無 owner／DDL 的規則。9 files／122 focused tests、TypeScript 與同一隔離 PG component 已通過，logs 為 `.tmp/dev021-focused-owner-boundary.log`、`.tmp/dev021-typecheck-owner-boundary.log`、`.tmp/dev021-postgres-owner-boundary.log`。這項增量維持既有 bundling、路由及 schema，來源精確 CI 依 PR 最新 head。
 
+產品提交 `933f8a53b` 的 [CI 47076763021](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/47076763021) 兩項 required checks 通過。新增三項合成 SSO conformance 後，本機 10 files／125 tests 全部通過（`.tmp/dev021-focused-delivery.log`），TypeScript 與新增 test ESLint 通過。正常 SSO start／callback 各驗 Google 產品 v2 與中央測試 v1，一次 code 交換、相同私有 local caller、原資源恢復，以及錯誤 broker／Cloud Run 拒絕。兩種 `npm run local:host -- --check` 已在本工作樹讀回，使用 task-owned 12021／12020，指向同一隔離資料綁定。這些合成檢查不證明真人 Google 核身或實際圖號附件 journey。
+
 完整正常圖號建版、附件上下載／另一模式讀回、無權修改與送審、兩模式啟停共存、真人 Google 與 required CI 尚待完成。主控隔離 suite 尚需提供上述中央任用與一致資料綁定，才可執行整鏈。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收，temporary PostgreSQL 均已停止且測試叢集已移除。
 
 - 現行切片（2026-10-29）：§13的local Principal sandbox契約已進入實作；使用者已接受本次四工作樹建立容量風險，現於新的獨立writer開發。下列既有source／SSO結果為前階段；不延伸為新切片產品或發布PASS。
