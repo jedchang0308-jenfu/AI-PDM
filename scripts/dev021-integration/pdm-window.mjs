@@ -86,6 +86,12 @@ async function login(identityId,file){
  },{login:true,drain:async()=>{const ctx=await context(file);assert.equal((await call(ctx,'/api/auth/me')).status,200)}})
 }
 async function unaffected(){const ctx=await context(path.join(folder,'unrelated-session.json'));const me=await call(ctx,'/api/auth/me');assert.equal(me.status,200,'unrelated PDM engineer session must survive');return me.status}
+async function portalSessionRetained(file){
+ const ctx=await context(file),me=await call(ctx,portal+'/api/auth/me')
+ assert.equal(me.status,200,'same-principal Portal session must survive PDM-only authority change');assert.equal(me.body.user.principalId,'local-catalog-pdm-admin')
+ const state=await read(file),cookie=state.cookies.find(c=>c.name==='jenfu_portal_session_local_host_integrated');assert(cookie)
+ return {status:me.status,sessionFingerprint:createHash('sha256').update(cookie.value).digest('hex')}
+}
 async function projection(ctx){const result=await call(ctx,'/api/numbering/permissions');assert.equal(result.status,200);return {pages:result.body.pages,actions:result.body.actions}}
 const result={phase,windowId:windowId??null,result:'FAIL',scope:'PDM owner component; Platform alone schedules grant/business mutations',at:new Date().toISOString()}
 try{
@@ -129,6 +135,10 @@ try{
   const callback=await call(ctx,intent.callback),error=callback.location?new URL(callback.location,app).searchParams.get('auth_error'):callback.body?.code
   assert(error&&['sso_principal_stale','principal_access_denied','principal_not_active','sso_code_invalid'].includes(error),String(error))
   result.oldSessionStatus=me.status;result.oldIntentError=error;result.elapsedSinceIntentMs=Date.now()-intent.createdAt;result.unrelatedStatus=await unaffected()
+  // Cross-App same-principal observation is outside ordinary PDM measurement;
+  // Portal owns its transport/authorization counters. No Portal cookie is output.
+  result.originalPortalSession=await portalSessionRetained(path.join(folder,'old-session.json'))
+  if(phase==='reject-withdraw')result.adminPortalSession=await portalSessionRetained(path.join(folder,'admin-session.json'))
   await new Promise(resolve=>setTimeout(resolve,1300));await unaffected();result.afterRejectCounters=await captureFunctionCounts()
  }else if(phase==='admin-allow'){
   const file=path.join(folder,'admin-session.json');result.login=await login('pdm-admin',file)
