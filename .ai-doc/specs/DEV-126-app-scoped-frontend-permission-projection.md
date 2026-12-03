@@ -2,6 +2,27 @@
 
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
+### 共同隔離資料庫與正常圖號附件實鏈
+
+2026-12-03 本輪由主控接入 Portal `http://localhost:12000`、PDM 整合 `12020` 與單機 `12021`。兩模式同用 OrgMaster owner 管理的 disposable PostgreSQL `127.0.0.1:53461/jenfu_local_shared_daily`，已核對實際 data_directory 為 OrgMaster 工作樹 `.codex-tmp/dev021-pg`；未接日常 PG。PDM 使用原低權限 `local_pdm_runtime_d126_20261029`，只安裝自己的 local-only 111／112 及三名本機人員，保留既有 schema／catalog v7／資料。原本地附件 19 files／5,141,454 bytes 複製至本工作樹隔離 repository；既有 GCS placeholder 保留，未讀取正式雲端附件。
+
+精確非秘密交接為本工作樹 `.tmp/dev021-integration/handoff.json`。兩模式 binding、環境檔與 relay 方向 token 交接位於同目錄 `private/`，不可將其內容放入 Git、log 或聊天。callback 固定 `http://localhost:12020/api/auth/jenfu-sso/callback`，兩模式 session key／issuer／cookie 分離，data/repository 共用本工作樹 `.tmp/dev021-integration/data`、`repository`。自有 data-service 1.0.1 安裝位置與 external binding 沿上方交接；PG 啟停責任仍由 OrgMaster owner 保留。
+
+真實正常流程已通過（RD 自查，無視窗 Microsoft Edge）：
+
+- 單機 `/login` 選「PDM 本機系統管理員」，正常「建新料件及編號」表單建立圖號 `A0065-M01`、研發版 0.1，POST `/api/numbering/records` 回 201。drawingId=`drawing-formal-376f566c-25a3-4a37-9647-1b3e4d32ae10`，workId=`3a7036cc-2ae5-4c85-9e3d-26e278ad22fd`。
+- 正常「加入本版檔案」上傳 `DEV021-PDM-proof.pdf`（623 bytes）回 200；正常下載回 200，SHA-256=`8c80a31a42debcb0d7f08fb3e5652a830912ae91121cc2c0410801d37aeb9845`。bindingId=`13ac30b3-40f6-49c0-8959-6d4b4fae6ae3`。
+- 整合 `/login` 的正常登入按鈕導向 Portal，選「中央測試研發」（`pdm-engineer`，沿既有 `local-catalog-rd` 任用），經一次 PKCE callback 回到同一工作頁，圖號／版次／檔案相同；下載 SHA-256 相同，native `/api/auth/me` 再讀兩次均 200。沒有複製別人的 cookie 作為正常登入證據，沒有變更中央任用。
+- 正常登入「PDM 測試採購」，workspace 查看、PATCH 修改及 POST 送審均為 403 `permission_not_granted`；原資料與 rowVersion=2 不變。兩方向互用 cookie 均 401。正常登出 200，舊 cookie 重送 `/api/auth/me` 為 401。
+
+可重現腳本與收據保留於 `.tmp/dev021-integration/`：`ui-login.mjs`、`ui-create.mjs`、`ui-upload.mjs`、`ui-central-read.mjs`、`ui-negative.mjs`；`create-receipt.json`、`attachment-receipt.json`、`integrated-read-receipt.json`、`negative-receipt.json`，畫面與各輪 log 位於 `ui/`。建立腳本會建立新的隔離資料，後續重播須用自己產出的 receipt；不要重播成正式業務資料。早期 UI runner 未等 hydration／上傳 ready 的 timeout 原 log 保留，當時無 POST，未列為產品 PASS。
+
+真實入口另找到 launcher 未固定 shared schema search_path，導致首次 `/api/auth/me` 503、workbench 500。已在 `local-host.mjs` 明示 `DEV010_N2_DATABASE_BOUNDARY=required`，重啟僅本任務 12021；相同原 session 讀回全部恢復 200，再完成上方產品流程。新增 `scripts/local-host.node-test.mjs` 驗兩模式傳入 Next 的 schema boundary、獨立模式／origin／目錄，並清除舊 sandbox flag，已納入既有 `test:local-test-admin`。兩測試、28 項 planner、affected ESLint 與 diff check 通過；較早完整 build／guard／catalog／PG component 證據維持其原責任有效。
+
+目前 12021 listener PID=`25368`，parent=`33620`，由本工作樹 `launch.mjs standalone → scripts/local-host.mjs → Next` 建立，log=`.tmp/dev021-integration/standalone-r2.log`，為主控後續聯測保留。12020 由 Platform 主控管理；不停止它或 PG53461。主控完成組合驗收後，須重查 PID／command／port 所有權，僅停止本 12021 程序樹，確認 lease 釋放，再決定是否移除本工作樹 `.tmp/dev021-integration`。不要把保留資料目錄當成可任意清理的日常資料。
+
+本輪原生登入／讀寫／附件未遇到中央 reader ACL 缺口；未擴張其他 core 權限。中央反向撤銷整鏈、全部跨站撤權／發布順序、真人非正式 Google 核身與最終主控整體驗收仍由主控保留為未驗；中央測試登入不能代替真人 Google。正式發布、正式 migration／任用／業務資料寫入均未執行。DEV-126 仍為 IN_PROGRESS；本 PR 不合併。
+
 ### 正式與本機 App 管理員全權
 
 2026-12-03 主控轉交使用者定案，正式與本機的 `application_system_admin(ai-pdm)` 均具本 App 的全部管理與業務操作權。PDM 基線已有固定定義 `ai-pdm.administration.2026-12-01.v2`，`allApplicationCapabilities=true`，SHA-256 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`。現行 typed V6 grant evaluator 與原生 session snapshot 已依這份 exact definition 提供全操作能力。本批重用相同語意及 hash，避免另造與 producer 不相容的同義定義。舊 v1 的有限權限相容與舊 session 不追認升權，中央須依正常撤銷／發布流程採用 v2。
@@ -38,7 +59,7 @@
 
 產品提交 `933f8a53b` 的 [CI 47076763021](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/47076763021) 兩項 required checks 通過。新增三項合成 SSO conformance 後，本機 10 files／125 tests 全部通過（`.tmp/dev021-focused-delivery.log`），TypeScript 與新增 test ESLint 通過。正常 SSO start／callback 各驗 Google 產品 v2 與中央測試 v1，一次 code 交換、相同私有 local caller、原資源恢復，以及錯誤 broker／Cloud Run 拒絕。兩種 `npm run local:host -- --check` 已在本工作樹讀回，使用 task-owned 12021／12020，指向同一隔離資料綁定。這些合成檢查不證明真人 Google 核身或實際圖號附件 journey。
 
-完整正常圖號建版、附件上下載／另一模式讀回、無權修改與送審、兩模式啟停共存、真人 Google 與 required CI 尚待完成。主控隔離 suite 尚需提供上述中央任用與一致資料綁定，才可執行整鏈。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收，temporary PostgreSQL 均已停止且測試叢集已移除。
+早期候選尚未執行的圖號建版、附件上下載／另一模式讀回、無權修改與送審，已由本節上方「共同隔離資料庫與正常圖號附件實鏈」更新實際結果。其餘中央撤銷整鏈、真人 Google 與主控整體驗收仍未完成。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收；早期 component 的臨時 PostgreSQL 已停止及移除，本輪 shared disposable PG 與保留 runtime 的所有權／清理條件依上方實鏈交接。
 
 - 現行切片（2026-10-29）：§13的local Principal sandbox契約已進入實作；使用者已接受本次四工作樹建立容量風險，現於新的獨立writer開發。下列既有source／SSO結果為前階段；不延伸為新切片產品或發布PASS。
 

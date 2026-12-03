@@ -140,7 +140,7 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
-  /^scripts\/(?:install-)?local-host(?:\.test)?\.mjs$/u,
+  /^scripts\/(?:install-)?local-host(?:\.(?:test|node-test))?\.mjs$/u,
   /^scripts\/install-local-host-people\.mjs$/u,
   /^scripts\/qc-review-workspace-layout-browser\.mjs$/u,
   /^scripts\/qc-dev130-(?:browser|postgres)\.mjs$/u,
