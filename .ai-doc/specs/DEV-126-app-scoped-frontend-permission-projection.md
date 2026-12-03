@@ -19,6 +19,8 @@
 
 真實入口另找到 launcher 未固定 shared schema search_path，導致首次 `/api/auth/me` 503、workbench 500。已在 `local-host.mjs` 明示 `DEV010_N2_DATABASE_BOUNDARY=required`，重啟僅本任務 12021；相同原 session 讀回全部恢復 200，再完成上方產品流程。新增 `scripts/local-host.node-test.mjs` 驗兩模式傳入 Next 的 schema boundary、獨立模式／origin／目錄，並清除舊 sandbox flag，已納入既有 `test:local-test-admin`。兩測試、28 項 planner、affected ESLint 與 diff check 通過；較早完整 build／guard／catalog／PG component 證據維持其原責任有效。
 
+附件畫面複查另外發現新 launcher 直接呼叫 Next，未經 `dev:server` 的既有 predev 資產準備，因此有效 PDF（已用 PyMuPDF 獨立解析一頁文字）上下載成功但預覽顯示不可用。launcher 已在啟動 Next 前呼叫既有 `prepare-dev-082-ocr-assets.mjs`，失敗會沿原 finally 釋放 lease。入口回歸增加資產先備妥的斷言，兩模式均通過。實際資產生成後只重載原附件，未重建圖號或重送上傳；12021／12020 的 PDF 均 render-state=ready、page=1、pageCount=1、canvas=907×302、無 pageerror。證據為 `.tmp/dev021-integration/prepare-assets.log`、`entrypoint-assets-tests-r2.log`、`preview-receipt.json`、`ui/preview-standalone.png` 及 `ui/preview-integrated.png`。先前無預覽截圖保留為首敗，以上方新增證據校正，不改寫舊結果。
+
 目前 12021 listener PID=`25368`，parent=`33620`，由本工作樹 `launch.mjs standalone → scripts/local-host.mjs → Next` 建立，log=`.tmp/dev021-integration/standalone-r2.log`，為主控後續聯測保留。12020 由 Platform 主控管理；不停止它或 PG53461。主控完成組合驗收後，須重查 PID／command／port 所有權，僅停止本 12021 程序樹，確認 lease 釋放，再決定是否移除本工作樹 `.tmp/dev021-integration`。不要把保留資料目錄當成可任意清理的日常資料。
 
 本輪原生登入／讀寫／附件未遇到中央 reader ACL 缺口；未擴張其他 core 權限。中央反向撤銷整鏈、全部跨站撤權／發布順序、真人非正式 Google 核身與最終主控整體驗收仍由主控保留為未驗；中央測試登入不能代替真人 Google。正式發布、正式 migration／任用／業務資料寫入均未執行。DEV-126 仍為 IN_PROGRESS；本 PR 不合併。

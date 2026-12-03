@@ -68,6 +68,8 @@ if (process.argv.includes('--check')) {
     }
   } else if (binding.dataServiceMode !== 'external') throw new Error('LOCAL_HOST_DATA_SERVICE_BINDING_REQUIRED')
   try {
+  // Match dev:server's existing predev step when starting Next directly.
+  await execute(process.execPath,['scripts/prepare-dev-082-ocr-assets.mjs'],{cwd:root,windowsHide:true,timeout:30000})
   // An external database is owned by its provider. This launcher only starts the App.
   await new Promise((resolve,reject) => {
     const socket=net.createConnection({host:database.hostname,port:Number(database.port || 5432)})
