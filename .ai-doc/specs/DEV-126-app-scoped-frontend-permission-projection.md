@@ -20,6 +20,8 @@
 
 反向撤銷使用已複製的 Platform `contracts/local-host-handoff/v1/relay.mjs`，版本 `jenfu.local-host-relay.v1`，launcher 以私有 binding 的 `relayFile` 設定 `JENFU_LOCAL_HOST_RELAY_FILE` 並固定 `JENFU_LOCAL_HOST_MODE`。receiver 只接受 platform → ai-pdm 的已登錄精確路徑，需在 receiver file 各列 dispatch、readback 與需要時的 reviewer-bootstrap 路徑，並保存該方向 tokenHash。登入 callerToken 與 relay token 分開。現有 typed command、CAS、source readback、receipt 與 reviewer projection 不變。receiver regression 已驗正確 caller 回既有 receipt、錯誤 token／Host／path 先拒絕、Cloud Run 模式拒絕。launcher 同步開啟既有 reviewer authority 及 shared-work write flags。
 
+後續 owner 邊界收斂另驗 DB owner 及 PDM schema owner 的實際連線拒絕，保留 runtime 無 owner／DDL 的規則。9 files／122 focused tests、TypeScript 與同一隔離 PG component 已通過，logs 為 `.tmp/dev021-focused-owner-boundary.log`、`.tmp/dev021-typecheck-owner-boundary.log`、`.tmp/dev021-postgres-owner-boundary.log`。這項增量維持既有 bundling、路由及 schema，來源精確 CI 依 PR 最新 head。
+
 完整正常圖號建版、附件上下載／另一模式讀回、無權修改與送審、兩模式啟停共存、真人 Google 與 required CI 尚待完成。主控隔離 suite 尚需提供上述中央任用與一致資料綁定，才可執行整鏈。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收，temporary PostgreSQL 均已停止且測試叢集已移除。
 
 - 現行切片（2026-10-29）：§13的local Principal sandbox契約已進入實作；使用者已接受本次四工作樹建立容量風險，現於新的獨立writer開發。下列既有source／SSO結果為前階段；不延伸為新切片產品或發布PASS。

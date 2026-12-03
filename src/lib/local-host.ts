@@ -58,7 +58,10 @@ export async function localHostRuntime(request: Request) {
   const state = await database.queryOne<{ database: string; actor: string; address: string; unsafe: boolean }>(`
     SELECT current_database() AS database,current_user AS actor,host(inet_server_addr()) AS address,
       (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR
-       pg_has_role(current_user,'jenfu_ai_pdm_migrator','MEMBER')) AS unsafe
+       pg_has_role(current_user,'jenfu_ai_pdm_migrator','MEMBER') OR
+       EXISTS (SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba=pg_roles.oid) OR
+       EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('ai_pdm_core','ai_pdm_contract')
+         AND nspowner=pg_roles.oid)) AS unsafe
     FROM pg_roles WHERE rolname=current_user`);
   const target = new URL(process.env.PDM_POSTGRES_URL!);
   if (!state || state.database !== target.pathname.slice(1) || state.actor !== decodeURIComponent(target.username) ||

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loginLocalHost, localHostMode, localHostSessionCookie, logoutLocalHost, LOCAL_HOST_ISSUER } from "./local-host";
+import { loginLocalHost, localHostMode, localHostRuntime, localHostSessionCookie, logoutLocalHost, LOCAL_HOST_ISSUER } from "./local-host";
 import { principalRequestInput } from "./jenfu-principal-http";
 import { withVerifiedJenfuPrincipalRequest } from "./jenfu-principal-request-guard";
 import { evaluatePrincipalResourcePermissionsInSnapshot } from "./jenfu-principal-permission-service";
@@ -92,6 +92,12 @@ describe("PDM standalone admission through the product guard", () => {
     await expect(loginLocalHost(new Request("http://localhost:12021/api/auth/local-host", {
       method: "POST", headers: { origin: "https://external.example" }
     }), "engineer")).rejects.toThrow("LOCAL_HOST_ORIGIN_INVALID");
+  });
+  it("rejects an actual privileged database connection before admitting an identity", async () => {
+    vi.mocked(mock.database.queryOne as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      database: "jenfu_local_dev021", actor: "jenfu_ai_pdm_runtime", address: "127.0.0.1", unsafe: true
+    });
+    await expect(localHostRuntime(request())).rejects.toThrow("LOCAL_HOST_TARGET_INVALID");
   });
   it.each([{ NODE_ENV: "production" }, { K_SERVICE: "ai-pdm-prod" },
     { PDM_POSTGRES_URL: "postgresql://runtime:test@remote.example/jenfu_local_test" }])("rejects unsafe configuration %j", change => {
