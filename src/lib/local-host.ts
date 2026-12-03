@@ -4,6 +4,8 @@ import { getPlatformSessionKeyRing } from "@/lib/platform-session-key-ring";
 import { principalAssurancePolicyHash } from "@/lib/jenfu-principal-assurance";
 import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession } from "@/lib/jenfu-principal-session";
 import { JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
+import { hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
+import { aiPdmAdministrativeRole } from "@/lib/administrative-capability-definition";
 import { JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
 import { rolePolicyPermissionDecision, type PolicyResourceGroup } from "@/lib/role-policy-permission-mapping";
@@ -92,7 +94,8 @@ export async function loginLocalHost(request: Request, id: string) {
     const lock = await tx.queryOne<{ locked: boolean }>(
       "SELECT ai_pdm_core.lock_principal_session_catalog_v1(:version) AS locked", { version: catalog.catalogVersion });
     if (lock?.locked !== true) throw new Error("LOCAL_HOST_CATALOG_UNAVAILABLE");
-    const role = catalog.roles.find(item => item.stableRoleId === person.role_id);
+    const administrator = person.role_id === aiPdmAdministrativeRole.stableRoleId;
+    const role = administrator ? aiPdmAdministrativeRole : catalog.roles.find(item => item.stableRoleId === person.role_id);
     if (!role) throw new Error("LOCAL_HOST_ROLE_UNAVAILABLE");
     if (!role.allowedScopeKinds.includes(person.scope_kind) ||
       person.scope_kind === "global" && person.scope_key !== null ||
@@ -101,6 +104,10 @@ export async function loginLocalHost(request: Request, id: string) {
       sourceVersion: "ai-pdm-local:" + person.version, assignmentVersion: person.version,
       assignmentVersionId: "standalone-" + id, catalogVersion: catalog.catalogVersion,
       employeeName: null, scopes: [[person.scope_kind, person.scope_key]], permissions: {} };
+    if (administrator) {
+      permissions.applicationAdministrator = [0, true, "application_system_admin", "standalone-" + id];
+      permissions.canManageRolePolicy = true;
+    }
     const groups: PolicyResourceGroup[] = ["drawing", "part", "model", "transfer"];
     const operations = [...role.permissions, ...registry.businessActions, ...registry.legacyBindings];
     for (const { kind, code } of operations) {
@@ -124,6 +131,9 @@ export async function loginLocalHost(request: Request, id: string) {
       assurancePolicyHash: principalAssurancePolicyHash(LOCAL_HOST_POLICY), maxAgeSeconds: 3600 }, keyRing);
     const claims = verifyJenfuPrincipalSession(token, keyRing);
     await new JenfuPrincipalSessionRegistry(tx).register(claims, permissions);
+    if (administrator) await tx.query(
+      "SELECT ai_pdm_core.record_local_host_administrator_session_v1(:id,:hash)",
+      { id, hash: hashJenfuPrincipalSessionId(claims.sessionId) });
     return token;
   }, { isolationLevel: "serializable" });
 }

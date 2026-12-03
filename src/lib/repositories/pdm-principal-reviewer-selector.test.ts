@@ -48,6 +48,13 @@ describe("principal reviewer selection", () => {
         request.actor.principalId === "principal-manager" ? "rd_manager" : "pdm_admin" }
     }]);
   });
+  it("accepts a qualified application administrator as reviewer in the static catalog", async () => {
+    mocks.entitlement.mockResolvedValue([{ decisionCode: "allowed", role: { roleCode: "application_system_admin" } }]);
+    await expect(selectPrincipalReviewerInSnapshot(client([candidate("app-administrator", "app-admin-profile")]), input))
+      .resolves.toBe("app-admin-profile");
+    await expect(selectPrincipalReviewerInSnapshot(client([candidate("app-administrator", input.ownerUserId)]), input))
+      .rejects.toMatchObject({ status: 409 });
+  });
 
   it("uses current principal account and typed producer candidates in the caller snapshot", async () => {
     const snapshot = client([
@@ -56,7 +63,7 @@ describe("principal reviewer selection", () => {
     ]);
     await expect(selectPrincipalReviewerInSnapshot(snapshot, input))
       .resolves.toBe("profile-manager");
-    expect(mocks.priority).toHaveBeenCalledWith(["rd_manager", "pdm_admin"]);
+    expect(mocks.priority).toHaveBeenCalledWith(["rd_manager", "pdm_admin", "application_system_admin"]);
     expect(mocks.catalog).toHaveBeenCalledWith(snapshot);
     expect(snapshot.query).toHaveBeenCalledWith(expect.stringContaining(
       "JOIN orgmaster_contract.v_active_principal_accounts_v1 typed"),
@@ -221,7 +228,7 @@ describe("DEV-123 dynamic reviewer capability", () => {
     ]), { ...input, resourceGroup: "drawing" })).resolves.toBe("profile-reviewer");
     expect(mocks.entitlement).toHaveBeenLastCalledWith([
       expect.objectContaining({ permissionCode: "pdm.drawing.review",
-        rolePriority: ["rd_manager", "pdm_admin", "custom_drawing_review"] })
+        rolePriority: ["rd_manager", "pdm_admin", "custom_drawing_review", "application_system_admin"] })
     ], expect.any(Date));
     await expect(selectPrincipalReviewerInSnapshot(client([
       candidate("principal-reviewer", "profile-reviewer")

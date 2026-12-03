@@ -51,6 +51,13 @@ try {
   const revocation=readFileSync(new URL('../db/postgres/104_dev121_principal_session_revocation.sql',import.meta.url),'utf8')
   await owner.query(revocation.slice(revocation.indexOf('CREATE FUNCTION ai_pdm_core.lock_principal_session_catalog_v1'),
     revocation.indexOf('CREATE FUNCTION ai_pdm_core.revoke',revocation.indexOf('CREATE FUNCTION ai_pdm_core.lock_principal_session_catalog_v1'))))
+  const manager=readFileSync(new URL('../db/postgres/105_dev121_role_policy_session_guard.sql',import.meta.url),'utf8')
+  await owner.query(manager.slice(manager.indexOf('CREATE TABLE ai_pdm_core.role_policy_session_authority'),
+    manager.indexOf('CREATE FUNCTION ai_pdm_core.record_role_policy_session_authority_v1')))
+  await owner.query('ALTER TABLE ai_pdm_core.role_policy_session_authority OWNER TO jenfu_ai_pdm_migrator')
+  await owner.query(manager.slice(manager.indexOf('CREATE FUNCTION ai_pdm_core.lock_role_policy_catalog_v1'),
+    manager.indexOf('CREATE FUNCTION ai_pdm_core.role_policy_lock_apply_snapshot_v1')))
+  await owner.query('GRANT EXECUTE ON FUNCTION ai_pdm_core.require_role_policy_session_manager_v1(text,text,text,text) TO jenfu_ai_pdm_runtime')
   const installed=spawnSync(process.execPath,['scripts/install-local-host-people.mjs'],{encoding:'utf8',windowsHide:true,
     env:{...process.env,PDM_LOCAL_HOST_INSTALL_URL:`postgresql://postgres@127.0.0.1:${port}/jenfu_local_dev021_component`}})
   assert.equal(installed.status,0,installed.stderr)
@@ -69,6 +76,8 @@ try {
   const token=await local.loginLocalHost(request(),'engineer')
   const input=await http.principalRequestInput(token,request(token,'GET'))
   await guard.withVerifiedJenfuPrincipalRequest(input,async(tx,actor)=>{
+    const {revalidateRolePolicyManager}=await import('../src/lib/role-policy-apply-authorization.ts')
+    await assert.rejects(revalidateRolePolicyManager(tx,actor),{code:'ROLE_POLICY_MANAGER_REQUIRED'})
     const decisions=await permissions.evaluatePrincipalResourcePermissionsInSnapshot(tx,actor,[
       {permissionKind:'action',permissionCode:'numbering.workspace.update',resourceGroup:'drawing'}
     ],{workspaceCode:'company-jenfu'})
@@ -79,11 +88,27 @@ try {
     assert.equal(foreign[0].allowed,false)
   })
   checks.push('native-login-reload-role-company-scope-central-disabled')
+  const localRuntime=await local.localHostRuntime(request())
+  await assert.rejects(localRuntime.database.transaction(tx=>tx.query(
+    "SELECT ai_pdm_core.record_local_host_administrator_session_v1('engineer',:hash)",
+    {hash:'a'.repeat(64)}),{isolationLevel:'serializable'}),{code:'42501'})
   await owner.query("UPDATE ai_pdm_core.local_host_test_people SET active=false WHERE id='engineer'")
   await assert.rejects(guard.withVerifiedJenfuPrincipalRequest(input,async()=>true),{code:'auth_session_invalid'})
   await assert.rejects(local.loginLocalHost(request(),'engineer'),/LOCAL_HOST_PERSON_DISABLED/)
   checks.push('assignment-change-revokes-native-session-and-disabled-person-denied')
   const adminToken=await local.loginLocalHost(request(),'administrator')
+  const adminAuthorityInput=await http.principalRequestInput(adminToken,request(adminToken,'GET'))
+  await guard.withVerifiedJenfuPrincipalRequest(adminAuthorityInput,async(tx,actor)=>{
+    assert.equal(actor.permissions.canManageRolePolicy,true)
+    const {revalidateRolePolicyManager}=await import('../src/lib/role-policy-apply-authorization.ts')
+    await revalidateRolePolicyManager(tx,actor)
+    const decisions=await permissions.evaluatePrincipalResourcePermissionsInSnapshot(tx,actor,[
+      {permissionKind:'action',permissionCode:'pdm.drawing.review',resourceGroup:'drawing'},
+      {permissionKind:'action',permissionCode:'pdm.drawing.publish',resourceGroup:'drawing'}
+    ],{workspaceCode:'company-jenfu'})
+    assert.ok(decisions.every(decision=>decision.allowed))
+  },{readOnly:false,isolationLevel:'read_committed'})
+  checks.push('app-administrator-business-review-publish-and-native-policy-manager')
   assert.equal((await local.logoutLocalHost(request(adminToken))).status,200)
   const adminInput=await http.principalRequestInput(adminToken,request(adminToken,'GET'))
   await assert.rejects(guard.withVerifiedJenfuPrincipalRequest(adminInput,async()=>true),{code:'auth_session_invalid'})

@@ -30,7 +30,7 @@ const LOCAL_DATA_REFRESH = [
 // These files select and verify the shared daily controller or the retained
 // loopback-only development profile. They never enter a production image.
 const LOCAL_RUNTIME = [
-  /^scripts\/dev021-local-data-service\.test\.mjs$/u,
+  /^scripts\/dev021-local-data-service\.mjs$/u,
   /^tools\/local-dev\/jenfu-local-data-service-1\.0\.1\.tgz$/u,
   /^scripts\/start-local-daily\.mjs$/u,
   /^scripts\/start-local-test-admin\.ps1$/u,

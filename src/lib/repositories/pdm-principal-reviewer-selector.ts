@@ -40,7 +40,7 @@ function projectedAssignments(row: ReviewerCandidate, decisionAt: Date): JenfuEf
   });
 }
 
-const reviewerRoles = new Set(["rd_manager", "pdm_admin"]);
+const reviewerRoles = new Set(["rd_manager", "pdm_admin", "application_system_admin"]);
 const reviewerPermission = { permissionKind: "action", permissionCode: "approval.request.decide" } as const;
 
 export type PrincipalReviewerSelection = Readonly<{ principalId: string; profileId: string }>;
@@ -122,6 +122,7 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
   if (dynamic) for (const role of catalog.roles) {
     if (!effectivePriority.includes(role.roleCode)) effectivePriority.push(role.roleCode);
   }
+  if (!effectivePriority.includes("application_system_admin")) effectivePriority.push("application_system_admin");
   const entitlement = new JenfuEntitlementRepository(tx, catalog);
   const groups = new Map<string, ReviewerCandidate[]>();
   for (const row of rows) {

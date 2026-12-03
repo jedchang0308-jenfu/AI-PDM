@@ -16,7 +16,7 @@ try {
   assert.ok(['127.0.0.1','::1'].includes(state.address))
   await client.query(readFileSync(new URL('../db/postgres/local/111_dev021_standalone_people.sql',import.meta.url),'utf8'))
   await client.query('BEGIN')
-  for (const [id,label,role] of [['administrator','PDM 本機系統管理員','role-system-admin'],
+  for (const [id,label,role] of [['administrator','PDM 本機系統管理員','role-application-system-admin'],
     ['engineer','PDM 測試研發','role-rd'],['viewer','PDM 測試採購','role-procurement']]) {
     await client.query(`INSERT INTO ai_pdm_core.local_host_test_people(id,label,role_id,scope_kind,scope_key)
       VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[id,label,role,
@@ -30,5 +30,7 @@ try {
       ['pdm-standalone-'+id,'pdm-standalone-'+id+'-user','pdm-standalone-employee-'+id])
   }
   await client.query('COMMIT')
+  const installed = await client.query("SELECT to_regprocedure('ai_pdm_core.record_local_host_administrator_session_v1(text,text)') IS NOT NULL AS present")
+  if (!installed.rows[0].present) await client.query(readFileSync(new URL('../db/postgres/local/112_dev021_local_application_administrator.sql',import.meta.url),'utf8'))
   console.log('LOCAL_HOST_PEOPLE_INSTALLED')
 } finally { await client.end() }

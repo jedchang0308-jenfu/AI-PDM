@@ -2,6 +2,16 @@
 
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
+### 正式與本機 App 管理員全權
+
+2026-12-03 主控轉交使用者定案，正式與本機的 `application_system_admin(ai-pdm)` 均具本 App 的全部管理與業務操作權。PDM 基線已有固定定義 `ai-pdm.administration.2026-12-01.v2`，`allApplicationCapabilities=true`，SHA-256 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`。現行 typed V6 grant evaluator 與原生 session snapshot 已依這份 exact definition 提供全操作能力。本批重用相同語意及 hash，避免另造與 producer 不相容的同義定義。舊 v1 的有限權限相容與舊 session 不追認升權，中央須依正常撤銷／發布流程採用 v2。
+
+本機人員改用同一固定 administration definition；local-only forward migration `112_dev021_local_application_administrator.sql` 將先前管理員測試人物的 legacy 業務角色更新為 App admin 並撤銷舊 session。新的 local session 同交易產生 App admin snapshot 及 issuer／subject／session-hash 綁定的原生 `role_policy_session_authority`，既有政策寫入 manager 鎖仍會驗 native account／session／catalog／期限。runtime 沒有測試任用的寫權，只有明確的 local-only admission function，普通人員不能藉偽造 UI 或 body claims 取得管理權。
+
+正式審核候選補齊 static catalog 對有效 App admin 的接受及既有優先序，自審與同公司前提保留。操作涵蓋從權威 permission manifest 的 176 筆 permission entries 與 registry 的 86 筆操作合併為 88 個 distinct kind/code。typed grant evaluator 與 snapshot resolver 均驗全部 88 項允許、跨公司拒絕，另有普通／唯讀／別 App 管理員／平台超管沒有 PDM grant 時的拒絕。所有 API methods 仍由既有 authorization classifier 檢查，device／service 身分與業務完整性維持各自的前提。
+
+本批 focused 15 files／220 tests 通過，包含 manifest／registry 全覆蓋、原生政策 guard 與審核候選。PostgreSQL component 增為四組，驗 App admin review／publish 與真正 native policy-manager 鎖，普通人 manager 拒絕及 session 停用／撤銷。證據在 `.tmp/dev021-full-admin-focused.log`、`.tmp/dev021-postgres-app-admin-r3.log` 及 `.tmp/dev021-admin-typecheck.log`。正式部署、正式任用寫入及真人操作仍待主控確認。
+
 工作樹為 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
 
 正常命令為 `npm run local:host`，整合由同一工作樹執行 `npm run local:host -- --integrated`。兩者要求環境中的 `PDM_LOCAL_HOST_BINDING` 指向私有絕對 JSON。預設 origin 分別為 1021、1020，隔離驗收可在 binding 的 origins 明確綁定其他 loopback 埠。程序只啟目前 App。舊 `dev:local` 保留原控制器入口。
@@ -10,7 +20,7 @@
 
 資料服務固定交付為本專案 `tools/local-dev/jenfu-local-data-service-1.0.1.tgz`，SHA-256 `527f48b9c89d409579a0886557b91f0d5054513c30d712e138a5076408635854`。可在目前 PDM 工作樹執行 `npm install --prefix .tmp/dev021-local-tools --no-save --offline --no-audit --no-fund ./tools/local-dev/jenfu-local-data-service-1.0.1.tgz`。binding 的 dataServiceCli 綁安裝後的絕對路徑 `.tmp/dev021-local-tools/node_modules/@jenfu/local-data-service/cli.mjs`，執行期間不讀取相鄰 Platform checkout。此安裝位置及 archive 都屬 PDM 自有交付。
 
-1.0.1 installed-artifact lease 自查命令為 `node scripts/dev021-local-data-service.test.mjs`，需已安裝上述工具及 PostgreSQL 18。它啟 task-owned 隨機埠 PG，讓工具以 external mode 連用，實際 acquire 單機／整合兩個 lease、依序 release、確認先釋放保留資料服務及最後釋放仍保留外部 PG，再由測試 owner 關閉該叢集。結果通過，remaining demands=0，收據為 `.tmp/dev021-data-service-101-result.json`，完整 log 為 `.tmp/dev021-data-service-101.log`。本輪只刷新 lease 責任的證據，其餘產品檢查仍依上方來源重用。
+1.0.1 installed-artifact lease 自查命令為 `node scripts/dev021-local-data-service.mjs`，需已安裝上述工具及 PostgreSQL 18。它啟 task-owned 隨機埠 PG，讓工具以 external mode 連用，實際 acquire 單機／整合兩個 lease、依序 release、確認先釋放保留資料服務及最後釋放仍保留外部 PG，再由測試 owner 關閉該叢集。結果通過，remaining demands=0，收據為 `.tmp/dev021-data-service-101-result.json`，完整 log 為 `.tmp/dev021-data-service-101.log`。本輪只刷新 lease 責任的證據，其餘產品檢查仍依上方來源重用。
 
 單機人員由 `npm run local:host:install-people` 在明確的 `PDM_LOCAL_HOST_INSTALL_URL`（本機 postgres owner，資料庫名稱限 jenfu_local_*）安裝 local-only 111 及預建人員。App runtime 只有讀取人員、精確登入鎖定函式與原生工作階段權限。人員為本系統管理員、測試研發、測試採購，角色來自當前 PDM published catalog。角色／停用更新會遞增本地版本並在同一交易撤銷該人員工作階段。單機 issuer、帳戶、Employee 與兩模式 cookie 分開。一次登入生成正常權限快照，資源與公司判權共用產品邏輯。
 
