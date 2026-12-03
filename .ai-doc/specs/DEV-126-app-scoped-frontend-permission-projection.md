@@ -8,6 +8,10 @@
 
 私有 binding v1 包含 `version:1`、`databaseUrl`（本機低權限 runtime）、`dataDirectory`、`repositoryDirectory`、`origins:{standalone,integrated}`、`sessionKeys:{standalone,integrated}`（各自至少 32-byte base64url）、`platformOrigin` 與該 client 專用 `callerToken`。資料服務由 `dataServiceCli` 指向自有安裝工具的 cli.mjs，`dataServiceBinding` 指向 Platform §7.1 的 binding。啟動及停止分別 acquire/release 同 consumer 及 lease。外部管理 PG 可明式設 `dataServiceMode:"external"` 省略工具，啟停由外部管理者負責。
 
+資料服務固定交付為本專案 `tools/local-dev/jenfu-local-data-service-1.0.1.tgz`，SHA-256 `527f48b9c89d409579a0886557b91f0d5054513c30d712e138a5076408635854`。可在目前 PDM 工作樹執行 `npm install --prefix .tmp/dev021-local-tools --no-save --offline --no-audit --no-fund ./tools/local-dev/jenfu-local-data-service-1.0.1.tgz`。binding 的 dataServiceCli 綁安裝後的絕對路徑 `.tmp/dev021-local-tools/node_modules/@jenfu/local-data-service/cli.mjs`，執行期間不讀取相鄰 Platform checkout。此安裝位置及 archive 都屬 PDM 自有交付。
+
+1.0.1 installed-artifact lease 自查命令為 `node scripts/dev021-local-data-service.test.mjs`，需已安裝上述工具及 PostgreSQL 18。它啟 task-owned 隨機埠 PG，讓工具以 external mode 連用，實際 acquire 單機／整合兩個 lease、依序 release、確認先釋放保留資料服務及最後釋放仍保留外部 PG，再由測試 owner 關閉該叢集。結果通過，remaining demands=0，收據為 `.tmp/dev021-data-service-101-result.json`，完整 log 為 `.tmp/dev021-data-service-101.log`。本輪只刷新 lease 責任的證據，其餘產品檢查仍依上方來源重用。
+
 單機人員由 `npm run local:host:install-people` 在明確的 `PDM_LOCAL_HOST_INSTALL_URL`（本機 postgres owner，資料庫名稱限 jenfu_local_*）安裝 local-only 111 及預建人員。App runtime 只有讀取人員、精確登入鎖定函式與原生工作階段權限。人員為本系統管理員、測試研發、測試採購，角色來自當前 PDM published catalog。角色／停用更新會遞增本地版本並在同一交易撤銷該人員工作階段。單機 issuer、帳戶、Employee 與兩模式 cookie 分開。一次登入生成正常權限快照，資源與公司判權共用產品邏輯。
 
 整合 callback 為 `http://localhost:1020/api/auth/jenfu-sso/callback`，走產品 `/api/sso/authorize → /api/sso/token`。Google 與中央測試同樣一次使用 local caller token 交換，依回應版本讀取產品 v2 或 `jenfu.local-host-handoff.v1`。中央測試保留 Principal／Employee／mappingRevision／authEpoch，登入交易核對精確 assignmentVersion。權限／審核人投影及先撤銷後發布沿 DEV-015。
