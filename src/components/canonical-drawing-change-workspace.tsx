@@ -763,20 +763,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         />
       </section> : <section className="dev079-workspace-visual" aria-label="圖面主視覺">{visualKind === "two-d" && !selectedEvidence && twoDSelection.requiresChoice ? <label className="dev122-pdf-source-choice"><span>PDF 圖面</span><select aria-label="本版次 PDF 圖面" value={twoDSelection.file?.id ?? ""} onChange={(event) => setPdfSelection({ contextKey: pdfContextKey, bindingId: event.target.value })}><option value="">請選擇</option>{twoDSelection.pdfs.map((file) => <option key={file.id} value={file.id}>{file.display_name || file.file_name || file.id}</option>)}</select></label> : null}<div className="dev079-visual-panel"><DrawingDetailPreview cards={previewCards} title={null} showHeader={false} showTabs={embedded} showTabFileNames showCardHeader={false} showFileName={false} layout="tabs" activeKind={visualKind} onActiveKindChange={selectVisualKind} /></div></section>}
       <aside className="dev079-workspace-detail" aria-label="版次、檔案與智慧辨識"><div className="dev079-task-panel"><div className="dev079-unified-task-content" inert={busy}>
-        {workspaceView === "relations" ? <section className="dev079-unified-task-section dev079-relation-context" aria-labelledby="dev079-relation-context-heading">
-          <h2 id="dev079-relation-context-heading" className="dev079-unified-task-heading"><FileText size={16} aria-hidden="true" />目前圖號</h2>
-          <div className="dev079-relation-current"><strong>{title}</strong>{data.identity?.name ? <span>{data.identity.name}</span> : null}</div>
-          {data.releaseParts ? <>
-            <h3>核准範圍</h3>
-            <ul className="canonical-affected-part-list" aria-label="核准範圍">
-              <li><strong>{title}</strong> 正式版 {data.revision}</li>
-              {data.releaseParts.map(part => <li key={part.id}><strong>{part.number}</strong> {part.record_status === "Draft" ? "首次發布" : ["Active", "Released"].includes(part.record_status) ? "沿用已發布料號" : "待確認狀態"}</li>)}
-            </ul>
-          </> : data.relatedParts?.length ? <>
-            <h3>已關聯料號 · {relationCount}</h3>
-            <ul className="canonical-affected-part-list" aria-label="已關聯料號">{data.relatedParts.map(part => <li key={part.id}><strong>{part.code}</strong>{part.name ? ` ${part.name}` : ""}</li>)}</ul>
-          </> : null}
-        </section> : <>
+        <>
         <section className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-labelledby="dev079-files-heading">
           <h2 id="dev079-files-heading" className="dev079-unified-task-heading"><Files size={16} aria-hidden="true" /><span>本版檔案</span></h2>
           {reviewRequestId ? <DrawingAssemblyPackagePanel key={reviewRequestId} frozen base={`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/assembly-package`}/>
@@ -826,7 +813,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {confirmedImpact ? <div className="canonical-fff-replacement"><strong>不相容需指定替代料號</strong><label><span>替代料號</span><input value={text(replacement?.reservedPartNumber)} disabled={!canMutateContent} onChange={(event) => updateReplacement({ reservedPartNumber: event.target.value })} placeholder="例如 A0001-P01" /></label><label><span>料件類型</span><select value={text(replacement?.itemType) || "self_made"} disabled={!canMutateContent} onChange={(event) => updateReplacement({ itemType: event.target.value })}><option value="self_made">自製</option><option value="purchased">外購</option></select></label><small>來源料號沿用目前關聯清單的第一個正式料號；若資料已變更，送審會阻擋並要求重新整理。</small></div> : null}
           {!fffReady && canMutateContent ? <p className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請完成三軸判定，以及適用的原因與替代料號。</p> : null}
         </section> : null}
-        </>}
+        </>
         <section hidden={Boolean(workspaceView === "relations" && !editableRelations)} className="dev079-unified-task-section" aria-labelledby="dev079-recognition-heading">
           <h2 id="dev079-recognition-heading" className="dev079-unified-task-heading"><ScanSearch size={16} aria-hidden="true" />智慧辨識</h2>
           {snapshotMode && recognitionSnapshot ? <div className="canonical-note" role="status"><strong>送審時辨識狀態：{recognitionSnapshot.status ?? "not_started"}</strong><span>{recognitionSnapshot.pdf?.provided ? `PDF 辨識：${recognitionSnapshot.pdf.adapterStatus ?? "not_started"}` : "未提供 PDF，因此未辨識圖框與圖面文字。"}</span>{recognitionSnapshot.errorSummary ? <span>{recognitionSnapshot.errorSummary}</span> : null}</div> : null}

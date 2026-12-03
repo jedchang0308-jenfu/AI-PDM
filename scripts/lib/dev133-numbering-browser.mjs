@@ -37,10 +37,16 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
     assert.equal(await page.getByRole('radio',{name:'是',exact:true}).isChecked(),true);
     if(purchased) await page.getByLabel('料件類型').selectOption('purchased');
     else if(!part) await page.getByRole('radio',{name:'否',exact:true}).check();
-    if(reference){await page.getByLabel('需要參考圖').check();await page.getByLabel('參考圖用途',{exact:true}).fill('供應商尺寸參考');}
-    if(purchased)assert.equal(await page.getByRole('radio',{name:'是',exact:true}).count(),0);
+    if (purchased) {
+      const referenceChoice = page.getByRole('group', { name: /需要參考圖/u });
+      assert.equal(await referenceChoice.getByRole('radio', { name: '否', exact: true }).isChecked(), true);
+      if (reference) {
+        await referenceChoice.getByRole('radio', { name: '是', exact: true }).check();
+        await page.getByLabel('參考圖用途', { exact: true }).fill('供應商尺寸參考');
+      }
+    }
     await editName(name);
-    const label=purchased?(reference?'建立料件及參考圖':'建立料件'):part?'建立料件及製造圖':'建立研發圖面';
+    const label='建立';
     await page.getByRole('button',{name:label,exact:true}).waitFor();
     const before=await count();
     const detailResponse=part?page.waitForResponse(response=>/\/api\/parts\/workbench\/cw_[^/]+$/u.test(new URL(response.url()).pathname)
@@ -66,7 +72,7 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
       {part:manufactured.partNumber.id,drawing:manufactured.drawingNumber.id});assert.equal(relations.count,1);
     const rootCode=drawing.root.rootCode;
     await page.goto(`${origin}/numbering/create?from=drawing&goal=drawing&root=${rootCode}`);
-    const second=await responseForCreate(()=>page.getByRole('button',{name:'同根號下新增圖號',exact:true}).click());
+    const second=await responseForCreate(()=>page.getByRole('button',{name:'建立',exact:true}).click());
     assert.equal(second.root.rootCode,rootCode);assert.ok(second.drawingNumber.drawingNumber.endsWith('M02'));assert.ok(second.drawingWork?.workId);
     await page.waitForURL(url=>url.searchParams.get('workId')===second.drawingWork.workId);
     mark('existing root adds M02 and opens its exact work');
@@ -75,7 +81,7 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
       const select=page.getByLabel('製造圖（選填）',{exact:true});await select.waitFor();await page.waitForFunction(()=>!document.querySelector('select')?.disabled);
       assert.equal(await select.inputValue(),'');
       if(selectDrawing)await select.selectOption(second.drawingNumber.drawingNumber);
-      const before=await count();const created=await responseForCreate(()=>page.getByRole('button',{name:'同根號下新增料號',exact:true}).click());
+      const before=await count();const created=await responseForCreate(()=>page.getByRole('button',{name:'建立',exact:true}).click());
       const after=await count();assert.equal(after.parts-before.parts,1);assert.equal(after.drawings-before.drawings,0);assert.equal(after.roots,before.roots);
       const links=await database.query('SELECT drawing_number_id FROM drawing_part_links WHERE part_number_id=:id',{id:created.partNumber.id});
       assert.equal(links.length,selectDrawing?1:0);if(selectDrawing)assert.equal(links[0].drawing_number_id,second.drawingNumber.id);

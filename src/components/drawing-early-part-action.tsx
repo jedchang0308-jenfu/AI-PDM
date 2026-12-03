@@ -74,7 +74,7 @@ export function DrawingEarlyPartAction({ rootCode, drawingCode, workId, disabled
       {preview.reasonRequired ? <label>追加原因<input value={reason} disabled={busy || !!attempt} onChange={event => setReason(event.target.value)} /></label> : null}
     </div> : null}
     <button className="secondary-button" type="button" disabled={disabled || busy || Boolean(preview?.reasonRequired && !reason.trim())} onClick={() => void act()}>
-      <Plus size={15} aria-hidden="true" />{preview ? "建立料號並連結此圖" : "領取料號"}
+      <Plus size={15} aria-hidden="true" />{preview ? "建立料號並連結此圖" : "新增新料號"}
     </button>
     {preview && !attempt ? <button className="link-button" type="button" disabled={busy} onClick={() => { setPreview(null); setReason(""); setError(""); }}>取消</button> : null}
     {error ? <span role="alert">{error}</span> : null}

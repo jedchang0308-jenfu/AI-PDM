@@ -35,7 +35,7 @@ const appendPolicyRoute = read("src/app/api/numbering/roots/[rootCode]/append-po
 const numberingRepository = read("src/lib/repositories/numbering-repository.ts");
 const asyncNumberingRepository = read("src/lib/repositories/numbering-async-repository.ts");
 const memberAllocator = read("src/lib/numbering-member-allocation.ts");
-check("QA-093-008", ["新建圖料根號", "沿用既有圖料根號", "將建立", "Idempotency-Key", "核對原操作結果"].every((value) => form.includes(value)), "DEV133 progressive UI retains explicit scope, result summary and stable-command retry");
+check("QA-093-008", ["已有圖號要新增料號", "將建立的編號", "Idempotency-Key", "核對原操作結果"].every((value) => form.includes(value)), "DEV133 progressive UI retains contextual guidance, result summary and stable-command retry");
 const routes = [
   "src/app/api/numbering/records/route.ts",
   "src/app/api/numbering/roots/[rootCode]/parts/route.ts",

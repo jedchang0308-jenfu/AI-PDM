@@ -168,7 +168,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
       try {
         await page.goto(`${origin}/numbering/drawings/${encodeURIComponent(work.drawingId)}/workspace?workId=${encodeURIComponent(work.workId)}`,{waitUntil:'domcontentloaded',timeout:120000});
         await page.getByRole('tab',{name:/圖料關聯/}).click();
-        const allocate=page.getByRole('button',{name:'領取料號',exact:true});
+        const allocate=page.getByRole('button',{name:'新增新料號',exact:true});
         await allocate.waitFor();
         if(width===1440) {
           await allocate.click();

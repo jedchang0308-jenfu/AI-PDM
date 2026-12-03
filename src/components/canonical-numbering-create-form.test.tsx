@@ -30,15 +30,46 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 async function mount(existing = false) { await act(async () => root.render(<CanonicalNumberingCreateForm initialGoal={existing ? "part" : "guided"} initialRoot={existing ? "A0054" : ""} initialFrom="drawing" />)); }
 async function submit() { await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); }
 async function input(label: string, value: string) {
-  const field = (label === "品名" ? host.querySelector(".canonical-create-confirmed-name") : [...host.querySelectorAll("label")].find(item => item.textContent?.startsWith(label)))!.querySelector("input,select") as HTMLInputElement;
+  const target = (label === "品名" ? host.querySelector<HTMLLabelElement>(".canonical-create-confirmed-name") : [...host.querySelectorAll("label")].find(item => item.textContent?.startsWith(label)))!;
+  const field = (target.control ?? target.querySelector("input,select")) as HTMLInputElement;
   await act(async () => { Object.getOwnPropertyDescriptor(field.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); });
 }
+it("drawing-only naming keeps series and shared choices when toggling Part creation", async () => {
+  await mount();
+  await input("主要名詞", "馬達");
+  const series = host.querySelector<HTMLInputElement>('input[list]')!;
+  const shared = [...host.querySelectorAll('label')].find(label => label.textContent?.trim() === "共用件")!.querySelector('input')!;
+  await input("系列代號", "JF");
+  await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1].click());
+  expect(series.disabled).toBe(false); expect(series.value).toBe("JF"); expect(shared.disabled).toBe(false);
+  expect(host.querySelector('.canonical-create-suggestion strong')?.textContent).toBe("馬達_JF");
+  await act(async () => shared.click());
+  expect(shared.checked).toBe(true); expect(series.disabled).toBe(true); expect(series.placeholder).toBe("共用件不分系列");
+  await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[0].click());
+  expect(shared.checked).toBe(true); expect(series.disabled).toBe(true);
+  await act(async () => shared.click());
+  expect(series.disabled).toBe(false); expect(series.value).toBe("JF");
+  await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1].click());
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === "套用此品名")!.click());
+  post.mockResolvedValue(Response.json({ root: { rootCode: "A0001" }, drawingNumber: { drawingNumber: "A0001-M01" }, drawingWork: { drawingId: "d", workId: "w" } }));
+  await submit();
+  expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ coreName: "馬達_JF", drawingOnly: true });
+});
+it("a changed naming suggestion preserves the confirmed name until explicitly reapplied", async () => {
+  await mount(); await input("主要名詞", "馬達"); await input("系列代號", "JF");
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === "套用此品名")!.click());
+  const confirmed = host.querySelector<HTMLInputElement>('.canonical-create-confirmed-name input')!;
+  await input("系列代號", "AB");
+  expect(confirmed.value).toBe("馬達_JF"); expect(host.textContent).toContain("與目前建議不同");
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === "更新為建議品名")!.click());
+  expect(confirmed.value).toBe("馬達_AB"); expect(host.textContent).not.toContain("與目前建議不同");
+});
 it("defaults to manufactured with Part; only applicable answers affect the request and no similarity request runs", async () => {
   await mount(); expect(host.querySelector<HTMLInputElement>('input[name="includePart"][checked]')?.value).toBe("on");
   await input("主要名詞", "固定座"); await input("品名", "固定座");
-  expect(host.textContent).toContain("建立料件及製造圖");
+  expect(host.querySelector('button[type="submit"]')?.textContent).toBe("建立");
   await act(async () => (host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1]).click());
-  expect(host.textContent).toContain("建立研發圖面");
+  expect(host.querySelector('button[type="submit"]')?.textContent).toBe("建立");
   post.mockResolvedValue(Response.json({ root: { rootCode: "A0001" }, drawingNumber: { drawingNumber: "A0001-M01" }, drawingWork: { drawingId: "d", workId: "w" } }, { status: 201 }));
   await submit(); expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ drawingOnly: true, drawingPurposeCode: "M" });
   expect(fixture.push).toHaveBeenCalledWith(expect.stringContaining("/d/workspace?workId=w"));
@@ -76,11 +107,11 @@ it.each([{purchased:false,reference:false,label:"建立料件及製造圖",purpo
     await input("料件類型","purchased");
     expect(host.querySelector('input[name="includePart"]')).toBeNull();
     if(scenario.reference) {
-      await act(async () => ([...host.querySelectorAll('label')].find(label=>label.textContent==='需要參考圖')!.querySelector('input') as HTMLInputElement).click());
+      await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="includeReferenceDrawing"]')[0].click());
       await input("參考圖用途","供應商尺寸");
     }
   }
-  await input("主要名詞","軸承");await input("品名","軸承");expect(host.textContent).toContain(scenario.label);
+  await input("主要名詞","軸承");await input("品名","軸承");expect(host.querySelector('button[type="submit"]')?.textContent).toBe("建立");
   post.mockResolvedValue(Response.json({root:{rootCode:"A0001"},partNumber:{partNumber:"A0001-P01"},partRowKey:"part-row"}));
   await submit();const body=JSON.parse(String(post.mock.calls[0][1].body));
   expect(body.itemKind).toBe(scenario.purchased?"purchased":"manufactured");expect(body.drawingRequested).toBe(!scenario.purchased||scenario.reference);

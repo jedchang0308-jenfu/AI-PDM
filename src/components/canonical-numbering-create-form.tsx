@@ -7,7 +7,6 @@ import {
   normalizeCreateIntent,
   suggestCanonicalProductName,
   validateCreateIntent,
-  createIntentLabel,
   createResultDestination,
   safeCreateReturnTo,
   type CreateGoal,
@@ -21,6 +20,7 @@ import {
   CANONICAL_NUMBERING_ITEM_KIND_OPTIONS,
   type CanonicalNumberingItemKind,
 } from "@/lib/numbering-item-kind";
+import { LockKeyhole } from "lucide-react";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import type { NumberingStructureType } from "@/lib/numbering-structure-type";
 import { usePdmLocalDraft } from "./use-pdm-local-draft";
@@ -177,7 +177,8 @@ export function CanonicalNumberingCreateForm({
   const hasPart = resolvedContent !== "drawing";
   const hasDrawing = resolvedContent !== "part";
   const canShowDetails = scope === "new_root" || Boolean(rootCode);
-  const activeSeriesCode = hasPart && itemKind === "manufactured" && !isUniversal ? seriesCode : "";
+  const seriesLockReason = itemKind === "purchased" ? "外購標準件不分系列" : isUniversal ? "共用件不分系列" : "";
+  const activeSeriesCode = seriesLockReason ? "" : seriesCode;
   const selectedDrawing = drawingChoices.status === "ready" && drawingChoices.data.rootCode === rootCode
     && drawingChoice.rootCode === rootCode && drawingChoices.data.drawings.some(item => item.drawingNumber === drawingChoice.drawingNumber)
     ? drawingChoice.drawingNumber : "";
@@ -191,6 +192,7 @@ export function CanonicalNumberingCreateForm({
     feature: itemKind === "manufactured" ? customSpecification : "",
     serialIdentifier: nameSerialIdentifier,
   }), [activeSeriesCode, customSpecification, itemKind, nameBrand, nameSerialIdentifier, primaryNoun]);
+  const nameDiffersFromSuggestion = Boolean(confirmedName.trim() && suggestedName && confirmedName.trim() !== suggestedName);
 
   const intent = useMemo<CanonicalNumberingCreateIntent>(() => {
     const partFields = {
@@ -277,7 +279,7 @@ export function CanonicalNumberingCreateForm({
   }, [rootCode, rootName, scope]);
 
   useEffect(() => {
-    if (scope !== "new_root" || !hasPart || itemKind !== "manufactured" || isUniversal) {
+    if (scope !== "new_root" || itemKind !== "manufactured" || isUniversal) {
       setSeriesState({ status: "idle" });
       return;
     }
@@ -294,7 +296,7 @@ export function CanonicalNumberingCreateForm({
         setSeriesState({ status: "error", message: caught instanceof Error ? caught.message : "既有系列代號載入失敗；仍可直接輸入新代號。" });
       });
     return () => controller.abort();
-  }, [hasPart, isUniversal, itemKind, scope, seriesRetry]);
+  }, [isUniversal, itemKind, scope, seriesRetry]);
 
   useEffect(() => {
     if (scope !== "existing_root" || !rootCode) {
@@ -508,86 +510,116 @@ export function CanonicalNumberingCreateForm({
   }
 
   return <main className={`${styles.page} canonical-create-page${scope === "existing_root" ? " is-existing-root" : ""}`}>
-    <header className="canonical-create-header"><h1>{initialGoal === "guided" ? "建新料件及編號" : "建立編號"}</h1></header>
+    <header className="canonical-create-header">
+      <h1>{initialGoal === "guided" ? "建新料件及編號" : "建立編號"}</h1>
+      {!initialRoot ? <p className={styles.existingRootGuide}>已有圖號要新增料號？<a href="/numbering/drawings">前往圖號工作台的「圖料關聯」</a></p> : null}
+    </header>
 
     {localDraft.feedback}
     <form className={`canonical-create-form${scope === "existing_root" ? " is-existing-root" : ""}`} onSubmit={(event) => void submit(event)} noValidate>
       <fieldset className={styles.fields} disabled={busy || Boolean(attempt) || localDraft.invalidated}>
-      {!initialRoot ? <fieldset className="canonical-create-scope">
-        <legend>圖料根號<NumberingFieldHelp label="圖料根號">例如 A0054。它是圖號 A0054-M01 和料號 A0054-P01 共用的編號前綴。</NumberingFieldHelp></legend>
-        <div className="canonical-create-choice-row">
-          <label><input type="radio" name="scope" checked={scope === "new_root"} onChange={() => chooseScope("new_root")} /> 新建圖料根號</label>
-          <label><input type="radio" name="scope" checked={scope === "existing_root"} onChange={() => chooseScope("existing_root")} /> 沿用既有圖料根號</label>
-        </div>
-      </fieldset> : null}
-
-      {scope === "existing_root" ? <section className="canonical-create-section canonical-create-existing-root">
-        <label htmlFor={rootSearchId}>圖料根號{initialRoot ? "（目前根號）" : ""}</label>
-        {initialRoot ? <div className="canonical-create-readonly"><strong>{rootCode}</strong><span>{rootName || "取得品名中…"}</span></div> : <>
-          <input
-            ref={rootInputRef}
-            id={rootSearchId}
-            value={rootCode || rootQuery}
-            onChange={(event) => {
-              setRootCode("");
-              setRootName("");
-              setRootQuery(event.target.value);
-              clearFieldError("rootCode");
-            }}
-            placeholder="輸入根號或品名"
-            autoComplete="off"
-            aria-invalid={Boolean(fieldErrors.rootCode)}
-            aria-describedby={describedBy(`${rootSearchId}-error`, fieldErrors.rootCode)}
-          />
-          <InlineError id={`${rootSearchId}-error`} message={fieldErrors.rootCode} />
-          {rootSearchState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>搜尋中…</LoadingIndicator></p> : null}
-          {rootSearchState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{rootSearchState.message}<button type="button" className="link-button" onClick={() => setRootSearchRetry((value) => value + 1)}>重試</button></p> : null}
-          {rootResults.length ? <ul className="canonical-create-results">{rootResults.map((item) => <li key={item.entityId}><button type="button" onClick={() => chooseRoot(item)}><strong>{item.rootCode}</strong><span>{item.displayName || "—"}</span></button></li>)}</ul> : null}
-          {rootSearchState.status === "ready" && !rootResults.length ? <p className="canonical-create-help">找不到符合的圖料根號。</p> : null}
-        </>}
-      </section> : null}
-
-      {canShowDetails ? <>
-        {scope === "existing_root" ? <fieldset className="canonical-create-existing-content">
-          <legend>建立內容</legend>
-          <div className="canonical-create-choice-row">
-            <label><input type="radio" name="content" checked={content === "part"} onChange={() => chooseContent("part")} /> 料號</label>
-            <label><input type="radio" name="content" checked={content === "drawing"} onChange={() => chooseContent("drawing")} /> 圖號</label>
-            <label><input type="radio" name="content" checked={content === "drawing_part"} onChange={() => chooseContent("drawing_part")} /> 圖號與料號</label>
+        <section className={styles.group} aria-labelledby={`${inputId}-setup-heading`}>
+          <div className={styles.stepHeading}>
+            <h2 id={`${inputId}-setup-heading`}>Step 1：決定建立的編號</h2>
           </div>
-        </fieldset> : null}
 
-        {scope === "new_root" ? <section className="canonical-create-section">
-          <div className="canonical-create-grid canonical-create-part-fields">
-            <label htmlFor={`${inputId}-item-kind`}><span>料件類型<NumberingFieldHelp label="依圖製作件">依公司圖面製作，包含廠內加工與委外加工。</NumberingFieldHelp></span><select id={`${inputId}-item-kind`} aria-label="料件類型" value={itemKind} onChange={(event) => {
-              const next = event.target.value as CanonicalNumberingItemKind;
-              setItemKind(next);
-              setIncludeReferenceDrawing(false);
-              setReferencePurpose("");
-              clearFieldError("referencePurpose");
-            }}>{CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-            {itemKind === "manufactured" ? <fieldset className="canonical-create-existing-content"><legend>是否要建料號<NumberingFieldHelp label="是否要建料號">要把這個料件列入物料清單（BOM）、開試製單或領料時，選「是」。目前只要畫圖，選「否」，之後可從這張圖的「圖料關聯」領取料號。</NumberingFieldHelp></legend><div className="canonical-create-choice-row">
-              <label><input type="radio" name="includePart" checked={includePart} onChange={() => setIncludePart(true)} /> 是</label>
-              <label><input type="radio" name="includePart" checked={!includePart} onChange={() => setIncludePart(false)} /> 否</label>
-            </div></fieldset> : null}
-            {hasPart ? <label className="canonical-create-checkbox"><input type="checkbox" checked={isUniversal} onChange={(event) => setIsUniversal(event.target.checked)} /><span>共用件</span></label> : null}
-            {itemKind === "purchased" ? <label className="canonical-create-checkbox"><input type="checkbox" checked={includeReferenceDrawing} onChange={(event) => {
-              setIncludeReferenceDrawing(event.target.checked);
-              if (!event.target.checked) setReferencePurpose("");
-              clearFieldError("referencePurpose");
-            }} /><span>需要參考圖</span></label> : null}
-            {hasPart && itemKind === "manufactured" && !isUniversal ? <label>
-              <span>系列代號（選填）</span>
-              <input list={seriesListId} value={seriesCode} onChange={(event) => setSeriesCode(event.target.value)} maxLength={80} autoComplete="off" />
-              <datalist id={seriesListId}>{seriesState.status === "ready" ? seriesState.data.map((option) => <option key={option} value={option} />) : null}</datalist>
-              {seriesState.status === "loading" ? <span className="canonical-create-field-note"><LoadingIndicator>載入既有系列代號中…</LoadingIndicator></span> : null}
-              {seriesState.status === "error" ? <span className="canonical-create-field-note is-error">{seriesState.message}<button type="button" className="link-button" onClick={() => setSeriesRetry((value) => value + 1)}>重試</button></span> : null}
-            </label> : null}
+          {scope === "existing_root" ? <section className="canonical-create-section canonical-create-existing-root">
+            <label htmlFor={rootSearchId}>圖料根號{initialRoot ? "（目前根號）" : ""}</label>
+            {initialRoot ? <div className="canonical-create-readonly"><strong>{rootCode}</strong><span>{rootName || "取得品名中…"}</span></div> : <>
+              <input
+                ref={rootInputRef}
+                id={rootSearchId}
+                value={rootCode || rootQuery}
+                onChange={(event) => {
+                  setRootCode("");
+                  setRootName("");
+                  setRootQuery(event.target.value);
+                  clearFieldError("rootCode");
+                }}
+                placeholder="輸入根號或品名"
+                autoComplete="off"
+                aria-invalid={Boolean(fieldErrors.rootCode)}
+                aria-describedby={describedBy(`${rootSearchId}-error`, fieldErrors.rootCode)}
+              />
+              <InlineError id={`${rootSearchId}-error`} message={fieldErrors.rootCode} />
+              {rootSearchState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>搜尋中…</LoadingIndicator></p> : null}
+              {rootSearchState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{rootSearchState.message}<button type="button" className="link-button" onClick={() => setRootSearchRetry((value) => value + 1)}>重試</button></p> : null}
+              {rootResults.length ? <ul className="canonical-create-results">{rootResults.map((item) => <li key={item.entityId}><button type="button" onClick={() => chooseRoot(item)}><strong>{item.rootCode}</strong><span>{item.displayName || "—"}</span></button></li>)}</ul> : null}
+              {rootSearchState.status === "ready" && !rootResults.length ? <p className="canonical-create-help">找不到符合的圖料根號。</p> : null}
+            </>}
+          </section> : null}
+
+          {canShowDetails ? <>
+            {scope === "existing_root" ? <fieldset className="canonical-create-existing-content">
+              <legend>建立內容</legend>
+              <div className="canonical-create-choice-row">
+                <label><input type="radio" name="content" checked={content === "part"} onChange={() => chooseContent("part")} /> 料號</label>
+                <label><input type="radio" name="content" checked={content === "drawing"} onChange={() => chooseContent("drawing")} /> 圖號</label>
+                <label><input type="radio" name="content" checked={content === "drawing_part"} onChange={() => chooseContent("drawing_part")} /> 圖號與料號</label>
+              </div>
+            </fieldset> : null}
+
+            {scope === "new_root" ? <section className="canonical-create-section">
+              <div className="canonical-create-grid canonical-create-part-fields">
+                <label htmlFor={`${inputId}-item-kind`}><span>料件類型</span><select id={`${inputId}-item-kind`} aria-label="料件類型" value={itemKind} onChange={(event) => {
+                  const next = event.target.value as CanonicalNumberingItemKind;
+                  setItemKind(next);
+                  setIncludeReferenceDrawing(false);
+                  setReferencePurpose("");
+                  clearFieldError("referencePurpose");
+                }}>{CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+                {itemKind === "manufactured" ? <fieldset className="canonical-create-existing-content"><legend>是否要建料號<NumberingFieldHelp label="是否要建料號">要把這個料件列入物料清單（BOM）、開試製單或領料時，選「是」。目前只要畫圖，選「否」。<br /><strong>未來還可以在這張圖新增料號。</strong><br />最晚須於圖面正式版發行前領取料號。</NumberingFieldHelp></legend><div className="canonical-create-choice-row">
+                  <label><input type="radio" name="includePart" checked={includePart} onChange={() => setIncludePart(true)} /> 是</label>
+                  <label><input type="radio" name="includePart" checked={!includePart} onChange={() => setIncludePart(false)} /> 否</label>
+                </div></fieldset> : null}
+                {itemKind === "purchased" ? <fieldset className="canonical-create-existing-content"><legend>需要參考圖<NumberingFieldHelp label="需要參考圖">需要保留供應商規格、尺寸或安裝資料，作為採購與驗收對照時，選「是」建立參考圖（R）；只需要建立料號時選「否」。</NumberingFieldHelp></legend><div className="canonical-create-choice-row">
+                  <label><input type="radio" name="includeReferenceDrawing" checked={includeReferenceDrawing} onChange={() => {
+                    setIncludeReferenceDrawing(true);
+                    clearFieldError("referencePurpose");
+                  }} /> 是</label>
+                  <label><input type="radio" name="includeReferenceDrawing" checked={!includeReferenceDrawing} onChange={() => {
+                    setIncludeReferenceDrawing(false);
+                    setReferencePurpose("");
+                    clearFieldError("referencePurpose");
+                  }} /> 否</label>
+                </div></fieldset> : null}
+
+              </div>
+            </section> : null}
+
+            {hasDrawing && (scope === "existing_root" || resolvedPurposeCode === "R") ? <section className={`canonical-create-section canonical-create-drawing-fields${scope === "existing_root" ? " canonical-create-existing-fields" : ""}`}>
+              {scope === "existing_root" ? <label><span>圖面用途</span><select aria-label="圖面用途" value={purposeCode} onChange={(event) => { setPurposeCode(event.target.value as CreatePurposeCode); clearFieldError("referencePurpose"); }}><option value="M">製造圖 M</option><option value="R">參考圖 R</option></select></label> : null}
+              {resolvedPurposeCode === "R" ? <label><span>參考圖用途</span><input ref={referencePurposeRef} value={referencePurpose} onChange={(event) => { setReferencePurpose(event.target.value); clearFieldError("referencePurpose"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.referencePurpose)} aria-describedby={describedBy(`${inputId}-reference-error`, fieldErrors.referencePurpose)} /><InlineError id={`${inputId}-reference-error`} message={fieldErrors.referencePurpose} /></label> : null}
+            </section> : null}
+
+            {scope === "existing_root" && content === "part" ? <section className="canonical-create-section">
+              <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖（選填）</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖（選填）" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
+                <option value="">不連結製造圖</option>
+                {drawingChoices.status === "ready" && drawingChoices.data.rootCode === rootCode ? drawingChoices.data.drawings.map(drawing => <option key={drawing.drawingNumber} value={drawing.drawingNumber}>{drawing.drawingNumber}</option>) : null}
+              </select></label>
+              {drawingChoices.status === "loading" ? <p role="status">載入製造圖中…</p> : null}
+              {drawingChoices.status === "error" ? <p role="alert">{drawingChoices.message}<button type="button" className="link-button" onClick={() => setDrawingChoiceRetry(value => value + 1)}>重試</button></p> : null}
+            </section> : null}
+
+            {showExistingPolicyState ? <section className="canonical-create-section canonical-create-existing-policy">
+              {policy?.reasonRequired ? <label><span>追加原因</span><input ref={appendReasonRef} value={appendReason} onChange={(event) => { setAppendReason(event.target.value); clearFieldError("appendReason"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.appendReason)} aria-describedby={describedBy(`${inputId}-append-error`, fieldErrors.appendReason)} /><InlineError id={`${inputId}-append-error`} message={fieldErrors.appendReason} /></label> : null}
+              {policy?.locked ? <p className="canonical-create-error" role="alert">此圖料根號已鎖定，無法追加。</p> : null}
+              {policyState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>正在取得追加限制…</LoadingIndicator></p> : null}
+              {policyState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{policyState.message}<button type="button" className="link-button" onClick={() => setPolicyRetry((value) => value + 1)}>重試</button></p> : null}
+            </section> : null}
+          </> : null}
+
+          {canShowDetails ? <section className={`${styles.summary} canonical-create-section canonical-create-preview${scope === "existing_root" ? " canonical-create-existing-summary" : ""}`} aria-labelledby={`${inputId}-preview-heading`} aria-live="polite">
+            <div className="canonical-create-section-heading"><h2 id={`${inputId}-preview-heading`}>將建立的編號</h2><span>{previewLoading ? "取得中…" : scope === "existing_root" ? "提交時正式配置" : "預估編號，建立時配發"}</span></div>
+            {preview ? <div className="canonical-create-number-list">{preview.nextNumbers?.root || preview.root ? <span>圖料根號 <strong>{preview.nextNumbers?.root || preview.root}</strong></span> : null}{preview.nextNumbers?.part || preview.part ? <span>料號 <strong>{preview.nextNumbers?.part || preview.part}</strong></span> : null}{preview.nextNumbers?.drawing || preview.drawing ? <span>圖號 <strong>{preview.nextNumbers?.drawing || preview.drawing}</strong></span> : null}</div> : previewError ? <p className="canonical-create-inline-state is-error">{previewError}<button type="button" className="link-button" onClick={() => scope === "new_root" ? setPreviewRetry((value) => value + 1) : setPolicyRetry((value) => value + 1)}>重試</button></p> : <p className="canonical-create-help"><LoadingIndicator>正在準備預估結果。</LoadingIndicator></p>}
+            {selectedDrawing ? <p className={styles.summaryNote}>將連結：<strong>{selectedDrawing}</strong></p> : null}
+          </section> : null}
+        </section>
+
+        {scope === "new_root" ? <section className={`${styles.group} canonical-create-section canonical-create-naming`} aria-labelledby={`${inputId}-name-heading`}>
+          <div className="canonical-create-section-heading">
+            <h2 id={`${inputId}-name-heading`}>Step 2：決定品名及特性</h2>
           </div>
-        </section> : null}
-
-        {scope === "new_root" ? <section className="canonical-create-section canonical-create-naming">
-          <div className="canonical-create-section-heading"><h2>品名</h2></div>
           <div className="canonical-create-grid">
             <label>
               <span>主要名詞</span>
@@ -602,50 +634,38 @@ export function CanonicalNumberingCreateForm({
               <label htmlFor={`${inputId}-name-suffix`}><span>品名尾碼（選填）<NumberingFieldHelp label="品名尾碼">加在品名最後，用來區分料件。</NumberingFieldHelp></span><input id={`${inputId}-name-suffix`} value={nameSerialIdentifier} onChange={(event) => setNameSerialIdentifier(event.target.value)} maxLength={80} /></label>
             </>}
           </div>
-          <div className="canonical-create-suggestion">
-            <div className="canonical-create-suggestion-main">
-              <div className="canonical-create-suggestion-value"><span>建議品名<NumberingFieldHelp label="建議品名">依本次填寫的名稱與規格組合，可套用後再修改。</NumberingFieldHelp></span><strong>{suggestedName || "—"}</strong></div>
-
+          <div className={styles.seriesGroup}>
+            <div className={styles.seriesHeading}>
+              <label htmlFor={`${inputId}-series`}>系列代號（選填）</label>
+              <label className={styles.sharedPart}>
+                <input type="checkbox" checked={isUniversal} onChange={event => setIsUniversal(event.target.checked)} />
+                共用件
+              </label>
             </div>
-            <button type="button" className="secondary-button" disabled={!suggestedName} onClick={() => { setConfirmedName(suggestedName); clearFieldError("confirmedName"); }}>套用此品名</button>
+            <div className={styles.seriesInput}>
+              <input id={`${inputId}-series`} list={seriesListId} value={activeSeriesCode} disabled={Boolean(seriesLockReason)}
+                placeholder={seriesLockReason} onChange={event => setSeriesCode(event.target.value)} maxLength={80} autoComplete="off" />
+              {seriesLockReason ? <LockKeyhole size={16} aria-hidden="true" /> : null}
+              {!seriesLockReason && seriesState.status === "error" ? <button type="button" className="link-button" title={seriesState.message}
+                aria-label="重試載入既有系列代號，仍可直接輸入" onClick={() => setSeriesRetry(value => value + 1)}>重試</button> : null}
+            </div>
+            <datalist id={seriesListId}>{seriesState.status === "ready" ? seriesState.data.map(option => <option key={option} value={option} />) : null}</datalist>
           </div>
-          <label className="canonical-create-confirmed-name">
-            <span>品名</span>
-            <input ref={confirmedNameRef} value={confirmedName} onChange={(event) => { setConfirmedName(event.target.value); clearFieldError("confirmedName"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.confirmedName)} aria-describedby={describedBy(`${inputId}-confirmed-error`, fieldErrors.confirmedName)} />
-            <InlineError id={`${inputId}-confirmed-error`} message={fieldErrors.confirmedName} />
-          </label>
+          <div className={styles.nameConfirmation}>
+            <div className="canonical-create-suggestion">
+              <div className="canonical-create-suggestion-main">
+                <div className="canonical-create-suggestion-value"><span>系統建議品名</span><strong>{suggestedName || "—"}</strong></div>
+              </div>
+              <button type="button" className="secondary-button" disabled={!suggestedName} onClick={() => { setConfirmedName(suggestedName); clearFieldError("confirmedName"); }}>{nameDiffersFromSuggestion ? "更新為建議品名" : "套用此品名"}</button>
+            </div>
+            <label className="canonical-create-confirmed-name">
+              <span>決定品名{nameDiffersFromSuggestion ? <small className={styles.nameDifference} role="status">與目前建議不同</small> : null}</span>
+              <input ref={confirmedNameRef} value={confirmedName} onChange={(event) => { setConfirmedName(event.target.value); clearFieldError("confirmedName"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.confirmedName)} aria-describedby={describedBy(`${inputId}-confirmed-error`, fieldErrors.confirmedName)} />
+              <InlineError id={`${inputId}-confirmed-error`} message={fieldErrors.confirmedName} />
+            </label>
+          </div>
         </section> : null}
 
-        {hasDrawing && (scope === "existing_root" || resolvedPurposeCode === "R") ? <section className={`canonical-create-section canonical-create-drawing-fields${scope === "existing_root" ? " canonical-create-existing-fields" : ""}`}>
-          {scope === "existing_root" ? <label><span>圖面用途</span><select aria-label="圖面用途" value={purposeCode} onChange={(event) => { setPurposeCode(event.target.value as CreatePurposeCode); clearFieldError("referencePurpose"); }}><option value="M">製造圖 M</option><option value="R">參考圖 R</option></select></label> : null}
-          {resolvedPurposeCode === "R" ? <label><span>參考圖用途</span><input ref={referencePurposeRef} value={referencePurpose} onChange={(event) => { setReferencePurpose(event.target.value); clearFieldError("referencePurpose"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.referencePurpose)} aria-describedby={describedBy(`${inputId}-reference-error`, fieldErrors.referencePurpose)} /><InlineError id={`${inputId}-reference-error`} message={fieldErrors.referencePurpose} /></label> : null}
-        </section> : null}
-
-        {scope === "existing_root" && content === "part" ? <section className="canonical-create-section">
-          <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖（選填）</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖（選填）" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
-            <option value="">不連結製造圖</option>
-            {drawingChoices.status === "ready" && drawingChoices.data.rootCode === rootCode ? drawingChoices.data.drawings.map(drawing => <option key={drawing.drawingNumber} value={drawing.drawingNumber}>{drawing.drawingNumber}</option>) : null}
-          </select></label>
-          {drawingChoices.status === "loading" ? <p role="status">載入製造圖中…</p> : null}
-          {drawingChoices.status === "error" ? <p role="alert">{drawingChoices.message}<button type="button" className="link-button" onClick={() => setDrawingChoiceRetry(value => value + 1)}>重試</button></p> : null}
-        </section> : null}
-
-        {showExistingPolicyState ? <section className="canonical-create-section canonical-create-existing-policy">
-          {policy?.reasonRequired ? <label><span>追加原因</span><input ref={appendReasonRef} value={appendReason} onChange={(event) => { setAppendReason(event.target.value); clearFieldError("appendReason"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.appendReason)} aria-describedby={describedBy(`${inputId}-append-error`, fieldErrors.appendReason)} /><InlineError id={`${inputId}-append-error`} message={fieldErrors.appendReason} /></label> : null}
-          {policy?.locked ? <p className="canonical-create-error" role="alert">此圖料根號已鎖定，無法追加。</p> : null}
-          {policyState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>正在取得追加限制…</LoadingIndicator></p> : null}
-          {policyState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{policyState.message}<button type="button" className="link-button" onClick={() => setPolicyRetry((value) => value + 1)}>重試</button></p> : null}
-        </section> : null}
-
-        <section className={`canonical-create-section canonical-create-preview${scope === "existing_root" ? " canonical-create-existing-summary" : ""}`} aria-live="polite">
-          <div className="canonical-create-section-heading"><h2>將建立</h2><span>{previewLoading ? "取得中…" : scope === "existing_root" ? "提交時正式配置" : "不保留號碼"}</span></div>
-          {preview ? <div className="canonical-create-number-list">{preview.nextNumbers?.root || preview.root ? <span>圖料根號（{scope === "new_root" ? "新建" : "沿用"}） <strong>{preview.nextNumbers?.root || preview.root}</strong></span> : null}{preview.nextNumbers?.part || preview.part ? <span>料號 <strong>{preview.nextNumbers?.part || preview.part}</strong></span> : null}{preview.nextNumbers?.drawing || preview.drawing ? <span>圖號 <strong>{preview.nextNumbers?.drawing || preview.drawing}</strong></span> : null}</div> : previewError ? <p className="canonical-create-inline-state is-error">{previewError}<button type="button" className="link-button" onClick={() => scope === "new_root" ? setPreviewRetry((value) => value + 1) : setPolicyRetry((value) => value + 1)}>重試</button></p> : <p className="canonical-create-help"><LoadingIndicator>正在準備預估結果。</LoadingIndicator></p>}
-        </section>
-
-      </> : null}
-
-      {hasDrawing ? <p>圖面用途：{resolvedPurposeCode === "M" ? "製造圖 M" : "參考圖 R"}</p> : null}
-      {selectedDrawing ? <p>將連結：<strong>{selectedDrawing}</strong></p> : null}
       </fieldset>
 
       {error ? <p className="canonical-create-error" role="alert">{error}</p> : null}
@@ -654,7 +674,7 @@ export function CanonicalNumberingCreateForm({
           if (attempt) { event.preventDefault(); setError("請先重試核對原操作結果，避免重複領號。"); }
           else if (!canLeave()) event.preventDefault();
         }}>取消</a>
-        <button className="primary-button" type="submit" disabled={busy || (!attempt && (!canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt ? "核對原操作結果" : createIntentLabel(intent)}</button>
+        <button className="primary-button" type="submit" disabled={busy || (!attempt && (!canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt ? "核對原操作結果" : "建立"}</button>
       </footer>
     </form>
   </main>;

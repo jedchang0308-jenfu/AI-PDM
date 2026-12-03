@@ -15,24 +15,24 @@ async function click(label:string){const button=[...container.querySelectorAll("
 const policy=()=>Response.json({nextNumbers:{part:"A0054-P01"},root:{rootCode:"A0054"},locked:false});
 it("retains the same allocation command after an unknown response and updates the retry UI",async()=>{
   fixture.fetch.mockResolvedValueOnce(policy()).mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce(Response.json({partNumber:{partNumber:"A0054-P01"}}));
-  await mount();await click("領取料號");expect(container.textContent).toContain("取消");await click("建立料號並連結此圖");
+  await mount();await click("新增新料號");expect(container.textContent).toContain("取消");await click("建立料號並連結此圖");
   expect(container.textContent).toContain("領號結果尚待確認");expect(container.textContent).not.toContain("取消");
   await click("建立料號並連結此圖");
   const attempts=fixture.fetch.mock.calls.filter(([,options])=>options?.method==="POST");
   expect(attempts).toHaveLength(2);expect(attempts[1]).toEqual(attempts[0]);
   expect(JSON.parse(attempts[0][1].body)).toMatchObject({sourceDrawingWorkId:"work-m02",linkDrawingNumber:"A0054-M02"});
-  expect(allocated).toHaveBeenCalledExactlyOnceWith("A0054-P01");expect(container.textContent).toContain("領取料號");
+  expect(allocated).toHaveBeenCalledExactlyOnceWith("A0054-P01");expect(container.textContent).toContain("新增新料號");
 });
 it("releases a definitively rejected command so the preview may be cancelled",async()=>{
   fixture.fetch.mockResolvedValueOnce(policy()).mockResolvedValueOnce(Response.json({error:"ROOT_LOCKED"},{status:409}));
-  await mount();await click("領取料號");await click("建立料號並連結此圖");expect(container.textContent).toContain("取消");
+  await mount();await click("新增新料號");await click("建立料號並連結此圖");expect(container.textContent).toContain("取消");
   await click("取消");expect(container.textContent).not.toContain("A0054-P01");expect(allocated).not.toHaveBeenCalled();
 });
 it("does not expose allocation without both published capabilities",async()=>{fixture.allowed=false;await mount();expect(container.querySelector("button")).toBeNull();expect(fixture.fetch).not.toHaveBeenCalled();});
 it("does not release an unknown write after a subsequent permission rejection",async()=>{
   fixture.fetch.mockResolvedValueOnce(policy()).mockRejectedValueOnce(new Error("lost acknowledgement"))
     .mockResolvedValueOnce(Response.json({error:"denied"},{status:403})).mockResolvedValueOnce(Response.json({partNumber:{partNumber:"A0054-P01"}}));
-  await mount();await click("領取料號");await click("建立料號並連結此圖");await click("建立料號並連結此圖");
+  await mount();await click("新增新料號");await click("建立料號並連結此圖");await click("建立料號並連結此圖");
   expect(container.textContent).not.toContain("取消");await click("建立料號並連結此圖");
   const attempts=fixture.fetch.mock.calls.filter(([,options])=>options?.method==="POST");
   expect(attempts).toHaveLength(3);expect(attempts[1]).toEqual(attempts[0]);expect(attempts[2]).toEqual(attempts[0]);

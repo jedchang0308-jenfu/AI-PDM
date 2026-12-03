@@ -26,22 +26,24 @@ function usePermissionValue(store: ReturnType<typeof createPdmPermissionStore>, 
     allowsPage: (code: NumberingPagePermissionCode) => state.kind === "ready" && state.projection.pages[code] === true,
     allowsAction: (code: NumberingActionPermissionCode) => state.kind === "ready" && state.projection.actions[code] === true,
     invalidate: (reason: PdmPermissionInvalidationReason) => { workbenchCache.clear(); if (reason !== "forbidden") deniedHrefs.clear(); previewImageCache.clear(); store.invalidate(reason); },
-    retry: () => { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); void store.retry(); }
+    retry: () => { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); void store.retry(); },
+    cancel: () => store.cancel()
   }), [state, store, workbenchCache, previewImageCache, deniedHrefs]);
 }
 
-export function PdmPermissionProvider({ children }: { children: ReactNode }) {
+export function PdmPermissionProvider({ children, localReadWait = false }: { children: ReactNode; localReadWait?: boolean }) {
   const pathname = usePathname() ?? "/";
   const loginHref = usePdmLoginHref(pathname);
   const publicPage = pathname === "/login" || /^\/(?:invite|account-recovery|account-invitation|public)(?:\/|$)/u.test(pathname);
-  const store = useMemo(() => createPdmPermissionStore(), []);
+  const store = useMemo(() => localReadWait
+    ? createPdmPermissionStore(undefined, 180000, 10000) : createPdmPermissionStore(), [localReadWait]);
   const workbenchCache = useMemo(() => createPdmWorkbenchCache(), []);
   const previewImageCache = useMemo(() => createPdmPreviewImageCache(), []);
   const pdfCache = useMemo(() => createPdmProtectedPdfCache(pdmPermissionFetch), []);
   const deniedHrefs = useMemo(() => createPdmPreviewImageDenials(), []);
-  const active = useRef(false);
+  const active = useRef<ReturnType<typeof createPdmPermissionStore> | null>(null);
   useEffect(() => {
-    active.current = true;
+    active.current = store;
     if (publicPage) { clearCurrentPdmUser(); clearPendingPdmApprovalCount(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate("logout"); }
     else if (store.getSnapshot().kind === "unauthenticated") store.invalidate("account-changed");
     else void store.ensure();
@@ -50,20 +52,25 @@ export function PdmPermissionProvider({ children }: { children: ReactNode }) {
     // OCR-result submission must not force a second download of the same bytes.
     const unsubscribeMutation = subscribePdmMutationInvalidation(() => { workbenchCache.clear(false); deniedHrefs.clear(); previewImageCache.clear(); });
     return () => {
-      active.current = false;
+      if (active.current === store) active.current = null;
       unsubscribe();
       unsubscribeMutation();
       // React StrictMode remounts effects synchronously. Preserve its one in-flight request.
-      queueMicrotask(() => { if (!active.current) { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.dispose(); } });
+      queueMicrotask(() => { if (active.current !== store) { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.dispose(); } });
     };
   }, [publicPage, store, workbenchCache, previewImageCache, pdfCache, deniedHrefs]);
   const value = usePermissionValue(store, publicPage, workbenchCache, previewImageCache, deniedHrefs);
   const previewValue = useMemo(() => ({ cache: previewImageCache, pdfCache, deniedHrefs, enabled: value.state.kind === "ready" }), [previewImageCache, pdfCache, deniedHrefs, value.state.kind]);
   return <Context.Provider value={value}>
     <PdmPreviewImageCacheContext.Provider value={previewValue}>
+    {!publicPage && value.state.kind === "loading" && value.state.slow ? <div role="status" className="canonical-note">
+      載入較久，仍在處理。<button type="button" className="secondary-button" onClick={value.cancel}>取消載入</button>
+    </div> : null}
     {!publicPage && value.state.kind === "unauthenticated" ? <div role="alert" className="inline-error">登入已失效，請重新登入。<Link href={loginHref}>返回登入</Link></div> : null}
     {!publicPage && value.state.kind === "unavailable" ? <div role="alert" className="inline-error">
-      目前無法確認操作權限，請稍後重試。<button type="button" onClick={value.retry}>重試權限</button>
+      {value.state.code === "permission_cancelled" ? "已取消載入。" : localReadWait && value.state.code === "permission_timeout"
+        ? "載入逾時，請重新載入。" : "目前無法確認操作權限，請稍後重試。"}
+      <button type="button" onClick={value.retry}>{localReadWait ? "重新載入" : "重試權限"}</button>
     </div> : null}
     {children}
     </PdmPreviewImageCacheContext.Provider>

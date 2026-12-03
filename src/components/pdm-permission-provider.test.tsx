@@ -32,6 +32,45 @@ function Consumer({ label = "create" }: { label?: string }) {
 async function render(label = "create") {
   await act(async () => root.render(<StrictMode><PdmPermissionProvider><Consumer label={label} /><Consumer /></PdmPermissionProvider></StrictMode>));
 }
+describe("local soft waiting UI", () => {
+  it("disposes the old policy store when a local hot update switches waiting policy", async () => {
+    vi.useFakeTimers();
+    let finishOld!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementation(async () => json(projection(false)));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(<PdmPermissionProvider><Consumer /></PdmPermissionProvider>));
+    await act(async () => root.render(<PdmPermissionProvider localReadWait><Consumer /></PdmPermissionProvider>));
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(async () => { finishOld(json(projection())); await vi.advanceTimersByTimeAsync(600000); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("button[data-state]")?.hasAttribute("disabled")).toBe(true);
+  });
+  it("shows a cancellable waiting notice without enabling actions or retrying the slow read", async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValue(json(projection()));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(<StrictMode><PdmPermissionProvider localReadWait><Consumer /><Consumer /></PdmPermissionProvider></StrictMode>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("載入較久，仍在處理");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelectorAll("button[data-state]:disabled")).toHaveLength(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const cancel = [...container.querySelectorAll("button")].find(button => button.textContent === "取消載入")!;
+    await act(async () => cancel.click());
+    await act(async () => finish(json(projection())));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("已取消載入");
+    expect(container.querySelectorAll("button[data-state]:disabled")).toHaveLength(2);
+    const reload = [...container.querySelectorAll("button")].find(button => button.textContent === "重新載入")!;
+    await act(async () => reload.click());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelectorAll("button[data-state]:enabled")).toHaveLength(2);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("app-shell permission ownership", () => {
   it("returns an unauthenticated deep page to the exact original query and fragment", async () => {
     navigation.pathname = "/numbering/drawings";
@@ -82,7 +121,7 @@ describe("app-shell permission ownership", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll("button:disabled")).toHaveLength(0);
   });
-  it("distinguishes denied, unauthenticated and unavailable; retries only explicitly", async () => {
+  it("distinguishes denied, unauthenticated and unavailable; an explicit refresh cancels scheduled recovery", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(projection(false)));
     vi.stubGlobal("fetch", fetcher);
     await render();
@@ -93,6 +132,18 @@ describe("app-shell permission ownership", () => {
     expect(container.querySelector("button")?.disabled).toBe(true);
     await act(async () => invalidatePdmPermissions("unauthenticated"));
     expect(container.querySelector("button")?.dataset.state).toBe("unauthenticated");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it("restores all consumers after a transient outage without a click or enabling actions early", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(projection()));
+    vi.stubGlobal("fetch", fetcher);
+    await render();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.querySelectorAll("button[data-state]:disabled")).toHaveLength(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelectorAll("button[data-state]:enabled")).toHaveLength(2);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("clears A before public auth page, ignores A's late response and loads B once", async () => {
@@ -118,6 +169,101 @@ describe("app-shell permission ownership", () => {
   });
 });
 describe("store failure and lifecycle boundaries", () => {
+  it("recovers automatically from a transient failure, then stops on a verified denied projection", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(projection(false)));
+    const store = createPdmPermissionStore(fetcher);
+    try {
+      await store.ensure();
+      expect(store.getSnapshot().kind).toBe("unavailable");
+      await store.ensure(); // navigation must not restart the retry budget
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.getSnapshot()).toMatchObject({ kind: "ready", projection: { actions: { "numbering.create": false } } });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.mock.calls.every(([url]) => url === "/api/numbering/permissions")).toBe(true);
+    } finally { store.dispose(); }
+  });
+  it.each(["network", 408, 429, 503] as const)("bounds automatic recovery for %s to two retries at 1s and 3s", async failure => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(() => failure === "network" ? Promise.reject(new TypeError("offline")) : Promise.resolve(json({}, failure)));
+    const store = createPdmPermissionStore(fetcher);
+    try {
+      await store.ensure();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await store.ensure();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(store.getSnapshot().kind).toBe("unavailable");
+    } finally { store.dispose(); }
+  });
+  it.each([401, 403, 400, "contract", "json"] as const)("does not automatically retry %s", async failure => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => failure === "json" ? new Response("invalid json") : json({}, failure === "contract" ? 200 : failure));
+    const store = createPdmPermissionStore(fetcher);
+    try {
+      await store.ensure();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot().kind).toBe(failure === 401 ? "unauthenticated" : "unavailable");
+    } finally { store.dispose(); }
+  });
+  it.each(["logout", "unauthenticated", "dispose", "account-changed"] as const)("cancels pending recovery on %s", async reason => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValue(json(projection(false)));
+    const store = createPdmPermissionStore(fetcher);
+    try {
+      await store.ensure();
+      if (reason === "dispose") store.dispose(); else store.invalidate(reason);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(reason === "account-changed" ? 2 : 1);
+      expect(store.getSnapshot().kind).toBe(reason === "account-changed" ? "ready" : "unauthenticated");
+    } finally { store.dispose(); }
+  });
+  it("a manual retry replaces the pending timer without duplicate requests", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValue(json(projection()));
+    const store = createPdmPermissionStore(fetcher);
+    try {
+      await store.ensure(); await store.retry();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(store.getSnapshot().kind).toBe("ready");
+    } finally { store.dispose(); }
+  });
+  it("recovers after a timeout and ignores the original late successful grant", async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(json(projection(false)));
+    const store = createPdmPermissionStore(fetcher, 50);
+    try {
+      const original = store.ensure();
+      await vi.advanceTimersByTimeAsync(1050);
+      expect(store.getSnapshot()).toMatchObject({ kind: "ready", projection: { actions: { "numbering.create": false } } });
+      finish(json(projection(true))); await original;
+      expect(store.getSnapshot()).toMatchObject({ kind: "ready", projection: { actions: { "numbering.create": false } } });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally { store.dispose(); }
+  });
+  it("stops after three timed-out reads even when the dependency ignores cancellation", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(() => new Promise<Response>(() => {}));
+    const store = createPdmPermissionStore(fetcher, 50);
+    try {
+      void store.ensure();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(store.getSnapshot()).toMatchObject({ kind: "unavailable", code: "permission_timeout" });
+    } finally { store.dispose(); }
+  });
   it("a first 403 replaces an older in-flight projection; concurrent 403s share the replacement", async () => {
     let finishOld!: (response: Response) => void;
     let finishRefresh!: (response: Response) => void;
