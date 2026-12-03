@@ -53,7 +53,7 @@
 
 ## DEV-126：AI-PDM 單一前端權限來源與無感換頁
 
-- 2026-12-03 JENFU/DEV-021 owner 候選，工作樹 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支 `codex/dev021-pdm-local-host`，基線 `3d00d496e` 已含 DEV-015 登入單次解析、角色聯集與審核人修正（`47dd762db`、`26314c2c1`、`300f39913`）。自有 `npm run local:host` 使用 1021；整合加 `-- --integrated` 使用 1020，PKCE callback 已改接產品 `/api/auth/jenfu-sso/callback`。9 files／121 focused tests、真實隔離 PostgreSQL 的三組 session／scope／撤銷 component 通過；完整圖號附件及中央組合待驗。[精確設定與交接](specs/DEV-126-app-scoped-frontend-permission-projection.md#dev-021-本機雙入口候選2026-12-03開發中)。DEV-126 維持 IN_PROGRESS。
+- 2026-12-03 JENFU/DEV-021 owner 候選 [PR #660](https://github.com/jedchang0308-jenfu/AI-PDM/pull/660)，工作樹 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支 `codex/dev021-pdm-local-host`，基線 `3d00d496e` 已含 DEV-015 登入單次解析、角色聯集與審核人修正。自有 `npm run local:host` 使用 1021；整合加 `-- --integrated` 使用 1020，PKCE callback 已改接產品 `/api/auth/jenfu-sso/callback`。正式／本機 App admin 全權沿既有固定 v2 definition，新增 local-only 112、原生 manager admission 與審核候選相容。15 files／220 focused tests、四組隔離 PostgreSQL component 及自有安裝 data-service 1.0.1 lease 通過。先前 `acd3166d9` 兩項 required CI 全通過，最新增量依 PR head。完整圖號附件及中央組合待驗。[精確設定與交接](specs/DEV-126-app-scoped-frontend-permission-projection.md#dev-021-本機雙入口候選2026-12-03開發中)。DEV-126 維持 IN_PROGRESS。
 
 - 2026-11-22 日常順暢度增量：[清單快取與文字復原契約](specs/DEV-126-app-scoped-frontend-permission-projection.md#daily-fluency-text-recovery)。沿既有 shell cache、身分失效與矩陣自動儲存；新增有界文字草稿，版本不同僅比對。只做 source／本機隔離驗證，不代表發布或既有完整 DEV-126 分母結案。
 
