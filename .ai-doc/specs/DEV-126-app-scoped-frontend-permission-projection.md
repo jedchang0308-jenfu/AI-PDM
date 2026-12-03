@@ -4,6 +4,16 @@
 
 ### 共同隔離資料庫與正常圖號附件實鏈
 
+主控續令的 PDM 整合窗口已備好分階段元件：本工作樹 `.tmp/dev021-integration/window-ready.json` 與原 `handoff.json.measurement` 提供 preload 絕對路徑、SHA-256、trace sink、精確 `private/integrated-window-env.json` 及正常 `scripts/local-host.mjs --integrated` 入口，由 Platform 唯一排程／重啟其自有 12020；本 owner 不自停 12020／12021／PG。現有 `pdm-admin` session 保留為舊 session，A0065-M01、work及附件既有證據沿用。`pdm-window.mjs` 支援 baseline、arm-grant、reject-grant、admin-allow、arm-withdraw、reject-withdraw、restored；arm 階段才即時產生未消耗 code，原子寫 watcher READY、55秒保守期限及測具 hashes，40/60秒真窗口內不改測具／放寬期限。代表寫入使用正常 guarded PATCH、原 payload 不變但 native rowVersion 加一；未取得真 v2 App admin snapshot及完整權限投影前不執行寫入。任用、先撤銷後發布及恢復由 OrgMaster／Platform owner 執行，PDM 元件不寫其他 core。
+
+本機 measurement preload 固定為 `.tmp/dev021-integration/pdm-call-trace.mjs`，SHA-256 `52ab49021e31f315d3daeb2a3cf0ed26a4eb005320a6c9d538f980d78b21ed8c`。driver/fetch hook 只用於明式本機模式，輸出 counts／function names／hash，不輸出 SQL text、參數、token、cookie 或 code。真實低權限 pg.Client及loopback fetch probe已觀察2次local SQL、1次上游SQL、1次HTTP且敏感參數不落log；NODE_OPTIONS環境檔實際載入同hash也通過。這些是測具 positive control，不能代替正常 App 量測。每個真正 server worker listener PID 必須有同hash hook-ready，未載入、沒有positive control或未追蹤的null不可視為零。
+
+只讀實際PG函式／view／trigger與source hash audit（`.tmp/dev021-integration/upstream-coverage.json`）找出66個PDM own functions中13個可能到上游，不能只憑頂層driver SQL判整體零查詢。共享PG原 `track_functions=none`；由provider在本次有界窗口啟all＋reload，本owner未改PG設定／權限或reset counter。同runtime角色、同實際v6 reader的positive control已在PG統計觀察到巢狀v6／v5各1次（`nested-positive-control.json`）。窗口將對76個own upstream-capable／Org／Platform函式做source-hash綁定before/after，正常App登入須實際看到effective reader一次；一般讀寫須driver HTTP／SQL零、巢狀delta零且local SQL大於零。統計reader的pg_stat_clear_snapshot只清本連線讀取快照，不reset全域counter。SQL inline不可逐個觀察的部分，以外層SECURITY DEFINER／PL函式、上游能力entrypoints及source reference graph交叉覆蓋；覆蓋不了即未驗，不從preload零值推論。
+
+本輪選定整合本機callback使用local caller，先於GoogleAuth/gaxios分支返回，唯一該路徑broker HTTP使用global fetch；一般選定native session／permissions／drawing work讀寫／local repository附件路徑不走Google token transport。正式Google、device/service enrollment、cutover維運及中央命令receiver／reviewer bootstrap／publication readback不在「一般人員授權查詢零」這組測量中，不能混入或延伸其零值。本輪任用／代表寫入／真正worker的正常登入計數尚待Platform窗口，準備資料不記為整合驗收PASS。
+
+窗口測具的可審核來源交付於 `scripts/dev021-integration/`；目前私有 staging artifact 與來源逐檔hash相同，preload位置/hash保持不變，不在真窗口中替換。原PDM瀏覽器cookie已自然到期，而native row仍未撤銷及保留效期；不把cookie到期401當成撤權PASS，也不改效期／重放過期cookie。baseline可在Platform排程下正常新登入建立撤權前session，原state/native資料保留。一次唯讀連線診斷的Playwright預設錯誤帶出測試Portal cookie；本owner已告知主控並提供既有private state的精確entry指標，中央owner負責只撤銷該Portal session並readback，非global logout或升epoch。新測具只輸出白名單錯誤分類／數值，不輸出message／stack／任意assertion值；兩項含cookie/header/callback敏感fixture的去敏回歸已加入原test:local-test-admin。原私有state及含敏感內容的錯誤不進Git；中央精確cleanup完成及正常新基準前不開writer。
+
 2026-12-03 Windows 程序關閉增量：PDM owner script 依 Platform 現行 `shutdown:{channel:"ipc",message:"shutdown"}` 接受原始字串，只有啟動它時開出的 Node ChildProcess IPC channel 可傳入；沒有 HTTP 停止入口、port-to-PID 猜測或 stop file。控制器應直接啟 `scripts/local-host.mjs` 並帶 `stdio:["ignore",logFd,logFd,"ipc"]`，以該 ChildProcess handle `send("shutdown")`，等待實際 exit。父 IPC 斷線與互動 SIGINT／SIGTERM 沿同一清理流程；無關物件／字串忽略，重複 shutdown 不重送清理。
 
 此能力僅適用更新後新啟動的 ChildProcess；既有 12021 舊 runtime 為主控驗收保留，未原地掛接或假稱支援新 IPC。主控更新自己的整合 entry 時，讀取 owner `handoff.json` 的 `shutdown` 欄位；12020 仍由主控依原 fingerprint 控制及在適當時機重啟，本 owner 不停止它。
