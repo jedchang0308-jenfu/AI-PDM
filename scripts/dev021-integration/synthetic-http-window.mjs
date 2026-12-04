@@ -6,7 +6,7 @@ import { request } from 'playwright'
 import pg from 'pg'
 import { captureFunctionCounts, functionDelta } from './function-counts.mjs'
 import { safeFailure } from './safe-window-error.mjs'
-import { app, portal, people, call, login, stage, consume, verifySession, validateStored, verifyOwnerSignal } from './synthetic-http-session.mjs'
+import { app, portal, people, call, login, stage, consume, verifySession, validateStored, verifyOwnerSignal, warmRevocationReceiver } from './synthetic-http-session.mjs'
 
 const [phase, windowId, attempt] = process.argv.slice(2)
 if (attempt && (phase !== 'observe' || !/^[a-z0-9-]{1,12}$/.test(attempt))) throw new Error('SYNTHETIC_HTTP_BOUNDARY_INVALID')
@@ -197,6 +197,8 @@ try {
     await fs.writeFile(planFile, JSON.stringify(plan, null, 2), { flag: 'wx' })
     console.log(JSON.stringify({ state: 'WAITING_WRITER_READY', planFile, pid: process.pid }))
     await ownerSignal(plan.writerReadyFile, 'writer-ready', 600000) // Bounded owner scheduling only; no code exists yet.
+    const warmup = await request.newContext({ timeout: 30000 }); contexts.push(warmup)
+    result.receiverWarmup = await warmRevocationReceiver(warmup)
     const intent = await stage(context); ensure(intent.callback)
     const { stagedAt: createdAt, notAfter } = intent
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')

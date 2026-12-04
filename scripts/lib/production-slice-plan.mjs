@@ -142,7 +142,7 @@ const INFRASTRUCTURE = [
 const APPLICATION = [
   /^scripts\/dev021-integration\/(?:pdm-call-trace|pdm-window|function-counts|window-matrix|audit-upstream-coverage|safe-window-error(?:\.node-test)?)\.mjs$/u,
   /^scripts\/dev021-integration\/synthetic-http-(?:session(?:\.node-test)?|window)\.mjs$/u,
-  /^scripts\/(?:install-)?local-host(?:-next)?(?:\.(?:test|node-test))?\.mjs$/u,
+  /^scripts\/(?:install-)?local-host(?:-(?:next|receiver))?(?:\.(?:test|node-test))?\.mjs$/u,
   /^scripts\/install-local-host-people\.mjs$/u,
   /^scripts\/qc-review-workspace-layout-browser\.mjs$/u,
   /^scripts\/qc-dev130-(?:browser|postgres)\.mjs$/u,

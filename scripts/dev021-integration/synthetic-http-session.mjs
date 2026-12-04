@@ -38,6 +38,20 @@ export async function centralLogin(context, identity) {
   if (me.status !== 200 || me.body?.loginSource !== 'central_test' || me.body?.user?.principalId !== people[identity]) fail()
   return { status: 200 }
 }
+// Next dev may dispose idle route bundles. Finish compilation before issuing
+// a short-lived intent; these anonymous probes must stop at the real guard.
+export async function warmRevocationReceiver(context) {
+  const observations = []
+  for (const origin of [portal, app]) {
+    for (const suffix of ['/readback', '']) {
+      const pathname = '/api/internal/pdm-session-revocation/v1' + suffix, started = Date.now()
+      const response = await call(context, origin + pathname, { method: 'POST', data: {} })
+      if (response.status !== 401 || response.body?.code !== 'pdm_revocation_caller_invalid') throw new Error('SYNTHETIC_RECEIVER_WARMUP_FAILED')
+      observations.push({ origin, pathname, status: response.status, code: response.body.code, elapsedMs: Date.now() - started })
+    }
+  }
+  return observations
+}
 export async function stage(context, returnTo = '/numbering/drawings') {
   const start = await call(context, app + '/api/auth/jenfu-sso/start?returnTo=' + encodeURIComponent(returnTo))
   if (![302, 303, 307].includes(start.status)) throw new Error('SYNTHETIC_SSO_START_FAILED')

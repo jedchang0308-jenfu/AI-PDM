@@ -4,20 +4,46 @@ import {mkdtemp, mkdir, copyFile, writeFile, readFile, rm} from 'node:fs/promise
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {createServer} from 'node:net'
+import {createServer as createHttpServer} from 'node:http'
+import {localHostDevelopmentEntries,warmLocalHostReceiver} from './local-host-receiver.mjs'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 
 const execute=promisify(execFile)
+test('development entry retention is bounded to branded integrated loopback only',()=>{
+ const env={NODE_ENV:'development',PDM_LOCAL_HOST_MODE:'integrated',JENFU_LOCAL_HOST_MODE:'integrated',PDM_PUBLIC_BASE_URL:'http://localhost:12020'}
+ assert.deepEqual(localHostDevelopmentEntries(env),{maxInactiveAge:300000,pagesBufferLength:4})
+ for(const overrides of [{NODE_ENV:'production'},{PDM_LOCAL_HOST_MODE:'standalone'},{JENFU_LOCAL_HOST_MODE:''},
+  {PDM_PUBLIC_BASE_URL:'https://example.invalid'},{K_SERVICE:'cloud'},{K_REVISION:'cloud'},{FUNCTION_TARGET:'cloud'},{FIREBASE_CONFIG:'cloud'}]) {
+  assert.equal(localHostDevelopmentEntries({...env,...overrides}),undefined)
+ }
+})
+test('startup warmup requires the real caller guard and rejects an unexpected response',async()=>{
+ const calls=[]
+ const observations=await warmLocalHostReceiver('http://localhost:12020',{fetchImpl:async(url,options)=>{
+  calls.push({url,options});return Response.json({code:'pdm_revocation_caller_invalid'},{status:401})
+ }})
+ assert.equal(observations.length,2)
+ assert(calls.every(c=>c.options.body==='{}'&&!c.options.headers.authorization&&c.options.redirect==='error'))
+ for(const status of [200,403,503])await assert.rejects(warmLocalHostReceiver('http://localhost:12020',{
+  fetchImpl:async()=>Response.json({code:'pdm_revocation_caller_invalid'},{status})}),/LOCAL_HOST_RECEIVER_WARMUP_FAILED/)
+ await assert.rejects(warmLocalHostReceiver('https://example.invalid'),/LOCAL_HOST_RECEIVER_ORIGIN_INVALID/)
+})
 for(const mode of ['standalone','integrated']) test('local:host binds the owned PostgreSQL schema in '+mode,async()=>{
  const root=await mkdtemp(path.join(tmpdir(),'pdm-host-entry-'))
  const server=createServer(socket=>socket.end())
+ let probes=0
+ const receiver=createHttpServer((_request,response)=>{probes++;response.writeHead(401,{'content-type':'application/json'});response.end(JSON.stringify({code:'pdm_revocation_caller_invalid'}))})
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+  await new Promise((resolve,reject)=>{receiver.once('error',reject);receiver.listen(0,'127.0.0.1',resolve)})
   const databasePort=server.address().port
+  const appOrigin='http://127.0.0.1:'+receiver.address().port
   await mkdir(path.join(root,'scripts'),{recursive:true})
   await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
   await copyFile(new URL('./local-host.mjs',import.meta.url),path.join(root,'scripts/local-host.mjs'))
   await copyFile(new URL('./local-host-next.mjs',import.meta.url),path.join(root,'scripts/local-host-next.mjs'))
+  await copyFile(new URL('./local-host-receiver.mjs',import.meta.url),path.join(root,'scripts/local-host-receiver.mjs'))
   await writeFile(path.join(root,'scripts/prepare-dev-082-ocr-assets.mjs'),`import fs from 'node:fs';fs.writeFileSync('assets-ready','ready')`)
   // This entrypoint test observes only the environment delivered to Next.
   // App authentication and database behavior have separate real PG coverage.
@@ -26,18 +52,21 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
     data:process.env.PDM_DATA_DIR,repository:process.env.PDM_REPOSITORY_DIR,
     sandbox:process.env.PDM_LOCAL_PRINCIPAL_SANDBOX,origin:process.env.PDM_PUBLIC_BASE_URL,
     assetsPrepared:require('node:fs').readFileSync('assets-ready','utf8')==='ready'
-  }));process.exit(0)`)
+  }));setTimeout(()=>process.exit(0),300)`)
   const binding=path.join(root,'binding.json'),data=path.join(root,'isolated-data'),repository=path.join(root,'files')
   await writeFile(binding,JSON.stringify({version:1,dataServiceMode:'external',
    databaseUrl:`postgresql://runtime:fixture@127.0.0.1:${databasePort}/jenfu_local_entry`,
-   dataDirectory:data,repositoryDirectory:repository,origins:{standalone:'http://localhost:12021',integrated:'http://localhost:12020'},
+   dataDirectory:data,repositoryDirectory:repository,origins:{standalone:appOrigin,integrated:appOrigin},
    sessionKeys:{standalone:'s'.repeat(43),integrated:'i'.repeat(43)},callerToken:'t'.repeat(43),platformOrigin:'http://localhost:12000'}))
   const child=await execute(process.execPath,['scripts/local-host.mjs',...(mode==='integrated'?['--integrated']:[])],
    {cwd:root,windowsHide:true,env:{...process.env,PDM_LOCAL_HOST_BINDING:binding,PDM_LOCAL_PRINCIPAL_SANDBOX:'1'},timeout:15000})
-  assert.deepEqual(JSON.parse(child.stdout),{boundary:'required',mode,data,repository,
-   origin:mode==='standalone'?'http://localhost:12021':'http://localhost:12020',assetsPrepared:true})
+  const events=child.stdout.trim().split('\n').map(JSON.parse)
+  assert.deepEqual(events.find(row=>row.boundary),{boundary:'required',mode,data,repository,origin:appOrigin,assetsPrepared:true})
+  assert.equal(probes,mode==='integrated'?2:0)
+  assert.equal(events.filter(row=>row.event==='LOCAL_HOST_RECEIVER_READY').length,mode==='integrated'?1:0)
  }finally{
   await new Promise(resolve=>server.close(resolve))
+  await new Promise(resolve=>receiver.close(resolve))
   if(!root.startsWith(path.join(tmpdir(),'pdm-host-entry-')))throw new Error('CLEANUP_TARGET_INVALID')
   await rm(root,{recursive:true,force:true})
  }
@@ -55,7 +84,7 @@ for (const scenario of ['shutdown','disconnect','during-acquire','during-next-st
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   await mkdir(path.join(root,'scripts'),{recursive:true});await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
-  for(const name of ['local-host.mjs','local-host-next.mjs'])await copyFile(new URL('./'+name,import.meta.url),path.join(root,'scripts',name))
+  for(const name of ['local-host.mjs','local-host-next.mjs','local-host-receiver.mjs'])await copyFile(new URL('./'+name,import.meta.url),path.join(root,'scripts',name))
   await writeFile(path.join(root,'scripts/prepare-dev-082-ocr-assets.mjs'),'')
   await writeFile(path.join(root,'node_modules/next/dist/bin/next'),`
    const fs=require('node:fs'),record=event=>fs.appendFileSync('events.jsonl',JSON.stringify(event)+'\\n');

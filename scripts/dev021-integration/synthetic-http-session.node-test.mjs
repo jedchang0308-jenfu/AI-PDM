@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { app, portal, issuer, people, call, login, stage, validateStored, verifyOwnerSignal } from './synthetic-http-session.mjs'
+import { app, portal, issuer, people, call, login, stage, validateStored, verifyOwnerSignal, warmRevocationReceiver } from './synthetic-http-session.mjs'
 
 function context(responses) {
   const calls = []
@@ -63,4 +63,18 @@ test('owner signals bind the same target, run and both exact command IDs', () =>
   assert.equal(verifyOwnerSignal(plan, { ...plan, phase: 'restored' }, 'restored').phase, 'restored')
   for (const key of Object.keys(plan)) assert.throws(() => verifyOwnerSignal(plan, { ...plan, phase: 'restored', [key]: 'wrong' }, 'restored'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
   assert.throws(() => verifyOwnerSignal(plan, { ...plan, phase: 'writer-ready' }, 'restored'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+})
+test('receiver warmup finishes only at the real anonymous guard before any short code request', async () => {
+  const ctx = context(Array.from({ length: 4 }, () => ({ status: 401, body: { code: 'pdm_revocation_caller_invalid' } })))
+  const observations = await warmRevocationReceiver(ctx)
+  assert.equal(observations.length, 4)
+  assert(ctx.calls.every(c => c.method === 'POST' && Object.keys(c.data).length === 0 && !c.headers.authorization))
+  assert(ctx.calls.every(c => /^\/api\/internal\/pdm-session-revocation\/v1(?:\/readback)?$/.test(new URL(c.url).pathname)))
+})
+test('warmup never treats unexpected access, unavailable service or another denial as readiness', async () => {
+  for (const response of [{ status: 200 }, { status: 503 }, { status: 403 }, { status: 401, body: { code: 'different_error' } }]) {
+    const ctx = context([response])
+    await assert.rejects(warmRevocationReceiver(ctx), /SYNTHETIC_RECEIVER_WARMUP_FAILED/)
+    assert.equal(ctx.calls.length, 1)
+  }
 })

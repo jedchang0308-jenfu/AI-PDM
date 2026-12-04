@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
+import { warmLocalHostReceiver } from './local-host-receiver.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const filename = process.env.PDM_LOCAL_HOST_BINDING
@@ -51,8 +52,10 @@ if (process.argv.includes('--check')) {
 } else {
   const execute = promisify(execFile)
   let lease, child, stopping = false, shutdownSent = false
+  const startup = new AbortController()
   function shutdown() {
     stopping = true
+    startup.abort()
     if (child?.connected && !shutdownSent) {
       shutdownSent = true
       child.send('shutdown', error => { if (error) console.error('LOCAL_HOST_CHILD_SHUTDOWN_SEND_FAILED') })
@@ -96,10 +99,20 @@ if (process.argv.includes('--check')) {
   if (!stopping) {
   child=spawn(process.execPath,['scripts/local-host-next.mjs','dev','--webpack','--hostname','127.0.0.1','--port',endpoint.port],
     {cwd:root,env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:true})
-  await new Promise((resolve,reject)=>{
+  const exited = new Promise((resolve,reject)=>{
     child.once('error',reject)
     child.once('exit',code=>{process.exitCode=code ?? 1;resolve()})
   })
+  if (mode === 'integrated') {
+    try {
+      await Promise.race([exited, warmLocalHostReceiver(origin, { signal: startup.signal }).then(routes => {
+        if (!stopping) console.log(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_READY', origin, routes }))
+      })])
+    } catch {
+      if (!stopping) { shutdown(); await exited; throw new Error('LOCAL_HOST_RECEIVER_WARMUP_FAILED') }
+    } finally { startup.abort() }
+  }
+  await exited
   }
   } finally {
     try {

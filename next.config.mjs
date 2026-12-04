@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localHostDevelopmentEntries } from "./scripts/local-host-receiver.mjs";
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const distDir = process.env.PDM_NEXT_DIST_DIR?.trim() || ".next";
@@ -58,6 +59,7 @@ function resolveNextTsconfigPath() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir,
+  ...(localHostDevelopmentEntries() ? { onDemandEntries: localHostDevelopmentEntries() } : {}),
   // The Node PDF parser loads its sibling worker dynamically. Preserve that
   // package boundary instead of bundling it into each server route.
   serverExternalPackages: ["pdfjs-dist"],
