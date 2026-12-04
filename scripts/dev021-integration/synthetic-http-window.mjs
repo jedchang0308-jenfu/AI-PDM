@@ -188,7 +188,7 @@ try {
     const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
     plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: signalId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
       assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
-      observer: { runId: windowId, pid: process.pid, sourceCommit: result.sourceCommit, sourceHashes },
+      observer: { runId: signalId, pid: process.pid, sourceCommit: result.sourceCommit, sourceHashes },
       writerReadyFile: path.join(orgSignals, `pdm-${signalId}-writer-ready.json`),
       orgRevokeClosedFile: path.join(orgSignals, `pdm-${signalId}-revoked.json`), orgRestoreClosedFile: path.join(orgSignals, `pdm-${signalId}-restored.json`),
       revokeTriggerFile: path.join(base, `synthetic-http-${signalId}-ready.json`), revokeProbesFile: path.join(base, `synthetic-http-${signalId}-blocked.json`),
@@ -196,7 +196,7 @@ try {
     const planFile = path.join(base, `synthetic-http-${signalId}-plan.json`)
     await fs.writeFile(planFile, JSON.stringify(plan, null, 2), { flag: 'wx' })
     console.log(JSON.stringify({ state: 'WAITING_WRITER_READY', planFile, pid: process.pid }))
-    await ownerSignal(plan.writerReadyFile, 'writer-ready') // No 60-second code exists until the writer is actually ready.
+    await ownerSignal(plan.writerReadyFile, 'writer-ready', 600000) // Bounded owner scheduling only; no code exists yet.
     const intent = await stage(context); ensure(intent.callback)
     const { stagedAt: createdAt, notAfter } = intent
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
