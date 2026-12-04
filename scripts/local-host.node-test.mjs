@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {createServer} from 'node:net'
 import {createServer as createHttpServer} from 'node:http'
-import {localHostDevelopmentEntries,warmLocalHostReceiver} from './local-host-receiver.mjs'
+import {warmLocalHostReceiver} from './local-host-receiver.mjs'
+import {localHostDevelopmentEntries} from '../next.config.mjs'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 
@@ -16,6 +17,19 @@ test('development entry retention is bounded to branded integrated loopback only
  for(const overrides of [{NODE_ENV:'production'},{PDM_LOCAL_HOST_MODE:'standalone'},{JENFU_LOCAL_HOST_MODE:''},
   {PDM_PUBLIC_BASE_URL:'https://example.invalid'},{K_SERVICE:'cloud'},{K_REVISION:'cloud'},{FUNCTION_TARGET:'cloud'},{FIREBASE_CONFIG:'cloud'}]) {
   assert.equal(localHostDevelopmentEntries({...env,...overrides}),undefined)
+ }
+})
+test('isolated production build can import its copied Next config without launcher files',async()=>{
+ const root=await mkdtemp(path.join(tmpdir(),'pdm-host-entry-'))
+ try{
+  await copyFile(new URL('../next.config.mjs',import.meta.url),path.join(root,'next.config.mjs'))
+  const result=await execute(process.execPath,['--input-type=module','-e',
+   "const {default:c}=await import('./next.config.mjs');console.log(JSON.stringify({output:c.output,cache:c.onDemandEntries??null}))"],
+   {cwd:root,windowsHide:true,env:{...process.env,NODE_ENV:'production',PDM_NEXT_DIST_DIR:'',PDM_NEXT_TSCONFIG_PATH:''},timeout:10000})
+  assert.deepEqual(JSON.parse(result.stdout),{output:'standalone',cache:null})
+ }finally{
+  if(!root.startsWith(path.join(tmpdir(),'pdm-host-entry-')))throw new Error('CLEANUP_TARGET_INVALID')
+  await rm(root,{recursive:true,force:true})
  }
 })
 test('startup warmup requires the real caller guard and rejects an unexpected response',async()=>{

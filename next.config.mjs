@@ -2,7 +2,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { localHostDevelopmentEntries } from "./scripts/local-host-receiver.mjs";
+
+export function localHostDevelopmentEntries(env = process.env) {
+  const url = URL.parse(env.PDM_PUBLIC_BASE_URL ?? "");
+  if (env.NODE_ENV !== "development" || env.PDM_LOCAL_HOST_MODE !== "integrated" ||
+      env.JENFU_LOCAL_HOST_MODE !== "integrated" || url?.origin !== env.PDM_PUBLIC_BASE_URL ||
+      url?.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url?.hostname) ||
+      ["K_SERVICE", "K_REVISION", "FUNCTION_TARGET", "FIREBASE_CONFIG"].some(key => env[key])) return undefined;
+  // This config must remain self-contained for isolated build source copies.
+  return { maxInactiveAge: 5 * 60 * 1000, pagesBufferLength: 4 };
+}
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const distDir = process.env.PDM_NEXT_DIST_DIR?.trim() || ".next";
