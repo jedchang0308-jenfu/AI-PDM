@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { app, portal, issuer, people, call, login, stage, validateStored, verifyOwnerSignal, warmRevocationReceiver } from './synthetic-http-session.mjs'
+import { app, portal, issuer, people, call, login, stage, validateStored, verifyOwnerSignal, warmRevocationReceiver, oldIntentLedgerProof } from './synthetic-http-session.mjs'
 
 function context(responses) {
   const calls = []
@@ -77,4 +77,12 @@ test('warmup never treats unexpected access, unavailable service or another deni
     await assert.rejects(warmRevocationReceiver(ctx), /SYNTHETIC_RECEIVER_WARMUP_FAILED/)
     assert.equal(ctx.calls.length, 1)
   }
+})
+test('old intent proof requires two live rows from distinct sources and emits hashes only', () => {
+  const rows=['a','b'].map((hash,i)=>({hash,sessionId:'synthetic-private-'+i,principalId:people['pdm-engineer'],clientId:'ai-pdm',callback:app+'/api/auth/jenfu-sso/callback',expires:59000}))
+  const proof=oldIntentLedgerProof(rows,['a','b'],1000)
+  assert.equal(proof.length,2);assert.notEqual(proof[0].sourceSessionSha256,proof[1].sourceSessionSha256)
+  assert(!JSON.stringify(proof).includes('synthetic-private'))
+  for(const invalid of [rows.slice(1),[rows[0],{...rows[1],sessionId:rows[0].sessionId}],[rows[0],{...rows[1],expires:999}],
+    [rows[0],{...rows[1],principalId:'other-principal'}]])assert.throws(()=>oldIntentLedgerProof(invalid,['a','b'],1000),/SYNTHETIC_HTTP_BOUNDARY_INVALID/)
 })

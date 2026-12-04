@@ -4,9 +4,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { request } from 'playwright'
 import pg from 'pg'
+import { DatabaseSync } from 'node:sqlite'
 import { captureFunctionCounts, functionDelta } from './function-counts.mjs'
 import { safeFailure } from './safe-window-error.mjs'
-import { app, portal, people, call, login, stage, consume, verifySession, validateStored, verifyOwnerSignal, warmRevocationReceiver } from './synthetic-http-session.mjs'
+import { app, portal, people, call, login, centralLogin, stage, consume, verifySession, validateStored, verifyOwnerSignal, warmRevocationReceiver, oldIntentLedgerProof } from './synthetic-http-session.mjs'
 
 const [phase, windowId, attempt] = process.argv.slice(2)
 if (attempt && (phase !== 'observe' || !/^[a-z0-9-]{1,12}$/.test(attempt))) throw new Error('SYNTHETIC_HTTP_BOUNDARY_INVALID')
@@ -185,6 +186,16 @@ try {
       const unrelated = await fresh(); ensure((await login(unrelated, 'pdm-admin')).status === 200)
       await persist('unrelated.json', unrelated, 'pdm-admin')
     }
+    // Callback failures may clear their own cookies; retain an untouched native
+    // observer and use two independent Portal sessions for the two old intents.
+    const intentContextA = await stored(primary), intentContextB = await fresh()
+    ensure((await centralLogin(intentContextB, 'pdm-engineer')).status === 200)
+    const portalSourceHash = async client => {
+      const cookie = (await client.storageState()).cookies.find(c => c.name === 'jenfu_portal_session_local_host_integrated')
+      ensure(cookie?.value); return hash(cookie.value)
+    }
+    const portalSources = await Promise.all([portalSourceHash(intentContextA), portalSourceHash(intentContextB)])
+    ensure(portalSources[0] !== portalSources[1])
     const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
     plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: signalId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
       assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
@@ -199,10 +210,25 @@ try {
     await ownerSignal(plan.writerReadyFile, 'writer-ready', 600000) // Bounded owner scheduling only; no code exists yet.
     const warmup = await request.newContext({ timeout: 30000 }); contexts.push(warmup)
     result.receiverWarmup = await warmRevocationReceiver(warmup)
-    const intent = await stage(context); ensure(intent.callback)
-    const { stagedAt: createdAt, notAfter } = intent
+    const [intent, restoreIntent] = await Promise.all([stage(intentContextA), stage(intentContextB)])
+    ensure(intent.callback && restoreIntent.callback)
+    const createdAt = Math.min(intent.stagedAt, restoreIntent.stagedAt), notAfter = Math.min(intent.notAfter, restoreIntent.notAfter)
+    const oldIntents = [intent, restoreIntent].map((item, i) => ({ source: i === 0 ? 'A' : 'B', portalSessionSha256: portalSources[i],
+      codeSha256: hash(new URL(item.callback).searchParams.get('code')), stagedAt: new Date(item.stagedAt).toISOString(), notAfter: new Date(item.notAfter).toISOString() }))
+    ensure(oldIntents[0].codeSha256 !== oldIntents[1].codeSha256)
+    // Task measurement only: exact synthetic hashes, read-only provider ledger.
+    // No browser state, raw code or other principal's record is selected/output.
+    const ledgerFile = process.env.PDM_DEV021_CODE_LEDGER_FILE
+    ensure(path.isAbsolute(ledgerFile ?? '') && path.basename(ledgerFile) === 'handoff.sqlite', 'NOT_RUN_CODE_LEDGER_UNBOUND')
+    const ledger = new DatabaseSync(ledgerFile, { readOnly: true, timeout: 5000 })
+    let ledgerProof
+    try {
+      ledgerProof = oldIntentLedgerProof(ledger.prepare(`SELECT hash,sessionId,principalId,clientId,callback,expires FROM local_codes
+        WHERE principalId=? AND clientId='ai-pdm' AND hash IN (?,?)`).all(people['pdm-engineer'], ...oldIntents.map(x => x.codeSha256)), oldIntents.map(x => x.codeSha256), Date.now())
+    } finally { ledger.close() }
+    result.beforeRevokeLedger = { at: new Date().toISOString(), rows: ledgerProof, mode: 'readOnly/exact-synthetic-hashes' }
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
-    const ready = { state: 'READY', windowId, identity: 'pdm-engineer', principalId: people['pdm-engineer'], createdAt: new Date(createdAt).toISOString(), notAfter: new Date(notAfter).toISOString(), intentSha256: hash(intent.callback) }
+    const ready = { state: 'READY', windowId, identity: 'pdm-engineer', principalId: people['pdm-engineer'], createdAt: new Date(createdAt).toISOString(), notAfter: new Date(notAfter).toISOString(), intentSha256: hash(intent.callback), oldIntents, beforeRevokeLedger: result.beforeRevokeLedger }
     const readyFile = plan.revokeTriggerFile
     await signal(readyFile, 'revoke-ready', ready); readyWritten = true
     console.log(JSON.stringify({ ...ready, readyFile }))
@@ -216,7 +242,7 @@ try {
     ensure(Date.now() < notAfter && [401, 403].includes(oldStatus), 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
     const pendingBefore = await grantsAbsent(false)
     result.checkpoint = 'consume-old-intent'
-    const rejected = await consume(context, intent)
+    const rejected = await consume(intentContextA, intent)
     result.observation = { oldStatus, oldIntentDenied: rejected.denied, elapsedMs: Date.now() - createdAt, codeExpired: Date.now() >= notAfter }
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
     ensure(['sso_principal_stale', 'principal_access_denied', 'principal_not_active', 'sso_code_invalid'].includes(rejected.denied))
@@ -245,6 +271,11 @@ try {
     console.log(JSON.stringify({ state: 'BLOCKED_CONFIRMED', windowId, blockedFile: plan.revokeProbesFile }))
     await ownerSignal(plan.orgRestoreClosedFile, 'restored')
     result.checkpoint = 'restore-business'
+    ensure(Date.now() < restoreIntent.notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
+    const restoreRejected = await consume(intentContextB, restoreIntent)
+    result.restoreOldIntent = { denied: restoreRejected.denied, elapsedMs: Date.now() - restoreIntent.stagedAt, codeExpired: Date.now() >= restoreIntent.notAfter }
+    ensure(!result.restoreOldIntent.codeExpired, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
+    ensure(['sso_principal_stale', 'principal_access_denied', 'principal_not_active', 'sso_code_invalid'].includes(restoreRejected.denied))
     result.restore = await restoreBusiness()
     result.oldSessionAfterRestore = (await call(context, app + '/api/auth/me')).status
     ensure([401, 403].includes(result.oldSessionAfterRestore))

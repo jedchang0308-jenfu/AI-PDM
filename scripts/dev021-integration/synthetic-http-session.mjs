@@ -1,8 +1,20 @@
 // Dedicated synthetic HTTP sessions. Never attach to a browser or import a caller's state.
+import { createHash } from 'node:crypto'
 export const portal = 'http://localhost:12000'
 export const app = 'http://localhost:12020'
 export const issuer = 'urn:jenfu:local-principal-sandbox'
 export const people = Object.freeze({ 'pdm-engineer': 'local-catalog-rd', 'pdm-admin': 'local-catalog-pdm-admin' })
+export function oldIntentLedgerProof(rows, hashes, now) {
+  if (hashes.length !== 2 || hashes[0] === hashes[1] || rows.length !== 2 || rows[0].sessionId === rows[1].sessionId) fail()
+  return hashes.map(codeHash => {
+    const row = rows.find(r => r.hash === codeHash)
+    if (!row || row.principalId !== people['pdm-engineer'] || row.clientId !== 'ai-pdm' ||
+        row.callback !== app + '/api/auth/jenfu-sso/callback' || typeof row.sessionId !== 'string' || !row.sessionId ||
+        !(row.expires > now && row.expires <= now + 60000)) fail()
+    return { codeSha256: codeHash, sourceSessionSha256: createHash('sha256').update(row.sessionId).digest('hex'),
+      expiresAt: new Date(row.expires).toISOString(), active: true, unconsumed: true }
+  })
+}
 export function verifyOwnerSignal(plan, signal, phase) {
   for (const key of ['format', 'runId', 'principalId', 'employeeId', 'assignmentId', 'revokeCommandId', 'restoreCommandId']) {
     if (signal?.[key] !== plan[key]) fail()
