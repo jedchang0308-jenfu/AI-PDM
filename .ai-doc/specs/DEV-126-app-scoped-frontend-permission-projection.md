@@ -12,7 +12,7 @@ R1 撤回逾期未發布，正常 reconcile 補 prepare 後以 cancelled 收尾�
 
 為獨立補後端缺口，原PR新增 `scripts/dev021-integration/synthetic-http-window.mjs`，只用 Playwright request API 的新HTTP context，不啟動／附接browser，不讀真人state。固定合成selector `pdm-engineer` 對應 issuer=`urn:jenfu:local-principal-sandbox`、subject／Principal=`local-catalog-rd`、Employee=`employee-local-catalog-rd`；不要拿selector查canonical。既有任用為 `local-assignment-catalog-rd-ai-pdm-role-rd`，direct employee、role-rd、v7、workspace/company-jenfu，有 `numbering.create/workspace.view/workspace.update`，不需新App-admin grant。精確Portal profile及versioned reader證據為 `synthetic-engineer-selector-proof-1796362621422.json`、`synthetic-engineer-exact-target-1796362603549.json`；實際寫入前重新讀取revision，不把當時17當永久CAS。
 
-同一task window依序執行（每步仍由主控單一排程）：
+同一task window依序執行（每步仍由主控單一排程）；auth觀察與計數彼此獨立，已有正常bootstrap／fixture可先observe，baseline／ordinary計數可在writer完全閉合後另開all短窗，未量前仍NOT_MEASURED：
 
 ```text
 node scripts/dev021-integration/synthetic-http-window.mjs preflight <window-id>

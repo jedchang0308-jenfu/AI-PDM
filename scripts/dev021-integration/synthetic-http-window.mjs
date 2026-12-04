@@ -92,7 +92,7 @@ async function ownerSignal(file, phase, timeoutMs = 180000) {
   }
   throw new Error('NOT_RUN_OWNER_SIGNAL_TIMEOUT')
 }
-async function grantsAbsent() {
+async function grantsAbsent(required = true) {
   const binding = JSON.parse(await fs.readFile(path.join(base, 'private/binding.json'), 'utf8')), url = new URL(binding.databaseUrl)
   ensure(url.hostname === '127.0.0.1' && url.port === '53461' && url.pathname === '/jenfu_local_shared_daily')
   const client = new pg.Client({ connectionString: binding.databaseUrl, connectionTimeoutMillis: 3000 })
@@ -100,8 +100,15 @@ async function grantsAbsent() {
   try {
     const grants = await client.query('SELECT stable_role_id FROM orgmaster_contract.read_ai_pdm_principal_effective_grants_v6($1,$2)', [people['pdm-engineer'], 'employee-local-catalog-rd'])
     const pending = await client.query('SELECT count(*)::int n FROM ai_pdm_core.reviewer_authority WHERE pending_operation_id IS NOT NULL')
-    ensure(grants.rows.length === 0 && pending.rows[0].n === 0, 'NOT_RUN_WITHDRAWAL_NOT_PUBLISHED')
+    const target = await client.query('SELECT pending_operation_id::text,source_version::text FROM ai_pdm_core.reviewer_authority WHERE principal_id=$1', [people['pdm-engineer']])
+    if (required) ensure(grants.rows.length === 0 && pending.rows[0].n === 0, 'NOT_RUN_WITHDRAWAL_NOT_PUBLISHED')
+    return { at: new Date().toISOString(), grantCount: grants.rows.length, pendingCount: pending.rows[0].n, target: target.rows[0] ?? null }
   } finally { await client.end() }
+}
+async function deniedLogin() {
+  const context = await fresh()
+  try { const denied = await login(context, 'pdm-engineer'); ensure(denied.denied); return { denied: denied.denied } }
+  finally { for (const origin of [app, portal]) await call(context, origin + '/api/auth/logout', { method: 'POST', data: {} }) }
 }
 const sourceFiles = ['synthetic-http-window.mjs', 'synthetic-http-session.mjs', 'function-counts.mjs', 'pdm-call-trace.mjs', 'safe-window-error.mjs']
 const sourceHashes = Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, hash(await fs.readFile(new URL(file, import.meta.url)))])))
@@ -121,15 +128,21 @@ try {
       for (const origin of [app, portal]) ensure([200, 401, 403].includes((await call(bootstrap, origin + '/api/auth/logout', { method: 'POST', data: {} })).status))
     }
     await loginAndSave('baseline.json')
-    const unrelated = await fresh(); ensure((await login(unrelated, 'pdm-admin')).status === 200)
-    await persist('unrelated.json', unrelated, 'pdm-admin')
+    if (!await fs.stat(path.join(folder, 'unrelated.json')).catch(() => null)) {
+      const unrelated = await fresh(); ensure((await login(unrelated, 'pdm-admin')).status === 200)
+      await persist('unrelated.json', unrelated, 'pdm-admin')
+    } else await me(await stored('unrelated.json'), 'pdm-admin')
     result.result = 'PASS'
   } else if (phase === 'ordinary') {
     const context = await stored('baseline.json')
     result.operations = await measured(async () => {
       await me(context)
       const permissions = await call(context, app + '/api/numbering/permissions'); ensure(permissions.status === 200)
-      await save('permissions.json', permissions.body)
+      if (!await fs.stat(path.join(folder, 'permissions.json')).catch(() => null)) await save('permissions.json', permissions.body)
+      else {
+        const baseline = await read('permissions.json')
+        ensure(JSON.stringify(permissions.body.pages) === JSON.stringify(baseline.pages) && JSON.stringify(permissions.body.actions) === JSON.stringify(baseline.actions))
+      }
       const existing = await fs.stat(path.join(folder, 'resource.json')).catch(() => null)
       if (existing) {
         const resource = await read('resource.json'), url = app + '/api/pdm/drawing-revision-works/' + resource.workId
@@ -155,8 +168,21 @@ try {
     await save('ordinary-pass.json', { result: 'PASS', evidence: result.evidence })
     result.result = 'PASS'
   } else if (phase === 'observe') {
-    ensure((await read('ordinary-pass.json')).result === 'PASS', 'NOT_RUN_ORDINARY_NOT_COMPLETE')
-    const context = await stored('baseline.json'); await me(context)
+    // Auth revocation and nested-count evidence are independent. A fresh, verified
+    // bootstrap is sufficient here; the measurement window may run after restore.
+    const primary = await fs.stat(path.join(folder, 'baseline.json')).catch(() => null) ? 'baseline.json' : 'bootstrap.json'
+    const context = await stored(primary); await me(context)
+    const resource = await read('resource.json'), resourceUrl = app + '/api/pdm/drawing-revision-works/' + resource.workId
+    const priorWork = await call(context, resourceUrl); ensure(priorWork.status === 200)
+    if (!await fs.stat(path.join(folder, 'permissions.json')).catch(() => null)) {
+      const permissions = await call(context, app + '/api/numbering/permissions'); ensure(permissions.status === 200)
+      await save('permissions.json', permissions.body)
+    }
+    // A separate normal synthetic actor is the unrelated-session control.
+    if (!await fs.stat(path.join(folder, 'unrelated.json')).catch(() => null)) {
+      const unrelated = await fresh(); ensure((await login(unrelated, 'pdm-admin')).status === 200)
+      await persist('unrelated.json', unrelated, 'pdm-admin')
+    }
     const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
     plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: windowId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
       assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
@@ -183,29 +209,41 @@ try {
       ensure(oldStatus === 200); await new Promise(resolve => setTimeout(resolve, 250))
     }
     ensure(Date.now() < notAfter && [401, 403].includes(oldStatus), 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
+    const pendingBefore = await grantsAbsent(false)
     const rejected = await consume(context, intent)
     result.observation = { oldStatus, oldIntentDenied: rejected.denied, elapsedMs: Date.now() - createdAt, codeExpired: Date.now() >= notAfter }
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
     ensure(['sso_principal_stale', 'principal_access_denied', 'principal_not_active', 'sso_code_invalid'].includes(rejected.denied))
     ensure([401, 403].includes((await call(context, app + '/api/auth/me')).status))
+    const deniedWrite = () => call(context, resourceUrl, { method: 'PATCH', data: priorWork.body.data.payload, headers: {
+      'if-match': '"' + priorWork.body.data.rowVersion + '"', 'x-pdm-workbench-contract': priorWork.body.meta.contractToken,
+      'idempotency-key': 'dev021-synthetic-denied-' + windowId } })
+    result.pendingHttp = { readStatus: (await call(context, resourceUrl)).status, writeStatus: (await deniedWrite()).status,
+      before: pendingBefore, after: await grantsAbsent(false) }
+    ensure([401, 403].includes(result.pendingHttp.readStatus) && [401, 403].includes(result.pendingHttp.writeStatus))
+    const pendingObserved = pendingBefore.target?.pending_operation_id && result.pendingHttp.after.target?.pending_operation_id === pendingBefore.target.pending_operation_id
+    if (!pendingObserved) result.pendingHttp.limitation = 'NOT_MEASURED_PENDING_FENCE_DID_NOT_ENCLOSE_HTTP_SAMPLES'
     await me(await stored('unrelated.json'), 'pdm-admin')
     result.observation.unrelatedStatus = 200
     await ownerSignal(plan.orgRevokeClosedFile, 'revoked')
     await grantsAbsent()
-    const denied = await login(await fresh(), 'pdm-engineer'); ensure(denied.denied)
-    result.newLogin = { denied: denied.denied }
+    result.terminalHttp = { sessionStatus: (await call(context, app + '/api/auth/me')).status,
+      readStatus: (await call(context, resourceUrl)).status, writeStatus: (await deniedWrite()).status }
+    ensure(Object.values(result.terminalHttp).every(status => [401, 403].includes(status)))
+    result.newLogin = await deniedLogin()
     ensure(sourceFiles.every(file => sourceHashes[file]))
     for (const file of sourceFiles) ensure(hash(await fs.readFile(new URL(file, import.meta.url))) === sourceHashes[file], 'NOT_RUN_PROBE_SOURCE_CHANGED')
-    await signal(plan.revokeProbesFile, 'revoke-probes-complete', { result: 'PASS', observation: result.observation, newLogin: result.newLogin }); probesWritten = true
+    await signal(plan.revokeProbesFile, 'revoke-probes-complete', { result: pendingObserved ? 'PASS' : 'PARTIAL', observation: result.observation,
+      pendingHttp: result.pendingHttp, terminalHttp: result.terminalHttp, newLogin: result.newLogin, requiresNormalRestore: true }); probesWritten = true
     console.log(JSON.stringify({ state: 'BLOCKED_CONFIRMED', windowId, blockedFile: plan.revokeProbesFile }))
     await ownerSignal(plan.orgRestoreClosedFile, 'restored')
     result.restore = await restoreBusiness()
-    result.result = 'PASS'
+    result.oldSessionAfterRestore = (await call(context, app + '/api/auth/me')).status
+    ensure([401, 403].includes(result.oldSessionAfterRestore))
+    result.result = pendingObserved ? 'PASS' : 'NOT_RUN_PENDING_SAMPLE'
   } else if (phase === 'denied-login') {
     await grantsAbsent()
-    const denied = await login(await fresh(), 'pdm-engineer')
-    ensure(denied.denied)
-    result.newLogin = { denied: denied.denied }; result.result = 'PASS'
+    result.newLogin = await deniedLogin(); result.result = 'PASS'
   } else if (phase === 'restored') {
     result.operations = await restoreBusiness()
     result.result = 'PASS'
