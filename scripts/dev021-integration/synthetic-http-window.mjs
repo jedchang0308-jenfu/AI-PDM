@@ -8,7 +8,9 @@ import { captureFunctionCounts, functionDelta } from './function-counts.mjs'
 import { safeFailure } from './safe-window-error.mjs'
 import { app, portal, people, call, login, stage, consume, verifySession, validateStored, verifyOwnerSignal } from './synthetic-http-session.mjs'
 
-const [phase, windowId] = process.argv.slice(2)
+const [phase, windowId, attempt] = process.argv.slice(2)
+if (attempt && (phase !== 'observe' || !/^[a-z0-9-]{1,12}$/.test(attempt))) throw new Error('SYNTHETIC_HTTP_BOUNDARY_INVALID')
+const signalId = attempt ? `${windowId}-${attempt}` : windowId
 if (!['preflight', 'baseline', 'ordinary', 'observe', 'denied-login', 'restored', 'cleanup'].includes(phase) || !/^[a-z0-9-]{1,60}$/.test(windowId ?? '')) {
   throw new Error('Use preflight|baseline|ordinary|observe|denied-login|restored|cleanup <task-window-id>')
 }
@@ -184,14 +186,14 @@ try {
       await persist('unrelated.json', unrelated, 'pdm-admin')
     }
     const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
-    plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: windowId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
+    plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: signalId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
       assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
       observer: { runId: windowId, pid: process.pid, sourceCommit: result.sourceCommit, sourceHashes },
-      writerReadyFile: path.join(orgSignals, `pdm-${windowId}-writer-ready.json`),
-      orgRevokeClosedFile: path.join(orgSignals, `pdm-${windowId}-revoked.json`), orgRestoreClosedFile: path.join(orgSignals, `pdm-${windowId}-restored.json`),
-      revokeTriggerFile: path.join(base, `synthetic-http-${windowId}-ready.json`), revokeProbesFile: path.join(base, `synthetic-http-${windowId}-blocked.json`),
-      completedFile: path.join(base, `synthetic-http-${windowId}-completed.json`) }
-    const planFile = path.join(base, `synthetic-http-${windowId}-plan.json`)
+      writerReadyFile: path.join(orgSignals, `pdm-${signalId}-writer-ready.json`),
+      orgRevokeClosedFile: path.join(orgSignals, `pdm-${signalId}-revoked.json`), orgRestoreClosedFile: path.join(orgSignals, `pdm-${signalId}-restored.json`),
+      revokeTriggerFile: path.join(base, `synthetic-http-${signalId}-ready.json`), revokeProbesFile: path.join(base, `synthetic-http-${signalId}-blocked.json`),
+      completedFile: path.join(base, `synthetic-http-${signalId}-completed.json`) }
+    const planFile = path.join(base, `synthetic-http-${signalId}-plan.json`)
     await fs.writeFile(planFile, JSON.stringify(plan, null, 2), { flag: 'wx' })
     console.log(JSON.stringify({ state: 'WAITING_WRITER_READY', planFile, pid: process.pid }))
     await ownerSignal(plan.writerReadyFile, 'writer-ready') // No 60-second code exists until the writer is actually ready.
@@ -203,6 +205,7 @@ try {
     await signal(readyFile, 'revoke-ready', ready); readyWritten = true
     console.log(JSON.stringify({ ...ready, readyFile }))
     let oldStatus = 200
+    result.checkpoint = 'waiting-old-session-denial'
     while (Date.now() < notAfter) {
       oldStatus = (await call(context, app + '/api/auth/me')).status
       if ([401, 403].includes(oldStatus)) break
@@ -210,6 +213,7 @@ try {
     }
     ensure(Date.now() < notAfter && [401, 403].includes(oldStatus), 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
     const pendingBefore = await grantsAbsent(false)
+    result.checkpoint = 'consume-old-intent'
     const rejected = await consume(context, intent)
     result.observation = { oldStatus, oldIntentDenied: rejected.denied, elapsedMs: Date.now() - createdAt, codeExpired: Date.now() >= notAfter }
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
@@ -226,6 +230,7 @@ try {
     await me(await stored('unrelated.json'), 'pdm-admin')
     result.observation.unrelatedStatus = 200
     await ownerSignal(plan.orgRevokeClosedFile, 'revoked')
+    result.checkpoint = 'published-denials'
     await grantsAbsent()
     result.terminalHttp = { sessionStatus: (await call(context, app + '/api/auth/me')).status,
       readStatus: (await call(context, resourceUrl)).status, writeStatus: (await deniedWrite()).status }
@@ -237,6 +242,7 @@ try {
       pendingHttp: result.pendingHttp, terminalHttp: result.terminalHttp, newLogin: result.newLogin, requiresNormalRestore: true }); probesWritten = true
     console.log(JSON.stringify({ state: 'BLOCKED_CONFIRMED', windowId, blockedFile: plan.revokeProbesFile }))
     await ownerSignal(plan.orgRestoreClosedFile, 'restored')
+    result.checkpoint = 'restore-business'
     result.restore = await restoreBusiness()
     result.oldSessionAfterRestore = (await call(context, app + '/api/auth/me')).status
     ensure([401, 403].includes(result.oldSessionAfterRestore))
