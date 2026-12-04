@@ -3,6 +3,13 @@ export const portal = 'http://localhost:12000'
 export const app = 'http://localhost:12020'
 export const issuer = 'urn:jenfu:local-principal-sandbox'
 export const people = Object.freeze({ 'pdm-engineer': 'local-catalog-rd', 'pdm-admin': 'local-catalog-pdm-admin' })
+export function verifyOwnerSignal(plan, signal, phase) {
+  for (const key of ['format', 'runId', 'principalId', 'employeeId', 'assignmentId', 'revokeCommandId', 'restoreCommandId']) {
+    if (signal?.[key] !== plan[key]) fail()
+  }
+  if (signal.phase !== phase) fail()
+  return signal
+}
 const fail = () => { throw new Error('SYNTHETIC_HTTP_BOUNDARY_INVALID') }
 export function target(input, origin, pathname) {
   if (typeof input !== 'string' || !input) fail()

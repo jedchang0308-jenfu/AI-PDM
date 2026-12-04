@@ -18,17 +18,17 @@ R1 撤回逾期未發布，正常 reconcile 補 prepare 後以 cancelled 收尾�
 node scripts/dev021-integration/synthetic-http-window.mjs preflight <window-id>
 node scripts/dev021-integration/synthetic-http-window.mjs baseline <window-id>
 node scripts/dev021-integration/synthetic-http-window.mjs ordinary <window-id>
+# 計數DONE後由Org還原PG none；Org確認writer空檔才執行下面的observe。
 node scripts/dev021-integration/synthetic-http-window.mjs observe <window-id>
-# 僅observe已原子寫READY後，Org正常revoke該assignment；不由PDM改任用。
-node scripts/dev021-integration/synthetic-http-window.mjs denied-login <window-id>
-# Org正常restore同一assignment且terminal/pending0後：
-node scripts/dev021-integration/synthetic-http-window.mjs restored <window-id>
+# observe單次等待Org writer-ready、即時舊intent、新登入拒絕、正常restore，再新登入/修改。
 node scripts/dev021-integration/synthetic-http-window.mjs cleanup <window-id>
 ```
 
-`preflight`／計數要求task PG53461為all、現役worker同hash hook-ready及76個函式definition hash相符。Org PG owner啟用及還原，無重啟、schema／任用／session修改或counter reset。`baseline`由正常Portal測試登入及產品PKCE發行新合成session，記實際nested v6一次；`ordinary`正常POST建立自己marker並GET，不修改A0065～A0067。`observe`將未消耗code留記憶體，55秒預算從authorize送出前開始，READY後持續觀察舊session並立即消耗舊intent；到期為NOT_RUN，不能當拒絕PASS。`denied-login`須versioned grants空、pending0才測正常新登入拒絕；`restored`新合成登入並正常PATCH自己work、payload不變且版次+1。HTTP／driver／nested before-after證據與實際動作均到齊才PASS；其他App登入／授權writer須短暫hold避免全DB函式統計污染。私有狀態只接受此工具固定window、明示合成issuer／principal及本機cookie，錯誤只輸出白名單code／counts。
+`preflight`／計數要求task PG53461為all、現役worker同hash hook-ready及76個函式definition hash相符。Org PG owner啟用及還原，無重啟、schema／任用／session修改或counter reset。`baseline`由正常Portal測試登入及產品PKCE發行新合成session，記實際nested v6一次；若已有自己的bootstrap session，先正常logout精確那一筆再量新合成登入。`ordinary`可正常POST建立自己marker並GET，已有bootstrap fixture則只正常PATCH該work、payload不變且版次+1，不修改A0065～A0067。HTTP／driver／nested before-after證據與實際動作均到齊才PASS；其他App登入／授權writer須短暫hold避免全DB函式統計污染。
 
-這些合成結果只補後端／HTTP契約，不替代已完成的真人Google UI。工具聚焦自查37項通過，含拒絕外站redirect、Google來源／state、未知cookie、服務不可用不得充當授權拒絕、55秒期限及既有planner。實際preflight在PG還原none時正確NOT_RUN且登入前停止；尚未為新工具開合成登入／改權窗口，任用writer目前由Org hold。全部PR合併及正式發布仍待主控綁定HEAD與既有必要gate。
+`observe`參照原owner單次signal時序，不要求主控在55秒內手動轉送。它先以wx建立 `.tmp/dev021-integration/synthetic-http-<window-id>-plan.json`，綁observer PID／source SHA／工具hash、精確Principal／Employee／assignment及兩個新command UUID。Org writer讀plan、先完成可正常restore的前置，才在自己 `output/dev060-local-host/` 寫plan指定writer-ready檔；observe在收到綁定一致的 `phase=writer-ready` 前不簽code。接著未消耗code只留記憶體，55秒預算從authorize送出前開始；PDM寫plan.revokeTriggerFile（phase=revoke-ready），Org才正常撤回該assignment。observer即時驗舊session／舊intent拒絕；到期NOT_RUN、不放寬TTL。Org完成published/terminal/pending0後寫plan.orgRevokeClosedFile（phase=revoked），PDM再以versioned reader確認grants空及pending0，正常新登入須拒絕，才寫plan.revokeProbesFile（phase=revoke-probes-complete/result=PASS）。Org正常restore同一assignment後寫plan.orgRestoreClosedFile（phase=restored），PDM正常新合成登入、GET及PATCH自己work，再寫plan.completedFile。所有signal沿 `jenfu.dev021.pdm-owner-signal.v1`，必須與plan的runId、principalId、employeeId、assignmentId及兩個commandId逐項相符；Org只寫自己的signal路徑。失敗保留FAIL訊號，若已撤回仍須走正常restore收尾，不把cleanup當PASS。這段auth recovery不宣稱nested計數；量測窗與writer窗分開。私有狀態只接受工具固定window、明示合成issuer／principal及本機cookie，錯誤只輸出白名單code／counts。
+
+這些合成結果只補後端／HTTP契約，不替代已完成的真人Google UI。工具聚焦自查38項通過，含拒絕外站redirect、Google來源／state、未知cookie、服務不可用不得充當授權拒絕、55秒期限、owner signal binding及既有planner。實際preflight在PG還原none時正確NOT_RUN且登入前停止。其後主控確認Grease計數窗已關並允許獨立人物baseline，沿已提交4abc5717f helper正常合成PKCE登入、permissions200、新建自己fixture201、work／session重讀200；window=`pdm-rd-http-20261204-r1`，work=`1c2c6cad-4cc3-4585-be97-faa279cd75dd`，marker=`DEV021_SYNTHETIC_PDM_RD_HTTP_20261204_R1`，版次1，收據 `synthetic-http-pdm-rd-http-20261204-r1-bootstrap-1796363613437.json`。未跑shared正控制、nested計數或改權，未簽舊intent；Grease角色writer仍優先。4abc5717f兩項required CI成功run47275770855，後續signal收斂須依新HEAD再讀回CI。全部PR合併及正式發布仍待主控綁定HEAD與既有必要gate。
 
 ### 共同隔離資料庫與正常圖號附件實鏈
 

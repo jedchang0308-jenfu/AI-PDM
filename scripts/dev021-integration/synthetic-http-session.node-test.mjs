@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { app, portal, issuer, people, call, login, stage, validateStored } from './synthetic-http-session.mjs'
+import { app, portal, issuer, people, call, login, stage, validateStored, verifyOwnerSignal } from './synthetic-http-session.mjs'
 
 function context(responses) {
   const calls = []
@@ -57,4 +57,10 @@ test('stored state is restricted to this synthetic window, issuer, identity and 
   assert.throws(() => validateStored(real, 'unit'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
   const unknown = structuredClone(record); unknown.storageState.cookies.push({ name: 'unrecognized', domain: 'localhost', path: '/', value: 'secret' })
   assert.throws(() => validateStored(unknown, 'unit'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+})
+test('owner signals bind the same target, run and both exact command IDs', () => {
+  const plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: 'unit', principalId: 'local-catalog-rd', employeeId: 'employee-local-catalog-rd', assignmentId: 'assignment', revokeCommandId: 'one', restoreCommandId: 'two' }
+  assert.equal(verifyOwnerSignal(plan, { ...plan, phase: 'restored' }, 'restored').phase, 'restored')
+  for (const key of Object.keys(plan)) assert.throws(() => verifyOwnerSignal(plan, { ...plan, phase: 'restored', [key]: 'wrong' }, 'restored'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  assert.throws(() => verifyOwnerSignal(plan, { ...plan, phase: 'writer-ready' }, 'restored'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
 })

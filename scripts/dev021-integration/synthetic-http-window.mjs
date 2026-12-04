@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { request } from 'playwright'
 import pg from 'pg'
 import { captureFunctionCounts, functionDelta } from './function-counts.mjs'
 import { safeFailure } from './safe-window-error.mjs'
-import { app, portal, people, call, login, stage, consume, verifySession, validateStored } from './synthetic-http-session.mjs'
+import { app, portal, people, call, login, stage, consume, verifySession, validateStored, verifyOwnerSignal } from './synthetic-http-session.mjs'
 
 const [phase, windowId] = process.argv.slice(2)
 if (!['preflight', 'baseline', 'ordinary', 'observe', 'denied-login', 'restored', 'cleanup'].includes(phase) || !/^[a-z0-9-]{1,60}$/.test(windowId ?? '')) {
@@ -66,6 +66,32 @@ async function loginAndSave(name) {
   }, true)
   await persist(name, context); return context
 }
+async function restoreBusiness() {
+  const context = await fresh(), accepted = await login(context, 'pdm-engineer'); ensure(accepted.status === 200)
+  await persist('restored.json', context)
+  const resource = await read('resource.json'), permissions = await call(context, app + '/api/numbering/permissions'), baseline = await read('permissions.json')
+  ensure(permissions.status === 200 && JSON.stringify(permissions.body.pages) === JSON.stringify(baseline.pages) && JSON.stringify(permissions.body.actions) === JSON.stringify(baseline.actions))
+  const url = app + '/api/pdm/drawing-revision-works/' + resource.workId, before = await call(context, url); ensure(before.status === 200)
+  const updated = await call(context, url, { method: 'PATCH', data: before.body.data.payload, headers: {
+    'if-match': '"' + before.body.data.rowVersion + '"', 'x-pdm-workbench-contract': before.body.meta.contractToken, 'idempotency-key': 'dev021-synthetic-restore-' + windowId } })
+  ensure(updated.status === 200)
+  const after = await call(context, url)
+  ensure(after.status === 200 && after.body.data.rowVersion === before.body.data.rowVersion + 1 && JSON.stringify(after.body.data.payload) === JSON.stringify(before.body.data.payload))
+  return { loginStatus: 200, readStatus: after.status, patchStatus: updated.status, rowVersionBefore: before.body.data.rowVersion, rowVersionAfter: after.body.data.rowVersion, payloadUnchanged: true, nestedCounters: 'NOT_MEASURED_AUTH_RECOVERY' }
+}
+let plan, readyWritten = false, probesWritten = false
+async function signal(file, phase, value) {
+  await fs.writeFile(file, JSON.stringify({ ...plan, phase, at: new Date().toISOString(), ...value }, null, 2), { flag: 'wx' })
+}
+async function ownerSignal(file, phase, timeoutMs = 180000) {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const stat = await fs.lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; return null })
+    if (stat) { ensure(stat.isFile() && !stat.isSymbolicLink()); return verifyOwnerSignal(plan, JSON.parse(await fs.readFile(file, 'utf8')), phase) }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error('NOT_RUN_OWNER_SIGNAL_TIMEOUT')
+}
 async function grantsAbsent() {
   const binding = JSON.parse(await fs.readFile(path.join(base, 'private/binding.json'), 'utf8')), url = new URL(binding.databaseUrl)
   ensure(url.hostname === '127.0.0.1' && url.port === '53461' && url.pathname === '/jenfu_local_shared_daily')
@@ -89,6 +115,11 @@ try {
     result.preflight = { trackFunctions: counts.target.track_functions, trackedFunctions: counts.counts.length, workerPid, hookHash, authenticationRequests: 0 }
     result.result = 'READY_NOT_EXECUTED'
   } else if (phase === 'baseline') {
+    // Retire only a bootstrap session minted by this tool family; never load a browser's state.
+    if (await fs.stat(path.join(folder, 'bootstrap.json')).catch(() => null)) {
+      const bootstrap = await stored('bootstrap.json')
+      for (const origin of [app, portal]) ensure([200, 401, 403].includes((await call(bootstrap, origin + '/api/auth/logout', { method: 'POST', data: {} })).status))
+    }
     await loginAndSave('baseline.json')
     const unrelated = await fresh(); ensure((await login(unrelated, 'pdm-admin')).status === 200)
     await persist('unrelated.json', unrelated, 'pdm-admin')
@@ -99,6 +130,17 @@ try {
       await me(context)
       const permissions = await call(context, app + '/api/numbering/permissions'); ensure(permissions.status === 200)
       await save('permissions.json', permissions.body)
+      const existing = await fs.stat(path.join(folder, 'resource.json')).catch(() => null)
+      if (existing) {
+        const resource = await read('resource.json'), url = app + '/api/pdm/drawing-revision-works/' + resource.workId
+        const before = await call(context, url); ensure(before.status === 200)
+        const updated = await call(context, url, { method: 'PATCH', data: before.body.data.payload, headers: {
+          'if-match': '"' + before.body.data.rowVersion + '"', 'x-pdm-workbench-contract': before.body.meta.contractToken, 'idempotency-key': 'dev021-synthetic-ordinary-' + windowId } })
+        ensure(updated.status === 200)
+        const after = await call(context, url); ensure(after.status === 200 && after.body.data.rowVersion === before.body.data.rowVersion + 1 && JSON.stringify(after.body.data.payload) === JSON.stringify(before.body.data.payload))
+        await save('last-work.json', after.body)
+        return { marker: resource.marker, workId: resource.workId, patchStatus: updated.status, readStatus: after.status, rowVersion: after.body.data.rowVersion, payloadUnchanged: true, drain: () => me(context) }
+      }
       const marker = 'DEV021_SYNTHETIC_' + windowId
       const created = await call(context, app + '/api/numbering/records', { method: 'POST',
         headers: { 'idempotency-key': 'dev021-synthetic-' + windowId },
@@ -110,15 +152,29 @@ try {
       await save('last-work.json', work.body)
       return { marker, workId: resource.workId, createStatus: created.status, readStatus: work.status, rowVersion: work.body.data.rowVersion, drain: () => me(context) }
     })
+    await save('ordinary-pass.json', { result: 'PASS', evidence: result.evidence })
     result.result = 'PASS'
   } else if (phase === 'observe') {
+    ensure((await read('ordinary-pass.json')).result === 'PASS', 'NOT_RUN_ORDINARY_NOT_COMPLETE')
     const context = await stored('baseline.json'); await me(context)
+    const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
+    plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: windowId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
+      assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
+      observer: { runId: windowId, pid: process.pid, sourceCommit: result.sourceCommit, sourceHashes },
+      writerReadyFile: path.join(orgSignals, `pdm-${windowId}-writer-ready.json`),
+      orgRevokeClosedFile: path.join(orgSignals, `pdm-${windowId}-revoked.json`), orgRestoreClosedFile: path.join(orgSignals, `pdm-${windowId}-restored.json`),
+      revokeTriggerFile: path.join(base, `synthetic-http-${windowId}-ready.json`), revokeProbesFile: path.join(base, `synthetic-http-${windowId}-blocked.json`),
+      completedFile: path.join(base, `synthetic-http-${windowId}-completed.json`) }
+    const planFile = path.join(base, `synthetic-http-${windowId}-plan.json`)
+    await fs.writeFile(planFile, JSON.stringify(plan, null, 2), { flag: 'wx' })
+    console.log(JSON.stringify({ state: 'WAITING_WRITER_READY', planFile, pid: process.pid }))
+    await ownerSignal(plan.writerReadyFile, 'writer-ready') // No 60-second code exists until the writer is actually ready.
     const intent = await stage(context); ensure(intent.callback)
     const { stagedAt: createdAt, notAfter } = intent
     ensure(Date.now() < notAfter, 'NOT_RUN_OLD_INTENT_WINDOW_EXPIRED')
     const ready = { state: 'READY', windowId, identity: 'pdm-engineer', principalId: people['pdm-engineer'], createdAt: new Date(createdAt).toISOString(), notAfter: new Date(notAfter).toISOString(), intentSha256: hash(intent.callback) }
-    const readyFile = path.join(base, `synthetic-http-${windowId}-ready.json`)
-    await fs.writeFile(readyFile + '.tmp', JSON.stringify(ready), { flag: 'wx' }); await fs.rename(readyFile + '.tmp', readyFile)
+    const readyFile = plan.revokeTriggerFile
+    await signal(readyFile, 'revoke-ready', ready); readyWritten = true
     console.log(JSON.stringify({ ...ready, readyFile }))
     let oldStatus = 200
     while (Date.now() < notAfter) {
@@ -134,6 +190,16 @@ try {
     ensure([401, 403].includes((await call(context, app + '/api/auth/me')).status))
     await me(await stored('unrelated.json'), 'pdm-admin')
     result.observation.unrelatedStatus = 200
+    await ownerSignal(plan.orgRevokeClosedFile, 'revoked')
+    await grantsAbsent()
+    const denied = await login(await fresh(), 'pdm-engineer'); ensure(denied.denied)
+    result.newLogin = { denied: denied.denied }
+    ensure(sourceFiles.every(file => sourceHashes[file]))
+    for (const file of sourceFiles) ensure(hash(await fs.readFile(new URL(file, import.meta.url))) === sourceHashes[file], 'NOT_RUN_PROBE_SOURCE_CHANGED')
+    await signal(plan.revokeProbesFile, 'revoke-probes-complete', { result: 'PASS', observation: result.observation, newLogin: result.newLogin }); probesWritten = true
+    console.log(JSON.stringify({ state: 'BLOCKED_CONFIRMED', windowId, blockedFile: plan.revokeProbesFile }))
+    await ownerSignal(plan.orgRestoreClosedFile, 'restored')
+    result.restore = await restoreBusiness()
     result.result = 'PASS'
   } else if (phase === 'denied-login') {
     await grantsAbsent()
@@ -141,22 +207,11 @@ try {
     ensure(denied.denied)
     result.newLogin = { denied: denied.denied }; result.result = 'PASS'
   } else if (phase === 'restored') {
-    const context = await loginAndSave('restored.json'), resource = await read('resource.json')
-    result.operations = await measured(async () => {
-      const permissions = await call(context, app + '/api/numbering/permissions'), baseline = await read('permissions.json')
-      ensure(permissions.status === 200 && JSON.stringify(permissions.body.pages) === JSON.stringify(baseline.pages) && JSON.stringify(permissions.body.actions) === JSON.stringify(baseline.actions))
-      const url = app + '/api/pdm/drawing-revision-works/' + resource.workId, before = await call(context, url); ensure(before.status === 200)
-      const updated = await call(context, url, { method: 'PATCH', data: before.body.data.payload, headers: {
-        'if-match': '"' + before.body.data.rowVersion + '"', 'x-pdm-workbench-contract': before.body.meta.contractToken, 'idempotency-key': 'dev021-synthetic-restore-' + windowId } })
-      ensure(updated.status === 200)
-      const after = await call(context, url)
-      ensure(after.status === 200 && after.body.data.rowVersion === before.body.data.rowVersion + 1 && JSON.stringify(after.body.data.payload) === JSON.stringify(before.body.data.payload))
-      return { readStatus: after.status, patchStatus: updated.status, rowVersionBefore: before.body.data.rowVersion, rowVersionAfter: after.body.data.rowVersion, payloadUnchanged: true, drain: () => me(context) }
-    })
+    result.operations = await restoreBusiness()
     result.result = 'PASS'
   } else {
     result.sessions = []
-    for (const name of ['baseline.json', 'restored.json', 'unrelated.json']) {
+    for (const name of ['bootstrap.json', 'baseline.json', 'restored.json', 'unrelated.json']) {
       if (!await fs.stat(path.join(folder, name)).catch(() => null)) continue
       const context = await stored(name)
       for (const origin of [app, portal]) {
@@ -171,6 +226,10 @@ try {
 } catch (error) {
   result.error = safeFailure(error); result.result = result.error.code.startsWith('NOT_RUN_') ? 'NOT_RUN' : 'FAIL'; process.exitCode = 1
 } finally {
+  if (phase === 'observe' && plan) {
+    if (readyWritten && !probesWritten) await signal(plan.revokeProbesFile, 'revoke-probes-complete', { result: 'FAIL', error: result.error, requiresNormalRestoreIfWithdrawn: true })
+    await signal(plan.completedFile, result.result === 'PASS' ? 'completed' : 'failed', { result: result.result, error: result.error })
+  }
   await Promise.all(contexts.map(context => context.dispose()))
   const file = path.join(base, `synthetic-http-${windowId}-${phase}-${Date.now()}.json`)
   await fs.writeFile(file, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' }); console.log(JSON.stringify({ ...result, receipt: file }))
