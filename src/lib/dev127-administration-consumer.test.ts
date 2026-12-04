@@ -40,6 +40,25 @@ function permission(repository: JenfuEntitlementRepository, code: string, kind: 
 }
 
 describe('DEV-127 exact application administrator authority', () => {
+  it('covers every protected manifest and registry operation through the typed grant evaluator', async () => {
+    const registry = JSON.parse(readFileSync('config/access-control/role-policy-editor-registry.v3.json','utf8'))
+    const routes = JSON.parse(readFileSync('config/access-control/jenfu-route-permission-map.v2.json','utf8'))
+    const operations = new Map<string,{kind:'page'|'action';code:string}>()
+    for (const operation of [...registry.businessActions,...registry.legacyBindings]) {
+      operations.set(operation.kind+':'+operation.code,operation)
+    }
+    for (const route of routes.entries) if (route.authorizationMode==='permission') {
+      operations.set('action:'+route.permissionCode,{kind:'action',code:route.permissionCode})
+    }
+    const {repository} = fixture()
+    const inputs = [...operations.values()].map(operation=>({actor,permissionKind:operation.kind,
+      permissionCode:operation.code,workspaceCode:actor.companyId,rolePriority:[]}))
+    const decisions = await repository.evaluatePermissions(inputs)
+    expect(decisions).toHaveLength(operations.size)
+    expect(decisions.every(decision=>decision.decisionCode==='allowed')).toBe(true)
+    const foreign = await repository.evaluatePermissions(inputs.map(input=>({...input,workspaceCode:'another-company'})))
+    expect(foreign.every(decision=>decision.decisionCode==='entitlement_scope_mismatch')).toBe(true)
+  })
   it('pins the independent administrative capability definition version and hash', () => {
     expect(AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION).toBe('ai-pdm.administration.2026-12-01.v2')
     expect(AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256).toBe('cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4')

@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -24,6 +28,41 @@ const receipt = {
   contractVersion: pdmRevocationReceiptVersion, eventId: command.eventId, operationId: command.operationId,
   phase: command.phase, digest: command.digest, receiptId: randomUUID(), appliedAt: "2026-11-14T00:00:00.000Z"
 };
+
+it("accepts the exact local relay before reading its typed command and preserves receipt readback", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pdm-local-relay-"));
+  try {
+    const token = "r".repeat(43), file = join(directory, "relay.json");
+    writeFileSync(file, JSON.stringify({ contractVersion: "jenfu.local-host-relay.v1", bindings: [{
+      sourceApp: "platform", sourceOrigin: "http://localhost:12000", targetApp: "ai-pdm",
+      targetOrigin: "http://localhost:12020", path: "/api/internal/pdm-session-revocation/v1/readback",
+      tokenHash: createHash("sha256").update(token).digest("hex")
+    }] }));
+    for (const [key, value] of Object.entries({
+      NODE_ENV: "development", PDM_LOCAL_HOST_MODE: "integrated", JENFU_LOCAL_HOST_MODE: "integrated",
+      JENFU_LOCAL_HOST_RELAY_FILE: file, PDM_PUBLIC_BASE_URL: "http://localhost:12020",
+      PDM_DB_PROVIDER: "postgres", PDM_POSTGRES_URL: "postgresql://runtime:local@127.0.0.1:55432/jenfu_local_relay",
+      PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED: "1", PDM_SESSION_REVOCATION_ENABLED: "1"
+    })) vi.stubEnv(key, value);
+    const { database, queryOne } = fixture();
+    mocks.database.mockReturnValue(database);
+    queryOne.mockResolvedValue({ receipt });
+    const send = (bearer: string, path = "/readback", host = "localhost:12020") =>
+      handlePdmSessionRevocation(new Request("http://localhost:12020/api/internal/pdm-session-revocation/v1" + path,
+        { method: "POST", headers: { host, authorization: "Bearer " + bearer,
+          "x-jenfu-local-relay": "jenfu.local-host-relay.v1", "content-type": "application/json" },
+          body: JSON.stringify(command) }), true);
+    expect((await send(token)).status).toBe(200);
+    expect(mocks.verify).not.toHaveBeenCalled();
+    queryOne.mockClear();
+    expect((await send("x".repeat(43))).status).toBe(401);
+    expect((await send(token, "")).status).toBe(401);
+    expect((await send(token, "/readback", "external.example")).status).toBe(401);
+    expect(queryOne).not.toHaveBeenCalled();
+    vi.stubEnv("K_SERVICE", "ai-pdm-prod");
+    expect((await send(token)).status).toBe(503);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
 
 function fixture() {
   const queryOne = vi.fn<(sql: string) => Promise<unknown>>();

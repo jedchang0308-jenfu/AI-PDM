@@ -1,5 +1,128 @@
 # DEV-126：AI-PDM 地端 SSO、單一前端權限來源與無感換頁
 
+## DEV-021 本機雙入口候選（2026-12-03，開發中）
+
+### 2026-12-04 真 Google 實鏈與獨立合成補測
+
+Platform 獨占真人 Edge 的正常登入及 UI 證據，PDM 只讀自身 DB／版本化契約，不接收 cookie、token 或 storage-state。真 Google principal `local-dev021-google-suite` 已正常取得 v2 App admin、新建 A0066-M01、正常撤回及恢復，再以新 session 建立 A0067-M01。原生 snapshot 的 88 項能力 × drawing／part／model／transfer 決策重播各全允許、跨公司全拒絕，這是 service 層，不稱 UI 全矩陣。restore 新 grant=`5a5bf60a-10a8-4862-b0a8-81e8a6b1c430`，mapping／assignment=13、source=19；兩筆舊 session 保持撤銷，新 marker 僅一筆且 actor 對應同一 principal，否定 marker 零筆，A0065／A0066 原版本與 payload 保留。
+
+R1 撤回逾期未發布，正常 reconcile 補 prepare 後以 cancelled 收尾；該時點舊 session 失效不算撤回成功。R2 正常新 command `b4c66406-cf00-4eda-bef0-92193550ca53` 在 04:43:24.396Z 撤銷新基準 session，prepare receipt `b7ac7d94-79d7-4e63-875f-5e21865d4e9c` 於 04:43:24.398Z；04:43:26Z DB 實際讀回舊 grant/source17 尚在且 pending1，published terminal `4fdeda81-0990-4328-bf12-8604cfcef025` 於 04:44:30.166Z，終態 grant空/source18/pending0。Platform 的舊 session／正常表單拒絕是終態後 HTTP 樣本，不冒稱 prepublish HTTP watcher。詳細收據為本工作樹 `.tmp/dev021-integration/google-r2-terminal-native-proof.json`、`google-restore-native-proof-1796360049627.json`、`google-restore-native-matrix.json`，真人 UI 收據由 Platform `output/dev021-pdm-verification/` 保存。
+
+既有 worker19408 的同 hash preload 確實記到三次正常登入各一次 authority 入口；read/create/reload 兩窗各528／261筆local SQL，driver層上游SQL／HTTP均0。76個DB函式及11份App來源hash核對未漂移。nested PG計數未追溯到這些Google窗口，不從driver0推全SQL0。後續read/reload補窗因CUA無法確認Windows URL而安全停止，即使after差值0亦記 `WINDOW_NOT_EXECUTED/NOT_MEASURED`（`google-nested-supplement-closed-1796360746911.json`）；沒有換browser、接真人session或延長TTL。
+
+為獨立補後端缺口，原PR新增 `scripts/dev021-integration/synthetic-http-window.mjs`，只用 Playwright request API 的新HTTP context，不啟動／附接browser，不讀真人state。固定合成selector `pdm-engineer` 對應 issuer=`urn:jenfu:local-principal-sandbox`、subject／Principal=`local-catalog-rd`、Employee=`employee-local-catalog-rd`；不要拿selector查canonical。既有任用為 `local-assignment-catalog-rd-ai-pdm-role-rd`，direct employee、role-rd、v7、workspace/company-jenfu，有 `numbering.create/workspace.view/workspace.update`，不需新App-admin grant。精確Portal profile及versioned reader證據為 `synthetic-engineer-selector-proof-1796362621422.json`、`synthetic-engineer-exact-target-1796362603549.json`；實際寫入前重新讀取revision，不把當時17當永久CAS。
+
+同一task window依序執行（每步仍由主控單一排程）；auth觀察與計數彼此獨立，已有正常bootstrap／fixture可先observe，baseline／ordinary計數可在writer完全閉合後另開all短窗，未量前仍NOT_MEASURED：
+
+```text
+node scripts/dev021-integration/synthetic-http-window.mjs preflight <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs baseline <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs ordinary <window-id>
+# 計數DONE後由Org還原PG none；Org確認writer空檔才執行下面的observe。
+node scripts/dev021-integration/synthetic-http-window.mjs observe <window-id>
+# observe單次等待Org writer-ready、即時舊intent、新登入拒絕、正常restore，再新登入/修改。
+node scripts/dev021-integration/synthetic-http-window.mjs cleanup <window-id>
+```
+
+`preflight`／計數要求task PG53461為all、現役worker同hash hook-ready及76個函式definition hash相符。Org PG owner啟用及還原，無重啟、schema／任用／session修改或counter reset。`baseline`由正常Portal測試登入及產品PKCE發行新合成session，記實際nested v6一次；若已有自己的bootstrap session，先正常logout精確那一筆再量新合成登入。`ordinary`可正常POST建立自己marker並GET，已有bootstrap fixture則只正常PATCH該work、payload不變且版次+1，不修改A0065～A0067。HTTP／driver／nested before-after證據與實際動作均到齊才PASS；其他App登入／授權writer須短暫hold避免全DB函式統計污染。
+
+`observe`參照原owner單次signal時序，不要求主控在55秒內手動轉送。它先以wx建立 `.tmp/dev021-integration/synthetic-http-<window-id>-plan.json`，綁observer PID／source SHA／工具hash、精確Principal／Employee／assignment及兩個新command UUID。Org writer讀plan、先完成可正常restore的前置，才在自己 `output/dev060-local-host/` 寫plan指定writer-ready檔；observe在收到綁定一致的 `phase=writer-ready` 前不簽code。接著未消耗code只留記憶體，55秒預算從authorize送出前開始；PDM寫plan.revokeTriggerFile（phase=revoke-ready），Org才正常撤回該assignment。observer即時驗舊session／舊intent拒絕；到期NOT_RUN、不放寬TTL。Org完成published/terminal/pending0後寫plan.orgRevokeClosedFile（phase=revoked），PDM再以versioned reader確認grants空及pending0，正常新登入須拒絕，才寫plan.revokeProbesFile（phase=revoke-probes-complete/result=PASS）。Org正常restore同一assignment後寫plan.orgRestoreClosedFile（phase=restored），PDM正常新合成登入、GET及PATCH自己work，再寫plan.completedFile。所有signal沿 `jenfu.dev021.pdm-owner-signal.v1`，必須與plan的runId、principalId、employeeId、assignmentId及兩個commandId逐項相符；Org只寫自己的signal路徑。失敗保留FAIL訊號，若已撤回仍須走正常restore收尾，不把cleanup當PASS。這段auth recovery不宣稱nested計數；量測窗與writer窗分開。私有狀態只接受工具固定window、明示合成issuer／principal及本機cookie，錯誤只輸出白名單code／counts。
+
+這些合成結果只補後端／HTTP契約，不替代已完成的真人Google UI。工具聚焦自查38項通過，含拒絕外站redirect、Google來源／state、未知cookie、服務不可用不得充當授權拒絕、55秒期限、owner signal binding及既有planner。實際preflight在PG還原none時正確NOT_RUN且登入前停止。其後主控確認Grease計數窗已關並允許獨立人物baseline，沿已提交4abc5717f helper正常合成PKCE登入、permissions200、新建自己fixture201、work／session重讀200；window=`pdm-rd-http-20261204-r1`，work=`1c2c6cad-4cc3-4585-be97-faa279cd75dd`，marker=`DEV021_SYNTHETIC_PDM_RD_HTTP_20261204_R1`，版次1，收據 `synthetic-http-pdm-rd-http-20261204-r1-bootstrap-1796363613437.json`。未跑shared正控制、nested計數或改權，未簽舊intent；Grease角色writer仍優先。4abc5717f兩項required CI成功run47275770855，後續signal收斂須依新HEAD再讀回CI。全部PR合併及正式發布仍待主控綁定HEAD與既有必要gate。
+
+合成首輪（HEAD `5584564fa`）已實際執行而非等待計數：READY 06:11:42Z，Org command `f8ff65cf-5f9a-4203-ae6b-7b59db4c28ec`／operation `c2552145-5677-4c57-a43d-4dea0e1cc640` 正常撤回回503/PDM_PUBLICATION_PENDING，observer於06:12:01Z記TimeoutError/FAIL，沒有有效舊intent拒絕樣本。原收據保留 `synthetic-http-pdm-rd-http-20261204-r1-observe-1796364721197.json`。Org正常reconcile的readback為404/282及86ms，POST 5052ms、後續readback 5013ms timeout；期限及production timeout均未修改。首輪06:11:48.779～06:12:02Z實際worker19408有56筆local SQL，沒有撤權read/apply函式；App log顯示receiver readback route編譯及連線aborted/ECONNRESET。這支持尚未進入撤權DB邏輯，因缺逐request關聯，不能斷言唯一失敗跳點或把它當caller拒絕。正常reconcile於06:16:54.582Z撤銷原合成session；06:19:37Z原role-rd仍有效且operation fence未清，不算撤回成功。停止fresh intent／新command，先閉合同一operation；nested仍NOT_MEASURED。
+
+只補測具失敗checkpoint及 `observe <window-id> <attempt>` 可選參數：同一工具自建fixture／synthetic state可沿用，每次plan與全部signal採獨立attempt名稱及fresh command IDs，不覆寫首敗、不讀其他state。它不是重試授權或自動重送；仍需原operation收尾、fresh baseline與writer-ready，原55秒code預算不變。
+
+R2配對未執行：observer於06:41:01Z結束（NOT_RUN_OWNER_SIGNAL_TIMEOUT），writer-ready於06:42:48Z才到，兩者path／phase／command相同但時序晚107秒；無code／role命令。R3對齊新plan後真READY為06:50:16.461～06:51:11.461Z，正常撤回command `fc08f6de-e17c-4fd4-8515-9700f140fb3b` 再回503/PDM_PUBLICATION_PENDING，observer保留NOT_RUN_OLD_INTENT_WINDOW_EXPIRED而未消耗到期code。原operation `7e7555eb-c04d-48a6-9354-5e8bafb2aafd` 已沿正常cancel收尾，terminal receipt `fd59caa4-81bb-48d2-be4d-58561a8e19f4` 於06:54:20.249Z；非正常撤權成功。此窗Portal readback8.2秒503，PDM重新編譯readback route並連線中止，1088筆local SQL但無receiver read/apply入口；DB等待快照無blocker。不把早先5秒預算問題視為所有失敗唯一原因。
+
+最小本機修正：`next.config.mjs` 僅明示development＋兩個integrated模式＋loopback且無Cloud身分時採onDemandEntries的5分鐘保留／4筆最近入口buffer；其餘模式不加設定。已核安裝Next的60秒idle淘汰及buffer原始碼。正常launcher只在integrated啟動時對自己的固定POST/readback做一次匿名空body guard probe，原生handler須401/pdm_revocation_caller_invalid才印LOCAL_HOST_RECEIVER_READY；無授權資料查詢／ticker／中央依賴。standalone不做probe。啟動最多90秒，單次30秒，只有listen前ECONNREFUSED可重試；shutdown取消暖機並保留原子程序／lease release流程。observer另在writer-ready後、簽code前暖好Portal與PDM四個固定guard入口，code55秒與operation60秒不變。原生middleware不在這些路徑回該401，guard code與實際Next編譯log共同證明進入handler。12項HTTP／去敏、9項launcher／IPC及28項planner聚焦自查通過；真匿名probe含PDM readback3.827秒401。冷啟／idle後合法caller receipt readback與正常撤回／恢復實鏈仍待Platform單站正常重啟及Org窗口，未先記PASS。
+
+7c8c55017的required CI run47285764511：DB lane成功，Slice QC在isolated build讀Next config時因builder不複製launcher helper而ERR_MODULE_NOT_FOUND；保留首敗，未跳gate。修正將同一純cache函式留在自足next.config，暖機helper僅供launcher，不擴改歷史隔離builder。新增真實copy-only config production import回歸，無scripts目錄仍成功且onDemandEntries未設定；本機10項launcher／IPC、12項HTTP／去敏及28項planner通過。此前同worker38776的75秒idle匿名handler實測（普通四入口後）38／21ms且receiver重新編譯0次，僅支持匿名handler與不變cache行為，不當合法caller receipt或新worker證據；收據 `receiver-idle-guard-1796367859137.json`。首筆額外GET的405測具預期錯誤保留 `receiver-idle-guard-1796367813241.json`，非產品授權失敗。Platform正常parent wrapper啟動／有效caller仍單獨核對。
+
+### 共同隔離資料庫與正常圖號附件實鏈
+
+主控續令的 PDM 整合窗口已備好分階段元件：本工作樹 `.tmp/dev021-integration/window-ready.json` 與原 `handoff.json.measurement` 提供 preload 絕對路徑、SHA-256、trace sink、精確 `private/integrated-window-env.json` 及正常 `scripts/local-host.mjs --integrated` 入口，由 Platform 唯一排程／重啟其自有 12020；本 owner 不自停 12020／12021／PG。現有 `pdm-admin` session 保留為舊 session，A0065-M01、work及附件既有證據沿用。`pdm-window.mjs` 支援 baseline、arm-grant、reject-grant、admin-allow、arm-withdraw、reject-withdraw、restored；arm 階段才即時產生未消耗 code，原子寫 watcher READY、55秒保守期限及測具 hashes，40/60秒真窗口內不改測具／放寬期限。代表寫入使用正常 guarded PATCH、原 payload 不變但 native rowVersion 加一；未取得真 v2 App admin snapshot及完整權限投影前不執行寫入。任用、先撤銷後發布及恢復由 OrgMaster／Platform owner 執行，PDM 元件不寫其他 core。
+
+本機 measurement preload 固定為 `.tmp/dev021-integration/pdm-call-trace.mjs`，SHA-256 `52ab49021e31f315d3daeb2a3cf0ed26a4eb005320a6c9d538f980d78b21ed8c`。driver/fetch hook 只用於明式本機模式，輸出 counts／function names／hash，不輸出 SQL text、參數、token、cookie 或 code。真實低權限 pg.Client及loopback fetch probe已觀察2次local SQL、1次上游SQL、1次HTTP且敏感參數不落log；NODE_OPTIONS環境檔實際載入同hash也通過。這些是測具 positive control，不能代替正常 App 量測。每個真正 server worker listener PID 必須有同hash hook-ready，未載入、沒有positive control或未追蹤的null不可視為零。
+
+只讀實際PG函式／view／trigger與source hash audit（`.tmp/dev021-integration/upstream-coverage.json`）找出66個PDM own functions中13個可能到上游，不能只憑頂層driver SQL判整體零查詢。共享PG原 `track_functions=none`；由provider在本次有界窗口啟all＋reload，本owner未改PG設定／權限或reset counter。同runtime角色、同實際v6 reader的positive control已在PG統計觀察到巢狀v6／v5各1次（`nested-positive-control.json`）。窗口將對76個own upstream-capable／Org／Platform函式做source-hash綁定before/after，正常App登入須實際看到effective reader一次；一般讀寫須driver HTTP／SQL零、巢狀delta零且local SQL大於零。統計reader的pg_stat_clear_snapshot只清本連線讀取快照，不reset全域counter。SQL inline不可逐個觀察的部分，以外層SECURITY DEFINER／PL函式、上游能力entrypoints及source reference graph交叉覆蓋；覆蓋不了即未驗，不從preload零值推論。
+
+本輪選定整合本機callback使用local caller，先於GoogleAuth/gaxios分支返回，唯一該路徑broker HTTP使用global fetch；一般選定native session／permissions／drawing work讀寫／local repository附件路徑不走Google token transport。正式Google、device/service enrollment、cutover維運及中央命令receiver／reviewer bootstrap／publication readback不在「一般人員授權查詢零」這組測量中，不能混入或延伸其零值。本輪任用／代表寫入／真正worker的正常登入計數尚待Platform窗口，準備資料不記為整合驗收PASS。
+
+窗口測具的可審核來源交付於 `scripts/dev021-integration/`；目前私有 staging artifact 與來源逐檔hash相同，preload位置/hash保持不變，不在真窗口中替換。原PDM瀏覽器cookie已自然到期，而native row仍未撤銷及保留效期；不把cookie到期401當成撤權PASS，也不改效期／重放過期cookie。baseline可在Platform排程下正常新登入建立撤權前session，原state/native資料保留。一次唯讀連線診斷的Playwright預設錯誤帶出測試Portal cookie；本owner已告知主控並提供既有private state的精確entry指標，中央owner負責只撤銷該Portal session並readback，非global logout或升epoch。新測具只輸出白名單錯誤分類／數值，不輸出message／stack／任意assertion值；兩項含cookie/header/callback敏感fixture的去敏回歸已加入原test:local-test-admin。原私有state及含敏感內容的錯誤不進Git；中央精確cleanup完成及正常新基準前不開writer。
+
+2026-12-03 Windows 程序關閉增量：PDM owner script 依 Platform 現行 `shutdown:{channel:"ipc",message:"shutdown"}` 接受原始字串，只有啟動它時開出的 Node ChildProcess IPC channel 可傳入；沒有 HTTP 停止入口、port-to-PID 猜測或 stop file。控制器應直接啟 `scripts/local-host.mjs` 並帶 `stdio:["ignore",logFd,logFd,"ipc"]`，以該 ChildProcess handle `send("shutdown")`，等待實際 exit。父 IPC 斷線與互動 SIGINT／SIGTERM 沿同一清理流程；無關物件／字串忽略，重複 shutdown 不重送清理。
+
+此能力僅適用更新後新啟動的 ChildProcess；既有 12021 舊 runtime 為主控驗收保留，未原地掛接或假稱支援新 IPC。主控更新自己的整合 entry 時，讀取 owner `handoff.json` 的 `shutdown` 欄位；12020 仍由主控依原 fingerprint 控制及在適當時機重啟，本 owner 不停止它。
+
+Windows 的 `child.kill("SIGTERM")` 會直接終止目標，原 wrapper 因而不能保證 lease cleanup。新 `scripts/local-host-next.mjs` 只把私有 IPC 轉成該程序內 Next CLI 的既有 SIGTERM handler；Next 保留自身 worker 的停止／等待責任。wrapper 先等待 Next child exit，再用本次 acquire 回來的原 binding／consumer／lease release，等待完成後才關閉父 IPC 並結束。啟動期間的 stop 會避免再啟 Next；release 失敗會非零退出，不宣稱成功。未新增公開管理端口或跨程序廣域終止權。
+
+focused 入口與 IPC 回歸涵蓋兩模式、無關／重複訊息、父斷線、acquire 中停止、Next handler 初始化中停止，以及 release 失敗；收據為 `.tmp/dev021-integration/ipc-tests-final.log`。另以 Windows 真實 Next 16.4.6 與自己安裝的 data-service 1.0.1、原 external PG53461，啟額外隨機埠 54663 實測：wrapper14552／CLI42808／server42276 共三個 exact process fingerprints 全退出；原 lease 移除、listener 釋放，shutdown 至退出1190ms；外部 PG 及其他保留 consumer 的 lease 不變。結果在 `.tmp/dev021-integration/ipc-real-receipt.json`、`ipc-real-smoke.log` 與 `ipc-smoke/runtime.log`。該 smoke runtime 已結束；原 12021、12020、資料與 session 均未停止或重建。先前圖號／附件／預覽證據沿用，中央 App admin 與撤銷整鏈由主控／OrgMaster 組合。
+
+同輪發現中央 scenarios 已有 `pdm-admin`，故以正常 PDM 按鈕 → Portal 人員選擇 → PKCE 登入，native me 兩次200，但「App 系統管理員全權」預期未通過（3/5頁、20/51動作拒絕）。只讀自己 native snapshot 與既有 OrgMaster versioned readers 後確認，該 identity 對應 `local-catalog-pdm-admin`／`employee-local-catalog-pdm-admin`，有效任用其實是業務角色 `role-pdm-admin`／`pdm_admin`，catalog v7、assignmentVersion=3、sourceVersion=9，source_grant_id／admin_catalog_sha256／role_definition_hash 均 null。native snapshot 的 applicationAdministrator=null、canManageRolePolicy=false 與上游一致；這不是已驗到有效 App 系統管理員被錯誤降權。
+
+中央精確待辦：由 OrgMaster owner 經既有任用流程提供 `application_system_admin(ai-pdm)` 的真實有效投影，stableRoleId=`role-application-system-admin`、global/null、sourceGrantId非空，catalogVersion=`ai-pdm.administration.2026-12-01.v2`、adminCatalogSha256及roleDefinitionHash均為 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`；沿正常先撤銷後發布，再新登入。PDM 不把原業務 `pdm_admin` 角色、人物標籤或前端 flag 自動升為 App 系統管理員。原失敗與只讀診斷保留於 `.tmp/dev021-integration/central-admin-receipt.json`、`central-admin-diagnostic.json`；`.tmp/dev021-integration/private/integrated-admin-browser-state.json` 保留這次正常登入 session，供主控觀察後續撤銷，不得輸出 cookie。本輪沒有改中央任用／投影或其他 core。
+
+2026-12-03 本輪由主控接入 Portal `http://localhost:12000`、PDM 整合 `12020` 與單機 `12021`。兩模式同用 OrgMaster owner 管理的 disposable PostgreSQL `127.0.0.1:53461/jenfu_local_shared_daily`，已核對實際 data_directory 為 OrgMaster 工作樹 `.codex-tmp/dev021-pg`；未接日常 PG。PDM 使用原低權限 `local_pdm_runtime_d126_20261029`，只安裝自己的 local-only 111／112 及三名本機人員，保留既有 schema／catalog v7／資料。原本地附件 19 files／5,141,454 bytes 複製至本工作樹隔離 repository；既有 GCS placeholder 保留，未讀取正式雲端附件。
+
+精確非秘密交接為本工作樹 `.tmp/dev021-integration/handoff.json`。兩模式 binding、環境檔與 relay 方向 token 交接位於同目錄 `private/`，不可將其內容放入 Git、log 或聊天。callback 固定 `http://localhost:12020/api/auth/jenfu-sso/callback`，兩模式 session key／issuer／cookie 分離，data/repository 共用本工作樹 `.tmp/dev021-integration/data`、`repository`。自有 data-service 1.0.1 安裝位置與 external binding 沿上方交接；PG 啟停責任仍由 OrgMaster owner 保留。
+
+真實正常流程已通過（RD 自查，無視窗 Microsoft Edge）：
+
+- 單機 `/login` 選「PDM 本機系統管理員」，正常「建新料件及編號」表單建立圖號 `A0065-M01`、研發版 0.1，POST `/api/numbering/records` 回 201。drawingId=`drawing-formal-376f566c-25a3-4a37-9647-1b3e4d32ae10`，workId=`3a7036cc-2ae5-4c85-9e3d-26e278ad22fd`。
+- 正常「加入本版檔案」上傳 `DEV021-PDM-proof.pdf`（623 bytes）回 200；正常下載回 200，SHA-256=`8c80a31a42debcb0d7f08fb3e5652a830912ae91121cc2c0410801d37aeb9845`。bindingId=`13ac30b3-40f6-49c0-8959-6d4b4fae6ae3`。
+- 整合 `/login` 的正常登入按鈕導向 Portal，選「中央測試研發」（`pdm-engineer`，沿既有 `local-catalog-rd` 任用），經一次 PKCE callback 回到同一工作頁，圖號／版次／檔案相同；下載 SHA-256 相同，native `/api/auth/me` 再讀兩次均 200。沒有複製別人的 cookie 作為正常登入證據，沒有變更中央任用。
+- 正常登入「PDM 測試採購」，workspace 查看、PATCH 修改及 POST 送審均為 403 `permission_not_granted`；原資料與 rowVersion=2 不變。兩方向互用 cookie 均 401。正常登出 200，舊 cookie 重送 `/api/auth/me` 為 401。
+
+可重現腳本與收據保留於 `.tmp/dev021-integration/`：`ui-login.mjs`、`ui-create.mjs`、`ui-upload.mjs`、`ui-central-read.mjs`、`ui-negative.mjs`；`create-receipt.json`、`attachment-receipt.json`、`integrated-read-receipt.json`、`negative-receipt.json`，畫面與各輪 log 位於 `ui/`。建立腳本會建立新的隔離資料，後續重播須用自己產出的 receipt；不要重播成正式業務資料。早期 UI runner 未等 hydration／上傳 ready 的 timeout 原 log 保留，當時無 POST，未列為產品 PASS。
+
+真實入口另找到 launcher 未固定 shared schema search_path，導致首次 `/api/auth/me` 503、workbench 500。已在 `local-host.mjs` 明示 `DEV010_N2_DATABASE_BOUNDARY=required`，重啟僅本任務 12021；相同原 session 讀回全部恢復 200，再完成上方產品流程。新增 `scripts/local-host.node-test.mjs` 驗兩模式傳入 Next 的 schema boundary、獨立模式／origin／目錄，並清除舊 sandbox flag，已納入既有 `test:local-test-admin`。兩測試、28 項 planner、affected ESLint 與 diff check 通過；較早完整 build／guard／catalog／PG component 證據維持其原責任有效。
+
+附件畫面複查另外發現新 launcher 直接呼叫 Next，未經 `dev:server` 的既有 predev 資產準備，因此有效 PDF（已用 PyMuPDF 獨立解析一頁文字）上下載成功但預覽顯示不可用。launcher 已在啟動 Next 前呼叫既有 `prepare-dev-082-ocr-assets.mjs`，失敗會沿原 finally 釋放 lease。入口回歸增加資產先備妥的斷言，兩模式均通過。實際資產生成後只重載原附件，未重建圖號或重送上傳；12021／12020 的 PDF 均 render-state=ready、page=1、pageCount=1、canvas=907×302、無 pageerror。證據為 `.tmp/dev021-integration/prepare-assets.log`、`entrypoint-assets-tests-r2.log`、`preview-receipt.json`、`ui/preview-standalone.png` 及 `ui/preview-integrated.png`。先前無預覽截圖保留為首敗，以上方新增證據校正，不改寫舊結果。
+
+目前 12021 listener PID=`25368`，parent=`33620`，由本工作樹 `launch.mjs standalone → scripts/local-host.mjs → Next` 建立，log=`.tmp/dev021-integration/standalone-r2.log`，為主控後續聯測保留。12020 由 Platform 主控管理；不停止它或 PG53461。主控完成組合驗收後，須重查 PID／command／port 所有權，僅停止本 12021 程序樹，確認 lease 釋放，再決定是否移除本工作樹 `.tmp/dev021-integration`。不要把保留資料目錄當成可任意清理的日常資料。
+
+本輪原生登入／讀寫／附件未遇到中央 reader ACL 缺口；未擴張其他 core 權限。中央反向撤銷整鏈、全部跨站撤權／發布順序、真人非正式 Google 核身與最終主控整體驗收仍由主控保留為未驗；中央測試登入不能代替真人 Google。正式發布、正式 migration／任用／業務資料寫入均未執行。DEV-126 仍為 IN_PROGRESS；本 PR 不合併。
+
+### 正式與本機 App 管理員全權
+
+2026-12-03 主控轉交使用者定案，正式與本機的 `application_system_admin(ai-pdm)` 均具本 App 的全部管理與業務操作權。PDM 基線已有固定定義 `ai-pdm.administration.2026-12-01.v2`，`allApplicationCapabilities=true`，SHA-256 `cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4`。現行 typed V6 grant evaluator 與原生 session snapshot 已依這份 exact definition 提供全操作能力。本批重用相同語意及 hash，避免另造與 producer 不相容的同義定義。舊 v1 的有限權限相容與舊 session 不追認升權，中央須依正常撤銷／發布流程採用 v2。
+
+本機人員改用同一固定 administration definition；local-only forward migration `112_dev021_local_application_administrator.sql` 將先前管理員測試人物的 legacy 業務角色更新為 App admin 並撤銷舊 session。新的 local session 同交易產生 App admin snapshot 及 issuer／subject／session-hash 綁定的原生 `role_policy_session_authority`，既有政策寫入 manager 鎖仍會驗 native account／session／catalog／期限。runtime 沒有測試任用的寫權，只有明確的 local-only admission function，普通人員不能藉偽造 UI 或 body claims 取得管理權。
+
+正式審核候選補齊 static catalog 對有效 App admin 的接受及既有優先序，自審與同公司前提保留。操作涵蓋從權威 permission manifest 的 176 筆 permission entries 與 registry 的 86 筆操作合併為 88 個 distinct kind/code。typed grant evaluator 與 snapshot resolver 均驗全部 88 項允許、跨公司拒絕，另有普通／唯讀／別 App 管理員／平台超管沒有 PDM grant 時的拒絕。所有 API methods 仍由既有 authorization classifier 檢查，device／service 身分與業務完整性維持各自的前提。
+
+本批 focused 15 files／220 tests 通過，包含 manifest／registry 全覆蓋、原生政策 guard 與審核候選。PostgreSQL component 增為四組，驗 App admin review／publish 與真正 native policy-manager 鎖，普通人 manager 拒絕及 session 停用／撤銷。證據在 `.tmp/dev021-full-admin-focused.log`、`.tmp/dev021-postgres-app-admin-r3.log` 及 `.tmp/dev021-admin-typecheck.log`。正式部署、正式任用寫入及真人操作仍待主控確認。
+
+工作樹為 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
+
+正常命令為 `npm run local:host`，整合由同一工作樹執行 `npm run local:host -- --integrated`。兩者要求環境中的 `PDM_LOCAL_HOST_BINDING` 指向私有絕對 JSON。預設 origin 分別為 1021、1020，隔離驗收可在 binding 的 origins 明確綁定其他 loopback 埠。程序只啟目前 App。舊 `dev:local` 保留原控制器入口。
+
+私有 binding v1 包含 `version:1`、`databaseUrl`（本機低權限 runtime）、`dataDirectory`、`repositoryDirectory`、`origins:{standalone,integrated}`、`sessionKeys:{standalone,integrated}`（各自至少 32-byte base64url）、`platformOrigin` 與該 client 專用 `callerToken`。資料服務由 `dataServiceCli` 指向自有安裝工具的 cli.mjs，`dataServiceBinding` 指向 Platform §7.1 的 binding。啟動及停止分別 acquire/release 同 consumer 及 lease。外部管理 PG 可明式設 `dataServiceMode:"external"` 省略工具，啟停由外部管理者負責。
+
+資料服務固定交付為本專案 `tools/local-dev/jenfu-local-data-service-1.0.1.tgz`，SHA-256 `527f48b9c89d409579a0886557b91f0d5054513c30d712e138a5076408635854`。可在目前 PDM 工作樹執行 `npm install --prefix .tmp/dev021-local-tools --no-save --offline --no-audit --no-fund ./tools/local-dev/jenfu-local-data-service-1.0.1.tgz`。binding 的 dataServiceCli 綁安裝後的絕對路徑 `.tmp/dev021-local-tools/node_modules/@jenfu/local-data-service/cli.mjs`，執行期間不讀取相鄰 Platform checkout。此安裝位置及 archive 都屬 PDM 自有交付。
+
+1.0.1 installed-artifact lease 自查命令為 `node scripts/dev021-local-data-service.mjs`，需已安裝上述工具及 PostgreSQL 18。它啟 task-owned 隨機埠 PG，讓工具以 external mode 連用，實際 acquire 單機／整合兩個 lease、依序 release、確認先釋放保留資料服務及最後釋放仍保留外部 PG，再由測試 owner 關閉該叢集。結果通過，remaining demands=0，收據為 `.tmp/dev021-data-service-101-result.json`，完整 log 為 `.tmp/dev021-data-service-101.log`。本輪只刷新 lease 責任的證據，其餘產品檢查仍依上方來源重用。
+
+單機人員由 `npm run local:host:install-people` 在明確的 `PDM_LOCAL_HOST_INSTALL_URL`（本機 postgres owner，資料庫名稱限 jenfu_local_*）安裝 local-only 111 及預建人員。App runtime 只有讀取人員、精確登入鎖定函式與原生工作階段權限。人員為本系統管理員、測試研發、測試採購，角色來自當前 PDM published catalog。角色／停用更新會遞增本地版本並在同一交易撤銷該人員工作階段。單機 issuer、帳戶、Employee 與兩模式 cookie 分開。一次登入生成正常權限快照，資源與公司判權共用產品邏輯。
+
+整合 callback 為 `http://localhost:1020/api/auth/jenfu-sso/callback`，走產品 `/api/sso/authorize → /api/sso/token`。Google 與中央測試同樣一次使用 local caller token 交換，依回應版本讀取產品 v2 或 `jenfu.local-host-handoff.v1`。中央測試保留 Principal／Employee／mappingRevision／authEpoch，登入交易核對精確 assignmentVersion。權限／審核人投影及先撤銷後發布沿 DEV-015。
+
+中央需提供該測試 Principal 的 typed identity、有效發布任用、mappingRevision、PDM runtime／migrator 原有精確 contract 權限，以及撤銷派送／本地審核人初載。主控需把本候選納入隔離 suite，並綁同一 PG 及 data/repository、獨立 session keys、caller token 與精確 callback。此切片不自行建立 OrgMaster 任用。
+
+來源提交 `916a3fcf8d069a9795daaa1f2e26d81965a893ed`，draft [PR #660](https://github.com/jedchang0308-jenfu/AI-PDM/pull/660)。目前 focused unit 9 files／121 tests、TypeScript、47-file DB boundary、28 項 slice planner 及 345 API methods 授權分類通過，affected ESLint 零錯誤、三個登入導覽既有警告。收斂 source 的 isolated build 通過，artifact／primary invariant／cleanup 皆 true。真實隔離 PostgreSQL component 三組通過，含正常 native session 登入／重載／公司範圍、任用停用同交易撤銷與管理員登出。component 使用合成 PDM catalog 及既有測試表，中央 HTTP 完全停用；它只支持身分與判權機制。收據及完整 logs 在本工作樹 `.tmp/dev021-postgres-component-result.json`、`.tmp/dev021-postgres-r4.log`、`.tmp/dev021-focused-final.log`、`.tmp/dev021-typecheck-final.log`、`.tmp/dev021-build-source-converged.log`、`.tmp/dev021-db-boundary.log`、`.tmp/dev021-slice-plan-tests.log` 及 `.tmp/dev021-route-classification-r2.log`。
+
+可重現 component 命令為 `node --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/dev021-local-host-postgres.mjs`。它自行使用 PostgreSQL 18 的隨機空埠及 task-owned 空叢集，保留第一個失敗 log 後停止原叢集，正常完成會關閉 client、停止該 PG 並移除目錄。它不使用日常 1020／1021／51870。初次 runner 的 pg_ctl 管線等待已修正並回收資源，SQL SHARE 鎖權限首敗保留於 `.tmp/dev021-postgres.log`，修正後的 r2／r3／r4 結果維持獨立。
+
+反向撤銷使用已複製的 Platform `contracts/local-host-handoff/v1/relay.mjs`，版本 `jenfu.local-host-relay.v1`，launcher 以私有 binding 的 `relayFile` 設定 `JENFU_LOCAL_HOST_RELAY_FILE` 並固定 `JENFU_LOCAL_HOST_MODE`。receiver 只接受 platform → ai-pdm 的已登錄精確路徑，需在 receiver file 各列 dispatch、readback 與需要時的 reviewer-bootstrap 路徑，並保存該方向 tokenHash。登入 callerToken 與 relay token 分開。現有 typed command、CAS、source readback、receipt 與 reviewer projection 不變。receiver regression 已驗正確 caller 回既有 receipt、錯誤 token／Host／path 先拒絕、Cloud Run 模式拒絕。launcher 同步開啟既有 reviewer authority 及 shared-work write flags。
+
+後續 owner 邊界收斂另驗 DB owner 及 PDM schema owner 的實際連線拒絕，保留 runtime 無 owner／DDL 的規則。9 files／122 focused tests、TypeScript 與同一隔離 PG component 已通過，logs 為 `.tmp/dev021-focused-owner-boundary.log`、`.tmp/dev021-typecheck-owner-boundary.log`、`.tmp/dev021-postgres-owner-boundary.log`。這項增量維持既有 bundling、路由及 schema，來源精確 CI 依 PR 最新 head。
+
+產品提交 `933f8a53b` 的 [CI 47076763021](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/47076763021) 兩項 required checks 通過。新增三項合成 SSO conformance 後，本機 10 files／125 tests 全部通過（`.tmp/dev021-focused-delivery.log`），TypeScript 與新增 test ESLint 通過。正常 SSO start／callback 各驗 Google 產品 v2 與中央測試 v1，一次 code 交換、相同私有 local caller、原資源恢復，以及錯誤 broker／Cloud Run 拒絕。兩種 `npm run local:host -- --check` 已在本工作樹讀回，使用 task-owned 12021／12020，指向同一隔離資料綁定。這些合成檢查不證明真人 Google 核身或實際圖號附件 journey。
+
+早期候選尚未執行的圖號建版、附件上下載／另一模式讀回、無權修改與送審，已由本節上方「共同隔離資料庫與正常圖號附件實鏈」更新實際結果。其餘中央撤銷整鏈、真人 Google 與主控整體驗收仍未完成。此候選維持 IN_PROGRESS，跨專案整合驗收及主控確認前保留分支。工作樹、node_modules 與 `.tmp` 證據保留至主控完成組合驗收；早期 component 的臨時 PostgreSQL 已停止及移除，本輪 shared disposable PG 與保留 runtime 的所有權／清理條件依上方實鏈交接。
+
 - 現行切片（2026-10-29）：§13的local Principal sandbox契約已進入實作；使用者已接受本次四工作樹建立容量風險，現於新的獨立writer開發。下列既有source／SSO結果為前階段；不延伸為新切片產品或發布PASS。
 
 - 文件成熟度：Implemented and Locally Validated。

@@ -83,7 +83,8 @@ function withRoleHash(role: Omit<RolePolicyRole, 'roleDefinitionHash'>): RolePol
     roleDefinitionHash: sha256CanonicalJson(roleDefinitionPayload(role)) }
 }
 
-/** Source-owned management-only role. Assignment is exclusively an OrgMaster grant. */
+/** Source-owned administrative profile. The versioned administration definition
+ * controls its complete App authority. Assignment belongs to OrgMaster. */
 export const applicationAdministratorRole = withRoleHash({
   stableRoleId: 'role-application-system-admin', roleCode: 'application_system_admin', displayName: '應用系統管理員',
   assignable: false, risk: 'critical', subjectKind: 'principal', recommendationAllowed: false,

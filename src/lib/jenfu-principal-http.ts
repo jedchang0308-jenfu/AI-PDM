@@ -1,4 +1,5 @@
 import { getSessionCookieToken } from "@/lib/auth";
+import { localHostMode, localHostRuntime, readLocalHostToken, LOCAL_HOST_ISSUER, LOCAL_HOST_POLICY } from "@/lib/local-host";
 import { getGoogleWorkspaceMfaTrustPolicy, getJenfuIdentityConfig } from "@/lib/auth-config";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuPrincipalRequestError, type PrincipalRequestInput } from "@/lib/jenfu-principal-request-guard";
@@ -12,15 +13,12 @@ import {
   resolveLocalTestAdminRequestInput,
   LOCAL_TEST_ADMIN_IDENTITY,
 } from "@/lib/local-test-admin";
-import { LocalSandboxError } from "../../contracts/local-principal-sandbox/v1/client.mjs";
 import { LOCAL_IDENTITY_ISSUER } from "../../contracts/local-principal-sandbox/v1/protocol.mjs";
 import {
-  isLocalSandboxPrincipalRequestAdmission,
-  resolveLocalSandboxPrincipalRequestAdmission,
   LOCAL_SANDBOX_PRINCIPAL_TRUST_POLICY
 } from "@/lib/local-sandbox-principal-session";
 import {
-  getLocalSandboxPrincipalRuntime,
+  getLocalSandboxPrincipalRequestRuntime,
   isLocalPrincipalSandboxRequested,
   readLocalPrincipalSessionCookie,
 } from "@/lib/local-sandbox-principal-runtime";
@@ -29,6 +27,7 @@ import {
 export function principalSessionTokenFromRequest(request: Request): string | null {
   let token: string | null;
   try {
+    if (localHostMode()) return readLocalHostToken(request);
     if (isLocalTestAdminRequested()) {
       token = readLocalTestAdminCookie(request);
     } else if (isLocalPrincipalSandboxRequested()) {
@@ -64,6 +63,14 @@ function unverifiedIdentityIssuer(token: string): string | null {
 
 export async function principalRequestInput(token: string, request: Request): Promise<PrincipalRequestInput> {
   const tokenIdentityIssuer = unverifiedIdentityIssuer(token);
+  if (localHostMode()) {
+    const local = await localHostRuntime(request);
+    const issuer = localHostMode() === "standalone" ? LOCAL_HOST_ISSUER :
+      tokenIdentityIssuer === LOCAL_IDENTITY_ISSUER ? LOCAL_IDENTITY_ISSUER : getJenfuIdentityConfig().identityIssuer;
+    if (readLocalHostToken(request) !== token || tokenIdentityIssuer !== issuer) throw new JenfuPrincipalRequestError("auth_session_invalid");
+    return { token, ...local, identityIssuer: issuer, trustPolicy: LOCAL_HOST_POLICY };
+  }
+  if (tokenIdentityIssuer === LOCAL_HOST_ISSUER) throw new JenfuPrincipalRequestError("auth_session_invalid");
   if (isLocalTestAdminRequested()) {
     if (readLocalTestAdminCookie(request) !== token) throw new JenfuPrincipalRequestError("auth_session_invalid");
     return resolveLocalTestAdminRequestInput(token, request);
@@ -77,19 +84,14 @@ export async function principalRequestInput(token: string, request: Request): Pr
   if (localSandboxRequested) {
     if (tokenIdentityIssuer !== LOCAL_IDENTITY_ISSUER) throw new JenfuPrincipalRequestError("auth_session_invalid");
     try {
-      const local = await getLocalSandboxPrincipalRuntime();
+      const local = await getLocalSandboxPrincipalRequestRuntime(request);
       if (readLocalPrincipalSessionCookie(request, local.config.sandboxId) !== token) {
         throw new JenfuPrincipalRequestError("auth_session_invalid");
       }
-      const admission = await resolveLocalSandboxPrincipalRequestAdmission({
-        request, token, environment: process.env, listenAddress: local.listenAddress,
-        expected: local.expected, database: local.database, keyRing: local.keyRing,
-        targetReader: local.ports.targetReader, nativeSessionReadback: local.ports.nativeSessionReadback,
-        binding: local.ports.binding, centralIntrospection: local.ports.centralIntrospection,
-      });
-      if (!isLocalSandboxPrincipalRequestAdmission(admission, token)) {
-        throw new JenfuPrincipalRequestError("auth_session_invalid");
-      }
+      // Signature, expiry, native revocation and permissions are checked by
+      // withVerifiedJenfuPrincipalRequest, just as in production. The local
+      // Platform registry/fixture join is a conformance test, not admission
+      // for every daily business request.
       return { token, keyRing: local.keyRing, identityIssuer: LOCAL_IDENTITY_ISSUER,
         trustPolicy: LOCAL_SANDBOX_PRINCIPAL_TRUST_POLICY, database: local.database };
     } catch (error) {
@@ -99,17 +101,7 @@ export async function principalRequestInput(token: string, request: Request): Pr
         }
         throw error;
       }
-      if (error instanceof LocalSandboxError && error.status === 401 &&
-        ["local_session_invalid", "local_session_stale"].includes(error.code)) {
-        throw new JenfuPrincipalRequestError("auth_session_invalid");
-      }
       reportLocalPrincipalDiagnostic("principal_request_input", error);
-      const code = error instanceof Error ? error.message : "";
-      if (["LOCAL_SANDBOX_NATIVE_SESSION_INVALID", "LOCAL_SANDBOX_NATIVE_SESSION_MISMATCH",
-        "LOCAL_SANDBOX_REQUEST_BINDING_INVALID", "LOCAL_SANDBOX_CENTRAL_INTROSPECTION_INVALID",
-        "LOCAL_SANDBOX_CENTRAL_INTROSPECTION_MISMATCH"].includes(code)) {
-        throw new JenfuPrincipalRequestError("auth_session_invalid");
-      }
       throw new JenfuPrincipalRequestError("principal_dependency_unavailable");
     }
   }

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/local-sandbox-principal-runtime", () => ({
-  getLocalSandboxPrincipalRuntime: mocks.getRuntime,
+  getLocalSandboxPrincipalRequestRuntime: mocks.getRuntime,
   isLocalPrincipalSandboxRequested: mocks.requested,
   readLocalPrincipalSessionCookie: mocks.readCookie,
 }));
@@ -50,13 +50,13 @@ function makeRuntime() {
 }
 
 async function capturePrincipalRequestError(rejection: unknown) {
-  mocks.resolveAdmission.mockRejectedValueOnce(rejection);
+  mocks.getRuntime.mockRejectedValueOnce(rejection);
   const error = await principalRequestInput(token, request()).then(() => null, value => value);
   expect(error).toBeInstanceOf(JenfuPrincipalRequestError);
   return error as JenfuPrincipalRequestError;
 }
 
-describe("principalRequestInput local sandbox Central errors", () => {
+describe("principalRequestInput daily local admission", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requested.mockReturnValue(true);
@@ -65,15 +65,25 @@ describe("principalRequestInput local sandbox Central errors", () => {
     mocks.isAdmission.mockReturnValue(false);
   });
 
-  it.each(["local_session_invalid", "local_session_stale"] as const)(
-    "maps verified Central %s to an unauthenticated request", async code => {
-      const error = await capturePrincipalRequestError(new LocalSandboxError(code, 401));
+  it("returns the local key/database for the shared production guard without a Central round trip", async () => {
+    mocks.resolveAdmission.mockRejectedValue(new LocalSandboxError("local_sandbox_unavailable", 503));
+    const input = await principalRequestInput(token, request());
+    expect(input).toMatchObject({ token, identityIssuer: LOCAL_IDENTITY_ISSUER, database: {}, keyRing: {} });
+    expect(mocks.getRuntime).toHaveBeenCalledWith(expect.any(Request));
+    expect(mocks.resolveAdmission).not.toHaveBeenCalled();
+    expect(mocks.isAdmission).not.toHaveBeenCalled();
+  });
 
-      expect(error.code).toBe("auth_session_invalid");
-      expect(principalRequestFailure(error).status).toBe(401);
-      expect(mocks.reportDiagnostic).not.toHaveBeenCalled();
-    },
-  );
+  it("still rejects a mismatched browser cookie", async () => {
+    mocks.readCookie.mockReturnValueOnce("another-token");
+    await expect(principalRequestInput(token, request())).rejects.toMatchObject({ code: "auth_session_invalid" });
+  });
+
+  it("cannot admit a production identity through the local lane", async () => {
+    const formal = `header.${Buffer.from(JSON.stringify({ identityIssuer: "https://production.example.test" })).toString("base64url")}.signature`;
+    await expect(principalRequestInput(formal, request())).rejects.toMatchObject({ code: "auth_session_invalid" });
+    expect(mocks.getRuntime).not.toHaveBeenCalled();
+  });
 
   it("does not trust an unverified object that copies LocalSandboxError code and status", async () => {
     const error = await capturePrincipalRequestError({

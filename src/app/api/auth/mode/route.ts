@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { localHostMode } from "@/lib/local-host";
 import { getAuthMode, getFirebaseWebConfig, getJenfuSsoHandoffEntryState } from "@/lib/auth-config";
 import { getGoogleOAuthPublicStatus } from "@/lib/google-oauth";
 import { isLocalQuickLoginAvailable } from "@/lib/local-quick-login";
@@ -8,6 +9,11 @@ import { isLocalTestAdminAvailable } from "@/lib/local-test-admin";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (localHostMode() === "standalone") return NextResponse.json({
+    authMode: "firebase_bff", ssoHandoffEnabled: false, accountInvitations: false,
+    localQuickLogin: false, localPrincipalSandbox: true, localHostStandalone: true,
+    googleOAuth: { enabled: false }, firebase: { config: null }
+  }, { headers: { "cache-control": "no-store" } });
   if (isLocalTestAdminAvailable(request)) {
     return NextResponse.json({
       authMode: "firebase_bff", ssoHandoffEnabled: false, accountInvitations: false,

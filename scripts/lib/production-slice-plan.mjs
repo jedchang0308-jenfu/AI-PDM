@@ -30,6 +30,8 @@ const LOCAL_DATA_REFRESH = [
 // These files select and verify the shared daily controller or the retained
 // loopback-only development profile. They never enter a production image.
 const LOCAL_RUNTIME = [
+  /^scripts\/dev021-local-data-service\.mjs$/u,
+  /^tools\/local-dev\/jenfu-local-data-service-1\.0\.1\.tgz$/u,
   /^scripts\/start-local-daily\.mjs$/u,
   /^scripts\/start-local-test-admin\.ps1$/u,
   /^scripts\/qc-local-dev-entrypoint\.mjs$/u,
@@ -94,6 +96,7 @@ const RD_PERMISSION_DATABASE = [
 ]
 
 const AUTHORIZATION = [
+  /^contracts\/local-host-handoff\/v1\//u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
   /^contracts\/orgmaster-administration\/v1\//u,
@@ -137,6 +140,10 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^scripts\/dev021-integration\/(?:pdm-call-trace|pdm-window|function-counts|window-matrix|audit-upstream-coverage|safe-window-error(?:\.node-test)?)\.mjs$/u,
+  /^scripts\/dev021-integration\/synthetic-http-(?:session(?:\.node-test)?|window)\.mjs$/u,
+  /^scripts\/(?:install-)?local-host(?:-(?:next|receiver))?(?:\.(?:test|node-test))?\.mjs$/u,
+  /^scripts\/install-local-host-people\.mjs$/u,
   /^scripts\/qc-review-workspace-layout-browser\.mjs$/u,
   /^scripts\/qc-dev130-(?:browser|postgres)\.mjs$/u,
   /^scripts\/qc-daily-fluency-browser\.mjs$/u,

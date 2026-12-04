@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
+import { verifyRelay } from "../../contracts/local-host-handoff/v1/relay.mjs";
+import { localHostMode } from "@/lib/local-host";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
 import { initializeReviewerAuthority, lockReviewerProjection, updateReviewerAuthority } from "@/lib/pdm-reviewer-authority";
@@ -32,6 +34,13 @@ export async function handlePdmReviewerBootstrap(request: Request) {
 }
 
 async function authenticate(request: Request) {
+  if (localHostMode() === "integrated") {
+    try {
+      verifyRelay(request, { sourceApp: "platform", targetApp: "ai-pdm",
+        targetOrigin: process.env.PDM_PUBLIC_BASE_URL! });
+      return;
+    } catch { throw new PdmRevocationError(401, "pdm_revocation_caller_invalid"); }
+  }
   const audience = process.env.PDM_SESSION_REVOCATION_AUDIENCE;
   const expectedSubject = process.env.PDM_SESSION_REVOCATION_PLATFORM_SUBJECT;
   const expectedEmail = process.env.PDM_SESSION_REVOCATION_PLATFORM_EMAIL;

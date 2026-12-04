@@ -26,6 +26,7 @@ type LoginModeResponse = {
   localQuickLogin: boolean;
   localPrincipalSandbox: boolean;
   localTestAdmin?: boolean;
+  localHostStandalone?: boolean;
 };
 
 function isAuthMode(value: unknown): value is AuthMode {
@@ -108,6 +109,7 @@ export default function LoginPage() {
   const [firebaseConfig, setFirebaseConfig] = useState<FirebaseWebConfig | null>(null);
   const [localPrincipalSandbox, setLocalPrincipalSandbox] = useState(false);
   const [localTestAdmin, setLocalTestAdmin] = useState(false);
+  const [localHostPeople, setLocalHostPeople] = useState<{ id: string; label: string }[]>([]);
   const [ssoHandoffEnabled, setSsoHandoffEnabled] = useState(false);
   const [modeState, setModeState] = useState<LoginModeState>("loading");
   const modeRequestGeneration = useRef(0);
@@ -137,6 +139,7 @@ export default function LoginPage() {
     setFirebaseConfig(null);
     setLocalPrincipalSandbox(false);
     setLocalTestAdmin(false);
+    setLocalHostPeople([]);
     setSsoHandoffEnabled(false);
     try {
       const response = await fetch("/api/auth/mode", { cache: "no-store", signal: controller.signal });
@@ -149,6 +152,13 @@ export default function LoginPage() {
       setFirebaseConfig(body.firebase?.config ?? null);
       setLocalPrincipalSandbox(body.localPrincipalSandbox === true);
       setLocalTestAdmin(body.localTestAdmin === true);
+      if (body.localHostStandalone) {
+        const people = await fetch("/api/auth/local-host", { cache: "no-store", signal: controller.signal });
+        if (!people.ok) throw new Error("LOCAL_HOST_UNAVAILABLE");
+        const payload = await people.json();
+        if (generation !== modeRequestGeneration.current) return;
+        setLocalHostPeople(payload.people);
+      }
       if (body.localTestAdmin === true && new URLSearchParams(window.location.search).get("auth_error")?.startsWith("sso_")) {
         setError("");
       }
@@ -298,6 +308,20 @@ export default function LoginPage() {
     }
   }
 
+  async function submitLocalPerson(id: string) {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/local-host", { method: "POST",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      if (!response.ok) throw new Error("測試人員已停用或本機登入暫時無法使用。");
+      window.location.assign(loginReturnTo());
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "本機登入失敗。");
+      setLoading(false);
+    }
+  }
+
   function fillTestAccount(account: (typeof TEST_ACCOUNTS)[number]) {
     setEmail(account.email);
     setPassword(account.password);
@@ -312,10 +336,15 @@ export default function LoginPage() {
       <section className="login-panel">
         <div className={`login-heading ${authMode === "demo" && !localPrincipalSandbox ? "is-demo" : "is-managed"}`}>
           <h1>AI PDM 登入</h1>
-          <p>{localTestAdmin ? "本機隔離測試環境" : localPrincipalSandbox ? "本機 Principal sandbox 使用鉦富平台的虛構測試身分。" : authMode === "demo" ? "請使用測試帳號登入，依角色權限檢視系統。" : "請使用公司帳號登入；若尚未有帳號，請向系統管理員索取邀請連結。"}</p>
+          <p>{localHostPeople.length ? "選擇 PDM 本機測試人員。" : localTestAdmin ? "本機隔離測試環境" : localPrincipalSandbox ? "本機 Principal sandbox 使用鉦富平台的虛構測試身分。" : authMode === "demo" ? "請使用測試帳號登入，依角色權限檢視系統。" : "請使用公司帳號登入；若尚未有帳號，請向系統管理員索取邀請連結。"}</p>
         </div>
 
-        {modeState === "ready" && localTestAdmin ? (
+        {modeState === "ready" && localHostPeople.length > 0 ? (
+          <div className="google-auth-choice" aria-label="PDM 本機測試人員">
+            {localHostPeople.map(person => <button key={person.id} className="primary-button" type="button"
+              disabled={loading} onClick={() => void submitLocalPerson(person.id)}>{person.label}</button>)}
+          </div>
+        ) : modeState === "ready" && localTestAdmin ? (
           <div className="google-auth-choice">
             <button className="primary-button" type="button" disabled={loading} onClick={() => void submitLocalTestAdmin()}>
               <LogIn size={16} aria-hidden="true" />
