@@ -131,6 +131,9 @@ test('documentation-only changes keep product gates closed', () => {
 
 test('shared daily entry keeps local, auth, app and planner checks without unrelated infrastructure', () => {
   assert.deepEqual(classifyProductionPath('scripts/start-local-daily.mjs'), ['local-runtime'])
+  assert.deepEqual(classifyProductionPath('scripts/dev021-integration/synthetic-http-session.mjs'), ['application', 'authorization'])
+  assert.deepEqual(classifyProductionPath('scripts/dev021-integration/synthetic-http-session.node-test.mjs'), ['application', 'authorization'])
+  assert.deepEqual(classifyProductionPath('scripts/dev021-integration/synthetic-http-window.mjs'), ['application'])
   const plan = createProductionSlicePlan([
     'scripts/start-local-daily.mjs',
     'scripts/start-localhost-3000.ps1',

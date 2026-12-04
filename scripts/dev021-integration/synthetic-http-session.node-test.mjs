@@ -1,0 +1,60 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { app, portal, issuer, people, call, login, stage, validateStored } from './synthetic-http-session.mjs'
+
+function context(responses) {
+  const calls = []
+  return { calls, async fetch(url, options) {
+    calls.push({ url, ...options })
+    const next = responses.shift(); assert(next, 'unexpected request')
+    return { status: () => next.status, headers: () => ({ location: next.location }), json: async () => next.body }
+  } }
+}
+test('fresh synthetic login uses the normal session, PKCE start, authorize and callback endpoints', async () => {
+  const ctx = context([
+    { status: 200 }, { status: 200, body: { loginSource: 'central_test', user: { principalId: people['pdm-engineer'] } } },
+    { status: 303, location: portal + '/api/sso/authorize?state=test' },
+    { status: 303, location: app + '/api/auth/jenfu-sso/callback?code=test&state=test' },
+    { status: 303, location: '/numbering/drawings' },
+    { status: 200, body: { session: { identityIssuer: issuer, principalId: people['pdm-engineer'] } } },
+  ])
+  assert.equal((await login(ctx, 'pdm-engineer')).status, 200)
+  assert.deepEqual(ctx.calls[0].data, { identityId: 'pdm-engineer' })
+  assert(ctx.calls.every(c => c.maxRedirects === 0 && c.headers.origin === new URL(c.url).origin))
+})
+test('foreign redirect is rejected before sending an authorization request or code', async () => {
+  const ctx = context([{ status: 303, location: 'https://untrusted.invalid/api/sso/authorize?code=secret' }])
+  await assert.rejects(stage(ctx), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  assert.equal(ctx.calls.length, 1)
+})
+test('old-intent budget begins before code issuance and remains shorter than the code lifetime', async () => {
+  const ctx = context([{ status: 303, location: portal + '/api/sso/authorize' },
+    { status: 303, location: app + '/api/auth/jenfu-sso/callback?code=test&state=test' }])
+  const before = Date.now(), intent = await stage(ctx)
+  assert(intent.stagedAt >= before && intent.stagedAt <= Date.now())
+  assert.equal(intent.notAfter - intent.stagedAt, 55000)
+})
+test('HTTP client rejects any origin outside the two fixed task origins', async () => {
+  const ctx = context([])
+  await assert.rejects(call(ctx, 'http://localhost:1020/api/auth/me'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  assert.equal(ctx.calls.length, 0)
+})
+test('a verified Google source is rejected even if its displayed principal matches', async () => {
+  const ctx = context([{ status: 200 }, { status: 200, body: { loginSource: 'google', user: { principalId: people['pdm-engineer'] } } }])
+  await assert.rejects(login(ctx, 'pdm-engineer'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  assert.equal(ctx.calls.length, 2)
+})
+test('only an explicit 403 is a central denial; an unavailable service is not a rejection PASS', async () => {
+  assert.deepEqual(await login(context([{ status: 403 }]), 'pdm-engineer'), { denied: 'central-principal-denied' })
+  await assert.rejects(login(context([{ status: 503 }]), 'pdm-engineer'), /SYNTHETIC_CENTRAL_LOGIN_DENIED/)
+})
+test('stored state is restricted to this synthetic window, issuer, identity and local cookie names', () => {
+  const cookie = claims => ({ name: 'pdm_host_integrated_123456789abc', domain: 'localhost', path: '/', value: 'a.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.b' })
+  const record = { format: 'ai-pdm.synthetic-http-state.v1', windowId: 'unit', identity: 'pdm-engineer', storageState: { cookies: [cookie({ identityIssuer: issuer, principalId: people['pdm-engineer'] })], origins: [] } }
+  assert.equal(validateStored(record, 'unit'), record.storageState)
+  assert.throws(() => validateStored(record, 'other'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  const real = structuredClone(record); real.storageState.cookies = [cookie({ identityIssuer: 'https://securetoken.google.com/jenfu-platform-nonprod', principalId: people['pdm-engineer'] })]
+  assert.throws(() => validateStored(real, 'unit'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+  const unknown = structuredClone(record); unknown.storageState.cookies.push({ name: 'unrecognized', domain: 'localhost', path: '/', value: 'secret' })
+  assert.throws(() => validateStored(unknown, 'unit'), /SYNTHETIC_HTTP_BOUNDARY_INVALID/)
+})

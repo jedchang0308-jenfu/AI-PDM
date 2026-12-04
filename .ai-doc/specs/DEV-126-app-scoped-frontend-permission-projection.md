@@ -2,6 +2,34 @@
 
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
+### 2026-12-04 真 Google 實鏈與獨立合成補測
+
+Platform 獨占真人 Edge 的正常登入及 UI 證據，PDM 只讀自身 DB／版本化契約，不接收 cookie、token 或 storage-state。真 Google principal `local-dev021-google-suite` 已正常取得 v2 App admin、新建 A0066-M01、正常撤回及恢復，再以新 session 建立 A0067-M01。原生 snapshot 的 88 項能力 × drawing／part／model／transfer 決策重播各全允許、跨公司全拒絕，這是 service 層，不稱 UI 全矩陣。restore 新 grant=`5a5bf60a-10a8-4862-b0a8-81e8a6b1c430`，mapping／assignment=13、source=19；兩筆舊 session 保持撤銷，新 marker 僅一筆且 actor 對應同一 principal，否定 marker 零筆，A0065／A0066 原版本與 payload 保留。
+
+R1 撤回逾期未發布，正常 reconcile 補 prepare 後以 cancelled 收尾；該時點舊 session 失效不算撤回成功。R2 正常新 command `b4c66406-cf00-4eda-bef0-92193550ca53` 在 04:43:24.396Z 撤銷新基準 session，prepare receipt `b7ac7d94-79d7-4e63-875f-5e21865d4e9c` 於 04:43:24.398Z；04:43:26Z DB 實際讀回舊 grant/source17 尚在且 pending1，published terminal `4fdeda81-0990-4328-bf12-8604cfcef025` 於 04:44:30.166Z，終態 grant空/source18/pending0。Platform 的舊 session／正常表單拒絕是終態後 HTTP 樣本，不冒稱 prepublish HTTP watcher。詳細收據為本工作樹 `.tmp/dev021-integration/google-r2-terminal-native-proof.json`、`google-restore-native-proof-1796360049627.json`、`google-restore-native-matrix.json`，真人 UI 收據由 Platform `output/dev021-pdm-verification/` 保存。
+
+既有 worker19408 的同 hash preload 確實記到三次正常登入各一次 authority 入口；read/create/reload 兩窗各528／261筆local SQL，driver層上游SQL／HTTP均0。76個DB函式及11份App來源hash核對未漂移。nested PG計數未追溯到這些Google窗口，不從driver0推全SQL0。後續read/reload補窗因CUA無法確認Windows URL而安全停止，即使after差值0亦記 `WINDOW_NOT_EXECUTED/NOT_MEASURED`（`google-nested-supplement-closed-1796360746911.json`）；沒有換browser、接真人session或延長TTL。
+
+為獨立補後端缺口，原PR新增 `scripts/dev021-integration/synthetic-http-window.mjs`，只用 Playwright request API 的新HTTP context，不啟動／附接browser，不讀真人state。固定合成selector `pdm-engineer` 對應 issuer=`urn:jenfu:local-principal-sandbox`、subject／Principal=`local-catalog-rd`、Employee=`employee-local-catalog-rd`；不要拿selector查canonical。既有任用為 `local-assignment-catalog-rd-ai-pdm-role-rd`，direct employee、role-rd、v7、workspace/company-jenfu，有 `numbering.create/workspace.view/workspace.update`，不需新App-admin grant。精確Portal profile及versioned reader證據為 `synthetic-engineer-selector-proof-1796362621422.json`、`synthetic-engineer-exact-target-1796362603549.json`；實際寫入前重新讀取revision，不把當時17當永久CAS。
+
+同一task window依序執行（每步仍由主控單一排程）：
+
+```text
+node scripts/dev021-integration/synthetic-http-window.mjs preflight <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs baseline <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs ordinary <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs observe <window-id>
+# 僅observe已原子寫READY後，Org正常revoke該assignment；不由PDM改任用。
+node scripts/dev021-integration/synthetic-http-window.mjs denied-login <window-id>
+# Org正常restore同一assignment且terminal/pending0後：
+node scripts/dev021-integration/synthetic-http-window.mjs restored <window-id>
+node scripts/dev021-integration/synthetic-http-window.mjs cleanup <window-id>
+```
+
+`preflight`／計數要求task PG53461為all、現役worker同hash hook-ready及76個函式definition hash相符。Org PG owner啟用及還原，無重啟、schema／任用／session修改或counter reset。`baseline`由正常Portal測試登入及產品PKCE發行新合成session，記實際nested v6一次；`ordinary`正常POST建立自己marker並GET，不修改A0065～A0067。`observe`將未消耗code留記憶體，55秒預算從authorize送出前開始，READY後持續觀察舊session並立即消耗舊intent；到期為NOT_RUN，不能當拒絕PASS。`denied-login`須versioned grants空、pending0才測正常新登入拒絕；`restored`新合成登入並正常PATCH自己work、payload不變且版次+1。HTTP／driver／nested before-after證據與實際動作均到齊才PASS；其他App登入／授權writer須短暫hold避免全DB函式統計污染。私有狀態只接受此工具固定window、明示合成issuer／principal及本機cookie，錯誤只輸出白名單code／counts。
+
+這些合成結果只補後端／HTTP契約，不替代已完成的真人Google UI。工具聚焦自查37項通過，含拒絕外站redirect、Google來源／state、未知cookie、服務不可用不得充當授權拒絕、55秒期限及既有planner。實際preflight在PG還原none時正確NOT_RUN且登入前停止；尚未為新工具開合成登入／改權窗口，任用writer目前由Org hold。全部PR合併及正式發布仍待主控綁定HEAD與既有必要gate。
+
 ### 共同隔離資料庫與正常圖號附件實鏈
 
 主控續令的 PDM 整合窗口已備好分階段元件：本工作樹 `.tmp/dev021-integration/window-ready.json` 與原 `handoff.json.measurement` 提供 preload 絕對路徑、SHA-256、trace sink、精確 `private/integrated-window-env.json` 及正常 `scripts/local-host.mjs --integrated` 入口，由 Platform 唯一排程／重啟其自有 12020；本 owner 不自停 12020／12021／PG。現有 `pdm-admin` session 保留為舊 session，A0065-M01、work及附件既有證據沿用。`pdm-window.mjs` 支援 baseline、arm-grant、reject-grant、admin-allow、arm-withdraw、reject-withdraw、restored；arm 階段才即時產生未消耗 code，原子寫 watcher READY、55秒保守期限及測具 hashes，40/60秒真窗口內不改測具／放寬期限。代表寫入使用正常 guarded PATCH、原 payload 不變但 native rowVersion 加一；未取得真 v2 App admin snapshot及完整權限投影前不執行寫入。任用、先撤銷後發布及恢復由 OrgMaster／Platform owner 執行，PDM 元件不寫其他 core。
