@@ -5,13 +5,12 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
+import { resolveLocalHostOptions } from './lib/local-host-options.mjs'
 import { warmLocalHostReceiver } from './local-host-receiver.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const filename = process.env.PDM_LOCAL_HOST_BINDING
-if (!filename || !path.isAbsolute(filename)) throw new Error('Set PDM_LOCAL_HOST_BINDING to an absolute private JSON binding.')
+const { filename, mode } = resolveLocalHostOptions(process.argv.slice(2), root)
 const binding = JSON.parse(readFileSync(filename, 'utf8'))
-const mode = process.argv.includes('--integrated') ? 'integrated' : 'standalone'
 const origin = binding.origins?.[mode] ?? `http://localhost:${mode === 'standalone' ? 1021 : 1020}`
 const endpoint = new URL(origin)
 const database = new URL(binding.databaseUrl)
