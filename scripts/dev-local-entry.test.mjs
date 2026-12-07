@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -42,4 +42,10 @@ test('private default and existing override preserve separate mode selection', (
   assert.throws(() => resolveLocalHostOptions([], root, { PDM_LOCAL_HOST_BINDING: 'relative.json' }), /absolute private/)
   assert.throws(() => resolveLocalHostOptions(['--standalone', '--integrated'], root, {}), /MODE_CONFLICT/)
   assert.throws(() => resolveLocalHostOptions(['--unknown'], root, {}), /OPTION_INVALID/)
+})
+
+test('package source contract wires dispatcher and focused regressions', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.scripts['dev:local'], 'node scripts/dev-local-entry.mjs')
+  assert.ok(pkg.scripts["test:dev126:local-sandbox"].includes('scripts/dev-local-entry.test.mjs'))
 })
