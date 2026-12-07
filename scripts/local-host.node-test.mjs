@@ -53,9 +53,10 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
   await new Promise((resolve,reject)=>{receiver.once('error',reject);receiver.listen(0,'127.0.0.1',resolve)})
   const databasePort=server.address().port
   const appOrigin='http://127.0.0.1:'+receiver.address().port
-  await mkdir(path.join(root,'scripts'),{recursive:true})
+  await mkdir(path.join(root,'scripts/lib'),{recursive:true})
   await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
   await copyFile(new URL('./local-host.mjs',import.meta.url),path.join(root,'scripts/local-host.mjs'))
+  await copyFile(new URL('./lib/local-host-options.mjs',import.meta.url),path.join(root,'scripts/lib/local-host-options.mjs'))
   await copyFile(new URL('./local-host-next.mjs',import.meta.url),path.join(root,'scripts/local-host-next.mjs'))
   await copyFile(new URL('./local-host-receiver.mjs',import.meta.url),path.join(root,'scripts/local-host-receiver.mjs'))
   await writeFile(path.join(root,'scripts/prepare-dev-082-ocr-assets.mjs'),`import fs from 'node:fs';fs.writeFileSync('assets-ready','ready')`)
@@ -97,8 +98,9 @@ for (const scenario of ['shutdown','disconnect','during-acquire','during-next-st
  }
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
-  await mkdir(path.join(root,'scripts'),{recursive:true});await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
+  await mkdir(path.join(root,'scripts/lib'),{recursive:true});await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
   for(const name of ['local-host.mjs','local-host-next.mjs','local-host-receiver.mjs'])await copyFile(new URL('./'+name,import.meta.url),path.join(root,'scripts',name))
+  await copyFile(new URL('./lib/local-host-options.mjs',import.meta.url),path.join(root,'scripts/lib/local-host-options.mjs'))
   await writeFile(path.join(root,'scripts/prepare-dev-082-ocr-assets.mjs'),'')
   await writeFile(path.join(root,'node_modules/next/dist/bin/next'),`
    const fs=require('node:fs'),record=event=>fs.appendFileSync('events.jsonl',JSON.stringify(event)+'\\n');
