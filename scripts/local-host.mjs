@@ -50,6 +50,9 @@ if (process.argv.includes('--check')) {
     repositoryDirectory:binding.repositoryDirectory,callback:mode === 'integrated' ? origin+'/api/auth/jenfu-sso/callback' : null}))
 } else {
   const execute = promisify(execFile)
+  // Managed PostgreSQL start/stop, lock waits and Windows ownership checks can exceed 30s.
+  // Only data-service lifecycle commands get this bound; OCR preparation remains 30s.
+  const dataServiceTimeoutMs = 180000
   let lease, child, stopping = false, shutdownSent = false
   const startup = new AbortController()
   function shutdown() {
@@ -72,9 +75,26 @@ if (process.argv.includes('--check')) {
     if (!path.isAbsolute(binding.dataServiceCli ?? '') || !path.isAbsolute(binding.dataServiceBinding ?? '')) {
       throw new Error('LOCAL_HOST_INSTALLED_DATA_SERVICE_REQUIRED')
     }
-    const result = await execute(process.execPath,[binding.dataServiceCli,command,'--binding',binding.dataServiceBinding,
-      '--consumer',consumer,'--worktree',root,...extra],{windowsHide:true,timeout:30000})
-    return JSON.parse(result.stdout)
+    const started = Date.now()
+    let stage = 'execute'
+    try {
+      const result = await execute(process.execPath,[binding.dataServiceCli,command,'--binding',binding.dataServiceBinding,
+        '--consumer',consumer,'--worktree',root,...extra],{windowsHide:true,timeout:dataServiceTimeoutMs})
+      stage = 'decode'
+      return JSON.parse(result.stdout)
+    } catch (error) {
+      const elapsedMs = Date.now() - started
+      const timedOut = error?.code === 'ETIMEDOUT' || (error?.killed === true && elapsedMs >= dataServiceTimeoutMs - 100)
+      const code = stage === 'decode' ? 'LOCAL_HOST_DATA_SERVICE_RESPONSE_INVALID'
+        : timedOut ? 'LOCAL_HOST_DATA_SERVICE_TIMEOUT' : 'LOCAL_HOST_DATA_SERVICE_FAILED'
+      // execFile errors retain the full command, private binding paths, stdout and stderr.
+      // Replace them rather than attaching a raw cause or printing those values.
+      throw Object.assign(new Error(code), { code, operation: command, stage, timeoutMs: dataServiceTimeoutMs, elapsedMs,
+        exitCode: typeof error?.code === 'number' ? error.code : null,
+        processCode: typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : undefined,
+        signal: typeof error?.signal === 'string' && /^SIG[A-Z0-9]+$/.test(error.signal) ? error.signal : null,
+        killed: error?.killed === true })
+    }
   }
   try {
   if (binding.dataServiceCli) {

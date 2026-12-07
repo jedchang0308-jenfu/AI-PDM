@@ -87,12 +87,12 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
  }
 })
 
-for (const scenario of ['shutdown','disconnect','during-acquire','during-next-start','release-failure']) test('private IPC cleanup: '+scenario,async()=>{
+for (const scenario of ['shutdown','disconnect','during-acquire','during-next-start','release-failure','slow-acquire']) test('private IPC cleanup: '+scenario,async()=>{
  const root=await mkdtemp(path.join(tmpdir(),'pdm-host-entry-')),server=createServer(socket=>socket.end())
  let child
  const readEvents=async()=>{const value=await readFile(path.join(root,'events.jsonl'),'utf8').catch(()=> '');return value.trim()?value.trim().split('\n').map(JSON.parse):[]}
  const waitFor=async predicate=>{
-  const deadline=Date.now()+10000
+  const deadline=Date.now()+(scenario==='slow-acquire'?45000:10000)
   while(Date.now()<deadline){const events=await readEvents();if(predicate(events))return events;await new Promise(resolve=>setTimeout(resolve,20))}
   throw new Error('FIXTURE_EVENT_TIMEOUT')
  }
@@ -117,14 +117,15 @@ for (const scenario of ['shutdown','disconnect','during-acquire','during-next-st
    const args=process.argv.slice(2),value=key=>args[args.indexOf(key)+1],record=event=>fs.appendFileSync('events.jsonl',JSON.stringify(event)+'\\n');
    const common={consumer:value('--consumer'),binding:value('--binding'),worktree:value('--worktree')};
    if(args[0]==='acquire'){
-    record({event:'acquire',...common});
-    await new Promise(resolve=>setTimeout(resolve,${scenario==='during-acquire'?300:0}));
+    record({event:'acquire',at:Date.now(),...common});
+    await new Promise(resolve=>setTimeout(resolve,${scenario==='slow-acquire'?31000:scenario==='during-acquire'?300:0}));
+    ${scenario==='slow-acquire'?"record({event:'acquire-complete',at:Date.now()});":''}
     console.log(JSON.stringify({host:'127.0.0.1',port:${port},lease:'${lease}'}));
    }else{
     record({event:'release',lease:value('--lease'),...common});
     await new Promise(resolve=>setTimeout(resolve,100));
     record({event:'release-complete'});
-    ${scenario==='release-failure'?'process.exit(2)':'console.log(JSON.stringify({released:true}))'};
+    ${scenario==='release-failure'?"console.error('PRIVATE_BINDING_TOKEN_SHOULD_NOT_APPEAR '+value('--binding'));process.exit(2)":'console.log(JSON.stringify({released:true}))'};
    }
   `)
   await writeFile(binding,JSON.stringify({version:1,databaseUrl:`postgresql://runtime:fixture@127.0.0.1:${port}/jenfu_local_entry`,
@@ -150,6 +151,20 @@ for (const scenario of ['shutdown','disconnect','during-acquire','during-next-st
   assert.equal(events.filter(e=>e.event==='release').length,1)
   assert.equal(release.lease,lease);assert.equal(release.consumer,acquire.consumer);assert.equal(release.binding,acquire.binding);assert.equal(release.worktree,acquire.worktree)
   assert.equal(events.at(-1).event,'release-complete')
+  if(scenario==='slow-acquire') {
+   const completed=events.find(e=>e.event==='acquire-complete')
+   assert(completed.at-acquire.at>30000,'Acquire must actually outlast the old 30s limit')
+   assert(events.findIndex(e=>e.event==='acquire-complete')<events.findIndex(e=>e.event==='next-loading'))
+   assert(events.findIndex(e=>e.event==='next-ready')<events.findIndex(e=>e.event==='release'))
+  }
+  if(scenario==='release-failure') {
+   assert.match(stderr,/LOCAL_HOST_DATA_SERVICE_FAILED/)
+   assert.match(stderr,/operation: 'release'/)
+   assert.match(stderr,/timeoutMs: 180000/)
+   assert.match(stderr,/exitCode: 2/)
+   assert(!stderr.includes('PRIVATE_BINDING_TOKEN_SHOULD_NOT_APPEAR'))
+   assert(!stderr.includes(path.join(root,'data-binding.json')))
+  }
   if(scenario==='during-acquire')assert(!events.some(e=>e.event==='next-ready'))
   else{
    assert.equal(events.filter(e=>e.event==='next-stop').length,1)
