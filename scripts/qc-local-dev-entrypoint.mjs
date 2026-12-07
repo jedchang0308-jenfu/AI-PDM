@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { resolveDevLocalInvocation } from "./lib/dev-local-invocation.mjs";
 
 const root = process.cwd();
 const failures = [];
@@ -44,8 +45,20 @@ if (scripts["dev:server"] !== "next dev --hostname 127.0.0.1 --port 1020") {
 if (scripts["dev"] !== "npm run dev:local") {
   failures.push("package.json scripts.dev must route daily startup through the managed launcher");
 }
-if (scripts["dev:local"] !== "node scripts/local-sandbox-client.mjs") {
-  failures.push("package.json scripts.dev:local must delegate to Platform's shared daily controller");
+if (scripts["dev:local"] !== "node scripts/dev-local-entry.mjs") {
+  failures.push("package.json scripts.dev:local must use the solo/joint dispatcher");
+}
+for (const args of [[], ["--status"], ["--stop"], ["--no-browser"]]) {
+  const invocation = resolveDevLocalInvocation(args);
+  if (invocation.entry !== "../local-sandbox-client.mjs" || JSON.stringify(invocation.args) !== JSON.stringify(args)) {
+    failures.push("no-mode dispatcher must preserve the legacy daily controller and exact arguments");
+  }
+}
+for (const [mode, flag] of [["solo", "--standalone"], ["joint", "--integrated"]]) {
+  const invocation = resolveDevLocalInvocation([mode, "--check"]);
+  if (invocation.entry !== "../local-host.mjs" || JSON.stringify(invocation.args) !== JSON.stringify([flag, "--check"])) {
+    failures.push(`${mode} dispatcher must select the existing native host with exact mode and forwarded arguments`);
+  }
 }
 assertIncludes("isolated test-admin maintenance options", localTestAdminLauncher, [
   'if ($CheckOnly) { $launcherParameters.CheckOnly = $true }',

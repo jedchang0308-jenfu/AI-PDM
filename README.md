@@ -1,5 +1,11 @@
 ﻿# AI PDM MVP
 
+## 本機 solo／joint 入口
+
+`npm run dev:local solo`（單機）與 `npm run dev:local joint`（Portal 整合）沿用既有 local:host 與原生 IPC／lease 收尾。兩模式共用私有 `.local-host.local.json`，分別讀取 `origins.standalone`／`origins.integrated` 與各自 session key；`PDM_LOCAL_HOST_BINDING` 仍可指定絕對路徑。設定不入版控，啟動器不建立或改寫憑證。`-- --check` 可做既有無 runtime preflight。
+
+無模式 `npm run dev:local` 與舊旗標保留原日常入口。
+
 AI PDM 是一套以 SolidWorks 圖面送審、審核、發布與檔案追溯為核心的 PDM MVP。系統目前包含 Next.js Web Admin UI、SQLite 本地資料庫、檔案 repository、Google Drive 整合、AI 助手、備份還原工具，以及 SolidWorks C# Add-in 雛形。
 
 ## 目前已完成的主要能力
