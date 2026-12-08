@@ -114,7 +114,7 @@ flowchart TD
 | PostgreSQL 回歸 | 預設套件 9 項通過；加上送審及原生比較同批執行為 11 項通過、2 項條件式略過，live 已依所需原生輸入另行通過。涵蓋大檔收件、下載、版本拒絕、前值還原、母件料號搜尋權限、實際編輯器 GET／PATCH 改用量為 7 並重開讀回及快照保留。[記錄](../../output/qa/dev129-bom-native-with-drawing/final3-postgres.log) |
 | 建檔完整往返 | 真實瀏覽器由 BOM 節點進入現有表單，經實際領號 command、serializable repository、receipt／outbox，再返回原組態與節點配對；重開保留。同 idempotency key 重送僅一筆料號及 outbox。使用一次性 PostgreSQL 與 fixture Principal 准入。[收據](../../output/qa/dev129-bom-create-http-replay/receipt.json) · [畫面](../../output/qa/dev129-bom-create-http-replay/created-part-linked.png) |
 | 多父件、組態、缺件與衝突 | 同料件在左右父件下的用量各自編輯，另一組態保持 4／6；同缺件提供兩個父件定位入口。圖表切換保持選取，409 保留輸入，快取命中保留人工用量；唯讀 UI 不可改用量且 PATCH 回 403。以實際 worker 完成回寫、PostgreSQL 及 UI 驗證，CAD 結果為型別化 fixture，非原生幾何證據。[收據](../../output/qa/dev129-bom-hierarchy-cache-readonly/receipt.json) · [畫面](../../output/qa/dev129-bom-hierarchy-cache-readonly/multi-parent-editing.png) |
-| 靜態、權限與正式路由 | 11 個聚焦檔案共 167 案通過，含來源身分歧義、B 僅完成主件探索時仍承接 A 草稿、共用草稿、建檔表單、本機背景授權、路由與既有工作台。型別、聚焦 lint、資料庫邊界與 route-map source lock 通過。正式 slice 僅開放兩個確切 BOM 頁面及既有草稿 PATCH 路由，未登入仍拒絕。正式執行環境未變更。 |
+| 靜態、權限與正式路由 | 11 個聚焦檔案共 169 案通過，含來源身分歧義、B 僅完成主件探索時仍承接 A 草稿、共用草稿、建檔表單、本機背景授權、路由與既有工作台。型別、聚焦 lint、資料庫邊界與 route-map source lock 通過。正式 slice 僅開放兩個確切 BOM 頁面及既有草稿 PATCH 路由，未登入仍拒絕。正式執行環境未變更。 |
 | 遷移發布接線 | migration 112 以第 52 筆追加至既有 owner profile，固定 source／applied SQL 指紋，未更動前 51 筆。owner content proof、前置條件及來源替換拒絕共 61 案通過。僅來源與隔離測試，沒有正式 migration 或發布。[記錄](../../output/qa/dev129-migration-registration.log) |
 
 比較來源在替換包及更換選取版本時保存；原生回傳與快取命中共用對應與 2B 決策。migration 112 的可空比較欄位已由既有執行器套用至綁定的本機隔離資料庫，舊快照不回填。寫入核對包、選取版本、草稿版本及條件更新結果。跨父件、重新命名及聚合對應不明時不承接舊人工值，顯示待核對。送審後獨立入口依服務端工作狀態切為唯讀。

@@ -2058,7 +2058,7 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 <a id="dev-129-assembly-package-cad-bom-draft"></a>
 
 - ◐ DEV-129 [交付點] [部署前驗證／A0054 實檔與原生 BOM 已核對] 組立包上傳與自動 BOM 草稿
-  - 後續開發任務：[獨立 BOM 工作台與組立工作圖](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md)。1A／2B 的共用草稿、緊湊樹、跨包用量比對、前值還原及唯讀已實作。1021 A0054 首屏、原生 CAD 2→人工3→新 CAD4、隔離 PostgreSQL 承接／還原與快照、worker、UI 送審及 11 節點真實巢狀 CAD 通過。實際領號往返、重送單筆、跨父件／組態／缺件／409／快取／唯讀 UI 查核通過；聚焦 167 案與 migration 112 接線 61 案、型別及資料庫邊界通過。僅提取任務來源至隔離分支，待 required CI／建置；未正式發布。
+  - 後續開發任務：[獨立 BOM 工作台與組立工作圖](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md)。1A／2B 的共用草稿、緊湊樹、跨包用量比對、前值還原及唯讀已實作。1021 A0054 首屏、原生 CAD 2→人工3→新 CAD4、隔離 PostgreSQL 承接／還原與快照、worker、UI 送審及 11 節點真實巢狀 CAD 通過。實際領號往返、重送單筆、跨父件／組態／缺件／409／快取／唯讀 UI 查核通過；聚焦 169 案與 migration 112 接線 61 案、型別及資料庫邊界通過。僅提取任務來源至隔離分支，待 required CI／建置；未正式發布。
   - 目標為從同一圖號版次下載完整 SolidWorks 組立包，並從同一份來源自動產生指定組態的 BOM 草稿。2026-11-19 後續統一上傳入口，支援多檔／資料夾／ZIP；本次只接 1021 試用，1020 保持 main，未合併或正式部署。
   - 2026-11-19 已確認引導決策 1A、2C、3A、4A。正常交接只需上傳一次及下載一次，背景綁定 3D 主檔、檢查必要參照並產生 BOM 草稿，只提示需要處理的例外。
   - A0054 在 Edge 一次選檔、一次下載，經實際 Windows worker 與授權的 Document Manager 自動建立草稿。接手端的下載副本可用完整 SOLIDWORKS 開啟重建，3 種零件、4 個實例的數量與原生 BOM 相符。

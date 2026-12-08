@@ -172,6 +172,6 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
         <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}組態 {row.configuration}</small>
         {editable && <BomPurpose row={row} save={save}/>}
         {editable && <button className="ghost-button" type="button" onClick={()=>setEditing(editing===row.rowKey?null:row.rowKey)}>更正</button>}
-        {editing===row.rowKey && <EditRow row={row} save={save}/>}</li>)}</ul></>}
+        {editable && editing===row.rowKey && <EditRow row={row} save={save}/>}</li>)}</ul></>}
   </div>;
 }
