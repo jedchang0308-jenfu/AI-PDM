@@ -1,3 +1,5 @@
+- **2026-12-08 / DEV-121 與 OrgMaster DEV-057 共用資格**：新增 PDM 113 最小帳號生命週期契約，Principal account reader 與 OrgMaster 共用有效判定；保留原帳號／UUID／權限／資料。OrgMaster 090 依賴本契約，必須先完成 PDM owner migration 與 consumer 發布。來源與隔離證據見[現行開發契約](specs/DEV-121-target-authorization-boundary.md)；required CI 與正式帳戶讀回尚待確認，未正式發布。
+
 
 - 2026-11-25 Platform DEV-015 consumer source candidate：[SSO 拒絕／取消返回及原目的頁恢復](specs/DEV-013-ai-pdm-sso-consumer.md#dev015-sso-error-return)。68 focused tests／app typecheck／isolated build PASS（限制見契約）；留獨立 worktree 給 Platform 整鏈，未發布。
 

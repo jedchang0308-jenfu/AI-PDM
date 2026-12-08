@@ -374,7 +374,7 @@ function assertContentBundle(bundle, sourceRevision) {
   const core = { ...bundle }; delete core.manifestSha256
   if (!exactKeys(bundle, keys) || bundle.schemaVersion !== 'jenfu.dev012.migration-bundle.v1' || bundle.ownerApplicationId !== 'ai-pdm' || bundle.sourceRevision !== sourceRevision ||
       bundle.projectId !== PROJECT_ID || bundle.region !== 'asia-east1' || bundle.database !== 'jenfu_prod' || bundle.ledger !== 'ai_pdm_core.schema_migrations' || bundle.baselineCount !== 15 ||
-      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
+      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
   const paths = new Set(), versions = new Set()
   for (const [index, entry] of bundle.entries.entries()) {
     if (!exactKeys(entry, ['order', 'version', 'name', 'path', 'sourceSha256', 'appliedSha256', 'sqlBase64']) || entry.order !== index + 1 ||
@@ -503,6 +503,13 @@ function assertContentBundle(bundle, sourceRevision) {
     if(entry.path!=='db/postgres/112_dev129_bom_source_comparison.sql' || entry.version!=='ai-pdm-112' || entry.name!=='dev129_bom_source_comparison' ||
        entry.sourceSha256!=='215dd692fd791611468b1719cc648578badf250da8ba6e67c7837673519d6e19' ||
        entry.appliedSha256!=='890c384028d931e119b3fe1b42113e8f179c5844cd053ce02bd10ac26244964c') fail('ARCHIVE_BUNDLE_INVALID')
+  }
+  if (bundle.entries.length >= 53) {
+    const entry = bundle.entries[52]
+    if (entry.path !== 'db/postgres/113_dev121_principal_login_state.sql' || entry.version !== 'ai-pdm-113' ||
+        entry.name !== 'dev121_principal_login_state' ||
+        entry.sourceSha256 !== 'e85409e58bc26ab008263dd3b2c17bcbb14b2b972a339fb80ba493f683d0650d' ||
+        entry.appliedSha256 !== 'f6593d72e71edda8a063e814e4d2445d2bcc58ab261506ceed3c428b8a3966e3') fail('ARCHIVE_BUNDLE_INVALID')
   }
   assertUnlinkedProfileCleanupBundleBinding(bundle)
   return paths

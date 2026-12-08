@@ -33,7 +33,7 @@ beforeEach(() => {
   mock.sessions.clear();
   const account = { principal_id: "pdm-standalone-engineer", pdm_user_id: "pdm-standalone-engineer-user",
     employee_id: "pdm-standalone-employee-engineer", company_id: "company-jenfu", account_type: "human_personal",
-    account_status: "active", lifecycle_version: 1, profile_version: 1, system_role_enabled: true,
+    account_status: "active", lifecycle_version: 1, profile_version: 1, system_role_enabled: true, login_state: "ACTIVE",
     minimum_assurance: "aal1", session_invalid_before: null };
   mock.database = { kind: "postgres", transaction: async (evaluate: (tx: unknown) => unknown) => evaluate(mock.database),
     queryOne: vi.fn(async (sql: string, params: Record<string, unknown>) => {
