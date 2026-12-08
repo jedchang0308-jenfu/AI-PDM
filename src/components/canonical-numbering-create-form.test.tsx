@@ -34,6 +34,19 @@ async function input(label: string, value: string) {
   const field = (target.control ?? target.querySelector("input,select")) as HTMLInputElement;
   await act(async () => { Object.getOwnPropertyDescriptor(field.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true })); });
 }
+it("returns a newly allocated Part to the BOM configuration and selected component", async () => {
+  await act(async()=>root.render(<CanonicalNumberingCreateForm initialGoal="part" initialFrom="part"
+    returnTo="/numbering/assembly-boms/workspace?workId=work&packageId=package&configuration=Default&node=bolt"/>));
+  await input("主要名詞","螺絲");
+  await input("品名","螺絲");
+  post.mockResolvedValue(Response.json({root:{rootCode:"A0001"},partNumber:{id:"new-part",partNumber:"A0001-P01"}}));
+  await submit();
+  const destination=new URL(fixture.push.mock.calls[0][0],"https://pdm.local");
+  expect(destination.pathname).toBe("/numbering/assembly-boms/workspace");
+  expect(destination.searchParams.get("node")).toBe("bolt");
+  expect(destination.searchParams.get("createdPart")).toBe("new-part");
+  expect(destination.searchParams.get("configuration")).toBe("Default");
+});
 it("drawing-only naming keeps series and shared choices when toggling Part creation", async () => {
   await mount();
   await input("主要名詞", "馬達");

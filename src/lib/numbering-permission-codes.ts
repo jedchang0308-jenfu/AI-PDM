@@ -76,6 +76,7 @@ export const NUMBERING_NAV_PERMISSION_BY_PATH: Record<string, NumberingPermissio
   "/numbering/request": { kind: "page", code: "numbering.request" },
   "/numbering/search": { kind: "page", code: "numbering.search" },
   "/numbering/drawings": { kind: "page", code: "numbering.drawings.view" },
+  "/numbering/assembly-boms": { kind: "action", code: "numbering.workspace.view" },
   "/numbering/part-drafts": { kind: "page", code: "numbering.tasks" },
   "/parts": { kind: "page", code: "numbering.search" },
   "/approvals": { kind: "action", code: "approval.inbox.view" },

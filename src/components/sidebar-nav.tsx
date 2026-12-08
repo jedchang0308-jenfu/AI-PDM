@@ -79,6 +79,7 @@ const navSections: NavSection[] = [
     items: [
       { href: "/numbering/search", label: "編號搜尋", icon: Search },
       { href: "/numbering/drawings", label: "圖號工作台", icon: FileText, navGlyph: "圖" },
+      { href: "/numbering/assembly-boms", label: "BOM 工作台", icon: FileText },
       { href: "/parts", label: "料號工作台", icon: PackageSearch, navGlyph: "料" },
     ]
   },

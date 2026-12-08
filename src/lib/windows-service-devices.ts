@@ -496,6 +496,13 @@ export class WindowsServiceDeviceRepository {
       if (device.isCompanyParser) return { device, credentialHash: row.credential_hash, owner: null };
       const account = await new JenfuPrincipalAccountRepository(snapshot).requireActive(device.ownerPrincipalId);
       if (account.companyId !== device.companyId) return null;
+      const { localHostBackgroundAuthority } = await import("@/lib/local-host-background-authority");
+      const localOwner = { principalId: account.principalId, employeeId: account.employeeId,
+        pdmUserId: account.pdmUserId, companyId: account.companyId,
+        identityIssuer: "urn:ai-pdm:standalone-test", identitySubject: account.principalId.replace(/^pdm-standalone-/u, "") };
+      if (account.principalId.startsWith("pdm-standalone-") && await localHostBackgroundAuthority(snapshot, localOwner)) {
+        return { device, credentialHash: row.credential_hash, owner: localOwner };
+      }
       const identities = await snapshot.query<{
         principal_issuer: string; principal_subject: string; principal_id: string; employee_id: string;
       }>(`
@@ -662,6 +669,29 @@ export class WindowsServiceDeviceRepository {
 
   private async creatorStillAuthorized(client: AsyncDatabaseClient, enrollment: WindowsServiceEnrollment, now: string) {
     if (client.kind !== "postgres") return false;
+    if (enrollment.creatorIdentityIssuer === "urn:ai-pdm:standalone-test") {
+      try {
+        const account = await new JenfuPrincipalAccountRepository(client).requireActive(enrollment.createdBy);
+        const { localHostBackgroundAuthority } = await import("@/lib/local-host-background-authority");
+        const decisions = await localHostBackgroundAuthority(client, { principalId: account.principalId,
+          employeeId: account.employeeId, pdmUserId: account.pdmUserId, companyId: enrollment.companyId,
+          identityIssuer: enrollment.creatorIdentityIssuer, identitySubject: enrollment.creatorIdentitySubject },
+          enrollment.isCompanyParser ? [{ permissionKind: "action", permissionCode: WINDOWS_SERVICE_MANAGE_PERMISSION }] : []);
+        if (!decisions || decisions.some(item => !item.allowed)) return false;
+        const session = await client.queryOne<{ eligible: boolean }>(`SELECT EXISTS (
+          SELECT 1 FROM ai_pdm_core.principal_session_records s
+          JOIN ai_pdm_core.local_host_test_people p ON p.id=:personId AND p.active
+          WHERE s.principal_id=:principalId AND s.session_id_hash=:hash AND s.revoked_at IS NULL
+            AND s.principal_auth_epoch=p.version AND s.principal_auth_epoch=:epoch
+            AND s.lifecycle_version=:lifecycle AND s.profile_version=:profile
+            AND s.issued_at<=CAST(:now AS timestamptz) AND s.expires_at>CAST(:now AS timestamptz)
+            AND (CAST(:invalidBefore AS timestamptz) IS NULL OR s.issued_at>CAST(:invalidBefore AS timestamptz))) AS eligible`,
+          { personId: enrollment.creatorIdentitySubject, principalId: account.principalId, hash: enrollment.creatorSessionHash,
+            epoch: enrollment.creatorAuthEpoch, lifecycle: account.lifecycleVersion, profile: account.profileVersion,
+            invalidBefore: account.sessionInvalidBefore, now });
+        return session?.eligible === true;
+      } catch { return false; }
+    }
     const row = await client.queryOne<{ eligible: boolean }>(`
       SELECT EXISTS(
         SELECT 1 FROM ai_pdm_core.principal_accounts account

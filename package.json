@@ -9,6 +9,7 @@
   },
   "scripts": {
     "local:host": "node scripts/local-host.mjs",
+    "local:parser": "node scripts/install-local-parser-schema.mjs --apply && node scripts/local-parser.mjs",
     "local:host:install-people": "node scripts/install-local-host-people.mjs",
     "test:dev126:local-sandbox": "node --test scripts/dev-local-entry.test.mjs scripts/local-sandbox-client.test.mjs scripts/local-sandbox-mode.test.mjs scripts/dev126-local-sandbox-reset-target.test.mjs scripts/dev126-local-sandbox-listener.test.mjs contracts/local-principal-sandbox/v1/conformance.node-test.mjs scripts/lib/dev126-local-reset-baseline-owner.test.mjs scripts/lib/dev126-local-reset-postgres-owner.test.mjs scripts/lib/dev126-local-reset-runtime-target.test.mjs scripts/lib/dev126-local-reset-restore-owner.test.mjs && node --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs --test scripts/dev126-local-sandbox-principal-session.node-test.ts",
     "audit:production": "node scripts/run-production-dependency-audit.mjs",

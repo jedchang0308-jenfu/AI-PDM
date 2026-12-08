@@ -1,4 +1,5 @@
 import { createJenfuVerifiedAuthorizationActor } from "@/lib/jenfu-entitlement-contract";
+import { localHostBackgroundAuthority } from "@/lib/local-host-background-authority";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import {
   JenfuPrincipalRequestError,
@@ -99,6 +100,8 @@ export async function evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot(
   permissions: readonly PrincipalWorkspacePermission[],
   resource: PrincipalResourceScope = {}
 ): Promise<PrincipalWorkspaceDecision[]> {
+  const local = await localHostBackgroundAuthority(snapshot, { ...admitted, pdmUserId: admitted.localPrincipalId }, permissions);
+  if (local) return local;
   if (permissions.length === 0 || permissions.some(({ permissionCode }) =>
     !permissionCode || permissionCode !== permissionCode.trim())) {
     throw new JenfuPrincipalRequestError("auth_session_invalid");

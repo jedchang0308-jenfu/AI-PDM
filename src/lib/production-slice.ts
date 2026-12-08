@@ -102,6 +102,7 @@ const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }
   { method: "POST", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/finalize$/u },
   { method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/upload$/u },
   { method: "PATCH", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+$/u },
+  { method: "PATCH", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/bom$/u },
   // The worker routes authenticate the device and validate the lease on job updates.
   { method: "POST", pattern: /^\/api\/assembly-analysis-jobs\/claim$/u },
   { method: "POST", pattern: /^\/api\/assembly-analysis-jobs\/[^/]+\/(?:heartbeat|complete)$/u },
@@ -245,6 +246,7 @@ export function isProductionSliceOpenPagePath(pathname: string, env: EnvLike = p
   if (getProductionSliceState(env).active &&
     (normalizedPath === "/settings" || normalizedPath === "/settings/security" || normalizedPath === "/settings/workflow" ||
      normalizedPath === "/settings/windows-service" ||
+     normalizedPath === "/numbering/assembly-boms" || normalizedPath === "/numbering/assembly-boms/workspace" ||
      normalizedPath === "/technical-transfer" || normalizedPath === "/approvals" ||
      /^\/parts\/[^/]+\/attachments$/u.test(normalizedPath) ||
      /^\/parts\/[^/]+\/workspace$/u.test(normalizedPath) ||
@@ -290,7 +292,7 @@ export function productionSliceClientStatus(env: EnvLike = process.env) {
     unopenedMessage: PRODUCTION_SLICE_UNOPENED_MESSAGE,
     numberingLifecycle: lifecycle,
     openPagePaths: [...openPagePaths, "/technical-transfer", "/approvals", "/settings", "/settings/security", "/settings/workflow",
-      "/settings/windows-service"]
+      "/settings/windows-service", "/numbering/assembly-boms", "/numbering/assembly-boms/workspace"]
       .filter((path) => isProductionSliceOpenPagePath(path, env))
   };
 }

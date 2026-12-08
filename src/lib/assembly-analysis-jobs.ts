@@ -7,6 +7,7 @@ import {
 } from "./drawing-assembly-package";
 import type { AssemblyArchiveManifest } from "./assembly-archive";
 import { projectAssemblyAnalysisResult } from "./drawing-assembly-bom";
+import { reconcileAssemblyBomSource } from "@/lib/assembly-bom-comparison";
 import { validateAssemblyAnalysisResult, assemblyResultDigest } from "./assembly-analysis-result";
 import { DrawingRevisionWorkAsyncRepository } from "./repositories/drawing-revision-work-async-repository";
 import { mergeAssemblyRawCache, readAssemblyRawCache } from "./drawing-assembly-cache";
@@ -86,6 +87,7 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
       catch (error) {
         if (![403,404,409].includes(Number((error as {status?:number}).status))) throw error;
         await tx.execute("UPDATE drawing_assembly_analysis SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=:id", {id:candidate.id});
+        await tx.execute("UPDATE drawing_assembly_packages SET diagnostic='工作授權或來源已失效，請確認權限與本版內容後重新解析。' WHERE id=:id", {id:pkg.id});
         continue;
       }
       if (available.attempts >= 4) {
@@ -156,6 +158,7 @@ export async function finishAssembly(actor: Actor, id: string, lease: AssemblyLe
   return client.transaction(async tx => {
     const pkg = await checked(tx,actor,id,lease,true);
     const projected = await projectAssemblyAnalysisResult(tx,pkg,result);
+    await reconcileAssemblyBomSource(tx,pkg,projected);
     const digest = assemblyResultDigest(raw);
     await tx.execute(`UPDATE drawing_assembly_analysis SET status=:status,result_json=:json,raw_result_json=:raw,result_digest=:digest,
       parser_version=:parser,lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,

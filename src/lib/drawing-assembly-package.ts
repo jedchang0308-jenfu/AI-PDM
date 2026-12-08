@@ -18,6 +18,7 @@ import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import { assemblyBomProjection, normalizeAssemblyQuantity, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
 import { deriveAssemblySelectionFromCache } from "@/lib/drawing-assembly-cache";
 import { readCompanyParserWorkStatus } from "@/lib/windows-service-company-dispatch";
+import { captureAssemblyBomSource, type BomComparison } from "@/lib/assembly-bom-comparison";
 
 export { assemblyJson, readAssemblyPackage, readAssemblyAnalysis, type AssemblyPackageRow, type AssemblyAnalysisRow };
 
@@ -74,9 +75,17 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
   const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg.manifest_json, null);
   const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
   const overrides = assemblyJson<Record<string, Record<string, Partial<AssemblyBomRow>>>>(analysis?.overrides_json, {});
+  const comparison=assemblyJson<BomComparison|null>(analysis?.comparison_json,null);
   const assemblyKeys = new Set(manifest?.assemblyEntryKeys);
   const entriesByKey = new Map(manifest?.entries.map(entry => [entry.entryKey, entry.relativePath]));
+  const personalWorker = analysis?.status === "queued" && !analysis.company_dispatch
+    ? await client.queryOne<{ online: boolean }>(`SELECT EXISTS (
+        SELECT 1 FROM windows_service_devices WHERE company_id=:companyId AND owner_principal_id=:principalId
+          AND status='active' AND NOT is_company_parser AND instance_id IS NOT NULL
+          AND last_seen_at>CURRENT_TIMESTAMP-INTERVAL '30 seconds') AS online`,
+      { companyId: pkg.company_id, principalId: pkg.initiator_principal_id }) : null;
   return { packageId: pkg.id, fileName: pkg.file_name, byteSize: Number(pkg.byte_size), nextOffset: Number(pkg.next_offset),
+    queueNotice: personalWorker && !personalWorker.online ? "解析機尚未連線到此環境，工作仍在排隊。請到 Windows 解析服務確認連線。" : null,
     parserStatus: pkg.status === "accepted" && !pkg.superseded_at && analysis?.company_dispatch && ["queued", "running"].includes(analysis.status)
       ? await readCompanyParserWorkStatus(client, { companyId: pkg.company_id, reference: analysis.id, capability: "solidworks_document_manager" }) : null,
     status: pkg.status === "accepted" ? analysis?.status ?? "queued" : pkg.status,
@@ -86,7 +95,9 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
     result: result ? { ...result, configurations: result.configurations.map(config => {
       const edits = Object.hasOwn(overrides, config.name) ? overrides[config.name] : {};
       const rows = config.bom.rows;
-      const exceptionCount = rows.filter(row => !["matched", "excluded"].includes(edits[row.rowKey]?.disposition ?? row.disposition)).length;
+      const quantityChanges=comparison && Object.hasOwn(comparison.changes,config.name)?comparison.changes[config.name]:{};
+      const exceptionCount = rows.filter(row => !["matched", "excluded"].includes(edits[row.rowKey]?.disposition ?? row.disposition) ||
+        (quantityChanges?.[row.rowKey]?.reason==="needs_review" && !quantityChanges[row.rowKey].resolved)).length;
       const issues = config.references.issues.map(issue => ({ ...issue, parentPath: entriesByKey.get(issue.parentKey) }));
       return { ...config, references: { ...config.references, issues }, bom: { rowCount: rows.length, exceptionCount } };
     }) } : null,
@@ -97,6 +108,47 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
 /** Every storage call is outside the principal/metadata transaction. Commit paths recheck admission and work state. */
 export class DrawingAssemblyPackageService {
   constructor(private readonly client = getAsyncDatabaseClient()) {}
+  async list(token: string, request: Request) {
+    const input = await principalRequestInput(token, request);
+    return withVerifiedJenfuPrincipalRequest({ ...input, database: this.client }, async (tx, verified) => {
+      await drawingWorkReadPermissions(tx, verified);
+      const canReadParts = !await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
+      const query = (new URL(request.url).searchParams.get("query") ?? "").trim().slice(0, 150);
+      const cursor = new URL(request.url).searchParams.get("cursor") ?? "";
+      const rows = await tx.query<AssemblyPackageRow & { code: string; name: string; revision: string; handling: string }>(
+        `SELECT p.*, d.drawing_number AS code, COALESCE(root.core_name,'') AS name,
+           r.revision, state.handling
+         FROM drawing_assembly_packages p
+         JOIN drawing_revision_works w ON w.id=p.work_id AND w.company_id=p.company_id
+         JOIN drawings d ON d.id=w.drawing_id AND d.company_id=p.company_id
+         JOIN drawing_revisions r ON r.id=p.revision_id AND r.company_id=p.company_id
+         JOIN canonical_workbench_states state ON state.work_id=w.id AND state.company_id=p.company_id
+         LEFT JOIN part_roots root ON root.id=d.part_root_id AND root.company_id=p.company_id
+         WHERE p.company_id=:companyId AND p.active_at IS NOT NULL AND p.superseded_at IS NULL
+           AND p.id>:cursor AND (LOWER(d.drawing_number) LIKE :query OR LOWER(COALESCE(root.core_name,'')) LIKE :query
+             OR (:partSearch=1 AND EXISTS(SELECT 1 FROM drawing_part_links link
+               JOIN part_numbers part ON part.id=link.part_number_id AND part.company_id=p.company_id
+               WHERE link.drawing_number_id=d.formal_drawing_number_id AND LOWER(part.part_number) LIKE :query)))
+         ORDER BY p.id LIMIT 41`,
+        { companyId: verified.profile.companyId, cursor, query: "%" + query.toLocaleLowerCase() + "%", partSearch: canReadParts?1:0 });
+      const data = [];
+      for (const pkg of rows.slice(0, 40)) {
+        const analysis = await readAssemblyAnalysis(tx, pkg);
+        const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
+        const configs = assemblyJson<string[]>(pkg.configurations_json, []);
+        const overrides = assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis?.overrides_json, {});
+        for (const configuration of configs.length ? configs : [""]) {
+          const bom = assemblyBomProjection(result, overrides, configuration,assemblyJson<BomComparison|null>(analysis?.comparison_json,null));
+          data.push({ packageId: pkg.id, workId: pkg.work_id, selectionVersion: Number(pkg.selection_version),
+            code: pkg.code, name: pkg.name, revision: pkg.revision, configuration,
+            rowCount: bom?.rows.length ?? null,
+            exceptionCount: bom ? bom.rows.filter(row => !["matched","excluded"].includes(row.disposition) || (row.quantityChange?.reason==="needs_review" && !row.quantityChange.resolved)).length : null,
+            status: analysis?.status ?? "queued", editable: pkg.handling === "owner" });
+        }
+      }
+      return { data, nextCursor: rows.length > 40 ? rows[39].id : null };
+    }, { readOnly: true, isolationLevel: "repeatable_read" });
+  }
   private scope<T>(token: string, request: Request, workId: string, write: boolean,
     execute: (tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, work: DrawingWorkRow) => Promise<T>, bytes = false) {
     return principalRequestInput(token, request).then(input => withVerifiedJenfuPrincipalRequest({ ...input, database: this.client },
@@ -113,7 +165,8 @@ export class DrawingAssemblyPackageService {
     return this.scope(token, request, workId, false, async (tx, _verified, work) => {
       const pkg = id ? await this.owned(tx, work, id) : await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND (status='uploading' OR (active_at IS NOT NULL AND superseded_at IS NULL)) ORDER BY CASE WHEN status='uploading' THEN 0 ELSE 1 END,created_at DESC LIMIT 1`, { companyId: work.company_id, workId });
       const previous = !id && pkg?.status === "uploading" ? await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, {companyId:work.company_id,workId}) : null;
-      return { data: pkg ? await assemblyPackageSummary(tx, pkg) : null, previousActive: previous ? await assemblyPackageSummary(tx,previous) : null, limits: ASSEMBLY_PACKAGE_LIMITS };
+      return { data: pkg ? {...await assemblyPackageSummary(tx,pkg),editable:work.handling==="owner" && Boolean(pkg.active_at && !pkg.superseded_at)} : null,
+        previousActive: previous ? await assemblyPackageSummary(tx,previous) : null, limits: ASSEMBLY_PACKAGE_LIMITS };
     });
   }
   async start(token: string, request: Request, workId: string, input: { fileName?: unknown; byteSize?: unknown; activePackageId?: unknown }, key: string) {
@@ -195,10 +248,15 @@ export class DrawingAssemblyPackageService {
       await this.scope(token, request, workId, true, async (tx, _verified, work) => {
         const current = await this.owned(tx, work, id);
         if (current.status !== "uploading" || current.upload_lease_token !== lease || Date.parse(String(current.upload_lease_expires_at))<=Date.now()) assemblyError("上傳租約已變更");
+        const previousPackage = await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages
+          WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`,
+          { companyId: work.company_id, workId });
+        const previousAnalysis = previousPackage ? await readAssemblyAnalysis(tx, previousPackage) : null;
         await tx.execute(`UPDATE drawing_assembly_packages SET superseded_at=CURRENT_TIMESTAMP WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, { companyId: work.company_id, workId });
         const mainEntryKey = manifest.assemblyEntryKeys.length === 1 ? manifest.assemblyEntryKeys[0] : null;
         await tx.execute(`UPDATE drawing_assembly_packages SET status='accepted',storage_object_json=:object,manifest_json=:manifest,archive_sha256=:hash,main_entry_key=:main,next_offset=:size,active_at=CURRENT_TIMESTAMP,upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id, object: JSON.stringify(status.object), manifest: JSON.stringify(manifest), hash: manifest.sha256, main: mainEntryKey, size: Number(pkg.byte_size) });
         await queueAssemblyAnalysis(tx, (await readAssemblyPackage(tx, work.company_id, id))!);
+        if (previousPackage) await captureAssemblyBomSource(tx, (await readAssemblyPackage(tx, work.company_id, id))!, previousAnalysis, previousPackage.id);
       });
       return this.get(token, request, workId, id);
     } catch (error) {
@@ -238,12 +296,15 @@ export class DrawingAssemblyPackageService {
       const configurations=input.deliveryConfigurations===undefined ? assemblyJson<string[]>(pkg.configurations_json,[]) : input.deliveryConfigurations;
       const known=new Set([...(currentResult?.configurations.map(value=>value.name)??[]),...(currentResult?.configurationNames??[])]);
       if (!Array.isArray(configurations) || configurations.length>64 || configurations.some(value=>typeof value!=="string" || !known.has(value)) || new Set(configurations).size!==configurations.length) assemblyError("請選擇已辨識的交付組態",422);
-      const changed=main!==pkg.main_entry_key || JSON.stringify(configurations)!==pkg.configurations_json;
+      const retry=input.retryAnalysis===true;
+      if (retry && previousAnalysis?.status!=="blocked") assemblyError("目前工作無需重新派送，請重新整理");
+      const changed=retry || main!==pkg.main_entry_key || JSON.stringify(configurations)!==pkg.configurations_json;
       if (changed) {
-        await tx.execute(`UPDATE drawing_assembly_packages SET main_entry_key=:main,configurations_json=:configs,selection_version=selection_version+1,primary_binding_id=NULL,primary_asset_id=NULL,primary_conflict=0,primary_conflict_binding_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,{id,main,configs:JSON.stringify(configurations)});
+        await tx.execute(`UPDATE drawing_assembly_packages SET main_entry_key=:main,configurations_json=:configs,selection_version=selection_version+1,primary_binding_id=NULL,primary_asset_id=NULL,primary_conflict=0,primary_conflict_binding_id=NULL,diagnostic=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,{id,main,configs:JSON.stringify(configurations)});
         const next=(await readAssemblyPackage(tx,work.company_id,id))!;
         await queueAssemblyAnalysis(tx,next);
-        await deriveAssemblySelectionFromCache(tx,next,previousAnalysis);
+        await captureAssemblyBomSource(tx,next,previousAnalysis,pkg.id);
+        if (!retry) await deriveAssemblySelectionFromCache(tx,next,previousAnalysis);
       }
       return {selectionVersion:Number(pkg.selection_version)+(changed?1:0),mainEntryKey:main,acceptPrimaryReplacement:input.acceptPrimaryReplacement===true,observedBindingId:pkg.primary_conflict_binding_id};
     }));
@@ -257,12 +318,22 @@ export class DrawingAssemblyPackageService {
       if (!analysis) assemblyError("BOM 草稿尚未產生");
       const result=assemblyJson<AssemblyAnalysisResult|null>(analysis.result_json,null);
       const overrides=assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis.overrides_json,{});
-      const bom=assemblyBomProjection(result,overrides,configuration);
+      const comparison=assemblyJson<BomComparison|null>(analysis.comparison_json,null);
+      const bom=assemblyBomProjection(result,overrides,configuration,comparison);
       if (!bom) assemblyError("指定組態的草稿尚未產生",404);
       if (input) {
-        if (!pkg.active_at || pkg.superseded_at || work.handling!=="owner" || Number(input.draftVersion)!==Number(analysis.draft_version)) assemblyError("BOM 草稿已更新，請重新讀取");
+        if (!pkg.active_at || pkg.superseded_at || work.handling!=="owner" ||
+          Number(input.selectionVersion)!==Number(pkg.selection_version) ||
+          Number(input.draftVersion)!==Number(analysis.draft_version)) assemblyError("BOM 草稿已更新，請重新讀取");
         if (typeof input.rowKey!=="string" || !bom.rows.some(row=>row.rowKey===input.rowKey)) assemblyError("草稿列不存在",404);
         const patch:Partial<AssemblyBomRow>={};
+        if (input.action==="restore_previous_quantity") {
+          const change=comparison?.changes[configuration]?.[input.rowKey];
+          const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
+          if (!change || change.previousQuantity===null || change.previousUnit!==row.unit) assemblyError("前次用量無法套用，請核對用量與單位",422);
+          patch.quantity=normalizeAssemblyQuantity(change.previousQuantity);
+          patch.unit=change.previousUnit;
+        }
         if ("quantity" in input) {try {patch.quantity=normalizeAssemblyQuantity(input.quantity);} catch {assemblyError("用量需為正十進位字串或未知值",422);}}
         if ("unit" in input) {if(input.unit!==null && (typeof input.unit!=="string" || !input.unit.trim() || input.unit.length>40)) assemblyError("單位無效",422);patch.unit=typeof input.unit==='string'?input.unit.trim():null;}
         if ("disposition" in input) {if(typeof input.disposition!=="string" || !["matched","excluded","needs_record","needs_number","needs_purpose","needs_mapping","quantity_unknown","conflict","material"].includes(input.disposition)) assemblyError("用途分類無效",422);patch.disposition=input.disposition;
@@ -278,7 +349,7 @@ export class DrawingAssemblyPackageService {
             if(!part) assemblyError("料號不存在",404);patch.partId=part.id;patch.partNumber=part.part_number;patch.partRecordStatus=part.record_status;if(!("disposition" in input))patch.disposition="matched";
           } else {patch.partNumber=null;patch.partRecordStatus=null;if(!('disposition' in input)){const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;patch.disposition=row.cadPartNumber||row.drawingNumber?'needs_record':'needs_purpose';}}
         }
-        if('quantity' in input && !('disposition' in input)) {
+        if('quantity' in patch && !('disposition' in input)) {
           const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
           if(patch.quantity===null && row.disposition!=='excluded')patch.disposition='quantity_unknown';
           else if(row.disposition==='quantity_unknown')patch.disposition=(patch.partId??row.partId)?'matched':row.cadPartNumber||row.drawingNumber?'needs_record':'needs_purpose';
@@ -287,11 +358,14 @@ export class DrawingAssemblyPackageService {
         if(!Object.keys(patch).length) assemblyError("沒有可保存的草稿欄位",422);
         if(!Object.hasOwn(overrides,configuration)) Object.defineProperty(overrides,configuration,{value:Object.create(null),enumerable:true,writable:true,configurable:true});
         overrides[configuration][input.rowKey]={...(Object.hasOwn(overrides[configuration],input.rowKey)?overrides[configuration][input.rowKey]:{}),...patch};
-        await tx.execute(`UPDATE drawing_assembly_analysis SET overrides_json=:overrides,draft_version=draft_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND draft_version=:version`,{id:analysis.id,version:Number(analysis.draft_version),overrides:JSON.stringify(overrides)});
+        const difference=comparison?.changes[configuration]?.[input.rowKey];
+        if (difference && ("quantity" in patch || "unit" in patch)) difference.resolved=true;
+        const updated=await tx.queryOne<{draft_version:number}>(`UPDATE drawing_assembly_analysis SET overrides_json=:overrides,comparison_json=:comparison,draft_version=draft_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND draft_version=:version RETURNING draft_version`,{id:analysis.id,version:Number(analysis.draft_version),overrides:JSON.stringify(overrides),comparison:comparison?JSON.stringify(comparison):null});
+        if (!updated) assemblyError("BOM 草稿已更新，請重新讀取");
       }
-      const projected=assemblyBomProjection(result,overrides,configuration)!;
+      const projected=assemblyBomProjection(result,overrides,configuration,comparison)!;
       const denial=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
-      if(denial) projected.rows=projected.rows.map(({partId:_partId,partNumber:_partNumber,partRecordStatus:_partRecordStatus,...row})=>row as AssemblyBomRow);
+      if(denial) projected.rows=projected.rows.map(({partId:_partId,partNumber:_partNumber,partRecordStatus:_partRecordStatus,...row})=>row);
       else {
         // The work view uses current status; frozen review BOMs retain their
         // captured evidence. Refresh old analysis too, without re-parsing CAD.
@@ -304,7 +378,9 @@ export class DrawingAssemblyPackageService {
         }
         projected.rows=projected.rows.map(row=>({...row,partRecordStatus:row.partId?statuses.get(row.partId)??null:null}));
       }
-      return {data:{packageId:id,configuration,draftVersion:Number(analysis.draft_version)+(input?1:0),...projected}};
+      return {data:{packageId:id,selectionVersion:Number(pkg.selection_version),configuration,
+        references:result?.configurations.find(config=>config.name===configuration)?.references??null,
+        draftVersion:Number(analysis.draft_version)+(input?1:0),...projected}};
     });
   }
 }

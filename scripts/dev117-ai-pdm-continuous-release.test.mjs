@@ -394,7 +394,7 @@ test('S1B-20 AI-PDM historical migration prefix and forward-only owner additions
   assert.equal(bundle.bundle.entries.length, profile.migrations.entries.length)
   assert.equal(bundle.bundle.baselineCount, 15)
   assert.deepEqual(bundle.bundle.entries.slice(17).map((entry) => entry.version),
-    ['ai-pdm-067', 'ai-pdm-068', 'ai-pdm-069', 'ai-pdm-070', 'ai-pdm-071', 'ai-pdm-072', 'ai-pdm-073', 'ai-pdm-074', 'ai-pdm-075', 'ai-pdm-076', 'ai-pdm-078', 'ai-pdm-079', 'ai-pdm-080', 'ai-pdm-081', 'ai-pdm-082', 'ai-pdm-083', 'ai-pdm-084', 'ai-pdm-085', 'ai-pdm-086', 'ai-pdm-087', 'ai-pdm-088', 'ai-pdm-089', 'ai-pdm-090', 'ai-pdm-096', 'ai-pdm-101', 'ai-pdm-102', 'ai-pdm-103', 'ai-pdm-104', 'ai-pdm-105', 'ai-pdm-106', 'ai-pdm-107', 'ai-pdm-108','ai-pdm-109', 'ai-pdm-111'])
+    ['ai-pdm-067', 'ai-pdm-068', 'ai-pdm-069', 'ai-pdm-070', 'ai-pdm-071', 'ai-pdm-072', 'ai-pdm-073', 'ai-pdm-074', 'ai-pdm-075', 'ai-pdm-076', 'ai-pdm-078', 'ai-pdm-079', 'ai-pdm-080', 'ai-pdm-081', 'ai-pdm-082', 'ai-pdm-083', 'ai-pdm-084', 'ai-pdm-085', 'ai-pdm-086', 'ai-pdm-087', 'ai-pdm-088', 'ai-pdm-089', 'ai-pdm-090', 'ai-pdm-096', 'ai-pdm-101', 'ai-pdm-102', 'ai-pdm-103', 'ai-pdm-104', 'ai-pdm-105', 'ai-pdm-106', 'ai-pdm-107', 'ai-pdm-108','ai-pdm-109', 'ai-pdm-111', 'ai-pdm-112'])
   assert.deepEqual(profile.migrations.entries[29], { order: 30,
     path: 'db/postgres/080_dev122_settings_secret_activation_intents.sql',
     sha256: '5584b7f933f61b59331f5aeb87a5fe647f52d6cb30c462c63549d017522a9713' })
@@ -436,10 +436,14 @@ test('S1B-20 AI-PDM historical migration prefix and forward-only owner additions
     sha256: 'd7a789b1a295f9674dd115cb3f271e79edca0f4e0ba84cf2cc3fc3be75ae6113' })
   assert.equal(bundle.bundle.entries[50].sourceSha256, 'd7a789b1a295f9674dd115cb3f271e79edca0f4e0ba84cf2cc3fc3be75ae6113')
   assert.equal(bundle.bundle.entries[50].appliedSha256, '8463ffa42ac1cd74304857505986a8d85b751ea520c6377dc877d1a864dc5379')
+  assert.deepEqual(profile.migrations.entries[51], { order: 52,
+    path: 'db/postgres/112_dev129_bom_source_comparison.sql',
+    sha256: '215dd692fd791611468b1719cc648578badf250da8ba6e67c7837673519d6e19' })
+  assert.equal(bundle.bundle.entries[51].appliedSha256, '890c384028d931e119b3fe1b42113e8f179c5844cd053ce02bd10ac26244964c')
   const profilePath = 'config/release/dev117-ai-pdm-independent-production-v3.json'
   const archiveFiles = new Map([[profilePath, Buffer.from(`${canonicalize(profile)}\n`)],
     ...profile.migrations.entries.map(entry => [entry.path, fs.readFileSync(new URL(`../${entry.path}`, import.meta.url))])])
-  assert.equal(assertAiPdmMigrationContent({ files: archiveFiles, bundle: bundle.bundle, sourceRevision: 'a'.repeat(40), deadlineAt: '2999-01-01T00:00:00.000Z' }).migrations.entries.length, 51)
+  assert.equal(assertAiPdmMigrationContent({ files: archiveFiles, bundle: bundle.bundle, sourceRevision: 'a'.repeat(40), deadlineAt: '2999-01-01T00:00:00.000Z' }).migrations.entries.length, 52)
   assert.equal(bundle.bundle.entries.some(entry => /^ai-pdm-09[1-5]$/u.test(entry.version)), false)
   const insertedBeforeApplied = structuredClone(profile)
   insertedBeforeApplied.migrations.entries.splice(27, 0, insertedBeforeApplied.migrations.entries.pop())

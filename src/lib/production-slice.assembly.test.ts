@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { middleware } from "@/middleware";
 import { POST as startUpload } from "@/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/route";
 import { POST as claimJob } from "@/app/api/assembly-analysis-jobs/claim/route";
+import { PATCH as saveBom } from "@/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/bom/route";
 
 const collection = "/api/pdm/drawing-revision-works/test-work/assembly-packages";
 const pkg = collection + "/test-package";
@@ -20,7 +21,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("assembly upload and shared parser production routes", () => {
   it.each([
     ["POST", collection], ["PUT", pkg + "/content"], ["POST", pkg + "/finalize"],
-    ["DELETE", pkg + "/upload"], ["PATCH", pkg], ["POST", jobs + "/claim"],
+    ["DELETE", pkg + "/upload"], ["PATCH", pkg], ["PATCH", pkg + "/bom"], ["POST", jobs + "/claim"],
     ["POST", jobs + "/test-job/heartbeat"], ["POST", jobs + "/test-job/complete"],
   ])("dispatches %s %s only in the configured official slice", (method, path) => {
     expect(throughGate(method, path).response.headers.get("x-middleware-next")).toBe("1");
@@ -31,6 +32,7 @@ describe("assembly upload and shared parser production routes", () => {
     ["DELETE", collection], ["POST", pkg + "/content"], ["PUT", pkg + "/finalize"],
     ["POST", pkg + "/upload"], ["DELETE", pkg], ["POST", jobs + "/test-job/content"],
     ["POST", jobs + "/test-job/complete/extra"], ["PATCH", jobs + "/test-job/heartbeat"],
+    ["PUT", pkg + "/bom"], ["PATCH", pkg + "/bom/extra"],
   ])("keeps unsupported %s %s closed", (method, path) => {
     expect(throughGate(method, path).response.headers.get("x-ai-pdm-production-slice")).toBe("blocked");
   });
@@ -46,5 +48,11 @@ describe("assembly upload and shared parser production routes", () => {
     expect(await deniedUpload.json()).toMatchObject({ code: "auth_session_invalid" });
     expect(deniedClaim.status).toBe(403);
     expect(await deniedClaim.json()).toMatchObject({ error: "WORKER_DEVICE_UNAUTHORIZED" });
+    const deniedBom=await saveBom(throughGate("PATCH",pkg+"/bom").request,{params:Promise.resolve({workId:"test-work",id:"test-package"})});
+    expect(deniedBom.status).toBe(401);
+  });
+  it.each(["/numbering/assembly-boms","/numbering/assembly-boms/workspace"])("opens the BOM page %s in the configured slice only",path=>{
+    expect(throughGate("GET",path).response.headers.get("x-middleware-next")).toBe("1");
+    expect(throughGate("GET",path,"unknown").response.headers.get("x-middleware-next")).not.toBe("1");
   });
 });
