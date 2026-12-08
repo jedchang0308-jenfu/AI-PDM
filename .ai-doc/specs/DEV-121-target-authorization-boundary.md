@@ -1,5 +1,17 @@
 # DEV-121：AI-PDM Principal-only 身分／授權整合（現行契約）
 
+## 與 OrgMaster 使用者管理共用資格（2026-12-08，實作中）
+
+帳號的 Employee 關係及有效角色由 OrgMaster DEV-057 共用 evaluator 決定；PDM 沿原 scoped identity／Session authority 契約消費，不另以姓名、Email、舊 UID 或另一份員工 reservation 推導資格。原 `principal_id`、`pdm_user_id`、帳戶狀態、權限及業務資料保留；同 Principal／Employee 的正常重登入沿既有帳戶讀回，不建立替代 UUID，關係衝突維持拒絕。
+
+113 提供只讀 `ai_pdm_contract.read_principal_login_state_v1(text)`：`ACTIVE`／`DISABLED`／`ABSENT`／`CONFLICT`。OrgMaster 只讀最小資格 metadata，不讀 PDM core。`ABSENT` 僅代表尚未建帳，仍須正常角色及原生 first-login 授權；有 cutover marker 卻沒有一致帳戶時為衝突。`JenfuPrincipalAccountRepository` 使用相同投影判定本機停用，不再另外重算停用條件。
+
+同一資格事實只有一個可寫權威，同一資格只使用一套有效判定。PDM-only 停用保留現有 owner 生命週期語意，中央有效角色不能自動恢復被停用帳號；不是再維護一份中央員工／角色指派。角色能力及資料範圍執行、唯讀適配與 Session 快照保留，正常請求不重算中央資格。
+
+先部署 PDM 113 與本 consumer，才可切換 OrgMaster 090；尚未正式發布。系統端隔離證據與 Han 本人正式登入分開。撤權維持現有 prepare／published 屏障與 Session 失效；本切片不改成每日查上游，原角色範圍及最早時效界線仍須成立。
+
+113 已加入 owner profile 第 53 筆與精確 source／applied SQL proof，原 52 筆不變。跨 owner 隔離 PostgreSQL 入口由 OrgMaster `npm run test:dev-057:unified-pdm:postgres` 持有，明確指定本 checkout；48 項通過包含實際 `ensure_principal_session_account_v2` 重播、共用停用／到期／離職判定、原生 Session 撤銷及最終 profile／UUID／看板資料不變。其 provider 證明為合成，不能當作正式驗收。
+
 <a id="pdm-session-revocation"></a>
 
 ## 登入期間重用權限與工作階段撤銷

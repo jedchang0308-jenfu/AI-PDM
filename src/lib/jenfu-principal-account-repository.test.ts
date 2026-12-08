@@ -5,17 +5,38 @@ const row = {
   principal_id: "principal-one", pdm_user_id: "pdm-user-one", employee_id: "employee-one",
   account_type: "human_personal", company_id: "company-one", lifecycle_version: "3",
   profile_version: "2", account_status: "active", system_role_enabled: true,
-  minimum_assurance: "aal1", session_invalid_before: null,
+  minimum_assurance: "aal1", session_invalid_before: null, login_state: "ACTIVE",
 };
 
 describe("AI-PDM principal account readback", () => {
   it("reads only the active principal-to-profile link", async () => {
     const queryOne = vi.fn(async (_sql: string, _params: { principalId: string }) => row);
     const account = await new JenfuPrincipalAccountRepository({ kind: "postgres", queryOne } as never).requireActive("principal-one");
-    expect(account).toMatchObject({ principalId: "principal-one", pdmUserId: "pdm-user-one", lifecycleVersion: 3, profileVersion: 2 });
+    expect(account).toMatchObject({ principalId: "principal-one", pdmUserId: "pdm-user-one",
+      employeeId: "employee-one", lifecycleVersion: 3, profileVersion: 2 });
     expect(queryOne).toHaveBeenCalledWith(expect.stringContaining("FROM ai_pdm_core.principal_accounts account"),
       { principalId: "principal-one" });
+    expect(queryOne.mock.calls[0][0]).toContain("ai_pdm_contract.read_principal_login_state_v1(account.principal_id)");
     expect(queryOne.mock.calls[0][0]).not.toContain("principal_identity_cutovers");
+  });
+
+  it("uses the contract login state as the sole active or disabled decision", async () => {
+    const repository = (candidate: typeof row & { login_state: string }) =>
+      new JenfuPrincipalAccountRepository({ kind: "postgres",
+        queryOne: vi.fn(async () => candidate) } as never);
+    await expect(repository({ ...row, account_status: "suspended", system_role_enabled: false,
+      login_state: "ACTIVE" }).requireActive("principal-one"))
+      .resolves.toMatchObject({ principalId: "principal-one", pdmUserId: "pdm-user-one" });
+    await expect(repository({ ...row, login_state: "DISABLED" }).requireActive("principal-one"))
+      .rejects.toMatchObject({ code: "principal_account_inactive" });
+    await expect(repository({ ...row, login_state: "CONFLICT" }).requireActive("principal-one"))
+      .rejects.toMatchObject({ code: "principal_account_conflict" });
+  });
+
+  it.each([undefined, "UNKNOWN"]) ("fails closed when login-state contract is missing or unknown (%s)", async loginState => {
+    const queryOne = vi.fn(async () => ({ ...row, login_state: loginState }));
+    await expect(new JenfuPrincipalAccountRepository({ kind: "postgres", queryOne } as never)
+      .requireActive("principal-one")).rejects.toMatchObject({ code: "principal_account_unavailable" });
   });
 
   it("accepts privileged AAL1 metadata and distinguishes a missing account from malformed state", async () => {
@@ -44,14 +65,14 @@ describe("AI-PDM principal account readback", () => {
 
   it.each(["suspended", "expired", "offboarded"])("classifies a valid %s owner account as inactive", async accountStatus => {
     const repository = new JenfuPrincipalAccountRepository({ kind: "postgres",
-      queryOne: vi.fn(async () => ({ ...row, account_status: accountStatus, system_role_enabled: false })) } as never);
+      queryOne: vi.fn(async () => ({ ...row, account_status: accountStatus, system_role_enabled: false, login_state: "DISABLED" })) } as never);
     await expect(repository.requireActive("principal-one"))
       .rejects.toMatchObject({ code: "principal_account_inactive" });
   });
 
   it.each([false, 0])("classifies a valid disabled system role (%s) as inactive", async enabled => {
     const repository = new JenfuPrincipalAccountRepository({ kind: "postgres",
-      queryOne: vi.fn(async () => ({ ...row, system_role_enabled: enabled })) } as never);
+      queryOne: vi.fn(async () => ({ ...row, system_role_enabled: enabled, login_state: "DISABLED" })) } as never);
     await expect(repository.requireActive("principal-one"))
       .rejects.toMatchObject({ code: "principal_account_inactive" });
   });
@@ -97,6 +118,21 @@ describe("AI-PDM principal account readback", () => {
         principalId: "principal-one", employeeId: "employee-one",
         verifiedEmail: "one@jenfu.com.tw"
       }));
+  });
+
+  it("preserves an existing Principal profile UUID when the owner command replays", async () => {
+    const existingPdmUserId = "user-705262e7fb4f4a81ba7ff9b14db840e1";
+    const queryOne = vi.fn(async () => ({ receipt: {
+      created: false, principalId: "principal-one", pdmUserId: existingPdmUserId,
+      companyId: "company-jenfu", accountStatus: "active", lifecycleVersion: 4, profileVersion: 3
+    } }));
+    const receipt = await new JenfuPrincipalAccountRepository({ kind: "postgres", queryOne } as never)
+      .ensureFirstLogin({ identityIssuer: "https://securetoken.google.com/jenfu-platform-prod",
+        identitySubject: "subject-one", principalId: "principal-one", employeeId: "employee-one",
+        accountType: "human_personal", mappingVersion: 7,
+        publishedAt: "2026-10-08T00:00:00.000Z", verifiedEmail: "one@jenfu.com.tw" });
+    expect(receipt).toMatchObject({ created: false, principalId: "principal-one",
+      pdmUserId: existingPdmUserId, lifecycleVersion: 4, profileVersion: 3 });
   });
 
   it("keeps first-login identity conflicts typed and lets serializable races retry", async () => {

@@ -31,7 +31,7 @@ function fixture(overrides: { eligible?: boolean; epoch?: number; accountStatus?
         employee_id: 'employee-a', account_type: overrides.accountType ?? 'human_privileged', company_id: 'company-jenfu',
         lifecycle_version: overrides.lifecycleVersion ?? 1, profile_version: overrides.profileVersion ?? 1,
         account_status: overrides.accountStatus ?? 'active', system_role_enabled: true,
-        minimum_assurance: 'aal1', session_invalid_before: null }
+        minimum_assurance: 'aal1', session_invalid_before: null, login_state: overrides.accountStatus && overrides.accountStatus !== 'active' ? 'DISABLED' : 'ACTIVE' }
       if (text.includes('principal_session_records')) return { principal_auth_epoch: overrides.sessionEpoch ?? (overrides.localAdmin ? 0 : 3), lifecycle_version: 1,
         profile_version: 1, issued_at: issuedAt, authenticated_at: issuedAt, expires_at: expiresAt,
         revoked_at: overrides.revoked ? issuedAt : null,

@@ -136,7 +136,7 @@ describe("principal-first SSO callback routing", () => {
         if (sql.includes("FROM ai_pdm_core.principal_accounts")) return provisioned ? {
           ...identityRow, pdm_user_id: "pdm-user-one", company_id: "company-jenfu",
           lifecycle_version: 1, profile_version: 1, account_status: "active", system_role_enabled: true,
-          minimum_assurance: "aal1", session_invalid_before: null
+          minimum_assurance: "aal1", session_invalid_before: null, login_state: "ACTIVE"
         } : null;
         if (sql.includes("ensure_principal_session_account_v3")) {
           sourceCalls++;

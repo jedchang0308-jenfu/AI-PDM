@@ -151,7 +151,7 @@ function database(overrides: Record<string, unknown> = {}) {
         principal_id: claims.principalId, pdm_user_id: "profile-one", employee_id: claims.employeeId,
         account_type: "human_privileged", company_id: claims.companyId,
         lifecycle_version: 3, profile_version: 2, account_status: "active",
-        system_role_enabled: true, minimum_assurance: "aal1", session_invalid_before: null
+        system_role_enabled: true, minimum_assurance: "aal1", session_invalid_before: null, login_state: "ACTIVE"
       } : overrides.account;
       if (sql.includes("FROM ai_pdm_core.principal_session_records")) {
         expect(params?.sessionIdHash).toBe(hashJenfuPrincipalSessionId(currentClaims.sessionId));
@@ -216,7 +216,7 @@ describe("DEV-121 principal request verification", () => {
         account_type: "human_privileged", company_id: claims.companyId,
         lifecycle_version: 4, profile_version: 2,
         account_status: state === "system_role_disabled" ? "active" : state,
-        system_role_enabled: false, minimum_assurance: "aal1", session_invalid_before: new Date(now * 1000)
+        system_role_enabled: false, minimum_assurance: "aal1", session_invalid_before: new Date(now * 1000), login_state: "DISABLED"
       }, session: { revoked_at: new Date(now * 1000) } });
       const effect = vi.fn(async () => "must_not_run");
       const failure = await withVerifiedJenfuPrincipalRequest({ token, keyRing: ring,
