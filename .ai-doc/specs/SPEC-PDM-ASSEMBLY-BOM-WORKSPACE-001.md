@@ -100,7 +100,7 @@ flowchart TD
 
 ## 2026-12-08 開發與驗證進度
 
-核心實作與下列完整流程查核已完成，交付分支仍待 required CI 的隔離建置；本輪沒有正式發布。保留以上九組驗收分母，以下證據各自支持其實際層級。
+核心實作與下列完整流程查核已完成；required CI、隔離建置及合併結果以 [PR #663](https://github.com/jedchang0308-jenfu/AI-PDM/pull/663) 的實際執行狀態為準。本輪沒有正式發布。保留以上九組驗收分母，以下證據各自支持其實際層級。
 
 | 已執行範圍 | 結果與證據邊界 |
 | --- | --- |
@@ -119,9 +119,9 @@ flowchart TD
 
 比較來源在替換包及更換選取版本時保存；原生回傳與快取命中共用對應與 2B 決策。migration 112 的可空比較欄位已由既有執行器套用至綁定的本機隔離資料庫，舊快照不回填。寫入核對包、選取版本、草稿版本及條件更新結果。跨父件、重新命名及聚合對應不明時不承接舊人工值，顯示待核對。送審後獨立入口依服務端工作狀態切為唯讀。
 
-仍待完成的必要項目：
+交付與正式環境邊界：
 
-- 交付分支 required CI 與隔離建置。本機容量保護拒絕預留 25 GiB 的建置；改由既有 GitHub 隔離候選 CI 執行，不要求或推定本機容量風險接受，也不啟動正式發布 workflow。靜態來源 checkout 約 1.09 GiB，已量測且仍在本機保護線之上。
+- 合併前由交付分支通過 required CI 與隔離建置。本機容量保護拒絕預留 25 GiB 的建置；改由既有 GitHub 隔離候選 CI 執行，不要求或推定本機容量風險接受，也不啟動正式發布 workflow。靜態來源 checkout 約 1.09 GiB，已量測且仍在本機保護線之上。
 
 11 節點真實 CAD 已完成父子階層、搜尋、收合與操作時間；多父件、多組態、缺件定位的 UI 行為另以上述明確 fixture 查核。其他組態及排除／提升的原生解析證據沿用主契約，未把 fixture 冒稱為新增的原生 CAD 驗收。
 
@@ -129,6 +129,6 @@ flowchart TD
 
 重跑入口：`node scripts/qc-dev129-assembly-postgres.mjs`、`node scripts/qc-dev129-bom-workspace.mjs`。`DEV129_SUBMIT_ONLY=1` 與 `DEV129_COMPARE_ONLY=1` 分別選取送審及原生來源比較；對應的 ZIP、原生 JSON 與只讀金鑰模組按主契約的受控輸入提供，不保存憑證。原生 CAD 舊證據的適用範圍見 DEV-129 主契約 §6。
 
-本輪以最新 `origin/main` 建立 `.tmp/dev129-bom-delivery`／`codex/dev129-bom-workspace`，僅提取本任務來源供 CI；主工作樹原修改保留。隔離 PostgreSQL、瀏覽器與暫存 bundle 每輪已關閉並讀回 port 釋放；1020、1021 與既有解析 runtime 保留供試用。容量 session 暫留 `.tmp/dev129-resource-state`，由本任務在交付後結束並清理專屬工作樹。
+本輪以最新 `origin/main` 建立 `.tmp/dev129-bom-delivery`／`codex/dev129-bom-workspace`，僅提取本任務來源供 CI；主工作樹原修改保留。隔離 PostgreSQL、瀏覽器與暫存 bundle 每輪已關閉並讀回 port 釋放；1020、1021 與既有解析 runtime 保留供試用。容量 session 暫留 `.tmp/dev129-resource-state`，由本任務於合併交付後結束並清理專屬工作樹；實際移除結果記錄於交付回覆及本機 lifecycle readback，原工作樹不在清理範圍。
 
-整個工作樹仍含其他既有未提交修改，整體 slice planner 因原有 `scripts/qc-dev-105-contract.mjs` 未分類而回 `FULL`。本文件中的聚焦結果不宣稱整個工作樹或發布 required CI 通過；正式交付仍需收斂本切片來源後執行所選 gate。
+整個工作樹仍含其他既有未提交修改，整體 slice planner 因原有 `scripts/qc-dev-105-contract.mjs` 未分類而回 `FULL`。本文件中的聚焦結果不宣稱整個工作樹或發布 required CI 通過；本切片已獨立提取為 `AFFECTED_SLICES`，沒有包含該不相關檔案；required gate 結果依上述 PR，未選取 worker、preview、recognition 或雲端基礎設施責任。
