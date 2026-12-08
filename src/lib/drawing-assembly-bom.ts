@@ -8,9 +8,11 @@ import { isSharedDailySystemTestAdministrator, requireSharedDailySystemTestAdmin
 import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
 import permissionRegistry from "../../config/access-control/role-policy-editor-registry.v3.json" with { type: "json" };
+import type { BomComparison } from "@/lib/assembly-bom-comparison";
 export type AssemblyBomRow = {
   rowKey: string; parentKey: string | null; entryKey: string | null; configuration: string;
   occurrencePath?: string; occurrenceKey?:string; cadPartNumber?: string | null; drawingNumber?: string | null;
+  reference?:string;componentName?:string;
   quantity: string | null; unit: string | null; disposition: string; partId?: string | null;
   partNumber?: string | null; partRecordStatus?: string | null; evidence?: unknown; [key: string]: unknown;
 };
@@ -176,9 +178,11 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
   }) };
 }
 
-export function assemblyBomProjection(result: AssemblyAnalysisResult | null, overrides: Record<string, Record<string, Partial<AssemblyBomRow>>>, configuration: string) {
+export function assemblyBomProjection(result: AssemblyAnalysisResult | null, overrides: Record<string, Record<string, Partial<AssemblyBomRow>>>, configuration: string, comparison?: BomComparison | null) {
   const config = result?.configurations.find(value => value.name === configuration);
   const edits=Object.hasOwn(overrides,configuration)?overrides[configuration]:{};
-  return config ? { ...config.bom, rows: config.bom.rows.map(row => ({ ...row, ...(Object.hasOwn(edits,row.rowKey)?edits[row.rowKey]:{}) }))
+  const changes=comparison && Object.hasOwn(comparison.changes,configuration)?comparison.changes[configuration]:{};
+  return config ? { ...config.bom, rows: config.bom.rows.map(row => ({ ...row, ...(Object.hasOwn(edits,row.rowKey)?edits[row.rowKey]:{}),
+      cadQuantity:row.quantity,cadUnit:row.unit,quantityChange:changes && Object.hasOwn(changes,row.rowKey)?changes[row.rowKey]:null }))
     .sort((a, b) => Number(["matched","excluded"].includes(a.disposition)) - Number(["matched","excluded"].includes(b.disposition))) } : null;
 }

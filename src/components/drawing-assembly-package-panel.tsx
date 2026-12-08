@@ -3,19 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Download, Upload } from "lucide-react";
+import { LoadingIndicator } from "@/components/loading-indicator";
 import { AssemblyHttpError, assemblyRequest, uploadAssemblyPackage } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomDraft } from "./drawing-assembly-bom-draft";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
+import Link from "next/link";
 
 type PackageSummary = {
+  queueNotice?: string | null;
   parserStatus?: CompanyParserWorkStatus | null;
   packageId:string; fileName:string; byteSize:number; nextOffset:number; status:string; mainEntryKey:string|null;
   primaryBindingId:string|null; primaryConflict?:boolean; conflictingPrimaryBindingId?:string|null; diagnostic?:string; downloadAvailable:boolean; active?:boolean;
   selectionVersion:number; deliveryConfigurations:string[]; mainRelativePath?:string;
   mainCandidates?:{entryKey:string;relativePath:string}[]; bomConfigurations?:{name:string;rowCount:number}[];
   result?:{mainCandidates:string[]; configurationNames:string[]; diagnostic?:string; configurations:{
-    name:string;references:{status:string;issues:{code:string;parentKey:string;parentPath?:string;reference:string}[]};bom?:{exceptionCount:number}
+    name:string;references:{status:string;issues:{code:string;parentKey:string;parentPath?:string;reference:string}[]};bom?:{exceptionCount:number;rowCount?:number}
   }[]}|null;
 };
 type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null;limits?:{maxArchiveBytes:number}};
@@ -95,7 +98,16 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
   const mainPath=pkg?.mainRelativePath || pkg?.mainCandidates?.find(item=>item.entryKey===pkg.mainEntryKey)?.relativePath;
   const diagnostic=pkg?.diagnostic || pkg?.result?.diagnostic;
   const configs=pkg?.result?.configurations?.map(config=>config.name) ?? pkg?.bomConfigurations?.map(config=>config.name) ?? [];
+  const workspaceParams=new URLSearchParams({
+    workId:base.split("/").at(-2)??"",packageId:pkg?.packageId??"",configuration:configs[0]??"",
+    returnTo:typeof window==="undefined"?"/numbering/drawings":window.location.pathname+window.location.search
+  });
+  const workspaceHref="/numbering/assembly-boms/workspace?"+workspaceParams;
+  const firstRowCount=pkg?.result?.configurations[0]?.bom?.rowCount??pkg?.bomConfigurations?.[0]?.rowCount;
   const exceptions=pkg?.result?.configurations?.reduce((count,config)=>count+(config.bom?.exceptionCount??0),0)??0;
+  const attentionParams=new URLSearchParams(workspaceParams);
+  attentionParams.set("focus","attention");
+  attentionParams.set("configuration",pkg?.result?.configurations.find(config=>(config.bom?.exceptionCount??0)>0)?.name??configs[0]??"");
   const choices=pkg?.result?.configurationNames ?? [];
   const issues=pkg?.result?.configurations?.flatMap(config=>config.references.issues.map(issue=>({...issue,configuration:config.name})))??[];
   const issueGroups=new Map<string,typeof issues>();
@@ -133,15 +145,22 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
         <Upload size={14}/>{downloadable?"補正組立包":"上傳組立包"}</button></>}
       {downloadable && <a className="secondary-button" href={url(downloadable)+"/download"} download={downloadable.fileName} title={downloadable.fileName}>
         <Download size={14}/>下載組立包</a>}
-      {!!configs.length && <button type="button" className="ghost-button" aria-expanded={bomOpen} onClick={()=>setBomOpen(!bomOpen)}>BOM 草稿{exceptions>0 && ` · ${exceptions} 列待處理`}</button>}
+      {!!configs.length && pkg && (frozen ?
+        <button type="button" className="ghost-button" aria-expanded={bomOpen} onClick={()=>setBomOpen(!bomOpen)}>BOM 工作圖</button> :
+        <><Link className="ghost-button" href={workspaceHref}>BOM 工作圖{configs.length===1 && firstRowCount!==undefined && ` · ${firstRowCount} 項`}</Link>
+          {exceptions>0 && <Link className="ghost-button" href={"/numbering/assembly-boms/workspace?"+attentionParams}>{exceptions} 項待處理</Link>}</>)}
     </div>
     {error && <p role="alert">{error}</p>}
-    {progress!==null && <p role="status">{progress===100?"正在驗證 ZIP":`正在上傳 ${progress}%`}</p>}
+    {progress!==null && <LoadingIndicator>{progress===100?"正在驗證 ZIP":"正在上傳 "+progress+"%"}</LoadingIndicator>}
     {pkg && <div>
-      <p role="status">{pkg.fileName}{!pkg.parserStatus && messages[pkg.status] && " · "+messages[pkg.status]}{mainPath && " · "+mainPath}</p>
+      {ongoing.has(pkg.status) ? <LoadingIndicator>{mainPath || pkg.fileName}{messages[pkg.status] && " · "+messages[pkg.status]}</LoadingIndicator> : <p role="status">{mainPath || pkg.fileName}{!pkg.parserStatus && messages[pkg.status] && " · "+messages[pkg.status]}</p>}
+      <small title={pkg.fileName}>檔案以 ZIP 組立包保存，供參照檢查與 BOM 解析。</small>
+      {pkg.queueNotice && <p role="status">{pkg.queueNotice} <a href="/settings/windows-service">查看解析服務</a></p>}
       {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
       {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
+      {pkg.status==="blocked" && editable && <button type="button" className="secondary-button" disabled={busy}
+        onClick={()=>select({retryAnalysis:true})}>重新解析</button>}
       {pkg.status==="uploading" && editable && !busy && <button type="button" className="ghost-button"
         onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE"}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
@@ -159,7 +178,7 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
         const details=Array.from(new Set(group.map(item=>`${item.parentPath??item.parentKey} · ${diagnostics[item.code]??item.code}`)));
         return <li key={key}>{details.length===1?label:<details><summary>{label}</summary><ul>{details.map(line=><li key={line}>{line}</li>)}</ul></details>}</li>;
       })}</ul>}
-      {bomOpen && configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion} url={url(pkg)+"/bom"} configurations={configs} editable={editable} mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} onSaved={()=>setDraftRevision(value=>value+1)}/>}
+      {bomOpen && configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion} url={url(pkg)+"/bom"} configurations={configs} editable={editable} mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph onSaved={()=>setDraftRevision(value=>value+1)}/>}
     </div>}
   </section>;
 }

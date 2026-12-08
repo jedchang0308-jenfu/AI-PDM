@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { LoadingIndicator } from "@/components/loading-indicator";
 import { Plus, UploadCloud } from "lucide-react";
 import { droppedDrawingFiles, selectedDrawingFiles, type DrawingUploadFile } from "@/lib/drawing-upload-files";
 import { prepareDrawingUpload, type PreparedDrawingUpload } from "@/lib/drawing-upload-archive";
@@ -48,12 +49,12 @@ export function DrawingWorkspaceUpload(props: Props) {
   }
   async function run(current: Plan, selectedDrawing: string, selectedPart: string) {
     if (props.disabled || pending.current) return;
-    pending.current = true; setBusy(true); setError(""); callbacks.current.onPackageBusy(true);
+    pending.current = true; setBusy(true); setError(""); setPreparing("正在準備上傳…"); callbacks.current.onPackageBusy(true);
     const list = [...current.files, ...current.drawingChoices.filter(item => item.path === selectedDrawing), ...current.partChoices.filter(item => item.path === selectedPart)];
     let begun = false, failed = false;
     const update = (task: Task) => { if (mounted.current) setTasks(rows => [...rows.filter(row => row.id !== task.id), task]); };
     try {
-      await callbacks.current.onBegin(); begun = true;
+      await callbacks.current.onBegin(); begun = true; setPreparing("");
       if (current.archive && !completed.current.has(current.id)) {
         const task = { id: current.id, label: `組立檔案 · ${current.fileCount} 個檔案`, state: "uploading" as const };
         update(task);
@@ -73,9 +74,9 @@ export function DrawingWorkspaceUpload(props: Props) {
       if (!failed) { setPlan(null); setTasks([]); callbacks.current.onPendingChange(false); }
     } catch (reason) { setError(reason instanceof Error ? reason.message : "上傳未完成，請重試。"); }
     finally {
-      try { if (begun) await callbacks.current.onComplete(); }
+      try { if (begun) { setPreparing("正在更新本版檔案狀態…"); await callbacks.current.onComplete(); } }
       catch { if (mounted.current) setError("檔案已上傳，但無法更新畫面，請重新載入。"); }
-      finally { callbacks.current.onPackageBusy(false); pending.current = false; if (mounted.current) setBusy(false); }
+      finally { callbacks.current.onPackageBusy(false); pending.current = false; if (mounted.current) { setBusy(false); setPreparing(""); } }
     }
   }
   useEffect(() => {
@@ -91,12 +92,12 @@ export function DrawingWorkspaceUpload(props: Props) {
       <span>{props.compact ? <><span>加入其他檔案</span><small>可以選擇檔案，也可以一次拖曳多個檔案上傳</small></> : "拖入檔案或資料夾，或點此選取"}{!props.compact && <small>ZIP／CAD／PDF</small>}</span>
     </button>
     <input id={props.inputId} ref={input} type="file" hidden multiple aria-label="加入本版檔案" onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; if (files.length) void accept(Promise.resolve().then(() => selectedDrawingFiles(files))); }} />
-    {preparing && <p role="status">{preparing}</p>}
+    {preparing && <LoadingIndicator>{preparing}</LoadingIndicator>}
     {plan && !busy && !tasks.length && !error && <div className={styles.choices}>
       {plan.drawingChoices.length > 1 && <label>選擇 2D 主檔<select value={drawing} onChange={event => setDrawing(event.target.value)}><option value="">請選擇</option>{plan.drawingChoices.map(item => <option key={item.path} value={item.path}>{item.path}</option>)}</select></label>}
       {plan.partChoices.length > 1 && <label>選擇 3D 主檔<select value={part} onChange={event => setPart(event.target.value)}><option value="">請選擇</option>{plan.partChoices.map(item => <option key={item.path} value={item.path}>{item.path}</option>)}</select></label>}
     </div>}
-    {tasks.length > 0 && <ul className={styles.progress} aria-label="檔案上傳進度">{tasks.map(task => <li key={task.id}><span>{task.label}</span><span>{task.state === "done" ? "已完成" : task.state === "failed" ? task.error : task.progress === undefined ? "傳輸中…" : `傳輸中 ${task.progress}%`}</span></li>)}</ul>}
+    {tasks.length > 0 && <ul className={styles.progress} aria-label="檔案上傳進度">{tasks.map(task => <li key={task.id}><span>{task.label}</span><span>{task.state === "done" ? "已完成" : task.state === "failed" ? task.error : <LoadingIndicator>{task.progress === undefined ? "傳輸中…" : "傳輸中 " + task.progress + "%"}</LoadingIndicator>}</span></li>)}</ul>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {!busy && plan && (error || tasks.some(task => task.state === "failed")) && <button type="button" className="secondary-button" onClick={() => void run(plan, drawing, part)}>重試未完成項目</button>}
     {!busy && (error || plan) && <div className={styles.actions}><button type="button" className="ghost-button" onClick={() => { setPlan(null); setTasks([]); setError(""); callbacks.current.onPendingChange(false); }}>關閉</button></div>}

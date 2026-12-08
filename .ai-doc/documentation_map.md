@@ -3,6 +3,7 @@
 - 登入期間重用權限與工作階段撤銷：[任務入口](dev_task.md#pdm-session-revocation) · [開發契約](specs/DEV-121-target-authorization-boundary.md#pdm-session-revocation)。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
+- 獨立 BOM 工作台、組立工作圖與重新上傳的用量處理：[開發規格](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md)。
 - PNG 簡易預覽、選配 PDF 辨識與正式版檔案門檻（DEV-130） [任務入口](dev_task.md#dev-130-png-preview-optional-pdf-formal-file-gate) · [開發契約](specs/DEV-130-png-preview-optional-pdf-formal-file-gate.md)
 - 建圖面與建料件的共用領號流程（DEV-133） [任務入口](dev_task.md#dev-133-contextual-drawing-part-numbering) · [開發契約](specs/DEV-133-contextual-drawing-part-numbering.md)
 - 研發提前領料號與正式圖料同批發布（DEV-132） [任務入口](dev_task.md#dev-132-rd-part-number-batch-formal-release) · [開發契約](specs/DEV-132-rd-part-number-batch-formal-release.md) · [定案 UI](specs/DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)

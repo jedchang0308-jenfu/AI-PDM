@@ -4,6 +4,7 @@ import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-gua
 import type { DrawingWorkRow } from "@/lib/repositories/drawing-revision-work-async-repository";
 import { readAssemblyPackage, readAssemblyAnalysis, assemblyJson, assemblyError, type AssemblyPackageRow, requireAssemblyBytesCapabilities, assemblyDownloadResponse } from "@/lib/drawing-assembly-package";
 import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
+import type { BomComparison } from "@/lib/assembly-bom-comparison";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
 import type { AssemblyStoredObject } from "@/lib/assembly-storage";
 import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
@@ -42,7 +43,8 @@ export async function currentAssemblySubmission(client:AsyncDatabaseClient,work:
   const primary=await client.queryOne<{content_hash:string;source_file_asset_id:string}>(`SELECT asset.content_hash,file.source_file_asset_id FROM drawing_revision_work_files binding JOIN drawing_revision_files file ON file.id=binding.file_binding_id JOIN file_assets asset ON asset.id=file.source_file_asset_id WHERE binding.work_id=:workId AND file.id=:bindingId AND file.company_id=:companyId AND file.drawing_revision_id=:revisionId AND file.role='cad_3d' AND file.is_primary=1 AND file.removed_at IS NULL AND asset.deleted_at IS NULL`,{workId:work.id,companyId:work.company_id,revisionId:work.revision_id,bindingId:pkg.primary_binding_id});
   if(!primary || primary.source_file_asset_id!==pkg.primary_asset_id || primary.content_hash!==main.sha256) return reject();
   const overrides=assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis.overrides_json,{});
-  const bom=Object.fromEntries(configs.map(name=>[name,assemblyBomProjection(result,overrides,name)!]));
+  const comparison=assemblyJson<BomComparison|null>(analysis.comparison_json,null);
+  const bom=Object.fromEntries(configs.map(name=>[name,assemblyBomProjection(result,overrides,name,comparison)!]));
   const references=configs.map(name=>({name,references:result.configurations.find(value=>value.name===name)!.references}));
   return {version:1,packageId:pkg.id,workId:work.id,revisionId:work.revision_id,fileName:pkg.file_name,byteSize:Number(pkg.byte_size),archiveSha256:pkg.archive_sha256!,storageObject:object,mainEntryKey:pkg.main_entry_key,mainRelativePath:main.relativePath,selectionVersion:Number(pkg.selection_version),primaryBindingId:pkg.primary_binding_id,primaryAssetId:pkg.primary_asset_id,deliveryConfigurations:configs,referenceDigest:digest(references),result,bom};
 }
@@ -103,8 +105,9 @@ export async function assemblyFrozenResponse(client:AsyncDatabaseClient,verified
   }
   const bom=snapshot.bom[configuration];if(!bom) assemblyError("指定組態不存在",404);
   const denied=await authorizeDynamicResourceCapabilityInSnapshot(client,verified,["part"],"view");
-  const rows=denied?bom.rows.map(({partId:_id,partNumber:_number,...row})=>row):bom.rows;
-  return ()=>Promise.resolve(Response.json({data:{packageId:snapshot.packageId,configuration,rows,readOnly:true}},{headers:{"cache-control":"private, no-store"}}));
+  const rows=denied?bom.rows.map(({partId:_id,partNumber:_number,partRecordStatus:_status,...row})=>row):bom.rows;
+  return ()=>Promise.resolve(Response.json({data:{packageId:snapshot.packageId,configuration,rows,readOnly:true,
+    references:snapshot.result.configurations.find(config=>config.name===configuration)?.references??null}},{headers:{"cache-control":"private, no-store"}}));
 }
 export function assemblyFrozenSummary(snapshot:AssemblyReviewSnapshot) {
   return {data:{packageId:snapshot.packageId,fileName:snapshot.fileName,byteSize:snapshot.byteSize,archiveSha256:snapshot.archiveSha256,

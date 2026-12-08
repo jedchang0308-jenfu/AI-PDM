@@ -4,6 +4,7 @@ import { assemblyResultDigest } from "@/lib/assembly-analysis-result";
 import { assemblyJson,readAssemblyAnalysis,type AssemblyPackageRow,type AssemblyAnalysisRow } from "@/lib/drawing-assembly-records";
 import { projectAssemblyAnalysisResult } from "@/lib/drawing-assembly-bom";
 import { isSupportedAssemblyParserVersion } from "@/lib/assembly-parser-version";
+import { reconcileAssemblyBomSource } from "@/lib/assembly-bom-comparison";
 export type AssemblyRawCache = {parserVersion:string|null;mainEntryKey:string|null;configurationNames:string[];configurations:AssemblyAnalysisResult["configurations"]};
 /** Cache identity includes immutable archive, selected main and exact parser version. */
 export async function readAssemblyRawCache(client:AsyncDatabaseClient,pkg:AssemblyPackageRow,parserVersion?:string):Promise<AssemblyRawCache> {
@@ -37,7 +38,9 @@ export async function deriveAssemblySelectionFromCache(client:AsyncDatabaseClien
   if(!cache.parserVersion || selected.some(name=>!cache.configurations.some(config=>config.name===name)))return false;
   const raw:AssemblyAnalysisResult={version:1,parserVersion:cache.parserVersion,status:"complete",mainEntryKey:pkg.main_entry_key,mainCandidates:[pkg.main_entry_key],configurationNames:cache.configurationNames,configurations:selected.map(name=>cache.configurations.find(config=>config.name===name)!)};
   const projected=await projectAssemblyAnalysisResult(client,pkg,raw);
+  await reconcileAssemblyBomSource(client,pkg,projected);
+  const reconciled=await readAssemblyAnalysis(client,pkg);
   // Row keys are source-bound. Unrelated manual edits never become raw CAD data.
-  await client.execute(`UPDATE drawing_assembly_analysis SET status='complete',raw_result_json=:raw,result_json=:projected,result_digest=:digest,parser_version=:parser,overrides_json=:overrides,draft_version=:draftVersion,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND status='queued'`,{id:current.id,raw:JSON.stringify(raw),projected:JSON.stringify(projected),digest:assemblyResultDigest(raw),parser:raw.parserVersion,overrides:JSON.stringify(relevant),draftVersion:Number(previous?.draft_version??1)});
+  await client.execute(`UPDATE drawing_assembly_analysis SET status='complete',raw_result_json=:raw,result_json=:projected,result_digest=:digest,parser_version=:parser,overrides_json=:overrides,draft_version=:draftVersion,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND status='queued'`,{id:current.id,raw:JSON.stringify(raw),projected:JSON.stringify(projected),digest:assemblyResultDigest(raw),parser:raw.parserVersion,overrides:reconciled?.overrides_json??JSON.stringify(relevant),draftVersion:Number(previous?.draft_version??1)});
   return true;
 }

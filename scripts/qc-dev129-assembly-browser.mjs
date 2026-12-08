@@ -13,7 +13,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 // The test caller dispatches the real work routes in its isolated PostgreSQL fixture.
 // Only this loopback origin and this one file panel are exposed to the browser.
 export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workId="work",fileName="UJoint-browser.zip",receivedArchivePath=null,afterUpload=null,
-  inputDirectory=null,inputFiles=null,canonical=false}={}) {
+  inputDirectory=null,inputFiles=null,canonical=false,bomWorkspace=null}={}) {
   const root = process.cwd();
   const tempBase = path.join(root, ".tmp");
   await fs.mkdir(tempBase, {recursive:true});
@@ -28,7 +28,8 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     const unified=Boolean(inputDirectory || inputFiles || canonical);
     const navigation=path.join(dir,"navigation.ts");
     await fs.writeFile(navigation,'const router={push:(href:string)=>{(window as any).__navigation=href}};export const useRouter=()=>router;export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);');
-    if(canonical) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace workId="${workId}"/>);`);
+    if(bomWorkspace) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomDraft}from"@/components/drawing-assembly-bom-draft";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<div style={{height:"90vh",display:"flex",flexDirection:"column"}}><AssemblyBomDraft url=${JSON.stringify(base+"/"+bomWorkspace.packageId+"/bom")} configurations={["Default"]} editable graph mainLabel="Fixture assembly"/></div>);`);
+    else if(canonical) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace workId="${workId}"/>);`);
     else
     await fs.writeFile(entry,`import React from "react"; import { createRoot } from "react-dom/client";
       import { DrawingAssemblyPackagePanel } from "@/components/drawing-assembly-package-panel";
@@ -42,6 +43,15 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     await build({configFile:false,root,logLevel:"error",define:{"process.env.NODE_ENV":JSON.stringify("development")},
       oxc:{jsx:{runtime:"automatic"}}, resolve:{alias:{"@":path.join(root,"src"),"next/navigation":navigation}},
       build:{outDir:output,emptyOutDir:false,lib:{entry,name:"Dev129Panel",formats:["iife"],fileName:()=>"panel.js"}}});
+    if(afterUpload) {
+      const permissionFixture=path.join(dir,"permissions.ts");
+      await fs.writeFile(permissionFixture,'export const usePdmPermissions=()=>({allowsAction:()=>true});');
+      const workspaceEntry=path.join(dir,"workspace.tsx");
+      await fs.writeFile(workspaceEntry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomWorkspace}from"@/components/assembly-bom-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";const query=new URLSearchParams(location.search);createRoot(document.getElementById("app")).render(<AssemblyBomWorkspace workId="${workId}" packageId={query.get("packageId")||""} initialConfiguration={query.get("configuration")||""} focusAttention={false} returnTo="/" />);`);
+      await build({configFile:false,root,logLevel:"error",define:{"process.env.NODE_ENV":JSON.stringify("development")},
+        oxc:{jsx:{runtime:"automatic"}},resolve:{alias:{"@/components/pdm-permission-provider":permissionFixture,"@":path.join(root,"src"),"next/navigation":navigation}},
+        build:{outDir:output,emptyOutDir:false,lib:{entry:workspaceEntry,name:"Dev129Workspace",formats:["iife"],fileName:()=>"workspace.js"}}});
+    }
     const code = await fs.readFile(path.join(output,"panel.js"));
     const css=(await fs.readdir(output)).filter(name=>name.endsWith(".css"));
     const edge = process.platform==="win32" ? path.join(process.env["ProgramFiles(x86)"] || "C:/Program Files (x86)","Microsoft/Edge/Application/msedge.exe") : null;
@@ -52,11 +62,13 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     server=createServer(async(req,res)=>{
       try {
         const url=new URL(req.url,"http://127.0.0.1:"+server.address().port);
-        if(url.pathname==="/") {
+        if(url.pathname==="/" || url.pathname==="/numbering/assembly-boms/workspace") {
           res.writeHead(200,{"content-type":"text/html; charset=utf-8"});
-          return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'+css.map(name=>`<link rel="stylesheet" href="/${name}">`).join("")+'<div id="app"></div><script>window.process={env:{NODE_ENV:"development"},browser:true,nextTick:queueMicrotask}</script><script src="/panel.js"></script></html>');
+          const script=url.pathname==="/"?"panel.js":"workspace.js";
+          return res.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'+css.map(name=>`<link rel="stylesheet" href="/${name}">`).join("")+'<div id="app"></div><script>window.process={env:{NODE_ENV:"development"},browser:true,nextTick:queueMicrotask}</script><script src="/'+script+'"></script></html>');
         }
         if(url.pathname==="/panel.js") {res.writeHead(200,{"content-type":"application/javascript"});return res.end(code);}
+        if(url.pathname==="/workspace.js" && afterUpload) {res.writeHead(200,{"content-type":"application/javascript"});return res.end(await fs.readFile(path.join(output,"workspace.js")));}
         if(css.includes(url.pathname.slice(1))){res.writeHead(200,{"content-type":"text/css"});return res.end(await fs.readFile(path.join(output,url.pathname.slice(1))));}
         if(!url.pathname.startsWith(canonical?base.replace(/\/assembly-packages$/u,""):base)) {res.writeHead(404,{"content-type":"application/json"}); return res.end('{}');}
         const method=req.method;
@@ -75,6 +87,18 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     await new Promise((resolve,reject)=>server.once("error",reject).listen(0,"127.0.0.1",resolve));
     console.log(JSON.stringify({purpose:"DEV-129 Edge file panel with isolated work routes",port:server.address().port,ownerPid:process.pid,cleanup:"close server and browser at fixture exit"}));
     await page.goto("http://127.0.0.1:"+server.address().port);
+    if(bomWorkspace) {
+      await page.locator("[data-select]").first().click();
+      await page.getByRole("textbox",{name:"用量",exact:true}).fill("7");
+      await page.getByRole("button",{name:"儲存用量",exact:true}).click();
+      await page.getByRole("button",{name:"儲存用量",exact:true}).waitFor({state:"visible"});
+      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 EA"));
+      await page.reload();
+      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 EA"));
+      assert.deepEqual(pageErrors,[]);
+      return {scope:"BOM shared editor and real work GET/PATCH, isolated PostgreSQL, fixture Principal",
+        adoptedQuantity:"7",reloadRetained:true,browser:await browser.version()};
+    }
     let expectedFileName=fileName;
     if(canonical && (inputFiles || inputDirectory)) {
       const snapshot=await dispatch(new Request("http://localhost"+base.replace(/\/assembly-packages$/u,""),{headers:{"x-fixture-principal":"fixture"}}));
@@ -95,7 +119,7 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     } catch(error) {
       throw new Error(JSON.stringify({message:error.message,pageErrors,calls,pageText:(await page.locator("body").innerText()).slice(0,800)}));
     }
-    try {await page.getByRole("status").filter({hasText:`${expectedFileName} · 等待 Windows 解析`}).waitFor();}
+    try {await page.getByRole("status").filter({hasText:"等待 Windows 解析"}).waitFor();}
     catch(error){throw new Error(JSON.stringify({message:error.message,pageErrors,calls,pageText:(await page.locator("body").innerText()).slice(-1600)}));}
     const downloading=page.waitForEvent("download");
     await page.getByRole("link",{name:"下載組立包"}).click();

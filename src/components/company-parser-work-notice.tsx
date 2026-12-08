@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { LoadingIndicator } from "@/components/loading-indicator";
 import { companyParserMessages, type CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
 export function CompanyParserWorkNotice({ status, onRefresh }: { status: CompanyParserWorkStatus; onRefresh: () => void }) {
@@ -17,7 +18,7 @@ export function CompanyParserWorkNotice({ status, onRefresh }: { status: Company
     }
   }
   return <div className="canonical-note">
-    <p role="status">{message}</p>
+    <LoadingIndicator>{message}</LoadingIndicator>
     <span>最後連線：{lastSeen}</span>{" "}
     <button type="button" className="link-button" onClick={onRefresh}>查看狀態</button>
     <details><summary>除錯摘要</summary><pre>{summary}</pre>
