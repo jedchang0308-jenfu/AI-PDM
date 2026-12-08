@@ -24,7 +24,7 @@ const taskRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aipdm-dev121-precision-'
 process.env.PDM_DATA_DIR = path.join(taskRoot, 'data');
 process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'repository');
 const admin = new pg.Client({ connectionString: baseUrl.toString() });
-const roles = ['jenfu_ai_pdm_migrator', 'jenfu_ai_pdm_runtime'];
+const roles = ['jenfu_ai_pdm_migrator', 'jenfu_ai_pdm_runtime', 'jenfu_orgmaster_migrator', 'jenfu_orgmaster_runtime'];
 const createdRoles = [];
 const checks = [];
 const sourceProof = [];
@@ -160,6 +160,10 @@ try {
   const source076 = fs.readFileSync(path.join(root, path076), 'utf8').replaceAll('\r\n', '\n');
   await database.query(source076);
   sourceProof.push({ path: path076, sourceSha256: sha(source076), scope: 'complete unchanged migration in disposable fixture' });
+  const path113 = 'db/postgres/113_dev121_principal_login_state.sql';
+  const source113 = fs.readFileSync(path.join(root,path113),'utf8').replaceAll('\r\n','\n');
+  await database.query(source113);
+  sourceProof.push({ path:path113,sourceSha256:sha(source113),scope:'complete current login-state contract in disposable fixture' });
   const path071 = 'db/postgres/071_dev121_principal_account_owner_no_cutover.sql';
   const source071 = fs.readFileSync(path.join(root,path071),'utf8').replaceAll('\r\n','\n');
   const lifecycleMarker = 'CREATE OR REPLACE FUNCTION ai_pdm_core.update_principal_account_lifecycle_v1(';

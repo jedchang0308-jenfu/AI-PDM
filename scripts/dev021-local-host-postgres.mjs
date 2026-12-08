@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -34,6 +34,7 @@ try {
   await owner.query(`CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
     CREATE ROLE jenfu_ai_pdm_runtime LOGIN;
     CREATE ROLE jenfu_platform_runtime NOLOGIN; CREATE ROLE jenfu_orgmaster_runtime NOLOGIN;
+    CREATE ROLE jenfu_orgmaster_migrator NOLOGIN;
     CREATE ROLE jenfu_r1_verifier NOLOGIN;`)
   await installDev127ConsumerFixture(owner,{installConsumer:false})
   await owner.query(`ALTER TABLE ai_pdm_core.users ADD COLUMN display_name text,ADD COLUMN email text,
@@ -58,6 +59,8 @@ try {
   await owner.query(manager.slice(manager.indexOf('CREATE FUNCTION ai_pdm_core.lock_role_policy_catalog_v1'),
     manager.indexOf('CREATE FUNCTION ai_pdm_core.role_policy_lock_apply_snapshot_v1')))
   await owner.query('GRANT EXECUTE ON FUNCTION ai_pdm_core.require_role_policy_session_manager_v1(text,text,text,text) TO jenfu_ai_pdm_runtime')
+  await owner.query('CREATE TABLE ai_pdm_core.principal_identity_cutovers(principal_id text PRIMARY KEY); ALTER TABLE ai_pdm_core.principal_identity_cutovers OWNER TO jenfu_ai_pdm_migrator')
+  await owner.query(readFileSync(new URL('../db/postgres/113_dev121_principal_login_state.sql',import.meta.url),'utf8'))
   const installed=spawnSync(process.execPath,['scripts/install-local-host-people.mjs'],{encoding:'utf8',windowsHide:true,
     env:{...process.env,PDM_LOCAL_HOST_INSTALL_URL:`postgresql://postgres@127.0.0.1:${port}/jenfu_local_dev021_component`}})
   assert.equal(installed.status,0,installed.stderr)
@@ -122,6 +125,7 @@ try {
   await admin?.end()
   if(started) run('pg_ctl',['-D',data,'-m','fast','-w','stop'])
   const evidence={checks,clusterStopped:true,taskDirectory:temporary}
+  mkdirSync('.tmp',{recursive:true})
   writeFileSync('.tmp/dev021-postgres-component-result.json',JSON.stringify(evidence,null,2))
   if(!temporary.startsWith(join(tmpdir(),'pdm-dev021-'))) throw new Error('CLEANUP_TARGET_INVALID')
   rmSync(temporary,{recursive:true,force:true})

@@ -158,6 +158,8 @@ try {
   await admin.query(`
     CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
     CREATE ROLE jenfu_ai_pdm_runtime NOLOGIN;
+    CREATE ROLE jenfu_orgmaster_migrator NOLOGIN;
+    CREATE ROLE jenfu_orgmaster_runtime NOLOGIN;
     CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
     CREATE SCHEMA ai_pdm_contract AUTHORIZATION jenfu_ai_pdm_migrator;
     CREATE SCHEMA orgmaster_contract;
@@ -259,6 +261,7 @@ try {
     'db/postgres/083_dev121_authorized_first_login_account.sql'), 'utf8')
   await admin.query(migration)
   await admin.query(fs.readFileSync(path.join(root, 'db/postgres/104_dev121_principal_session_revocation.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(root, 'db/postgres/113_dev121_principal_login_state.sql'), 'utf8'))
 
   await check('snapshot provisioning returns the same scoped V6 source and rejects mismatched identity or scope', async () => {
     const input = { ...fixture('snapshot-login'), publishedAt: '2026-10-08T12:34:56.123456Z' }
