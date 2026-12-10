@@ -48,10 +48,16 @@ if (scripts["dev"] !== "npm run dev:local") {
 if (scripts["dev:local"] !== "node scripts/dev-local-entry.mjs") {
   failures.push("package.json scripts.dev:local must use the solo/joint dispatcher");
 }
-for (const args of [[], ["--status"], ["--stop"], ["--no-browser"]]) {
+for (const [args, action, nativeArgs] of [
+  [[], "start", ["--standalone"]],
+  [["--status"], "status", ["--standalone"]],
+  [["--stop"], "stop", ["--standalone"]],
+  [["--no-browser"], "start", ["--standalone", "--no-browser"]],
+]) {
   const invocation = resolveDevLocalInvocation(args);
-  if (invocation.entry !== "../local-sandbox-client.mjs" || JSON.stringify(invocation.args) !== JSON.stringify(args)) {
-    failures.push("no-mode dispatcher must preserve the legacy daily controller and exact arguments");
+  if (invocation.mode !== "solo" || invocation.action !== action ||
+    invocation.entry !== "../local-host.mjs" || JSON.stringify(invocation.args) !== JSON.stringify(nativeArgs)) {
+    failures.push("no-mode dispatcher must select native solo and preserve the requested managed action");
   }
 }
 for (const [mode, flag] of [["solo", "--standalone"], ["joint", "--integrated"]]) {
