@@ -4,12 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { createHash } from 'node:crypto';
 
-async function exercise(mode) {
+async function exercise(mode, context) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'aipdm-dev125-worker-'));
   const previousProgramData = process.env.ProgramData;
   const previousFetch = globalThis.fetch;
   const calls = [];
+  const nativeCalls = [];
+  const reasons = [];
+  const source = Buffer.from('controlled native source');
+  const nativeMode = ['source-tampered', 'native-timeout', 'native-output-limit', 'completion-readback', 'completion-readback-mismatch'].includes(mode);
+  let nativeChild;
+  let completedPayload;
   let stopped = false;
   let credentialReads = 0;
   let probePolls = 0;
@@ -18,7 +29,8 @@ async function exercise(mode) {
   const arrivals = { queued: [16_000, 36_000, 61_000], 'permission-restored': [30_000, 44_000] }[mode] ?? [];
   let claimed = 0;
   const credential = { baseUrl: 'https://pdm.example', token: 'synthetic-device-token' };
-  const leaseBasis = { companyId: 'company-one', sourceFileAssetId: 'asset-one', sourceContentHash: 'a'.repeat(64),
+  const leaseBasis = { companyId: 'company-one', sourceFileAssetId: 'asset-one',
+    sourceContentHash: nativeMode ? createHash('sha256').update(source).digest('hex') : 'a'.repeat(64),
     attemptCount: 1, lockedAt: '2026-10-28T00:00:00.000Z' };
   try {
     const stagedService = path.join(temporary, 'install', 'service');
@@ -30,7 +42,41 @@ async function exercise(mode) {
       path.join(stagedService, 'solidworks-metadata-field-aliases.json'));
     process.stdout.write(`${JSON.stringify({runtimeDeclaration:{project:process.cwd(),purpose:'isolated installed-worker request ordering',port:null,owningProcessTree:'node --test -> staged Windows worker module',PDM_DATA_DIR:temporary,PDM_REPOSITORY_DIR:temporary,mutationScope:temporary,cleanupCondition:'restore fetch/environment and remove exact test root'}})}\n`);
     process.env.ProgramData = temporary;
+    if (nativeMode) {
+      // Mock only the OS process boundary. The staged production worker still
+      // performs download integrity, native limits and completion readback.
+      context.mock.method(childProcess, 'spawn', (executable, args) => {
+        nativeCalls.push({ executable: path.basename(executable), args });
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.pid = 12345;
+        if (path.basename(executable) === 'taskkill.exe') {
+          queueMicrotask(() => nativeChild.emit('close', 1));
+          return child;
+        }
+        nativeChild = child;
+        queueMicrotask(async () => {
+          try {
+            if (mode === 'native-timeout') {
+              context.mock.timers.tick(300_000);
+              return;
+            }
+            if (mode === 'native-output-limit') child.stdout.write(Buffer.alloc(4_000_001, 32));
+            else {
+              await fs.writeFile(args[1], Buffer.from('controlled preview output'));
+              child.stdout.write('{}');
+            }
+            child.emit('close', 0);
+          } catch (error) { child.emit('error', error); }
+        });
+        return child;
+      });
+      syncBuiltinESMExports();
+      if (mode === 'native-timeout') context.mock.timers.enable({ apis: ['setTimeout'] });
+    }
     const { runWindowsWorker } = await import(pathToFileURL(path.join(stagedService, 'worker.mjs')).href);
+    const { canonicalDigest } = await import(pathToFileURL(path.join(stagedService, 'metadata-mapper.mjs')).href);
     globalThis.fetch = async (address, init) => {
       const url = new URL(address);
       calls.push({ at: clock, path: url.pathname, query: url.searchParams, headers: init.headers,
@@ -82,9 +128,24 @@ async function exercise(mode) {
       }
       // Stop before a native executable or CAD write. This test proves request
       // ordering and lease propagation; native processing has separate evidence.
-      if (url.pathname === '/api/preview-jobs/job-one/content') return new Response(null, { status: 409 });
+      if (url.pathname === '/api/preview-jobs/job-one/content') {
+        if (nativeMode) return new Response(mode === 'source-tampered' ? Buffer.from('changed source') : source);
+        return new Response(null, { status: 409 });
+      }
       if (url.pathname === '/api/recognition-jobs/session-one/sources/source-one/content') return new Response(null, { status: 409 });
-      if (url.pathname === '/api/preview-jobs/job-one/complete') { stopped = true; return Response.json({ ok: true }); }
+      if (url.pathname === '/api/preview-jobs/job-one/complete') {
+        stopped = true;
+        completedPayload = JSON.parse(init.body);
+        if (mode.startsWith('completion-readback')) throw new Error('controlled lost completion acknowledgement');
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === '/api/windows-service/jobs/preview/job-one') {
+        const { leaseProtocolVersion: _protocol, ...payload } = completedPayload;
+        return Response.json({ status: payload.status, completion: {
+          workerId: mode === 'completion-readback-mismatch' ? 'other-device' : payload.workerId,
+          resultDigest: canonicalDigest(payload),
+        } });
+      }
       if (url.pathname === '/api/recognition-jobs/session-one/complete') { stopped = true; return Response.json({ ok: true }); }
       if (url.pathname === '/api/recognition-jobs/session-one/heartbeat') return Response.json({ ok: true });
       if (/^\/api\/recognition-jobs\/queued-\d+\/(heartbeat|complete)$/u.test(url.pathname)) {
@@ -99,13 +160,18 @@ async function exercise(mode) {
           assert.ok(milliseconds > 0 && milliseconds <= 5_000);
           clock += milliseconds;
           if (clock >= end) stopped = true;
-        }, log() {} });
+        }, log(_event, details) { reasons.push(details.reason); } });
     } catch (caught) {
       if (mode !== 'key-denied') throw caught;
       error = caught;
     }
-    return { calls, leaseBasis, error, probePolls };
+    return { calls, leaseBasis, error, probePolls, nativeCalls, reasons };
   } finally {
+    if (nativeMode) {
+      context.mock.restoreAll();
+      syncBuiltinESMExports();
+      if (mode === 'native-timeout') context.mock.timers.reset();
+    }
     globalThis.fetch = previousFetch;
     if (previousProgramData === undefined) delete process.env.ProgramData;
     else process.env.ProgramData = previousProgramData;
@@ -210,4 +276,44 @@ test('lease denial stops the worker without completing the business job as faile
   const { calls, error } = await exercise('key-denied');
   assert.equal(error?.status, 403);
   assert.equal(calls.some(call => call.path.endsWith('/complete')), false);
+});
+
+for (const [mode, reason] of [
+  ['source-tampered', 'SOURCE_INTEGRITY_MISMATCH'],
+  ['native-timeout', 'NATIVE_PROCESS_TIMEOUT'],
+  ['native-output-limit', 'NATIVE_RESULT_TOO_LARGE'],
+]) {
+  test(`${mode} rejects unsafe native work and reports failure`, { timeout: 15000 }, async context => {
+    const { calls, nativeCalls, reasons } = await exercise(mode, context);
+    assert.deepEqual(reasons, [reason]);
+    const completions = calls.filter(call => call.path.endsWith('/complete'));
+    assert.equal(completions.length, 1);
+    assert.equal(completions[0].body.status, 'failed');
+    if (mode === 'source-tampered') assert.equal(nativeCalls.length, 0);
+    if (mode === 'native-timeout') {
+      const kill = nativeCalls.find(call => call.executable === 'taskkill.exe');
+      assert.ok(kill, 'the timed-out native process tree must be terminated');
+      assert.ok(kill.args.includes('/t'));
+    }
+  });
+}
+
+test('a lost completion acknowledgement is confirmed without resubmitting or rerunning native work', async context => {
+  const { calls, nativeCalls, reasons } = await exercise('completion-readback', context);
+  assert.deepEqual(reasons, []);
+  assert.equal(nativeCalls.length, 1);
+  const completions = calls.filter(call => call.path.endsWith('/complete'));
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0].body.status, 'succeeded');
+  assert.equal(calls.filter(call => call.path === '/api/windows-service/jobs/preview/job-one').length, 1);
+});
+
+test('completion readback from another worker is rejected and retries keep the same payload', { timeout: 15000 }, async context => {
+  const { calls, nativeCalls, reasons } = await exercise('completion-readback-mismatch', context);
+  assert.deepEqual(reasons, ['controlled lost completion acknowledgement']);
+  assert.equal(nativeCalls.length, 1);
+  const completions = calls.filter(call => call.path.endsWith('/complete'));
+  assert.equal(completions.length, 3);
+  assert.deepEqual(completions.map(call => call.body), Array(3).fill(completions[0].body));
+  assert.equal(calls.filter(call => call.path === '/api/windows-service/jobs/preview/job-one').length, 3);
 });
