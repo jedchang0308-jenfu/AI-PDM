@@ -151,16 +151,18 @@ function database(overrides: Record<string, unknown> = {}) {
         principal_id: claims.principalId, pdm_user_id: "profile-one", employee_id: claims.employeeId,
         account_type: "human_privileged", company_id: claims.companyId,
         lifecycle_version: 3, profile_version: 2, account_status: "active",
-        system_role_enabled: true, minimum_assurance: "aal1", session_invalid_before: null
+        system_role_enabled: true, minimum_assurance: "aal1", session_invalid_before: null, login_state: "ACTIVE"
       } : overrides.account;
       if (sql.includes("FROM ai_pdm_core.principal_session_records")) {
+        expect(currentClaims.version).toBe(2);
         expect(params?.sessionIdHash).toBe(hashJenfuPrincipalSessionId(currentClaims.sessionId));
         return overrides.session === undefined ? {
           principal_id: claims.principalId, principal_auth_epoch: 0,
           lifecycle_version: 3, profile_version: 2,
           authenticated_at: new Date(currentClaims.authenticatedAt * 1000),
           issued_at: new Date(currentClaims.issuedAt * 1000),
-          expires_at: new Date(currentClaims.expiresAt * 1000), revoked_at: null,
+          expires_at: currentClaims.expiresAt === null ? null : new Date(currentClaims.expiresAt * 1000), revoked_at: null,
+          session_persistence: "bounded", authorization_valid_until: null,
           assurance_level: currentClaims.assuranceLevel,
           assurance_policy_hash: currentClaims.assurancePolicyHash
         } : overrides.session;
@@ -216,7 +218,7 @@ describe("DEV-121 principal request verification", () => {
         account_type: "human_privileged", company_id: claims.companyId,
         lifecycle_version: 4, profile_version: 2,
         account_status: state === "system_role_disabled" ? "active" : state,
-        system_role_enabled: false, minimum_assurance: "aal1", session_invalid_before: new Date(now * 1000)
+        system_role_enabled: false, minimum_assurance: "aal1", session_invalid_before: new Date(now * 1000), login_state: "DISABLED"
       }, session: { revoked_at: new Date(now * 1000) } });
       const effect = vi.fn(async () => "must_not_run");
       const failure = await withVerifiedJenfuPrincipalRequest({ token, keyRing: ring,

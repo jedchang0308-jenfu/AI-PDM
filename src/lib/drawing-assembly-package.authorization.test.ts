@@ -28,6 +28,8 @@ vi.mock("./repositories/drawing-revision-work-async-repository", () => ({
   DrawingRevisionWorkAsyncRepository: class { readWork = fixture.readWork; assertWorkMutationBasis = fixture.assertBasis; },
 }));
 import { DrawingAssemblyPackageService, requireAssemblyPackageJobAuthority, type AssemblyPackageRow } from "./drawing-assembly-package";
+import { assemblyFrozenResponse, type AssemblyReviewSnapshot } from "./drawing-assembly-review";
+import sharp from "sharp";
 
 let grants: Record<string, { allowed: boolean; roleCode: string | null }>;
 const request = new Request("https://example.test/api/pdm/drawing-revision-works/work/assembly-packages");
@@ -57,6 +59,35 @@ it("keeps workspace view mandatory even when an RD update grant exists", async (
   grants["numbering.workspace.view"].allowed = false;
   await expect(read()).rejects.toMatchObject({ status: 403 });
   expect(fixture.readWork).not.toHaveBeenCalled();
+});
+it("checks native model byte capabilities before reading an assembly thumbnail",async()=>{
+  fixture.bytes.mockResolvedValue(new Response(null,{status:403}));
+  await expect(new DrawingAssemblyPackageService(client).preview("fixture",request,"work","package")).rejects.toMatchObject({status:403});
+  expect(fixture.queryOne).not.toHaveBeenCalled();
+});
+it("does not fall back to another file hash or SW configuration",async()=>{
+  fixture.queryOne.mockImplementation(async(sql:string)=>sql.includes("drawing_assembly_analysis")?
+    {result_json:JSON.stringify({previews:[{entryKey:"part",configuration:"Bent",sourceSha256:"old",png:"invalid"}]})}:
+    {id:"package",work_id:"work",revision_id:"revision",company_id:"company"});
+  for(const params of ["previewHash=new&modelConfiguration=Bent","previewHash=old&modelConfiguration=Flat"]){
+    const response=await new DrawingAssemblyPackageService(client).preview("fixture",new Request("https://example.test?previewEntryKey=part&"+params),"work","package");
+    expect(response.status).toBe(404);
+  }
+});
+it("serves the frozen image without reading the current work or generating a job",async()=>{
+  const png=(await sharp({create:{width:12,height:10,channels:3,background:"red"}}).png().toBuffer()).toString("base64");
+  const snapshot:AssemblyReviewSnapshot={version:1,packageId:"package",workId:"work",revisionId:"old-revision",fileName:"source.zip",byteSize:0,
+    archiveSha256:"archive",storageObject:{provider:"local_repository",key:"snapshot.zip",generation:"1",byteSize:0},mainEntryKey:"main",mainRelativePath:"Main.SLDASM",selectionVersion:1,
+    primaryBindingId:"binding",primaryAssetId:"asset",deliveryConfigurations:["Default"],referenceDigest:"frozen",bom:{},
+    result:{version:1,parserVersion:"solidworks-document-manager.assembly.v3",status:"complete",mainEntryKey:"main",mainCandidates:["main"],configurationNames:["Default"],configurations:[],
+    previews:[{entryKey:"part",configuration:"Bent",sourceSha256:"historical-hash",png}]}};
+  const params=new URLSearchParams({previewEntryKey:"part",modelConfiguration:"Bent",previewHash:"historical-hash"});
+  const deliver=await assemblyFrozenResponse(client,verified,snapshot,"bom","Default",params);
+  const image=await deliver();expect(image.headers.get("content-type")).toBe("image/png");
+  expect((await sharp(Buffer.from(await image.arrayBuffer())).metadata()).width).toBe(12);
+  expect(fixture.queryOne).not.toHaveBeenCalled();
+  params.set("previewHash","current-work-hash");
+  expect((await (await assemblyFrozenResponse(client,verified,snapshot,"bom","Default",params))()).status).toBe(404);
 });
 it("uses the view capability to read somebody else's work even without edit permission", async () => {
   grants["numbering.workspace.update"].allowed = false;
@@ -109,10 +140,10 @@ it("keeps the live initiator authority fence before background work", async () =
 });
 
 it.each([true,false])("refreshes work BOM publication status only with Part view authority (%s)",async allowed=>{
-  const rows=[{rowKey:"row",configuration:"Default",partId:"part",partNumber:"A0054-P01",partRecordStatus:"Draft",disposition:"matched"}];
+  const rows=[{rowKey:"row",configuration:"Default",cadPartNumber:"A0054-P01",partId:"part",partNumber:"A0054-P01",partRecordStatus:"Draft",disposition:"matched"}];
   fixture.queryOne.mockImplementation(async(sql:string)=>sql.includes("drawing_assembly_analysis")?
-    {id:"analysis",draft_version:1,result_json:JSON.stringify({configurations:[{name:"Default",bom:{rows}}]}),overrides_json:"{}"}:
-    {id:"package",work_id:"work",revision_id:"revision",company_id:"company"});
+    {id:"analysis",status:"complete",draft_version:1,result_json:JSON.stringify({configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows}}]}),overrides_json:"{}"}:
+    {id:"package",status:"accepted",work_id:"work",revision_id:"revision",company_id:"company",configurations_json:'["Default"]'});
   fixture.query.mockResolvedValue([{id:"part",record_status:"Released"}]);
   fixture.bytes.mockResolvedValue(allowed?null:new Response(null,{status:403}));
   const result=await new DrawingAssemblyPackageService(client).bom("fixture",request,"work","package","Default");
@@ -126,4 +157,6 @@ it.each([true,false])("refreshes work BOM publication status only with Part view
     expect(fixture.query).not.toHaveBeenCalled();
   }
   expect(rows[0].partRecordStatus).toBe("Draft");
+  const summary=await new DrawingAssemblyPackageService(client).get("fixture",request,"work","package");
+  expect(summary.data?.result?.configurations[0].bom.exceptionCount).toBe(allowed?0:null);
 });

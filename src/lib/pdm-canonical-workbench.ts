@@ -186,6 +186,9 @@ export class PdmCanonicalWorkbenchService {
       return {
         kind: "drawing",
         ...base,
+        assemblyReadSource: record.workId && record.reviewRequestId ? { kind: "review", id: record.reviewRequestId }
+          : record.workId ? { kind: "work", id: record.workId }
+          : record.revisionId ? { kind: "revision", id: record.revisionId } : undefined,
         relationMatrix: matrix,
         history,
         previews,

@@ -52,6 +52,7 @@ type Row = {
   profile_version: number | string;
   account_status: string;
   system_role_enabled: boolean | number;
+  login_state: string;
   minimum_assurance: string;
   session_invalid_before: string | Date | null;
 };
@@ -76,10 +77,11 @@ export class JenfuPrincipalAccountRepository {
         SELECT account.principal_id, account.pdm_user_id, account.employee_id,
                account.account_type, account.company_id, account.lifecycle_version,
                account.profile_version, account.account_status, account.system_role_enabled,
-               account.minimum_assurance, account.session_invalid_before
+               account.minimum_assurance, account.session_invalid_before, admission.login_state
         FROM ai_pdm_core.principal_accounts account
         JOIN ai_pdm_core.users profile ON profile.id = account.pdm_user_id
           AND profile.company_id = account.company_id
+        CROSS JOIN LATERAL ai_pdm_contract.read_principal_login_state_v1(account.principal_id) admission
         WHERE account.principal_id = :principalId
       `, { principalId });
     } catch {
@@ -92,6 +94,7 @@ export class JenfuPrincipalAccountRepository {
       if (row.principal_id !== principalId || !validIdentifier(row.pdm_user_id) || !validIdentifier(row.employee_id) ||
         !validIdentifier(row.company_id) || !["active", "suspended", "expired", "offboarded"].includes(row.account_status) ||
         ![true, false, 1, 0].includes(row.system_role_enabled) ||
+        !["ACTIVE", "DISABLED", "CONFLICT"].includes(row.login_state) ||
         !["human_personal", "human_privileged"].includes(row.account_type) ||
         row.minimum_assurance !== "aal1" ||
         !validVersion(row.lifecycle_version) || !validVersion(row.profile_version) ||
@@ -100,7 +103,8 @@ export class JenfuPrincipalAccountRepository {
       const sessionInvalidBefore = row.session_invalid_before == null ? null : new Date(row.session_invalid_before).toISOString();
       // A validated owner row that denies admission is not a failed dependency.
       // Validate its identity, versions and barrier before classifying inactivity.
-      if (row.account_status !== "active" || row.system_role_enabled === false || row.system_role_enabled === 0) {
+      if (row.login_state === "CONFLICT") throw new JenfuPrincipalAccountError("principal_account_conflict");
+      if (row.login_state !== "ACTIVE") {
         throw new JenfuPrincipalAccountError("principal_account_inactive");
       }
       return {

@@ -28,4 +28,13 @@ describe("DEV133 intent and origin are independent", () => {
     expect(createIntentLabel(drawing)).toBe("建立研發圖面");
     expect(createIntentLabel(part)).toBe("同根號下新增料號");
   });
+  it("returns a BOM-created part to its source node without writing a BOM from the navigation URL", () => {
+    const part: CanonicalNumberingCreateIntent = { scope:"existing_root",content:"part",rootCode:"A0054" };
+    const result={partNumber:{id:"new-part",partNumber:"A0054-P02"}};
+    const destination=createResultDestination(part,result,"/numbering/assembly-boms/workspace?workId=work&packageId=package&node=bolt&configuration=Default");
+    const url=new URL(destination,"https://pdm.local");
+    expect(url.searchParams.get("node")).toBe("bolt");
+    expect(url.searchParams.get("createdPart")).toBe("new-part");
+    expect(createResultDestination(part,result,"https://external.invalid/numbering/assembly-boms/workspace?node=bolt")).toBe("/parts?query=A0054-P02");
+  });
 });

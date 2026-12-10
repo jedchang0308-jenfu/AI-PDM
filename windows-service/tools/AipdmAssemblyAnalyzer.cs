@@ -15,13 +15,17 @@ using System.Web.Script.Serialization;
  * the manifest is rejected and is never opened or used as replacement bytes. */
 internal static class AipdmAssemblyAnalyzer
 {
-    private const string ParserVersion = "solidworks-document-manager.assembly.v2";
+    private const string ParserVersion = "solidworks-document-manager.assembly.v3";
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024, RecursionLimit = 128 };
     internal sealed class Request { public string root { get; set; } public Entry[] entries { get; set; } public string mainEntryKey { get; set; } public string[] deliveryConfigurations { get; set; } }
     internal sealed class Entry { public string entryKey { get; set; } public string relativePath { get; set; } public string sha256 { get; set; } public long byteSize { get; set; } internal string absolutePath; }
     private sealed class Scan
     {
+        internal PreviewCollection Previews;
         internal readonly List<object> Rows = new List<object>();
+        internal readonly List<object> Structure = new List<object>();
+        internal readonly List<object> ExternalReferences = new List<object>();
+        internal readonly List<object> BomIssues = new List<object>();
         internal readonly List<object> Issues = new List<object>();
         internal readonly HashSet<string> Stack = new HashSet<string>(StringComparer.Ordinal);
         internal readonly HashSet<string> ReferenceVisited = new HashSet<string>(StringComparer.Ordinal);
@@ -36,6 +40,31 @@ internal static class AipdmAssemblyAnalyzer
             if (blocked) Blocked = true; else Unknown = true;
         }
     }
+    private sealed class PreviewCollection
+    {
+        internal readonly List<object> Rows = new List<object>();
+        internal readonly HashSet<string> Seen = new HashSet<string>(StringComparer.Ordinal);
+        internal int Bytes;
+        internal void Capture(SolidWorksDocumentManagerRuntime runtime, object configuration, Entry entry, string name)
+        {
+            if (Rows.Count >= 256 || Bytes >= 2097152 || !Seen.Add(entry.entryKey + "\n" + name)) return;
+            try
+            {
+                int error; Array values = runtime.GetConfigurationPreview(configuration, out error) as Array;
+                if (error != 0 || values == null || values.Length < 33 || values.Length > 262144 || Bytes + values.Length > 2097152) return;
+                byte[] bytes = new byte[values.Length]; int index = 0;
+                foreach (object value in values) bytes[index++] = Convert.ToByte(value);
+                if (BitConverter.ToString(bytes, 0, 8) != "89-50-4E-47-0D-0A-1A-0A") return;
+                if (Encoding.ASCII.GetString(bytes, 12, 4) != "IHDR") return;
+                long width = ((long)bytes[16] << 24) | ((long)bytes[17] << 16) | ((long)bytes[18] << 8) | bytes[19];
+                long height = ((long)bytes[20] << 24) | ((long)bytes[21] << 16) | ((long)bytes[22] << 8) | bytes[23];
+                if (width < 1 || height < 1 || width > 2048 || height > 2048) return;
+                Rows.Add(new Dictionary<string, object> { { "entryKey", entry.entryKey }, { "configuration", name }, { "sourceSha256", entry.sha256 }, { "png", Convert.ToBase64String(bytes) } });
+                Bytes += bytes.Length;
+            }
+            catch { /* A missing saved image must not block CAD structure or BOM analysis. */ }
+        }
+    }
     [STAThread]
     private static int Main(string[] args)
     {
@@ -45,7 +74,10 @@ internal static class AipdmAssemblyAnalyzer
             if (args.Length != 1 || !Path.IsPathRooted(args[0])) throw new InvalidDataException("assembly_request_invalid");
             var info = new FileInfo(args[0]); if (!info.Exists || info.Length > 8 * 1024 * 1024) throw new InvalidDataException("assembly_request_invalid");
             Request request = Json.Deserialize<Request>(File.ReadAllText(args[0], Encoding.UTF8));
-            Console.Out.Write(Json.Serialize(Analyze(request)));
+            var result = Analyze(request); string output;
+            try { output = Json.Serialize(result); }
+            catch (InvalidOperationException) { result["previews"] = new object[0]; output = Json.Serialize(result); }
+            Console.Out.Write(output);
             return 0; // A structured blocked/needs_input result is a successfully delivered analysis.
         }
         catch (Exception error)
@@ -185,13 +217,15 @@ internal static class AipdmAssemblyAnalyzer
             runtime.CloseDocument(document); SolidWorksDocumentManagerRuntime.Release(manager); manager = null; SolidWorksDocumentManagerRuntime.Release(document); document = null;
             var configurations = new List<object>(); bool blocked = false, unknown = false;
             var componentOrigins = new Dictionary<string, string>(StringComparer.Ordinal);
+            var previews = new PreviewCollection();
             foreach (string name in selected)
             {
-                Scan scan = new Scan(); scan.ComponentOrigins = componentOrigins; Walk(runtime, app, request, main, name, main.entryKey, main.entryKey, true, false, 0, scan);
-                configurations.Add(new Dictionary<string, object> { { "name", name }, { "references", new Dictionary<string, object> { { "status", scan.Blocked ? "blocked" : scan.Unknown ? "unknown" : "passed" }, { "issues", scan.Issues } } }, { "bom", new Dictionary<string, object> { { "rows", scan.Rows } } } });
+                Scan scan = new Scan(); scan.Previews = previews; scan.ComponentOrigins = componentOrigins; Walk(runtime, app, request, main, name, main.entryKey, main.entryKey, true, false, 0, scan);
+                configurations.Add(new Dictionary<string, object> { { "name", name }, { "structure", new Dictionary<string, object> { { "rows", scan.Structure }, { "externalReferences", scan.ExternalReferences } } }, { "references", new Dictionary<string, object> { { "status", scan.Blocked ? "blocked" : scan.Unknown ? "unknown" : "passed" }, { "issues", scan.Issues } } }, { "bom", new Dictionary<string, object> { { "rows", scan.Rows }, { "issues", scan.BomIssues } } } });
                 blocked |= scan.Blocked; unknown |= scan.Unknown;
             }
-            return Result(blocked ? "blocked" : unknown ? "needs_input" : "complete", main.entryKey, candidates, names, configurations, unknown ? "assembly_native_capability_unverified" : null);
+            var result = Result(blocked ? "blocked" : unknown ? "needs_input" : "complete", main.entryKey, candidates, names, configurations, unknown ? "assembly_native_capability_unverified" : null);
+            result["previews"] = previews.Rows; return result;
         }
         finally
         {
@@ -356,6 +390,7 @@ internal static class AipdmAssemblyAnalyzer
                 bool suppressedComponent;
                 if (componentSuppression.TryGetValue(NativeReferenceKey(references[i]), out suppressedComponent) && suppressedComponent) continue;
                 Entry target = ResolveReference(parent, references[i], request.entries);
+                scan.ExternalReferences.Add(new Dictionary<string, object> { { "parentKey", embeddedIdentity ?? parent.entryKey }, { "parentConfiguration", name }, { "entryKey", target == null ? null : target.entryKey }, { "reference", target == null ? SafeReferenceLabel(references[i]) : target.relativePath }, { "configuration", configurations[i] } });
                 if (target == null) { scan.Issue("assembly_external_reference_outside_package", parent, references[i], true); continue; }
                 string configuration = configurations[i];
                 if (String.IsNullOrWhiteSpace(configuration)) { scan.Issue("assembly_external_reference_configuration_unknown", parent, target.relativePath, false); continue; }
@@ -393,6 +428,7 @@ internal static class AipdmAssemblyAnalyzer
             document = suppliedDocument ?? Open(runtime, app, parent); manager = runtime.GetConfigurationManager(document); int error;
             configuration = runtime.GetConfigurationByName(manager, configurationName, out error);
             if (error != 0 || configuration == null) { scan.Issue("assembly_child_configuration_missing", parent, configurationName, true); return; }
+            if (embeddedIdentity == null && scan.Previews != null) scan.Previews.Capture(runtime, configuration, parent, configurationName);
             CheckExternalReferences(runtime, app, request, document, parent, configurationName, scan, depth, embeddedIdentity, suppliedAssembly);
             if (!(suppliedDocument != null ? suppliedAssembly : String.Equals(Path.GetExtension(parent.relativePath), ".sldasm", StringComparison.OrdinalIgnoreCase))) return;
             Array components = runtime.AssemblyInvoke("ISwDMConfiguration2", configuration, "GetComponents") as Array;
@@ -402,16 +438,20 @@ internal static class AipdmAssemblyAnalyzer
             {
                 object virtualDocument = null;
                 string componentStage = "metadata";
+                string componentReference = "component";
                 try
                 {
                     if (++scan.Count > 50000) { scan.Issue("assembly_graph_limit", parent, configurationName, false); return; }
                     string name = Convert.ToString(runtime.AssemblyProperty("ISwDMComponent11", component, "Name3"));
                     string childConfiguration = Convert.ToString(runtime.AssemblyProperty("ISwDMComponent", component, "ConfigurationName"));
                     string reference = Convert.ToString(runtime.AssemblyProperty("ISwDMComponent6", component, "PathName"));
+                    componentReference = reference;
                     bool suppressed = Convert.ToBoolean(runtime.AssemblyInvoke("ISwDMComponent", component, "IsSuppressed"));
                     bool hidden = Convert.ToBoolean(runtime.AssemblyInvoke("ISwDMComponent", component, "IsHidden"));
                     bool virtualComponent = Convert.ToBoolean(runtime.AssemblyProperty("ISwDMComponent3", component, "IsVirtual"));
-                    int exclusion = Convert.ToInt32(runtime.AssemblyProperty("ISwDMComponent5", component, "ExcludeFromBOM"));
+                    int exclusion = -1;
+                    try { exclusion = Convert.ToInt32(runtime.AssemblyProperty("ISwDMComponent5", component, "ExcludeFromBOM")); }
+                    catch { /* Unknown BOM purpose is reported independently below. */ }
                     int id = Convert.ToInt32(runtime.AssemblyInvoke("ISwDMComponent9", component, "GetID"));
                     string occurrenceKey = occurrence + "/" + id.ToString(CultureInfo.InvariantCulture);
                     if (!occurrenceIds.Add(occurrenceKey)) { scan.Issue("assembly_component_identity_ambiguous", parent, SafeReferenceLabel(name), false); continue; }
@@ -424,6 +464,14 @@ internal static class AipdmAssemblyAnalyzer
                     }
                     bool childIsAssembly = virtualComponent ? Convert.ToInt32(runtime.AssemblyProperty("ISwDMComponent2", component, "DocumentType")) == 2 : child != null && String.Equals(Path.GetExtension(child.relativePath), ".sldasm", StringComparison.OrdinalIgnoreCase);
                     bool excluded = ancestorExcluded || suppressed || exclusion == 1;
+                    var sourceRow = new Dictionary<string, object> {
+                        { "parentKey", occurrence }, { "entryKey", child == null ? null : child.entryKey }, { "occurrenceKey", occurrenceKey },
+                        { "configuration", childConfiguration }, { "componentName", SafeReferenceLabel(name) },
+                        { "quantity", null }, { "unit", null }, { "disposition", "quantity_unknown" },
+                        { "suppressed", suppressed }, { "virtual", virtualComponent },
+                        { "reference", virtualComponent ? SafeReferenceLabel(name) : child == null ? SafeReferenceLabel(reference) : child.relativePath }
+                    };
+                    scan.Structure.Add(sourceRow);
                     int display = 1; Dictionary<string, string> properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     if (!suppressed && child != null)
                     {
@@ -436,7 +484,12 @@ internal static class AipdmAssemblyAnalyzer
                             componentStage = "configuration"; childManager = runtime.GetConfigurationManager(childDocument);
                             childConfig = runtime.GetConfigurationByName(childManager, childConfiguration, out childError);
                             if (childConfig == null || childError != 0) scan.Issue("assembly_child_configuration_missing", parent, reference, true);
-                            else { componentStage = "display"; if (childIsAssembly) display = Convert.ToInt32(runtime.AssemblyProperty("ISwDMConfiguration15", childConfig, "ShowChildComponentsInBOM2")); componentStage = "properties"; ReadProperties(runtime, childDocument, childConfig, properties); }
+                            else {
+                                try { if (childIsAssembly) display = Convert.ToInt32(runtime.AssemblyProperty("ISwDMConfiguration15", childConfig, "ShowChildComponentsInBOM2")); }
+                                catch { display = -1; }
+                                try { ReadProperties(runtime, childDocument, childConfig, properties); }
+                                catch { scan.BomIssues.Add(new Dictionary<string, object> { { "code", "assembly_bom_properties_unknown" }, { "parentKey", parent.entryKey }, { "reference", SafeReferenceLabel(reference) } }); }
+                            }
                         }
                         finally { SolidWorksDocumentManagerRuntime.Release(childConfig); SolidWorksDocumentManagerRuntime.Release(childManager); if (!virtualComponent && childDocument != null) { try { runtime.CloseDocument(childDocument); } catch { } SolidWorksDocumentManagerRuntime.Release(childDocument); } }
                     }
@@ -446,22 +499,25 @@ internal static class AipdmAssemblyAnalyzer
                         foreach (Entry candidate in request.entries) if (String.Equals(Path.GetFileName(candidate.relativePath), basename, StringComparison.OrdinalIgnoreCase)) namedCandidate = true;
                         scan.Issue(namedCandidate ? "assembly_reference_mapping_unknown" : "assembly_reference_missing", parent, reference, !namedCandidate);
                     }
-                    if (exclusion < 0 || display < 0 || display > 2) scan.Issue("assembly_bom_behavior_unknown", parent, reference, false);
+                    if (exclusion < 0 || display < 0 || display > 2) scan.BomIssues.Add(new Dictionary<string, object> { { "code", "assembly_bom_behavior_unknown" }, { "parentKey", parent.entryKey }, { "reference", SafeReferenceLabel(reference) } });
                     string partNumber = Property(properties, new string[] { "PartNumber", "Part Number", "料號" });
                     string drawingNumber = Property(properties, new string[] { "DrawingNumber", "Drawing Number", "圖號" });
                     string quantity = null, unit = null, quantitySource = "unresolved_source";
                     if (child != null && properties.ContainsKey("__properties_read")) ReadQuantity(properties, out quantity, out unit, out quantitySource);
-                    if (emitRows && display != 2) scan.Rows.Add(new Dictionary<string, object> {
+                    var row = new Dictionary<string, object> {
                         { "parentKey", bomParent }, { "entryKey", child == null ? null : child.entryKey }, { "occurrenceKey", occurrenceKey }, { "configuration", childConfiguration },
                         { "componentName", SafeReferenceLabel(name) },
                         { "cadPartNumber", partNumber }, { "drawingNumber", drawingNumber }, { "quantity", quantity }, { "unit", unit },
                         { "disposition", excluded ? "excluded" : quantity == null ? "quantity_unknown" : partNumber == null ? "needs_number" : "needs_record" }, { "quantitySource", quantitySource }, { "baseOccurrenceQuantity", "1" },
                         { "suppressed", suppressed }, { "hidden", hidden }, { "virtual", virtualComponent }, { "virtualEntryKey", virtualComponent ? occurrenceKey : null }, { "virtualOwnerEntryKey", virtualComponent ? parent.entryKey : null },
                         { "excludeFromBom", exclusion }, { "childDisplay", display == 2 ? "promote" : display == 0 ? "hide" : "show" }, { "reference", virtualComponent ? SafeReferenceLabel(name) : child == null ? SafeReferenceLabel(reference) : child.relativePath }
-                    });
+                    };
+                    foreach (var field in row) sourceRow[field.Key] = field.Value;
+                    sourceRow["parentKey"] = occurrence;
+                    if (emitRows && display != 2) scan.Rows.Add(row);
                     if (!suppressed && child != null && !String.IsNullOrWhiteSpace(childConfiguration)) Walk(runtime, app, request, child, childConfiguration, occurrenceKey, display == 2 ? bomParent : occurrenceKey, emitRows && display != 0, excluded, depth + 1, scan, virtualDocument, childIsAssembly, virtualComponent ? occurrenceKey : null);
                 }
-                catch (Exception componentError) { scan.Issue("assembly_component_reader_failed_" + componentStage + "_" + NativeErrorCode(componentError), parent, "component", false); }
+                catch (Exception componentError) { scan.Issue("assembly_component_reader_failed_" + componentStage + "_" + NativeErrorCode(componentError), parent, componentReference, false); }
                 finally { if (virtualDocument != null) { try { runtime.CloseDocument(virtualDocument); } catch { } SolidWorksDocumentManagerRuntime.Release(virtualDocument); } SolidWorksDocumentManagerRuntime.Release(component); }
             }
         }

@@ -37,3 +37,48 @@
   flex: 1 1 9rem;
   min-width: 0;
 }
+
+.panelStyles .sourceDetails {
+  min-width: 0;
+  margin: 0;
+  font-size: .75rem;
+  color: #64748b;
+}
+
+.sourceDetails > summary {
+  width: fit-content;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.panelStyles .sourceHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.panelStyles .sourceHeading > small {
+  min-width: 0;
+}
+
+.panelStyles .sourceHeading .sourceDetails {
+  flex: 0 0 auto;
+}
+
+.sourceDetails > summary:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+
+.sourceDetails ul {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0;
+  padding-inline-start: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.sourceDetails li > span { display: block; }
+.sourceDetails button { font-size: inherit; }

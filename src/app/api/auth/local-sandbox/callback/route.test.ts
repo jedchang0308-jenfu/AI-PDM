@@ -42,7 +42,7 @@ it.each(["integrated", "standalone"] as const)("shared-daily %s callback verifie
   mocks.tokenProof.mockResolvedValue({ rawBody: "{}", nonce: "nonce", audience: value.platformOrigin, clientId: "ai-pdm", signature: "signature" });
   mocks.issue.mockImplementation(async input => {
     await input.verifyCallbackStateAndPkce(input.request);
-    return { token: "local.principal.session", claims: { expiresAt: Math.floor(Date.now() / 1000) + 60 } };
+    return { token: "local.principal.session", claims: { version: 2, expiresAt: Math.floor(Date.now() / 1000) + 60 } };
   });
   const response = await GET(new Request(value.callback, { headers: { host: new URL(value.origin).host, cookie: value.cookie } }));
   expect(response.status).toBe(303);
@@ -61,4 +61,19 @@ it("standalone rejects an integrated issuer before token exchange", async () => 
   expect(response.headers.get("location")).toBe("http://localhost:1021/login?auth_error=local_sandbox_unavailable");
   expect(mocks.tokenProof).not.toHaveBeenCalled();
   expect(mocks.issue).not.toHaveBeenCalled();
+});
+
+it("retained sandbox callback rejects a persistent-session variant", async () => {
+  const value = fixture("integrated");
+  mocks.tokenProof.mockResolvedValue({ rawBody: "{}", nonce: "nonce", audience: value.platformOrigin,
+    clientId: "ai-pdm", signature: "signature" });
+  mocks.issue.mockImplementation(async input => {
+    await input.verifyCallbackStateAndPkce(input.request);
+    return { token: "local.principal.session", claims: { version: 3, expiresAt: null } };
+  });
+  const response = await GET(new Request(value.callback, { headers: { host: new URL(value.origin).host, cookie: value.cookie } }));
+  expect(response.headers.get("location")).toBe(`${value.origin}/login?auth_error=local_sandbox_unavailable`);
+  expect(response.headers.get("set-cookie")).not.toContain("local.principal.session");
+  expect(mocks.diagnostic).toHaveBeenCalledWith("local_sandbox_callback",
+    expect.objectContaining({ message: "LOCAL_SANDBOX_SESSION_POLICY_INVALID" }));
 });

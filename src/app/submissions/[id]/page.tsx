@@ -77,8 +77,8 @@ export default function SubmissionDetailPage({ params }: { params: Promise<{ id:
           <p>{submissionId}</p>
         </div>
         <div className="actions">
-          <Link className="secondary-button" href="/">
-            回工作台
+          <Link className="secondary-button" href="/numbering/search">
+            前往編號搜尋
           </Link>
           <button className="secondary-button" type="button" onClick={load} disabled={state.status === "loading"}>
             <RefreshCcw size={16} aria-hidden="true" />
@@ -116,7 +116,7 @@ export default function SubmissionDetailPage({ params }: { params: Promise<{ id:
             body={`現在請回送審來源或編號搜尋重新開啟既有送審。若清單也找不到 ${submissionId}，請 Admin 協助確認。`}
             actions={[
               { href: "/numbering/drawings", label: "回圖號工作台", variant: "primary" },
-              { href: "/", label: "回工作台" }
+              { href: "/numbering/search", label: "前往編號搜尋" }
             ]}
           />
         </section>

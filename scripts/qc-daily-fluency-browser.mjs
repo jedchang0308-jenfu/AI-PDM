@@ -67,20 +67,29 @@ await context.route('**/api/**', async route => {
   await route.fulfill({ status, json: body });
 });
 const measurements = {};
+const landingHeading = page.getByRole('heading', { name: baseline ? '工作台' : '編號搜尋', exact: true });
+async function returnToLandingPage() {
+  await page.locator(baseline ? 'a[href="/"]' : 'nav a[href="/numbering/search"]').first().click();
+  await landingHeading.waitFor();
+}
 async function measure(label, action, visible) { const start = performance.now(); await action(); await visible(); measurements[label] = Math.round(performance.now() - start); }
 try {
-  await measure('homeFirstMs', () => page.goto(origin), () => page.getByRole('heading', { name: '工作台', exact: true }).waitFor());
+  await measure('homeFirstMs', () => page.goto(origin), () => landingHeading.waitFor());
+  if (!baseline) {
+    assert.equal(new URL(page.url()).pathname, '/numbering/search');
+    assert.equal(await page.getByRole('navigation').getByRole('link', { name: '工作台', exact: true }).count(), 0);
+  }
   await measure('listFirstMs', () => page.locator('a[href="/numbering/drawings"]').first().click(), () => page.getByText(row.name, { exact: true }).first().waitFor());
-  await page.locator('a[href="/"]').first().click(); await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
+  await returnToLandingPage();
   const beforeFresh = listRequests;
   await measure('listFreshReturnMs', () => page.locator('a[href="/numbering/drawings"]').first().click(), () => page.getByText(row.name, { exact: true }).first().waitFor());
   await sleep(100); measurements.freshReturnRequests = listRequests - beforeFresh;
-  await page.locator('a[href="/"]').first().click(); await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
+  await returnToLandingPage();
   await page.evaluate(() => { window.__fluencyAge += 31_000; });
   const beforeReturn = listRequests;
   await measure('listStaleReturnMs', () => page.locator('a[href="/numbering/drawings"]').first().click(), () => page.getByText(row.name, { exact: true }).first().waitFor());
   await sleep(800); measurements.staleReturnRequests = listRequests - beforeReturn;
-  await page.locator('a[href="/"]').first().click(); await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
+  await returnToLandingPage();
   await page.evaluate(() => { window.__fluencyAge += 31_000; });
   failList = true;
   await page.locator('a[href="/numbering/drawings"]').first().click(); await sleep(900);

@@ -43,6 +43,22 @@ test('startup warmup requires the real caller guard and rejects an unexpected re
   fetchImpl:async()=>Response.json({code:'pdm_revocation_caller_invalid'},{status})}),/LOCAL_HOST_RECEIVER_WARMUP_FAILED/)
  await assert.rejects(warmLocalHostReceiver('https://example.invalid'),/LOCAL_HOST_RECEIVER_ORIGIN_INVALID/)
 })
+test('cold-route timeout retries only the unauthenticated probe before the shared deadline',async()=>{
+ const calls=[]
+ const observations=await warmLocalHostReceiver('http://localhost:13020',{fetchImpl:async(url,options)=>{
+  calls.push({url,options})
+  if(calls.length===1)throw new DOMException('cold route','TimeoutError')
+  return Response.json({code:'pdm_revocation_caller_invalid'},{status:401})
+ }})
+ assert.equal(calls.length,3)
+ assert.equal(calls[0].url,calls[1].url)
+ assert.equal(observations.length,2)
+ assert(calls.every(c=>c.options.body==='{}'&&!c.options.headers.authorization&&c.options.redirect==='error'))
+ const controller=new AbortController();controller.abort()
+ await assert.rejects(warmLocalHostReceiver('http://localhost:13020',{signal:controller.signal,fetchImpl:async()=>{
+  throw new DOMException('cold route','TimeoutError')
+ }}),error=>error.diagnostic?.reason==='STARTUP_ABORTED')
+})
 for(const mode of ['standalone','integrated']) test('local:host binds the owned PostgreSQL schema in '+mode,async()=>{
  const root=await mkdtemp(path.join(tmpdir(),'pdm-host-entry-'))
  const server=createServer(socket=>socket.end())
@@ -76,6 +92,7 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
   const child=await execute(process.execPath,['scripts/local-host.mjs',...(mode==='integrated'?['--integrated']:[])],
    {cwd:root,windowsHide:true,env:{...process.env,PDM_LOCAL_HOST_BINDING:binding,PDM_LOCAL_PRINCIPAL_SANDBOX:'1'},timeout:15000})
   const events=child.stdout.trim().split('\n').map(JSON.parse)
+  assert.ok(child.stderr.includes(`Local URL: ${appOrigin}`))
   assert.deepEqual(events.find(row=>row.boundary),{boundary:'required',mode,data,repository,origin:appOrigin,assetsPrepared:true})
   assert.equal(probes,mode==='integrated'?2:0)
   assert.equal(events.filter(row=>row.event==='LOCAL_HOST_RECEIVER_READY').length,mode==='integrated'?1:0)

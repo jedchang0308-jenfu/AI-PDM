@@ -2,6 +2,8 @@
 
 定案日期 2026-11-19。收件、整包下載與背景 BOM 草稿已在獨立工作樹實作。§6 記錄驗收案例及實測範圍，§7 保留 RD 實作契約。
 
+2026-12-09 後續開發以[圖檔結構與用料 BOM 草稿雙檢視契約](SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view)為準。該節定義原始參照樹、配對證據、兩種檢視與增量驗收；下列歷史試用數字對應當時的配對規則。後續引導 3A（首版不人工改掛 BOM 父件）、4B（缺檔可確認採用 PDM 既有確切版本）及 5A（包含已儲存的未核准研發草稿，固定採用時內容，不隨後續修改）均已實作並完成本機驗證。[固定版本引用實作與 V6 證據](SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#fixed-reference-validation)另含原生 worker／Edge 完整流程、子組立仍缺後代、來源版本替換後不變及人工修改保留，不以歷史原包下載證據替代新範圍的驗證。
+
 ## 1. 使用者決策與交付目標
 
 | 引導決策 | 已確認內容 |
@@ -18,7 +20,7 @@
 ## 2. 使用流程
 
 1. **上傳一次。** 圖號版次工作頁只有一個檔案入口：拖入多檔或資料夾，點主按鈕選多檔，或由旁邊選單選整個資料夾；ZIP 也走同一入口。選完自動上傳，含 `.SLDASM` 時在背景整理為保留相對路徑的 ZIP，沿用組立解析與 BOM。若需交付其他組態，提供該組態需要的子組立、抑制件與外部參照。完成安全收件並排程後，工程師可繼續編輯圖號工作。 [SolidWorks Pack and Go 選項](https://help.solidworks.com/2023/english/SolidWorks/sldworks/r_pack_go_db.htm?cid=f622b689a9b84ecc996ebe4512227489)
-2. **背景完成。** 能唯一辨識主組立時直接綁定包內 `.SLDASM`，採用其儲存時的啟用組態並顯示組態名稱。主件或組態有歧義時，只請工程師選擇該項，沿用原 ZIP 接續。系統檢查必要參照並建立 BOM 草稿，唯一且無衝突的料號直接帶入，畫面優先列出缺檔、同名衝突、待建檔、待編號和用量不明。已有結果可直接查閱或更正，正常結果無須逐項確認。 [SolidWorks 組態用量](https://help.solidworks.com/2026/English/SolidWorks/sldworks/t_displaying_config_quantities_boms.htm) · [OpenBOM 的 SolidWorks 建表流程](https://help.openbom.com/installing-and-working-with-the-solidworks-plug-ins/)
+2. **背景完成。** 能唯一辨識主組立時直接綁定包內 `.SLDASM`，採用其儲存時的啟用組態並顯示組態名稱。主件或組態有歧義時，只請工程師選擇該項，沿用原 ZIP 接續。系統檢查必要參照並建立 BOM 草稿，依 §3 的證據決定哪些料號直接採用、哪些需確認。畫面優先列出缺檔、同名衝突、待配料和用量不明。 [SolidWorks 組態用量](https://help.solidworks.com/2026/English/SolidWorks/sldworks/t_displaying_config_quantities_boms.htm) · [OpenBOM 的 SolidWorks 建表流程](https://help.openbom.com/installing-and-working-with-the-solidworks-plug-ins/)
 3. **一鍵下載。** 接手者從圖號版次頁按「下載組立包」，直接取得該版次的原始 ZIP，頁面顯示主組立的相對路徑。掃描尚未完成或查到缺件時，同頁標示原因，已安全收件的 ZIP 仍可下載。子件進版後，從歷史版次下載仍得到當時的 ZIP。 [SOLIDWORKS PDM 參照版次說明](https://help.solidworks.com/2026/english/EnterprisePDM/fileexplorer/r_EPDM_Add_in_Task_Pane.htm?id=0.11.0.4)
 
 ### 2026-11-19 統一入口補充（本機 1021 試用）
@@ -54,7 +56,7 @@
 
 | 情況 | 組立包與 BOM 草稿的行為 |
 | --- | --- |
-| 已建檔圖號／料號 | 保留包內實際使用的原檔。優先使用 CAD 料號或精確圖號關聯；CAD 沒有提供編號時，使用 manifest 中實際檔案的檔名（去掉副檔名）精確查找既有料號、圖號或根號。在同公司、可讀範圍內找到唯一且無衝突的適用料號時直接帶入；同根號多個料號、圖料衝突才提示工程師。不用模糊比對、前綴猜測或覆蓋 CAD 明確編號。 |
+| 已建檔圖號／料號 | 保留包內實際使用的原檔。在同公司及可讀範圍核對明確 CAD 料號、圖號關聯與已確認的模型組態配對，證據一致才採用。僅有檔名、根號或單一圖號關聯時，唯一候選也只列為建議，確認後才成為採用值；多候選或證據衝突列為待處理。 |
 | 有圖號／料號但未建檔 | 外部檔隨包保存。屬於實際用料的項目顯示「待建檔」，保留原編號、階層及可確認用量。後續補建資料時由工程師完成關聯。 |
 | 無編號的外部輔助件或狀態件 | 外部檔仍隨包保存。有明確 CAD 排除設定者記在草稿的排除清單。用途不明者待工程師確認，實際用料標記「待編號」。 |
 | SolidWorks 內嵌虛擬件 | 隨其所屬組立檔保存，仍追蹤其外部參照。是否納入 BOM 依組態與用途判定，內嵌狀態本身不決定是否為實際用料。 [SolidWorks 虛擬件](https://help.solidworks.com/2025/English/SolidWorks/sldworks/c_VC_Virtual_Components_Overview.htm?id=817b70ea8484404fa68e964e1987d753) |
@@ -173,7 +175,7 @@ RD 要重現同一條實檔流程，可在已安裝 Windows Document Manager 與
 1. 新工作類型沿同一 Windows 排程器接上 `POST /api/assembly-analysis-jobs/claim`，以及 `/{jobId}/content`、`/heartbeat`、`/complete`，共用現有 Windows 工作讀回與工作專用 Document Manager key broker。領取回 `jobId, leaseBasis, packageId, archiveSha256, byteSize, selectionVersion` 及選擇資訊。Worker 以串流把 ZIP 存至工作暫存，驗證 ZIP hash，再按已驗證 manifest 解壓。繼續使用有效的本機裝置身分、來源查看與下載權限及每次請求重驗。返回時只傳版本化結果，內容限包內 entry ID、組態、數值與相對路徑。發生能力缺口時回可定位的 diagnostics，成功回應需要對應仍有效的 lease 和來源。
 2. 主件辨識可以在唯一 `.SLDASM` 時直接選取。多組立時，用可可靠確認的組立元件關係找唯一頂層，包含儲存的抑制件關係；幾何外部參照與零件反向關聯不當作父子組立。仍有並列、循環或結構無法判定則回 `needs_main` 候選。讀主件已儲存的 active configuration，取得與列舉相符才自選，無法確認回 `needs_configuration`。已有人選擇時直接重用。能在同一工作完成預設組態解析時直接回結果，避免多次下載 ZIP。增加組態時沿用已通過且輸入相同的既有結果，補做受影響組態即可。
 3. 每個指定組態回傳兩個結果 `references` 與 `bom`。`references` 逐層確認需要載入的元件以及依附的外部檔，包括 BOM 已排除但依然需要開啟的輔助檔。先把參照對到 manifest 的唯一 entry，子文件只從暫存根目錄中該 entry 的絕對路徑開啟。原 CAD 的工作路徑可以用來辨識參照，禁止從該路徑取檔。缺檔、包外、歧義、原生 reader 無法可靠列舉都回診斷，未查明的參照範圍不能標為通過。`bom` 依 §3 計算，保存原始父子和參照組態、元件實例穩定路徑、CAD 編號、用量來源及行為。輸出參照／草稿各自標示成功或例外，預設合計結果上限 8 MiB。超限指出需要的組態或檔案，避免截斷後仍判定完整。
-4. Server 用 manifest、組態、結果結構與租約再次驗證。以「包內來源、組態、父層及穩定 occurrence 資料」生成可重跑的 `rowKey`。先做同公司可讀的 CAD 料號及精確圖號關聯批次比對，兩者都有時必須一致。唯一才自動帶入，其餘依 §3 標例外。同一父層可合併的用量用十進位運算，無法證明同料號、來源、組態、單位時保留各列。參照結果與該組態的草稿投影由同一交易保存，未判定的草稿資料以例外呈現。補傳新 ZIP 產生新草稿，舊草稿及人工修正在舊來源可追溯；同包同主件同組態重跑時，若 `rowKey` 仍相同則保留人工修改。
+4. Server 用 manifest、組態、結果結構與租約再次驗證。以「包內來源、組態、父層及穩定 occurrence 資料」生成可重跑的 `rowKey`。依 §3 的配對證據區分建議與採用值，CAD 同時提供圖號與料號時須一致。同一父層可合併的用量用十進位運算，無法證明同料號、來源、組態、單位時保留各列。參照結果與該組態的草稿投影由同一交易保存，未判定的草稿資料以例外呈現。補傳新 ZIP 產生新草稿，舊草稿及人工修正在舊來源可追溯；同包同主件同組態重跑時，若 `rowKey` 仍相同則保留人工修改。
 
 ### 7.6 3D 主檔與圖號送審
 

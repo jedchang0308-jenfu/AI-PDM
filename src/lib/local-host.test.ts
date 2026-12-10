@@ -26,14 +26,14 @@ beforeEach(() => {
   vi.stubEnv("PDM_PUBLIC_BASE_URL", "http://localhost:12021");
   vi.stubEnv("PDM_SESSION_REVOCATION_ENABLED", "1");
   vi.stubEnv("PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED", "1");
-  vi.stubEnv("PDM_SESSION_ISSUER", "pdm-standalone-test");
+  vi.stubEnv("PDM_SESSION_ISSUER", "ai-pdm-local-host:standalone:http://localhost:12021");
   vi.stubEnv("PDM_SESSION_AUDIENCE", "ai-pdm");
   vi.stubEnv("PDM_SESSION_CURRENT_KEY_ID", "test");
   vi.stubEnv("PDM_SESSION_CURRENT_SECRET", "a".repeat(43));
   mock.sessions.clear();
   const account = { principal_id: "pdm-standalone-engineer", pdm_user_id: "pdm-standalone-engineer-user",
     employee_id: "pdm-standalone-employee-engineer", company_id: "company-jenfu", account_type: "human_personal",
-    account_status: "active", lifecycle_version: 1, profile_version: 1, system_role_enabled: true,
+    account_status: "active", lifecycle_version: 1, profile_version: 1, system_role_enabled: true, login_state: "ACTIVE",
     minimum_assurance: "aal1", session_invalid_before: null };
   mock.database = { kind: "postgres", transaction: async (evaluate: (tx: unknown) => unknown) => evaluate(mock.database),
     queryOne: vi.fn(async (sql: string, params: Record<string, unknown>) => {
@@ -63,6 +63,11 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("PDM standalone admission through the product guard", () => {
   it("logs in, reloads, applies role and company scope, and rejects the logged-out session with Central unavailable", async () => {
     const token = await loginLocalHost(request(), "engineer");
+    const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    expect(claims).toMatchObject({ version: 3, expiresAt: null, persistence: "local-unbounded",
+      policyVersion: "jenfu.local-session-policy.v1", localMode: "standalone", localOrigin: "http://localhost:12021" });
+    expect(localHostSessionCookie(token)).toContain(`Max-Age=${400 * 24 * 60 * 60}`);
+    expect(localHostSessionCookie("", 0)).toContain("Max-Age=0");
     const input = await principalRequestInput(token, request("GET", token));
     expect(input.identityIssuer).toBe(LOCAL_HOST_ISSUER);
     await withVerifiedJenfuPrincipalRequest(input, async (tx, actor) => {

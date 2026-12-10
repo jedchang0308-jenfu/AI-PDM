@@ -2,28 +2,31 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Download, Upload } from "lucide-react";
-import { AssemblyHttpError, assemblyRequest, uploadAssemblyPackage } from "@/lib/assembly-package-upload-client";
+import { createPortal } from "react-dom";
+import { Download } from "lucide-react";
+import { LoadingIndicator } from "@/components/loading-indicator";
+import { AssemblyHttpError, assemblyRequest } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomDraft } from "./drawing-assembly-bom-draft";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
-type PackageSummary = {
+export type PackageSummary = {
+  queueNotice?: string | null;
   parserStatus?: CompanyParserWorkStatus | null;
   packageId:string; fileName:string; byteSize:number; nextOffset:number; status:string; mainEntryKey:string|null;
   primaryBindingId:string|null; primaryConflict?:boolean; conflictingPrimaryBindingId?:string|null; diagnostic?:string; downloadAvailable:boolean; active?:boolean;
   selectionVersion:number; deliveryConfigurations:string[]; mainRelativePath?:string;
   mainCandidates?:{entryKey:string;relativePath:string}[]; bomConfigurations?:{name:string;rowCount:number}[];
   result?:{mainCandidates:string[]; configurationNames:string[]; diagnostic?:string; configurations:{
-    name:string;references:{status:string;issues:{code:string;parentKey:string;parentPath?:string;reference:string}[]};bom?:{exceptionCount:number}
+    name:string;references:{status:string;issues:{code:string;parentKey:string;parentPath?:string;reference:string}[]};bom?:{exceptionCount:number|null;rowCount?:number}
   }[]}|null;
 };
-type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null;limits?:{maxArchiveBytes:number}};
+type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null};
 const messages:Record<string,string>={uploading:"傳輸中",queued:"等待 Windows 解析",running:"正在檢查參照與建立 BOM",needs_input:"需要選擇",blocked:"參照待處理",complete:"參照檢查通過"};
 const ongoing=new Set(["queued","running","uploading"]);
 const diagnostics:Record<string,string>={
   assembly_main_selection_required:"有多個可能的主組立，請選擇包內檔案。",
-  assembly_active_configuration_unknown:"無法判定儲存時的組態，請選擇交付組態。",
+  assembly_active_configuration_unknown:"無法判定儲存時的組態，請選擇要交付的 SOLIDWORKS 組態。",
   assembly_document_manager_license_missing:"解析裝置尚未取得 Document Manager 授權。",
   assembly_document_manager_license_invalid:"解析裝置的 Document Manager 授權無法開啟此原生檔。",
   assembly_native_capability_unverified:"部分參照尚待確認，請查看下方明細。",
@@ -43,17 +46,21 @@ const diagnostics:Record<string,string>={
   assembly_external_reference_configuration_unknown:"無法確認外部參照使用的組態"
 };
 type Props={base:string; frozen?:boolean; editable?:boolean; onChange?:(blocked:boolean,binding:string|null)=>void;
+  relationTarget?: HTMLElement | null;
+  downloadTarget?: HTMLElement | null;
+  renderFileDownload?: (archive: { href: string; fileName: string } | null) => ReactNode;
+  fileBindingId?: string;
+  view?: "files" | "bom";
+  onViewChange?: (view: "files" | "bom") => void;
   uploadControl?:(context:{activePackageId:string|null;downloadHref:string|null;archiveName?:string;ready:boolean;setBusy:(value:boolean)=>void})=>ReactNode};
 
-export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,onChange,uploadControl}:Props) {
+export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange}:Props) {
   const [collection,setCollection]=useState<Collection>({data:null});
-  const [error,setError]=useState("");
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [loaded,setLoaded]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [progress,setProgress]=useState<number|null>(null);
-  const [bomOpen,setBomOpen]=useState(false);
   const [draftRevision,setDraftRevision]=useState(0);
-  const input=useRef<HTMLInputElement>(null);
   const onChangeRef=useRef(onChange);
   useEffect(()=>{onChangeRef.current=onChange;},[onChange]);
   const refresh=useCallback(async(signal:AbortSignal)=>{
@@ -64,7 +71,7 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
       else throw reason;
     }
     if (signal.aborted) return null;
-    setCollection(response);setLoaded(true);
+    setCollection(response);setLoaded(true);setLoadError("");
     const pkg=response.data;
     if (!frozen) onChangeRef.current?.(!!pkg && (pkg.status!=="complete" || !pkg.primaryBindingId || !!pkg.primaryConflict),pkg?.primaryBindingId??null);
     return pkg;
@@ -81,7 +88,7 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
         if (!abort.signal.aborted) {
           const denied=reason instanceof AssemblyHttpError && (reason.status===401 || reason.status===403);
           if (denied) {setCollection({data:null});setLoaded(false);}
-          setError(reason instanceof AssemblyHttpError && reason.status===403 ? "目前無權限讀取組立包。" : reason instanceof Error?reason.message:"無法讀取組立包");
+          setLoadError(reason instanceof AssemblyHttpError && reason.status===403 ? "目前無權限讀取組立包。" : reason instanceof Error?reason.message:"無法讀取組立包");
           if (!denied) timer=setTimeout(()=>void poll(),15000);
         }
       }
@@ -89,13 +96,14 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
     void poll();
     return ()=>{abort.abort();clearTimeout(timer);};
   },[refresh,frozen,busy,draftRevision]);
-  const pkg=collection.data;
+  const pkg = fileBindingId
+    ? [collection.data, collection.previousActive].find(item => item?.primaryBindingId === fileBindingId)
+    : collection.data;
   const url=(item:PackageSummary)=>frozen?base:base+"/"+encodeURIComponent(item.packageId);
-  const downloadable=pkg?.downloadAvailable?pkg:collection.previousActive;
+  const downloadable=pkg?.downloadAvailable ? pkg : fileBindingId ? null : collection.previousActive;
   const mainPath=pkg?.mainRelativePath || pkg?.mainCandidates?.find(item=>item.entryKey===pkg.mainEntryKey)?.relativePath;
   const diagnostic=pkg?.diagnostic || pkg?.result?.diagnostic;
   const configs=pkg?.result?.configurations?.map(config=>config.name) ?? pkg?.bomConfigurations?.map(config=>config.name) ?? [];
-  const exceptions=pkg?.result?.configurations?.reduce((count,config)=>count+(config.bom?.exceptionCount??0),0)??0;
   const choices=pkg?.result?.configurationNames ?? [];
   const issues=pkg?.result?.configurations?.flatMap(config=>config.references.issues.map(issue=>({...issue,configuration:config.name})))??[];
   const issueGroups=new Map<string,typeof issues>();
@@ -107,41 +115,35 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
   }
   async function run(fn:()=>Promise<unknown>) {
     if (busy) return;
-    setBusy(true);setError("");
+    setBusy(true);setActionError("");
     try {await fn();}
-    catch (reason) {setError(reason instanceof Error?reason.message:"組立包操作失敗");}
-    finally {setBusy(false);setProgress(null);}
+    catch (reason) {setActionError(reason instanceof Error?reason.message:"組立包操作失敗");}
+    finally {setBusy(false);}
   }
   function select(change:Record<string,unknown>) {
     if (!pkg) return;
     void run(()=>assemblyRequest(url(pkg),{method:"PATCH",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},
       body:JSON.stringify({...change,selectionVersion:pkg.selectionVersion})}));
   }
-  if (frozen && !pkg && !error) return null;
-  return <section className="dev129-package" aria-label="組立包">
-    {editable && uploadControl?.({activePackageId:pkg?.active?pkg.packageId:null,downloadHref:downloadable?url(downloadable)+"/download":null,archiveName:downloadable?.fileName,ready:loaded,setBusy})}
-    <div className="dev129-package-actions">
-      {editable && !uploadControl && <><input type="file" accept=".zip" hidden ref={input} onChange={event=>{
-        const file=event.target.files?.[0];event.target.value="";
-        if (!file) return;
-        if (collection.limits && file.size>collection.limits.maxArchiveBytes) {
-          setError(`ZIP 上限為 ${Math.floor(collection.limits.maxArchiveBytes/1048576)} MiB`);return;
-        }
-        setProgress(0);
-        void run(()=>uploadAssemblyPackage(base,file,pkg?.active?pkg.packageId:null,{onProgress:n=>setProgress(Math.floor(100*n/file.size))}));
-      }} /><button type="button" className="secondary-button" disabled={!loaded || busy || pkg?.status==="uploading"} onClick={()=>input.current?.click()}>
-        <Upload size={14}/>{downloadable?"補正組立包":"上傳組立包"}</button></>}
-      {downloadable && <a className="secondary-button" href={url(downloadable)+"/download"} download={downloadable.fileName} title={downloadable.fileName}>
-        <Download size={14}/>下載組立包</a>}
-      {!!configs.length && <button type="button" className="ghost-button" aria-expanded={bomOpen} onClick={()=>setBomOpen(!bomOpen)}>BOM 草稿{exceptions>0 && ` · ${exceptions} 列待處理`}</button>}
-    </div>
-    {error && <p role="alert">{error}</p>}
-    {progress!==null && <p role="status">{progress===100?"正在驗證 ZIP":`正在上傳 ${progress}%`}</p>}
-    {pkg && <div>
-      <p role="status">{pkg.fileName}{!pkg.parserStatus && messages[pkg.status] && " · "+messages[pkg.status]}{mainPath && " · "+mainPath}</p>
+  const archive = downloadable ? { href: url(downloadable)+"/download", fileName: downloadable.fileName } : null;
+  const download = archive && <a className="secondary-button dev129-package-download"
+    href={archive.href} download={archive.fileName} title={archive.fileName}>
+    <Download size={14} aria-hidden="true"/>下載組立包
+  </a>;
+  const canEditRelation = editable && !frozen && pkg?.active === true;
+  const error = loadError || actionError;
+  const relation = <div className="dev129-assembly-relation">
+    {error ? <p role="alert">{error}</p> : !loaded ? <LoadingIndicator>正在讀取組立</LoadingIndicator> :
+      !pkg ? <p>此檔案沒有可查看的組立關聯。</p> : null}
+    {pkg && <>
+      {ongoing.has(pkg.status) ? <LoadingIndicator>{messages[pkg.status]}</LoadingIndicator> :
+        (!configs.length || pkg.status==="needs_input") && <p role="status">{messages[pkg.status]??"尚無解析結果"}</p>}
+      {pkg.queueNotice && <p role="status">{pkg.queueNotice} <a href="/settings/windows-service">查看解析服務</a></p>}
       {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
       {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
+      {pkg.status==="blocked" && editable && <button type="button" className="secondary-button" disabled={busy}
+        onClick={()=>select({retryAnalysis:true})}>重新解析</button>}
       {pkg.status==="uploading" && editable && !busy && <button type="button" className="ghost-button"
         onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE"}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
@@ -149,17 +151,32 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
           {pkg.mainCandidates?.filter(item=>!pkg.result?.mainCandidates?.length || pkg.result.mainCandidates.includes(item.entryKey)).map(item=><option key={item.entryKey} value={item.entryKey}>{item.relativePath}</option>)}</select></label>}
       {pkg.primaryConflict && editable && <p role="status">現有 3D 主檔與 {mainPath} 內容不同。 <button type="button" disabled={busy}
         onClick={()=>select({acceptPrimaryReplacement:true,conflictingPrimaryBindingId:pkg.conflictingPrimaryBindingId})}>改用包內主檔</button></p>}
-      {choices.length>0 && editable ? <details open={pkg.status==="needs_input" || undefined}><summary>交付組態{pkg.deliveryConfigurations.length>0 && " · "+pkg.deliveryConfigurations.join("、")}</summary>
+      {configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion}
+        url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation}
+        mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph initialView="files"
+        view={view} onViewChange={onViewChange}
+        onSaved={()=>setDraftRevision(value=>value+1)}/>}
+      {choices.length>0 && editable ? <section className="dev129-delivery-configurations" aria-label="要交付的 SOLIDWORKS 組態"><p><strong>要交付的 SOLIDWORKS 組態</strong></p>
         {choices.map(name=><label key={name}><input type="checkbox" disabled={busy || (pkg.deliveryConfigurations.length===1 && pkg.deliveryConfigurations[0]===name)}
-          checked={pkg.deliveryConfigurations.includes(name)} onChange={e=>select({deliveryConfigurations:e.target.checked?[...pkg.deliveryConfigurations,name]:pkg.deliveryConfigurations.filter(n=>n!==name)})}/>{name}</label>)}</details>:null}
-      {issueGroups.size>0 && <ul>{Array.from(issueGroups,([key,group])=>{
+          checked={pkg.deliveryConfigurations.includes(name)} onChange={e=>select({deliveryConfigurations:e.target.checked?[...pkg.deliveryConfigurations,name]:pkg.deliveryConfigurations.filter(n=>n!==name)})}/>{name}</label>)}</section>:null}
+      {!configs.length && issueGroups.size>0 && <ul>{Array.from(issueGroups,([key,group])=>{
         const issue=group.find(item=>item.code==="assembly_component_reference_ambiguous" || item.code==="assembly_reference_missing")??group[0];
         const parent=issue.parentPath??issue.parentKey;
         const label=`${issue.configuration} · ${parent} → ${issue.reference}（${diagnostics[issue.code]??issue.code}）`;
         const details=Array.from(new Set(group.map(item=>`${item.parentPath??item.parentKey} · ${diagnostics[item.code]??item.code}`)));
         return <li key={key}>{details.length===1?label:<details><summary>{label}</summary><ul>{details.map(line=><li key={line}>{line}</li>)}</ul></details>}</li>;
       })}</ul>}
-      {bomOpen && configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion} url={url(pkg)+"/bom"} configurations={configs} editable={editable} mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} onSaved={()=>setDraftRevision(value=>value+1)}/>}
-    </div>}
-  </section>;
+    </>}
+  </div>;
+  if (relationTarget === undefined) return <>
+    {download && (downloadTarget ? createPortal(download, downloadTarget) : downloadTarget === undefined && download)}
+    {relation}
+  </>;
+  return <>
+    {editable && uploadControl?.({activePackageId:collection.data?.active?collection.data.packageId:null,
+      downloadHref:downloadable?url(downloadable)+"/download":null,archiveName:downloadable?.fileName,ready:loaded,setBusy})}
+    {error && (!relationTarget || relationTarget.hidden) && <p role="alert">{error}</p>}
+    {downloadTarget ? createPortal(renderFileDownload ? renderFileDownload(archive) : download, downloadTarget) : download}
+    {relationTarget && createPortal(relation, relationTarget)}
+  </>;
 }

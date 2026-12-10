@@ -264,6 +264,15 @@ export function intentToRequest(intent: CanonicalNumberingCreateIntent) {
 }
 
 export function createResultDestination(intent: CanonicalNumberingCreateIntent, result: CreateResult, returnTo = "") {
+  const bomReturn=safeCreateReturnTo(returnTo);
+  if(intent.content!=="drawing" && result.partNumber?.id && bomReturn) {
+    const destination=new URL(bomReturn,"https://pdm.local");
+    if(destination.pathname==="/numbering/assembly-boms/workspace" && destination.searchParams.has("node")) {
+      destination.searchParams.set("createdPart",result.partNumber.id);
+      destination.searchParams.set("createdPartCode",result.partNumber.partNumber??"");
+      return destination.pathname+destination.search;
+    }
+  }
   if (intent.content !== "drawing" && result.partNumber?.partNumber) {
     const query = new URLSearchParams({ query: result.partNumber.partNumber });
     if (result.partRowKey) query.set("detail", result.partRowKey);

@@ -2,7 +2,8 @@ import { createHash, createHmac } from "node:crypto";
 import type { AsyncDatabaseClient, AsyncDatabaseTransactionOptions } from "@/lib/db-async-provider";
 import type { PrincipalRequestInput, VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-error";
-import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession, type JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
+import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession, type BoundedJenfuPrincipalSessionClaims,
+  type JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import { JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import { JenfuPrincipalAccountError, JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { getLocalSandboxPrincipalRuntime, isLocalPrincipalSandboxRequested } from "@/lib/local-sandbox-principal-runtime";
@@ -102,9 +103,9 @@ function targetParameters(runtime: Awaited<ReturnType<typeof getLocalTestAdminRu
     fixtureHash: runtime.target.fixtureHash, targetFingerprint: runtime.target.targetFingerprint };
 }
 
-function fixedClaims(claims: JenfuPrincipalSessionClaims) {
+function fixedClaims(claims: JenfuPrincipalSessionClaims): asserts claims is BoundedJenfuPrincipalSessionClaims {
   const identity = LOCAL_TEST_ADMIN_IDENTITY;
-  if (claims.principalId !== identity.principalId || claims.employeeId !== identity.employeeId ||
+  if (claims.version !== 2 || claims.principalId !== identity.principalId || claims.employeeId !== identity.employeeId ||
     claims.identityIssuer !== identity.identityIssuer || claims.identitySubject !== identity.identitySubject ||
     claims.companyId !== identity.companyId || claims.authEpoch !== 0 ||
     claims.assuranceLevel !== "aal1" || claims.secondFactor !== null ||

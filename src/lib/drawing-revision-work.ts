@@ -179,7 +179,7 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
     }
   }
   const adapters = selected ? await client.query<{
-    source_id: string; adapter_code: string; status: string; diagnostics_json: unknown; completed_at: string;
+    source_id: string; adapter_code: string; status: string; diagnostics_json: unknown; completed_at: string | Date | null;
   }>(
     `SELECT source_id, adapter_code, status, diagnostics_json, completed_at
        FROM drawing_recognition_adapter_results
@@ -197,7 +197,8 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
     errorCode: selected?.error_code ?? null,
     errorSummary: selected?.error_summary ?? null,
     sourceAssetIds: expected,
-    adapters,
+    adapters: adapters.map(adapter => ({ ...adapter,
+      completed_at: adapter.completed_at instanceof Date ? adapter.completed_at.toISOString() : adapter.completed_at })),
     pdf: { provided: input.hasPdf, adapterStatus: !input.hasPdf ? "not_applicable" : pdfAdapter?.status ?? (selected ? "pending" : "not_started") }
   };
 }
@@ -273,7 +274,7 @@ export class DrawingRevisionWorkService {
   private async requirePrincipalCapability(verified: VerifiedPrincipalRequest,
     permissionCode: string, capability?: ReadPrincipalRouteCapability) {
     if (this.client.kind !== "postgres" || this.client.transactionScope !== "postgres" ||
-        verified.session.contractVersion !== "jenfu.ai-pdm-session.v2") {
+        !["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(verified.session.contractVersion)) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     const decision = capability
@@ -298,7 +299,7 @@ export class DrawingRevisionWorkService {
 
   async readPrincipal(workId: string, verified: VerifiedPrincipalRequest) {
     if (this.client.kind !== "postgres" || this.client.transactionScope !== "postgres" ||
-        verified.session.contractVersion !== "jenfu.ai-pdm-session.v2") {
+        !["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(verified.session.contractVersion)) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     const decisions = await drawingWorkReadPermissions(this.client, verified);

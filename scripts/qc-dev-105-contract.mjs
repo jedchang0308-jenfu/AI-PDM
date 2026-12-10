@@ -36,11 +36,11 @@ record("QA-105-024", "source-null with a drawing number is explicit none/missing
   noSource);
 record("QA-105-025", "preview map contract rejects missing/extra/invalid row projections",
   component.includes("expectedKeys") && component.includes("actualKeys") && component.includes("CANONICAL_PREVIEW_STATES")
-    && component.includes("預覽資料契約錯誤") && gallery.includes("hasMissingProjection"),
+    && component.includes("預覽資料契約錯誤") && gallery.includes('preview === null ? "load-error" : "loading"'),
   { validation: "exact-key-set + state/media invariant + visible error" });
 record("QA-105-026", "background poll has abort/request-id race protection and visibility gating",
   component.includes("listAbortRef.current?.abort()") && component.includes("listRequestRef.current")
-    && component.includes('document.visibilityState !== "visible"') && component.includes("visibilitychange"),
+    && component.includes('document.visibilityState === "visible"') && component.includes("visibilitychange"),
   { guarantees: ["one in-flight foreground/background request", "stale response ignored", "hidden no request"] });
 record("QA-105-027", "terminal failure/unavailable copy is local and actionable",
   gallery.includes('preview.state === "failed" || preview.state === "unavailable"')

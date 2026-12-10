@@ -132,7 +132,7 @@ export default function AccountsSettingsPage() {
     void fetchCurrentPdmUser().then(async (response) => {
       if (!response.ok) throw new Error("account_session_unavailable");
       const body = await response.json();
-      if (active) setPrincipalMode(body.session?.contractVersion === "jenfu.ai-pdm-session.v2");
+      if (active) setPrincipalMode(["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(body.session?.contractVersion));
     }).catch(() => { if (active) setModeError(true); });
     return () => { active = false; };
   }, []);

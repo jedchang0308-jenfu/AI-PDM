@@ -1,10 +1,13 @@
 import crypto from "node:crypto";
+import { assemblyPreviewDescriptors, assemblyModelPreviewResponse } from "@/lib/assembly-model-previews";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import type { DrawingWorkRow } from "@/lib/repositories/drawing-revision-work-async-repository";
 import { readAssemblyPackage, readAssemblyAnalysis, assemblyJson, assemblyError, type AssemblyPackageRow, requireAssemblyBytesCapabilities, assemblyDownloadResponse } from "@/lib/drawing-assembly-package";
 import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
+import type { BomComparison } from "@/lib/assembly-bom-comparison";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
+import type { AssemblyReferenceImport, ReferenceManifest } from "@/lib/assembly-reference";
 import type { AssemblyStoredObject } from "@/lib/assembly-storage";
 import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
 import { PdmWorkReviewAsyncRepository, type PdmWorkReviewRequestRecord } from "@/lib/repositories/pdm-work-review-async-repository";
@@ -19,8 +22,8 @@ import { isSupportedAssemblyParserVersion } from "@/lib/assembly-parser-version"
 export type AssemblyReviewSnapshot = { version:1;packageId:string;workId:string;revisionId:string;fileName:string;byteSize:number;
   archiveSha256:string;storageObject:AssemblyStoredObject;mainEntryKey:string;mainRelativePath:string;selectionVersion:number;
   primaryBindingId:string;primaryAssetId:string;deliveryConfigurations:string[];referenceDigest:string;
-  result:AssemblyAnalysisResult;bom:Record<string,{rows:AssemblyBomRow[]}>;
-  reviewSnapshotHash?:string;reviewAssignment?:PdmWorkReviewRequestRecord;
+  result:AssemblyAnalysisResult;bom:Record<string,{rows:AssemblyBomRow[];parentPart?:Partial<AssemblyBomRow>|null}>;
+  reviewSnapshotHash?:string;reviewAssignment?:PdmWorkReviewRequestRecord;referenceImports?:AssemblyReferenceImport[];
 };
 const digest=(value:unknown)=>crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -42,9 +45,11 @@ export async function currentAssemblySubmission(client:AsyncDatabaseClient,work:
   const primary=await client.queryOne<{content_hash:string;source_file_asset_id:string}>(`SELECT asset.content_hash,file.source_file_asset_id FROM drawing_revision_work_files binding JOIN drawing_revision_files file ON file.id=binding.file_binding_id JOIN file_assets asset ON asset.id=file.source_file_asset_id WHERE binding.work_id=:workId AND file.id=:bindingId AND file.company_id=:companyId AND file.drawing_revision_id=:revisionId AND file.role='cad_3d' AND file.is_primary=1 AND file.removed_at IS NULL AND asset.deleted_at IS NULL`,{workId:work.id,companyId:work.company_id,revisionId:work.revision_id,bindingId:pkg.primary_binding_id});
   if(!primary || primary.source_file_asset_id!==pkg.primary_asset_id || primary.content_hash!==main.sha256) return reject();
   const overrides=assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis.overrides_json,{});
-  const bom=Object.fromEntries(configs.map(name=>[name,assemblyBomProjection(result,overrides,name)!]));
+  const comparison=assemblyJson<BomComparison|null>(analysis.comparison_json,null);
+  const bom=Object.fromEntries(configs.map(name=>[name,assemblyBomProjection(result,overrides,name,comparison,true)!]));
   const references=configs.map(name=>({name,references:result.configurations.find(value=>value.name===name)!.references}));
-  return {version:1,packageId:pkg.id,workId:work.id,revisionId:work.revision_id,fileName:pkg.file_name,byteSize:Number(pkg.byte_size),archiveSha256:pkg.archive_sha256!,storageObject:object,mainEntryKey:pkg.main_entry_key,mainRelativePath:main.relativePath,selectionVersion:Number(pkg.selection_version),primaryBindingId:pkg.primary_binding_id,primaryAssetId:pkg.primary_asset_id,deliveryConfigurations:configs,referenceDigest:digest(references),result,bom};
+  return {version:1,packageId:pkg.id,workId:work.id,revisionId:work.revision_id,fileName:pkg.file_name,byteSize:Number(pkg.byte_size),archiveSha256:pkg.archive_sha256!,storageObject:object,mainEntryKey:pkg.main_entry_key,mainRelativePath:main.relativePath,selectionVersion:Number(pkg.selection_version),primaryBindingId:pkg.primary_binding_id,primaryAssetId:pkg.primary_asset_id,deliveryConfigurations:configs,referenceDigest:digest(references),result,bom,
+    referenceImports:(manifest as ReferenceManifest).referenceImports??[]};
 }
 export async function assemblySubmitAvailability(client:AsyncDatabaseClient,work:Pick<DrawingWorkRow,"id"|"company_id"|"revision_id">) {
   if(client.kind!=="postgres") return {applicable:false,canSubmit:true,reason:null};
@@ -96,15 +101,27 @@ export async function readAssemblyEffectiveSnapshot(client:AsyncDatabaseClient,c
   const row=await client.queryOne<{snapshot_json:string}>(`SELECT snapshot_json FROM drawing_assembly_review_snapshots WHERE company_id=:companyId AND revision_id=:revisionId AND effective_at IS NOT NULL`,{companyId,revisionId});
   return assemblyJson<AssemblyReviewSnapshot|null>(row?.snapshot_json,null);
 }
-export async function assemblyFrozenResponse(client:AsyncDatabaseClient,verified:VerifiedPrincipalRequest,snapshot:AssemblyReviewSnapshot,mode:"download"|"bom",configuration:string) {
+export async function assemblyFrozenResponse(client:AsyncDatabaseClient,verified:VerifiedPrincipalRequest,snapshot:AssemblyReviewSnapshot,mode:"download"|"bom",configuration:string,previewParams?:URLSearchParams) {
+  if(mode==="bom" && previewParams?.has("previewEntryKey")) {
+    await requireAssemblyBytesCapabilities(client,verified);
+    const preview=snapshot.result.previews?.find(item=>item.entryKey===previewParams.get("previewEntryKey") &&
+      item.configuration===previewParams.get("modelConfiguration") && item.sourceSha256===previewParams.get("previewHash"));
+    return ()=>assemblyModelPreviewResponse(preview);
+  }
   if(mode==="download") {
     await requireAssemblyBytesCapabilities(client,verified);
     return ()=>assemblyDownloadResponse({status:"accepted",storage_object_json:JSON.stringify(snapshot.storageObject),file_name:snapshot.fileName,byte_size:snapshot.byteSize,archive_sha256:snapshot.archiveSha256});
   }
   const bom=snapshot.bom[configuration];if(!bom) assemblyError("指定組態不存在",404);
   const denied=await authorizeDynamicResourceCapabilityInSnapshot(client,verified,["part"],"view");
-  const rows=denied?bom.rows.map(({partId:_id,partNumber:_number,...row})=>row):bom.rows;
-  return ()=>Promise.resolve(Response.json({data:{packageId:snapshot.packageId,configuration,rows,readOnly:true}},{headers:{"cache-control":"private, no-store"}}));
+  const rows=denied?bom.rows.map(({partId:_id,partNumber:_number,partRecordStatus:_status,suggestedPartId:_suggestedId,suggestedPartNumber:_suggestedNumber,...row})=>({...row,disposition:row.disposition==="excluded"?"excluded":"needs_mapping"})):bom.rows;
+  return ()=>Promise.resolve(Response.json({data:{packageId:snapshot.packageId,configuration,rows,readOnly:true,partAccess:!denied,
+    previews:assemblyPreviewDescriptors(snapshot.result),previewCaptureAvailable:snapshot.result.previews!==undefined,
+    parentPart:denied?null:bom.parentPart??null,
+    referenceImports:snapshot.referenceImports??[],
+    structure:snapshot.result.configurations.find(config=>config.name===configuration)?.structure??null,
+    issues:snapshot.result.configurations.find(config=>config.name===configuration)?.bom.issues??[],
+    references:snapshot.result.configurations.find(config=>config.name===configuration)?.references??null}},{headers:{"cache-control":"private, no-store"}}));
 }
 export function assemblyFrozenSummary(snapshot:AssemblyReviewSnapshot) {
   return {data:{packageId:snapshot.packageId,fileName:snapshot.fileName,byteSize:snapshot.byteSize,archiveSha256:snapshot.archiveSha256,

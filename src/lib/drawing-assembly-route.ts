@@ -49,7 +49,8 @@ export async function handleAssemblyFrozenRoute(request:Request,path:string,inpu
       if(!decision?.allowed) assemblyError("無權限執行此操作",403);
       const frozen="reviewId" in input?await authorizeAssemblyReview(tx,verified,input.reviewId):await authorizeAssemblyHistory(tx,verified,input.drawingId,input.revisionId);
       if(mode==="summary") return ()=>Promise.resolve(Response.json(assemblyFrozenSummary(frozen),{headers:{"cache-control":"private, no-store"}}));
-      return assemblyFrozenResponse(tx,verified,frozen,mode,new URL(request.url).searchParams.get("configuration")??"");
+      const params=new URL(request.url).searchParams;
+      return assemblyFrozenResponse(tx,verified,frozen,mode,params.get("configuration")??"",params);
     },{readOnly:true,isolationLevel:"repeatable_read"});
     return await deliver();
   }catch(error){return error instanceof JenfuPrincipalRequestError?principalRequestFailure(error):dev087RouteError(error);}

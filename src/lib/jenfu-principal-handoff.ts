@@ -17,7 +17,7 @@ export type JenfuPrincipalHandoff = {
     assuranceLevel: "aal1" | "aal2";
   };
   authState: { authEpoch: number; revokedBefore: string | null };
-  sourceSessionExpiresAt: string;
+  sourceSessionExpiresAt: string | null;
   issuedAt: string;
   expiresAt: string;
 };

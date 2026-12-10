@@ -7,8 +7,9 @@ import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DrawingAssemblyPackagePanel } from "./drawing-assembly-package-panel";
+import bomStyles from "./assembly-bom-workspace.module.css";
 import { WorkbenchDeleteAction } from "./draft-numbering-delete-action";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileText, Files, History, LoaderCircle, ScanSearch, Send, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, FileText, History, LoaderCircle, ScanSearch, Send, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DrawingDetailPreview, type DrawingDetailPreviewCard, type DrawingDetailPreviewKind } from "@/components/drawing-detail-preview";
 import { DrawingWorkspaceUpload } from "./drawing-workspace-upload";
@@ -82,7 +83,7 @@ export type DrawingWorkspacePayload = {
 };
 type ResponseShape = { data: DrawingWorkspacePayload; meta: { contractToken: string } };
 type ChangeImpactState = "no_impact" | "suspected_impact" | "confirmed_impact";
-type DrawingWorkspaceView = DrawingDetailPreviewKind | "relations";
+type DrawingWorkspaceView = DrawingDetailPreviewKind | "relations" | "assembly";
 const emptyRelationMatrix: CanonicalRelationMatrixProjection = { rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] };
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
 function apiCode(body: unknown) {
@@ -107,6 +108,44 @@ function evidenceRegion(geometry: Record<string, unknown> | null) {
 
 function isPdfEvidence(evidence: DrawingRecognitionEvidence) {
   return evidence.sourceRole === "pdf" || /\.pdf$/iu.test(evidence.fileName ?? "");
+}
+
+function WorkspaceFileDownload({ fileName, originalHref, archive }: {
+  fileName: string;
+  originalHref?: string | null;
+  archive?: { href: string; fileName: string } | null;
+}) {
+  if (!originalHref || !archive) {
+    const href = originalHref || archive?.href;
+    if (!href) return null;
+    return <a className="dev079-file-action" href={href} download={originalHref ? true : archive?.fileName}
+      aria-label={originalHref ? `下載 ${fileName}` : "下載組立包"}>
+      <Download size={14} aria-hidden="true" />下載
+    </a>;
+  }
+  return <details className="dev079-file-download-menu"
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+    }}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.querySelector("summary")?.focus();
+      event.currentTarget.open = false;
+    }}>
+    <summary className="dev079-file-action" aria-label={`下載 ${fileName}`}>
+      <Download size={14} aria-hidden="true" />下載<ChevronDown size={12} aria-hidden="true" />
+    </summary>
+    <div className="dev079-file-download-options" onClick={event => {
+      const menu = event.currentTarget.closest("details");
+      menu?.querySelector("summary")?.focus();
+      if (menu) menu.open = false;
+    }}>
+      <a href={originalHref} download>下載原檔</a>
+      <a href={archive.href} download={archive.fileName}>下載組立包</a>
+    </div>
+  </details>;
 }
 
 export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "drawing_revision_work", snapshotMode = false, embedded = false, contained = false, relationView, headerActions }: {
@@ -150,6 +189,10 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const [pdfSelection, setPdfSelection] = useState<{ contextKey: string; bindingId: string } | null>(null);
   const uploadWorkFile = useMemo(() => createDrawingWorkFileUploader(workId ?? ""), [workId]);
   const [assemblyBlocked, setAssemblyBlocked] = useState(false);
+  const [assemblyVisited,setAssemblyVisited]=useState(false);
+  const [assemblyView, setAssemblyView] = useState<"files" | "bom">("files");
+  const [assemblyTarget, setAssemblyTarget] = useState<HTMLElement | null>(null);
+  const [assemblyDownloadTarget, setAssemblyDownloadTarget] = useState<HTMLDivElement | null>(null);
   const { drawerWidth: historyDrawerWidth, startDrawerResize: startHistoryDrawerResize } = useRememberedDrawerWidth({
     storageKey: "pdm-drawing-revision-history-drawer-width",
     defaultWidth: 460,
@@ -271,6 +314,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       setWorkspaceView(requested);
       setVisualKind(requested);
     } else if (requested === "relations") setWorkspaceView("relations");
+    else if (requested === "assembly") {setWorkspaceView("assembly");setAssemblyVisited(true);}
   }, [embedded]);
   useEffect(() => {
     if (workspaceView === "relations" && data && !data.relationMatrix && !relationView) setWorkspaceView(visualKind);
@@ -295,7 +339,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     }
     setError("");
     setWorkspaceView(next);
-    if (next !== "relations") {
+    if (next === "assembly") setAssemblyVisited(true);
+    if (next === "three-d" || next === "two-d") {
       setVisualKind(next);
       setSelectedEvidence(null);
       setShowEvidenceFocus(false);
@@ -458,7 +503,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       // Keep the rendered PDF mounted; evidence without page coordinates only
       // clears the positioning overlay and must not switch preview renderers.
       setShowEvidenceFocus(false);
-      setEvidenceLocationNotice(isPdfEvidence(evidence)
+      setEvidenceLocationNotice(!evidence.sourceId ? "此欄位沒有可定位的來源。" : isPdfEvidence(evidence)
         ? `來源：${evidence.fileName ?? "PDF"}${evidence.pageNumber ? ` 第 ${evidence.pageNumber} 頁` : ""}，但沒有可用的定位座標。`
         : `來源：${evidence.fileName ?? "CAD 檔案屬性"}，這是檔案屬性證據，沒有圖面座標。`);
       return;
@@ -667,7 +712,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     const hasManufacturingPart = data?.relationMatrix?.cells.some(cell =>
       cell.drawingNumber === data.identity?.code && cell.relationType === "manufacturing_basis");
     let target: "relations" | "two-d" = "two-d";
-    let section = "dev079-files-heading";
+    let section = "dev079-files-section";
     let message: string;
     if (pendingRelations) {
       target = "relations"; section = "dev079-relation-context-heading"; message = "請先儲存圖料關聯。";
@@ -707,6 +752,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const rootCode = parseNumberingIdentity(data.identity?.code ?? "").rootCode;
   const relationCount = data.relatedParts?.length ?? 0;
   const activeRelationDrawingId = data.relationMatrix?.drawings.find((item) => item.number === data.identity?.code)?.id;
+  const assemblyBase = reviewRequestId ? `/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/assembly-package`
+    : data.workId && !snapshotMode ? `/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/assembly-packages` : null;
+  const assemblyFile = currentFiles.find(file => /\.sldasm$/i.test(file.file_name || file.display_name || ""));
 
   return <div ref={workspaceElement} className={`dev079-workspace${embedded ? " is-embedded" : contained ? " is-contained" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
     {embedded ? null : <header className="dev079-workspace-header dev079-drawing-workspace-header">
@@ -715,6 +763,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
           {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
+          {assemblyBase && !snapshotMode ? <button type="button" role="tab" aria-selected={workspaceView === "assembly"} className={workspaceView === "assembly" ? "is-active" : ""} onClick={()=>selectWorkspaceView("assembly")}><span>組立圖關聯</span></button> : null}
         </div>
       </div>
       <div className="dev079-workspace-heading-copy dev079-drawing-workspace-heading-copy">
@@ -730,7 +779,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
     {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
     <div className="dev079-workspace-grid">
-      {workspaceView === "relations" && relationView ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
+      {assemblyVisited && assemblyBase && <section ref={setAssemblyTarget} hidden={workspaceView !== "assembly"}
+        className={bomStyles.inlineWorkspace} aria-label="組立圖關聯" />}
+      {workspaceView === "assembly" ? null : workspaceView === "relations" && relationView ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
         <CanonicalRelationMatrixView
           externalSave
           matrix={data.relationMatrix}
@@ -764,12 +815,14 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       </section> : <section className="dev079-workspace-visual" aria-label="圖面主視覺">{visualKind === "two-d" && !selectedEvidence && twoDSelection.requiresChoice ? <label className="dev122-pdf-source-choice"><span>PDF 圖面</span><select aria-label="本版次 PDF 圖面" value={twoDSelection.file?.id ?? ""} onChange={(event) => setPdfSelection({ contextKey: pdfContextKey, bindingId: event.target.value })}><option value="">請選擇</option>{twoDSelection.pdfs.map((file) => <option key={file.id} value={file.id}>{file.display_name || file.file_name || file.id}</option>)}</select></label> : null}<div className="dev079-visual-panel"><DrawingDetailPreview cards={previewCards} title={null} showHeader={false} showTabs={embedded} showTabFileNames showCardHeader={false} showFileName={false} layout="tabs" activeKind={visualKind} onActiveKindChange={selectVisualKind} /></div></section>}
       <aside className="dev079-workspace-detail" aria-label="版次、檔案與智慧辨識"><div className="dev079-task-panel"><div className="dev079-unified-task-content" inert={busy}>
         <>
-        <section className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-labelledby="dev079-files-heading">
-          <h2 id="dev079-files-heading" className="dev079-unified-task-heading"><Files size={16} aria-hidden="true" /><span>本版檔案</span></h2>
-          {reviewRequestId ? <DrawingAssemblyPackagePanel key={reviewRequestId} frozen base={`/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/assembly-package`}/>
-            : data.workId && !snapshotMode ? <DrawingAssemblyPackagePanel key={data.workId} editable={canMutateContent}
-              base={`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/assembly-packages`}
-              uploadControl={context => <DrawingWorkspaceUpload base={`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId!)}/assembly-packages`}
+        <section id="dev079-files-section" className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-label="本版檔案">
+          {assemblyBase ? <DrawingAssemblyPackagePanel key={assemblyBase} base={assemblyBase} frozen={Boolean(reviewRequestId)}
+              editable={canMutateContent && !reviewRequestId} relationTarget={assemblyTarget} downloadTarget={assemblyDownloadTarget}
+              renderFileDownload={archive => assemblyFile && <WorkspaceFileDownload
+                fileName={assemblyFile.display_name || assemblyFile.file_name || "組立檔"}
+                originalHref={fileDownloadHref(assemblyFile)} archive={archive} />}
+              view={assemblyView} onViewChange={setAssemblyView}
+              uploadControl={context => <DrawingWorkspaceUpload base={assemblyBase}
                 code={data.identity?.code ?? title} compact={files.length > 0 || Boolean(context.downloadHref)} inputId={uploadInputId} disabled={busy || !context.ready}
                 activePackageId={context.activePackageId} downloadHref={context.downloadHref} archiveName={context.archiveName}
                 onBegin={beginUnifiedUpload} onComplete={completeUnifiedUpload} onUploadFile={uploadWorkFile}
@@ -797,7 +850,19 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {currentFiles.length > 0 ? <ul className="canonical-file-list dev079-workspace-file-list">{currentFiles.map((file) => {
             const fileName = file.display_name || file.file_name || "檔案";
             const downloadHref = fileDownloadHref(file);
-            return <li key={file.id}><div><strong title={fileName}>{fileName}</strong><span>{fileRoleLabel(file)} · 本版次</span></div><div className="dev079-workspace-file-actions">{downloadHref ? <a className="ghost-button" href={downloadHref} download aria-label={`下載 ${fileName}`}><Download size={14} aria-hidden="true" />下載</a> : null}{canMutateContent ? <button type="button" className="ghost-button" disabled={busy} onClick={() => void removeFile(file)}>移除</button> : null}</div></li>;
+            const isAssembly = file.id === assemblyFile?.id && Boolean(assemblyBase);
+            return <li key={file.id}>
+              <div className={isAssembly ? "dev079-assembly-file-row" : undefined}>
+                <strong title={fileName}>{fileName}</strong>
+                {isAssembly && workspaceView !== "assembly" && <button type="button" className="secondary-button"
+                  onClick={() => { setAssemblyView("files"); selectWorkspaceView("assembly"); }}>組立圖關聯</button>}
+              </div>
+              <div className="dev079-workspace-file-actions">
+                {isAssembly ? <div ref={setAssemblyDownloadTarget} /> : <WorkspaceFileDownload fileName={fileName} originalHref={downloadHref} />}
+                {canMutateContent && <button type="button" className="dev079-file-action dev079-file-remove" disabled={busy}
+                  onClick={() => void removeFile(file)}>移除</button>}
+              </div>
+            </li>;
           })}</ul> : null}
           {historyFiles.length > 0 ? <button type="button" className="secondary-button dev079-history-drawer-trigger" onClick={() => setHistoryDrawerOpen(true)}><History size={15} aria-hidden="true" />歷史版本（{historyFiles.length}）</button> : null}
         </section>

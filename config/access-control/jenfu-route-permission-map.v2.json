@@ -2,11 +2,11 @@
   "contractVersion": "jenfu.platform-entitlement.v1",
   "applicationId": "ai-pdm",
   "source": "AIPDM/DEV-121#principal-only-route-policy; DEV-005 v1 preserved",
-  "sourceSha256": "9e57a11285da8b6a2ff73e25ffd6e34ab477d6f6f083b2dae666b07af750e010",
+  "sourceSha256": "f8a966e7f2a219b0c08a3e74d921db2a37e60d08d962a2ffb3af57d3684101a0",
   "denominator": {
-    "uniqueFiles": 169,
-    "uniqueMethods": 195,
-    "policyEntries": 205
+    "uniqueFiles": 170,
+    "uniqueMethods": 196,
+    "policyEntries": 206
   },
   "entries": [
     {
@@ -2058,6 +2058,16 @@
       "authorizationTarget": "part",
       "scopeResolver": "workspace",
       "preservedGuards": "Principal same-company Part permission, review lock, setting and work versions, idempotent receipt; Released changes apply on approval"
+    },
+    {
+      "path": "src/app/api/pdm/assembly-boms/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 verified Principal and drawing workspace read; same-company active work packages; no native bytes"
     }
   ]
 }

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
-vi.mock("./drawing-assembly-package-panel", () => ({ DrawingAssemblyPackagePanel: () => null }));
 vi.mock("@/components/drawing-detail-preview", () => ({ DrawingDetailPreview: () => <div data-testid="preview" /> }));
 vi.mock("@/components/drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: () => null }));
 vi.mock("@/components/file-dropzone", () => ({ FileDropzone: () => null }));
@@ -18,6 +17,35 @@ let container: HTMLDivElement, root: Root, work: DrawingWorkspacePayload;
 const fetchMock = vi.fn<typeof fetch>();
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const calls = (method: string) => fetchMock.mock.calls.filter(([, init]) => init?.method === method);
+
+it("opens the file structure directly and preserves drawing and BOM inputs across workspace tabs",async()=>{
+  const normal=fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input,init) => {
+    if (String(input).endsWith("/assembly-packages")) return json({data:{packageId:"package-one",status:"complete",
+      selectionVersion:1,mainEntryKey:"root",mainRelativePath:"A0054.SLDASM",primaryBindingId:"3d",active:true,
+      bomConfigurations:[{name:"Default",rowCount:1}]}});
+    if (String(input).includes("/bom?")) return json({data:{configuration:"Default",selectionVersion:1,draftVersion:1,
+      rows:[{rowKey:"r",parentKey:null,configuration:"Default",partNumber:"A0030-P01",quantity:"1",unit:"EA",disposition:"matched"}]}});
+    return normal(input,init);
+  });
+  const href=window.location.href;
+  try {
+    await render();await editNote("切頁保留備註");
+    const fileEntry = container.querySelector<HTMLButtonElement>("#dev079-files-section .dev079-assembly-file-row button")!;
+    await act(async()=>fileEntry.click());
+    const tab=container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    expect(tab.textContent).toBe("組立圖關聯");expect(navigation.push).not.toHaveBeenCalled();
+    expect(button("圖檔結構").getAttribute("aria-pressed")).toBe("true");
+    await act(async()=>button("用料 BOM 草稿").click());
+    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(item=>item.textContent?.includes("A0030-P01"))!.click());
+    const quantity=container.querySelector<HTMLInputElement>('section[aria-label="組立圖關聯"] fieldset input')!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(quantity,"9");quantity.dispatchEvent(new Event("input",{bubbles:true}));});
+    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="2D 圖面")!.click());
+    expect(container.querySelector("textarea")?.value).toBe("切頁保留備註");
+    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="組立圖關聯")!.click());
+    expect(quantity.value).toBe("9");expect(calls("PATCH")).toHaveLength(0);
+  } finally {window.history.replaceState({},"",href);}
+});
 const button = (name: string) => {
   const result = [...container.querySelectorAll("button")].find(item => item.textContent === name);
   expect(result, name).toBeDefined();
@@ -62,6 +90,7 @@ beforeEach(() => {
     files: [ { id: "2d", role: "drawing_2d", file_name: "A0054.SLDDRW", is_primary: true, current_revision_upload: true },
       { id: "3d", role: "cad_3d", file_name: "A0054.SLDASM", is_primary: true, current_revision_upload: true } ] };
   fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/assembly-packages")) return json({ data: null });
     if (init?.method === "PATCH") {
       work = { ...work, rowVersion: 5, payload: JSON.parse(String(init.body)) };
       return json({ data: { rowVersion: 5 } });

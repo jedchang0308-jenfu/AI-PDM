@@ -562,6 +562,11 @@
         "order": 51,
         "path": "db/postgres/111_dev131_shared_windows_cad_parser.sql",
         "sha256": "d7a789b1a295f9674dd115cb3f271e79edca0f4e0ba84cf2cc3fc3be75ae6113"
+      },
+      {
+        "order": 52,
+        "path": "db/postgres/112_dev129_bom_source_comparison.sql",
+        "sha256": "215dd692fd791611468b1719cc648578badf250da8ba6e67c7837673519d6e19"
       }
     ]
   },

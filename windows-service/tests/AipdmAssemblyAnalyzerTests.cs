@@ -41,6 +41,10 @@ internal static class AipdmAssemblyAnalyzerTests
             object nextScan = Activator.CreateInstance(scanType, true);
             walk.Invoke(null, new object[] { runtime, new FakeNativeApplication(), request, main, "Default", main.entryKey, main.entryKey, true, false, 0, nextScan, parent, true, main.entryKey + ":managed-root" });
             Check(((List<object>)scanType.GetField("Issues", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nextScan)).Count == 0, "managed native-seam core case retains complete refs");
+            var structure = (List<object>)scanType.GetField("Structure", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nextScan);
+            Check(structure.Count == (child.Suppressed ? 1 : 2 * parent.Config.Components.Length), "file structure preserves containment before BOM display rules");
+            if (!child.Suppressed) Check((string)((Dictionary<string, object>)structure[1])["parentKey"] == (string)((Dictionary<string, object>)structure[0])["occurrenceKey"], "file containment never promotes the child occurrence");
+            if (child.Document.Config.Display == -1) Check(((List<object>)scanType.GetField("BomIssues", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nextScan)).Count == 1, "unknown BOM display has its own diagnostic");
             return (List<object>)scanType.GetField("Rows", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(nextScan);
         };
         child.Hidden = true; rows = run();
@@ -52,6 +56,7 @@ internal static class AipdmAssemblyAnalyzerTests
         Check(rows.Count == 1 && nested.EmbeddedOpenCount > nestedBefore, "hide child BOM display still checks nested references");
         child.Document.Config.Display = 2; rows = run();
         Check(rows.Count == 1 && (string)((Dictionary<string, object>)rows[0])["parentKey"] == main.entryKey, "promote dissolves embedded assembly exactly one BOM level");
+        child.Document.Config.Display = -1; run();
         child.Document.Config.Display = 1; child.Suppressed = true; int childBefore = child.EmbeddedOpenCount; rows = run();
         Check(rows.Count == 1 && child.EmbeddedOpenCount == childBefore && (string)((Dictionary<string, object>)rows[0])["disposition"] == "excluded", "suppressed source is retained without loading its document");
         child.Suppressed = false;

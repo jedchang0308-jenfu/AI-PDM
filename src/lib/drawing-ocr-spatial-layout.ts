@@ -2,6 +2,7 @@ import {
   DRAWING_OCR_POLICY,
   type DrawingOcrTextBlock
 } from "@/lib/drawing-ocr-priority-policy";
+import { selectDrawingLabelValue } from "@/lib/drawing-label-value-layout";
 
 export type DrawingOcrLayoutBbox = { x0: number; y0: number; x1: number; y1: number };
 export type DrawingOcrLayoutLine = {
@@ -82,32 +83,21 @@ export function buildDrawingOcrSpatialLayoutBlocks(input: {
       });
   });
   const spatialBlocks: DrawingOcrTextBlock[] = [];
+  const labelBoxes = labels.map(label => ({ x: label.x, y: label.y,
+    width: label.line.bbox.x1 - label.x, height: label.line.bbox.y1 - label.y }));
+  const values = lines.filter(line => knownOcrLabels(line.text).length === 0).map(line => ({
+    x: line.bbox.x0, y: line.bbox.y0, width: line.bbox.x1 - line.bbox.x0,
+    height: line.bbox.y1 - line.bbox.y0, line
+  }));
   for (const [index, label] of labels.entries()) {
-    const rightBoundary = labels
-      .filter((other) => other.x > label.x && Math.abs(other.y - label.y) <= 18)
-      .reduce((nearest, other) => Math.min(nearest, other.x), Number.POSITIVE_INFINITY);
-    const candidates = lines
-      .filter((line) => {
-        const verticalDrop = line.bbox.y0 - label.line.bbox.y0;
-        return verticalDrop >= 2
-          && verticalDrop <= 85
-          && line.bbox.x0 >= label.x - 20
-          && line.bbox.x0 < rightBoundary - 2
-          && knownOcrLabels(line.text).length === 0;
-      })
-      .sort((left, right) => {
-        const leftDistance = (left.bbox.y0 - label.line.bbox.y0) * 10 + Math.abs(left.bbox.x0 - label.x);
-        const rightDistance = (right.bbox.y0 - label.line.bbox.y0) * 10 + Math.abs(right.bbox.x0 - label.x);
-        return leftDistance - rightDistance;
-      });
-    const value = candidates[0];
+    const value = selectDrawingLabelValue(labelBoxes[index], values, labelBoxes)?.line;
     if (!value) continue;
     spatialBlocks.push({
       text: `${label.alias}: ${value.text.trim()}`,
       pageNumber: input.pageNumber,
       readingOrder: lineBlocks.length + index,
       source: "ocr",
-      confidence: Math.min(Number(label.line.confidence ?? input.fallbackConfidence), Number(value.confidence ?? input.fallbackConfidence)),
+      confidence: Math.min(80, Number(label.line.confidence ?? input.fallbackConfidence), Number(value.confidence ?? input.fallbackConfidence)),
       titleBlockOrTable: label.line.bbox.y0 >= input.canvasHeight * 0.55,
       geometry: normalizeBox({
         x0: Math.min(label.line.bbox.x0, value.bbox.x0),

@@ -2,17 +2,28 @@
 
 ## 本機 solo／joint 入口
 
-`npm run dev:local solo`（單機）與 `npm run dev:local joint`（Portal 整合）沿用既有 local:host 與原生 IPC／lease 收尾。兩模式共用私有 `.local-host.local.json`，分別讀取 `origins.standalone`／`origins.integrated` 與各自 session key；`PDM_LOCAL_HOST_BINDING` 仍可指定絕對路徑。設定不入版控，啟動器不建立或改寫憑證。`-- --check` 可做既有無 runtime preflight。
+`npm run dev:local` 預設為原生 **solo**（1021）；明示模式只接受 `solo`、`joint`。`npm run dev:local -- joint` 使用 Portal 整合模式（1020），不會由無模式或舊旗標偷偷轉到相鄰 Platform checkout。`npm run dev` 也沿相同入口。
 
-無模式 `npm run dev:local` 與舊旗標保留原日常入口。
+- 啟動：`npm run dev:local -- solo --no-browser`，或 `啟動本系統.bat`（明示 solo）。命令在前景執行，Ctrl+C 沿原生 IPC 收尾。
+- 狀態：`npm run dev:local -- solo --status`，或 `本系統狀態.bat`。
+- 停止：`npm run dev:local -- solo --stop`，或 `停止本系統.bat`。joint 改用 `joint --status`／`joint --stop`。
+- 私有設定唯讀預檢：`npm run dev:local -- solo --check`／`npm run dev:local -- joint --check`；不取得資料服務 lease、不啟動 Next。
 
-AI PDM 是一套以 SolidWorks 圖面送審、審核、發布與檔案追溯為核心的 PDM MVP。系統目前包含 Next.js Web Admin UI、SQLite 本地資料庫、檔案 repository、Google Drive 整合、AI 助手、備份還原工具，以及 SolidWorks C# Add-in 雛形。
+兩模式共用私有 `.local-host.local.json`，分別讀取 `origins.standalone`／`origins.integrated` 及各自 session key；`PDM_LOCAL_HOST_BINDING` 可指定絕對路徑。不建立或改寫私有設定、憑證。
+
+stop／status 只對本 checkout、指定模式、由此入口啟動的 owner 生效，以私有隨機 token 的 loopback 通道通知 owner，沿現有 IPC 等待 Next 與 data-service lease 收尾，不查找或強殺 port／未知 PID。`owner-running` 表示 owner 與 child 存活，不代表 HTTP 或登入驗收通過。`not-managed`／`stale-owner` 不表示目標 port 空閒；舊排程或直接 `local:host` runtime 必須由原 owner 收尾。第二個 owner 或無法核實的控制紀錄會拒絕操作；停止逾時保留現況並回報失敗；原生清理失敗也回報失敗，保留 `cleanup-failed` 紀錄供原 owner 診斷。控制紀錄位於 `.tmp/dev-local/dev-local-<solo|joint>.json`；不得手動刪除仍存活 owner 的紀錄。
+
+`--legacy-binding`、`--standalone`、`--integrated` 不再是此公開入口的隱含分支。舊 `local-sandbox-client.mjs` wrapper 已移除；原生 local:host、測試及 migration 清理工具保留，日常入口只走本 App 的 solo／joint。私有設定與共用日常業務資料均不由本次入口更新建立、重置或搬移。
+
+AI PDM 是一套以 SolidWorks 圖面送審、審核、發布與檔案追溯為核心的 PDM MVP。系統目前包含 Next.js Web Admin UI、PostgreSQL 業務資料庫、檔案 repository、Google Drive 整合、AI 助手、備份還原工具，以及 SolidWorks C# Add-in 雛形。
+
+solo 測試人物與 joint handoff 都建立 PDM 自有 Principal session。只有本機模式、loopback origin、資料 target 及正常登入／交換全部驗證成功時，session 採 `jenfu.local-session-policy.v1` 持續語意；short-lived assertion/code、臨時授權期限、登出、人物切換和撤權仍生效。正式與其他非本機 runtime 維持有限 session。
 
 ## 目前已完成的主要能力
 
 - Web 審核工作台：送審清單、明細、核准、駁回、狀態篩選。
 - 檔案管理：PDF preview、檔案下載、SHA256、檔案大小、類型白名單、hash 重算檢查。
-- 權限控管：本地 scrypt 帳號、Cookie session、Bearer token、Engineer / R&D Manager / Admin 角色。
+- 日常權限控管：本 App 原生 Principal session、登入權限快照、公司／資源範圍與撤權；solo 使用本 App 測試人物，joint 使用 Platform SSO。
 - AI 助手：待審查詢、統計查詢、規則查詢、submission context、工具白名單與破壞性操作防護。
 - Google Drive：Pending upload、Released move、本地補償處理、PDF viewer embed。
 - Release 流程：`PDM_RELEASE_MODE` guard、local-dev stub、Cloud Function URL 預留、ReleaseFailed 狀態、retry、Released 同名檔案阻擋。
@@ -33,25 +44,26 @@ PowerShell 可能會攔截 `npm.ps1`，本專案建議使用 `npm.cmd`。
 
 ## 快速啟動
 
-在本專案根目錄雙擊 `啟動本系統.bat`。啟動器使用目前工作樹，背景開啟必要服務。開啟 `http://localhost:1021`，需要登入時會轉到 Platform 的 `http://localhost:1001/login`，登入後返回 AI-PDM。關閉啟動視窗後可繼續使用。
+在本專案根目錄雙擊 `啟動本系統.bat`，或執行 `npm.cmd run dev:local -- solo --no-browser`。啟動器在目前工作樹以前景方式執行；保持原終端機開啟。開啟 `http://localhost:1021/login`，選擇本 App 已安裝的測試人物（管理員、研發或採購）；登入由 PDM 自行處理，不使用 Platform 1001。原終端機的 Ctrl+C 會正常關閉 App 並釋放本 App lease。
 
-雙擊本專案的 `停止本系統.bat` 可停止這次單機環境。命令列可執行下列指令。
+另一個終端機可查詢或停止此 checkout 的同模式 owner：
 
 ```powershell
-npm.cmd run dev:local
-npm.cmd run dev:local -- --status
-npm.cmd run dev:local -- --stop
+npm.cmd run dev:local -- solo --status
+npm.cmd run dev:local -- solo --stop
 ```
 
-做跨系統驗證時，在 Jenfu-Platform 根目錄雙擊 `啟動全系統.bat`，從 `http://localhost:1000/login` 進入 AI-PDM 的 `1020`；結束時使用 Platform 的 `停止全系統.bat`。兩種模式可同時使用，各自停止。日常資料與附件共用，重設、批次覆寫及刪除演練須使用任務專屬的隔離副本。
+也可雙擊 `本系統狀態.bat`／`停止本系統.bat`。以明示 `joint` 啟動 `1020` 才使用 Platform `1000` 的整合登入；Platform 全系統入口與舊 runtime 的切換由 JENFU/DEV-021 主控處理。本 App 的 stop 僅通知自己的 owner，不代替 Platform 全套清理。
 
-在單機 PDM 建立的圖面與附件也可從整合 PDM 讀取。啟動器若指出本工作樹缺少 Next，請在訊息所列工作樹依其鎖檔安裝依賴，再由原入口重試。
+solo／joint 可並行，使用不同 session／cookie，但共用私有 binding 中已綁定的 PostgreSQL 業務資料與 repository。模式不因啟動順序改變；重設、批次覆寫及刪除演練使用任務專屬隔離副本。缺少 Next 時，依目前工作樹的鎖檔安裝依賴再重試。
+
+`owner-running` 只回報 owner／child 存活，沒有宣稱 HTTP readiness。實際 solo 模式先查 `GET /api/auth/mode` 的 `localHostStandalone:true` 與 `ssoHandoffEnabled:false`，再由正常 `/api/auth/local-host` 登入、`/api/auth/me` 及受保護 API 讀取／重讀／登出撤銷驗證確認。使用全新 HTTP cookie jar，保留既有使用者 session；禁止記錄 cookie／token。來源測試與 mode metadata 都不代替這些 live 結果。
 
 `next-env.d.ts` 由 Next.js 產生並由 Git 忽略。`npm run typecheck` 與 `npm run typecheck:workspace` 會先產生型別；從全新工作樹直接執行需要此檔的舊版 QC 腳本時，可先執行 `npm exec -- next typegen`。
 
-## 帳號模式
+## 隔離 SQLite 工程帳號（非日常 solo／joint）
 
-獨立 SQLite 開發可使用 demo 模式：
+日常 solo 使用 `/api/auth/local-host` 的既有人物；joint 使用 Platform SSO，不執行下列 seed／bootstrap。以下只供已有隔離 SQLite fixture 的舊工程測試：
 
 預設 demo 密碼：
 
@@ -65,7 +77,7 @@ pdm-demo
 - `manager@example.com`
 - `admin@example.com`
 
-正式或試營運環境請改用 managed 模式，並用 `PDM_BOOTSTRAP_USERS` 建立初始帳號：
+舊 SQLite 工程 fixture 如需驗證 managed 帳號，可在該隔離 fixture 使用 `PDM_BOOTSTRAP_USERS`；正式環境的 Principal／SSO 與受保護發布契約依 AGENTS.md 及現行 owner 文件，不沿用此 bootstrap：
 
 ```text
 PDM_AUTH_MODE=managed
@@ -123,7 +135,9 @@ npm.cmd run qc:industrialization
 16. UI E2E
 17. file hash verification
 
-## 主要資料路徑
+## 資料路徑
+
+日常 solo／joint 的 PostgreSQL、data 與 repository 以私有 `.local-host.local.json` 既有綁定為準；launcher 不改寫綁定、不初始化資料。下列是舊 SQLite 工程工具的預設路徑，不是目前日常來源：
 
 ```text
 data/ai-pdm.sqlite
@@ -131,9 +145,9 @@ data/repository/
 data/backups/
 ```
 
-## 環境變數
+## 隔離工程環境變數
 
-可從 `.env.example` 複製成 `.env`：
+下列 `.env.example` 範例用於隔離工程 fixture；日常 solo／joint 沿私有 binding，由 native host 設定 PostgreSQL 與模式專屬 session，勿用此 demo 範例覆蓋日常設定：
 
 ```text
 PDM_DATA_DIR=./data
@@ -253,7 +267,9 @@ npm.cmd run qc:defects-zero:report
 npm.cmd run qc:defects-zero
 ```
 
-## 備份與還原
+## SQLite 工程備份與還原
+
+以下工具針對其 SQLite／檔案 fixture，不是共用日常 PostgreSQL 的備份或還原入口；不得用它重置或覆蓋日常資料。
 
 ```powershell
 npm.cmd run backup

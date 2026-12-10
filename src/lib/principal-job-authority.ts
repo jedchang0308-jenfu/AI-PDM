@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { localHostBackgroundAuthority } from "@/lib/local-host-background-authority";
 import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
 import { JenfuPrincipalAccountError, JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { JenfuPrincipalAdmissionError, JenfuPrincipalAdmissionRepository } from "@/lib/jenfu-principal-admission-repository";
@@ -123,6 +124,15 @@ export async function requireCurrentPrincipalJobAuthority(
   const groups = canonicalCapabilityGroups(resource.linkedEntityType, resource.capabilityRole ?? resource.documentCategory);
   if (!groups.length) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_UNAVAILABLE", 503);
   const action = resource.action ?? "view";
+
+  const local = await localHostBackgroundAuthority(snapshot, initiator, groups.flatMap(group =>
+    (action === "view_and_download" ? ["view", "download"] : [action]).map(requiredAction => ({
+      permissionKind: "action" as const, permissionCode: `pdm.${group}.${requiredAction}`
+    }))), initiator);
+  if (local) {
+    if (local.some(decision => !decision.allowed)) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED", 403);
+    return;
+  }
 
   try {
     const typed = await new JenfuPrincipalAdmissionRepository(snapshot)

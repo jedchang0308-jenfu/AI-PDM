@@ -49,6 +49,7 @@ if (process.argv.includes('--check')) {
   console.log(JSON.stringify({mode,root,origin,database:database.pathname.slice(1),dataDirectory:binding.dataDirectory,
     repositoryDirectory:binding.repositoryDirectory,callback:mode === 'integrated' ? origin+'/api/auth/jenfu-sso/callback' : null}))
 } else {
+  console.error(`Local URL: ${origin}`)
   const execute = promisify(execFile)
   // Managed PostgreSQL start/stop, lock waits and Windows ownership checks can exceed 30s.
   // Only data-service lifecycle commands get this bound; OCR preparation remains 30s.
@@ -127,7 +128,8 @@ if (process.argv.includes('--check')) {
       await Promise.race([exited, warmLocalHostReceiver(origin, { signal: startup.signal }).then(routes => {
         if (!stopping) console.log(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_READY', origin, routes }))
       })])
-    } catch {
+    } catch (error) {
+      if (error?.diagnostic) console.error(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_WARMUP_FAILED', ...error.diagnostic }))
       if (!stopping) { shutdown(); await exited; throw new Error('LOCAL_HOST_RECEIVER_WARMUP_FAILED') }
     } finally { startup.abort() }
   }

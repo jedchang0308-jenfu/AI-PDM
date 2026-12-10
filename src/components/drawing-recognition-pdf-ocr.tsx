@@ -249,8 +249,12 @@ export function useDrawingRecognitionBrowserOcr<T extends DrawingRecognitionBrow
           currentSession = latest;
         }
         if (!completed || !completionBody.session) throw new Error("原生檔辨識同時更新，PDF 結果尚未送出；請稍後重試。");
+        // The write response has the new candidates, but the review-field and
+        // part-handoff projections belong to the read endpoint. Merging it
+        // into the old read would keep stale fields until a page reload.
+        const projection = await readCurrentSession<T>(session.id, controller.signal);
         if (mountedRef.current) {
-          callbacksRef.current.onProjection({ ...currentSession, ...completionBody.session, contractToken: currentSession.contractToken } as T);
+          callbacksRef.current.onProjection(projection);
           callbacksRef.current.onNotice?.(result.status === "succeeded" ? `${pending.fileName} 的必要欄位辨識已完成。` : `${pending.fileName} 的 PDF 辨識已結束，請查看欄位覆蓋狀態。`);
         }
       } catch (error) {
@@ -334,14 +338,15 @@ export function SharedNativePdfOcrStatus({
   session,
   activity,
   pendingFailure,
-  onRetryPending
+  onRetryPending,
+  onRerun
 }: {
   session: DrawingRecognitionBrowserOcrSession;
   activity: OcrActivity | null;
   pendingFailure: PendingFailure | null;
   onRetryPending: () => void;
+  onRerun?: () => void;
 }) {
-  if (session.sharedNativeWorkPending !== true || (session.pdfOcrSources?.length ?? 0) === 0) return null;
   if (pendingFailure) {
     return <div className="drawing-pdf-ocr-error" role="alert">
       <AlertTriangle size={15} aria-hidden="true" />
@@ -349,11 +354,18 @@ export function SharedNativePdfOcrStatus({
       <button type="button" className="secondary-button" onClick={onRetryPending}><RefreshCcw size={14} />重試 PDF</button>
     </div>;
   }
+  const issues = (session.pdfOcrSources ?? []).filter(source => ["partial", "failed", "timeout", "unsupported"].includes(source.status));
+  if (!activity && issues.length > 0) return <div className="drawing-pdf-ocr-error" role="status">
+    <AlertTriangle size={15} aria-hidden="true" />
+    <span>{issues.map(source => source.fileName).join("、")}：PDF 辨識未完整完成，請核對欄位。</span>
+    {onRerun ? <button type="button" className="secondary-button" onClick={onRerun}><RefreshCcw size={14} />重新辨識</button> : null}
+  </div>;
+  if (!activity && !(session.pdfOcrSources ?? []).some(source => source.status === "pending")) return null;
   return <div className="drawing-pdf-ocr-progress" role="status" aria-live="polite">
-    {activity ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FileSearch size={16} aria-hidden="true" />}
+    <LoaderCircle className="spin" size={16} aria-hidden="true" />
     <span>
       <strong>{activity ? activity.fileName : "PDF 圖面辨識"}</strong>
-      {activity ? `${progressLabel(activity.progress)}；共用解析機完成後會整合原生資料。` : "PDF 辨識會在背景執行；原生 CAD 由共用解析機接續。"}
+      {activity ? progressLabel(activity.progress) : "等待此瀏覽器辨識"}
     </span>
   </div>;
 }

@@ -16,7 +16,7 @@ export type AssemblyPackageRow = {
   active_at: string | Date | null; superseded_at: string | Date | null; diagnostic: string | null;
 };
 export type AssemblyAnalysisRow = { id: string; status: string; raw_result_json:string|null; result_json: string | null; result_digest: string | null;
-  overrides_json: string; draft_version: number; parser_version: string | null; company_dispatch?: boolean };
+  overrides_json: string; draft_version: number; parser_version: string | null; company_dispatch?: boolean; comparison_json?: string | null };
 export async function readAssemblyPackage(client: AsyncDatabaseClient, companyId: string, packageId: string, options: {lock?: boolean} = {}) {
   return client.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND id=:packageId${options.lock && client.kind === "postgres" ? " FOR UPDATE" : ""}`, { companyId, packageId });
 }

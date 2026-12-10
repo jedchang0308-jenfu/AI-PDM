@@ -109,11 +109,49 @@ function DrawingHistoryRevision({ drawingId, revisionId, available, onBack }: { 
     {loading ? <p className="canonical-drawer-message"><LoadingIndicator>正在載入指定版次…</LoadingIndicator></p> : error ? <p className="canonical-error" role="alert">{error}</p> : data ? <>
       <p className="canonical-history-readonly">唯讀 · {data.data.revision.revision}</p>
       {data.data.previews ? <DrawingCanonicalPreview previews={data.data.previews} /> : null}
-      <h3>圖面檔案</h3>
-      <ul className="canonical-record-list">{data.data.files.map((file) => <li className="canonical-record" key={file.id}><div><strong>{file.displayName || file.fileName}</strong><small>{file.role} · {file.fileSize} bytes · {file.contentHash || "無雜湊"}</small></div><a className="secondary-button" href={file.downloadHref}>下載</a></li>)}</ul>
-      {!data.data.files.length ? <p className="canonical-empty">此版次沒有可讀檔案。</p> : null}
-      <DrawingAssemblyPackagePanel frozen base={`/api/numbering/drawings/${encodeURIComponent(drawingId)}/history/${encodeURIComponent(revisionId)}/assembly-package`} />
+      <DrawingDrawerFiles
+        files={data.data.files.map(file => ({ ...file, name: file.displayName || file.fileName }))}
+        assemblyBase={`/api/numbering/drawings/${encodeURIComponent(drawingId)}/history/${encodeURIComponent(revisionId)}/assembly-package`}
+        frozen
+      />
     </> : null}
+  </section>;
+}
+
+function DrawingDrawerFiles({ files, assemblyBase, frozen }: {
+  files: Array<{ id: string; name: string; downloadHref: string }>;
+  assemblyBase?: string;
+  frozen: boolean;
+}) {
+  const [openFileId, setOpenFileId] = useState<string | null>(null);
+  const [downloadTarget, setDownloadTarget] = useState<HTMLSpanElement | null>(null);
+  return <section>
+    <h3>圖面檔案</h3>
+    {files.length ? <ul className="canonical-record-list">{files.map(file => {
+      const canOpen = Boolean(assemblyBase) && /\.sldasm$/i.test(file.name);
+      const open = canOpen && openFileId === file.id;
+      const relationId = `canonical-assembly-relation-${file.id}`;
+      return <li className="canonical-record canonical-drawing-file-record" key={file.id}>
+        <div className="canonical-file-record">
+          <div className="canonical-drawing-file-name">
+            <span className="canonical-file-name" title={file.name}>{file.name}</span>
+            {canOpen && <button type="button" className="secondary-button" aria-expanded={open}
+              aria-controls={open ? relationId : undefined} onClick={() => setOpenFileId(open ? null : file.id)}>
+              組立圖關聯
+            </button>}
+          </div>
+          <div className="canonical-drawing-file-actions">
+            <a className="canonical-file-download" href={file.downloadHref} download={file.name} aria-label={`下載 ${file.name}`}>
+              <Download size={15} aria-hidden="true" />{canOpen ? "下載原檔" : "下載"}
+            </a>
+            {open && <span ref={setDownloadTarget} className="dev129-download-slot" />}
+          </div>
+        </div>
+        {open && assemblyBase && <section id={relationId} className="canonical-drawer-assembly" aria-label="組立圖關聯（唯讀）">
+          <DrawingAssemblyPackagePanel base={assemblyBase} frozen={frozen} fileBindingId={file.id} downloadTarget={downloadTarget} />
+        </section>}
+      </li>;
+    })}</ul> : <p className="canonical-empty">此版次沒有可讀檔案。</p>}
   </section>;
 }
 
@@ -144,6 +182,13 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
   const relationMatrix = presentation?.relationMatrix;
   useEffect(() => { setSubmitting(false); }, [detail?.data.row.rowKey]);
   const row = detail?.data.row;
+  const assemblySource = presentation?.kind === "drawing" ? presentation.assemblyReadSource : undefined;
+  const assemblySourceId = assemblySource ? encodeURIComponent(assemblySource.id) : "";
+  const assemblyBase = assemblySource?.kind === "work"
+    ? `/api/pdm/drawing-revision-works/${assemblySourceId}/assembly-packages`
+    : assemblySource?.kind === "review" ? `/api/pdm/review-requests/${assemblySourceId}/assembly-package`
+    : assemblySource?.kind === "revision" && row
+      ? `/api/numbering/drawings/${encodeURIComponent(row.entityId)}/history/${assemblySourceId}/assembly-package` : undefined;
   const available = row?.drawingVersions?.available;
   const selectedAvailable = Boolean(historyRevisionId && available?.id === historyRevisionId);
   const selectedVersionLabel = selectedAvailable ? available?.label : presentation?.kind === "drawing"
@@ -232,7 +277,10 @@ export function CanonicalWorkbenchDrawer({ detail, loading, error, width, canMan
         mode="readonly"
         onCommitted={(result) => onPartPreviewCommitted(detail.data.row, result)}
       /> : null}
-      {presentation.kind === "part" ? <section data-section="part-attachments"><div className="canonical-drawer-section-heading"><h3>附件</h3><AttachmentManagementAction allowed={canManageAttachments} onClick={() => onManageAttachments(detail.data.row)} /></div>{presentation.files.length ? <ul className="canonical-record-list">{presentation.files.map((file) => <li className="canonical-record canonical-file-record" key={file.id}><span className="canonical-file-name">{file.name}</span><a className="canonical-file-download" href={file.downloadHref} download={file.name} aria-label={`下載 ${file.name}`} title={`下載 ${file.name}`}><Download size={15} aria-hidden="true" /><span>下載</span></a></li>)}</ul> : <p className="canonical-empty">尚無附件</p>}</section> : presentation.files.length ? <section><h3>圖面檔案</h3><ul className="canonical-record-list">{presentation.files.map((file) => <li className="canonical-record canonical-file-record" key={file.id}><span className="canonical-file-name">{file.name}</span><a className="canonical-file-download" href={file.downloadHref} download={file.name} aria-label={`下載 ${file.name}`} title={`下載 ${file.name}`}><Download size={15} aria-hidden="true" /><span>下載</span></a></li>)}</ul></section> : null}
+      {presentation.kind === "part" ? <section data-section="part-attachments"><div className="canonical-drawer-section-heading"><h3>附件</h3><AttachmentManagementAction allowed={canManageAttachments} onClick={() => onManageAttachments(detail.data.row)} /></div>{presentation.files.length ? <ul className="canonical-record-list">{presentation.files.map((file) => <li className="canonical-record canonical-file-record" key={file.id}><span className="canonical-file-name">{file.name}</span><a className="canonical-file-download" href={file.downloadHref} download={file.name} aria-label={`下載 ${file.name}`} title={`下載 ${file.name}`}><Download size={15} aria-hidden="true" /><span>下載</span></a></li>)}</ul> : <p className="canonical-empty">尚無附件</p>}</section> : presentation.files.length ? (
+        <DrawingDrawerFiles key={assemblyBase ?? detail.data.row.rowKey} files={presentation.files}
+          assemblyBase={assemblyBase} frozen={assemblySource?.kind !== "work"} />
+      ) : null}
       {!detail.data.sectionsPending && !detail.data.sectionsError && (presentation.kind === "drawing" || presentation.kind === "part") ? <>
         <CanonicalRelationMatrixSection
         matrix={presentation.relationMatrix}

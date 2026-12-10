@@ -47,7 +47,7 @@ it("keeps unsaved drawing text editable and savable after an assembly 403, witho
   });
   vi.useFakeTimers();
   await act(async () => finishPackage(json({ error: { message: "無權限執行此操作" } }, 403)));
-  expect(container.querySelector('section[aria-label="組立包"] [role="alert"]')?.textContent).toBe("目前無權限讀取組立包。");
+  expect(container.querySelector('#dev079-files-section [role="alert"]')?.textContent).toBe("目前無權限讀取組立包。");
   expect(container.querySelector("textarea")?.value).toBe("尚未儲存的備註");
   expect(container.querySelector("textarea")?.disabled).toBe(false);
   expect(container.textContent).not.toContain("身分或權限已變更");

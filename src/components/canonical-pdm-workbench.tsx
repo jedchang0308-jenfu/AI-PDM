@@ -255,8 +255,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const [itemKindFilter, setItemKindFilter] = useState<ItemKindSelection>({ mode: "all" });
   const [seriesFilter, setSeriesFilter] = useState<SeriesSelection>({ mode: "all" });
   const [seriesOptions, setSeriesOptions] = useState<SeriesFilterOption[]>([]);
-  const [seriesOptionsLoading, setSeriesOptionsLoading] = useState(false);
-  const [seriesRequested, setSeriesRequested] = useState(false);
+  const [seriesOptionsLoading, setSeriesOptionsLoading] = useState(true);
   const [materialFilter, setMaterialFilter] = useState("");
   const [colorFilter, setColorFilter] = useState("");
   const [sortBy, setSortBy] = useState<CanonicalWorkbenchSortField>("code");
@@ -274,6 +273,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [matrixDirty, setMatrixDirty] = useState(false);
   const detailAbortRef = useRef<AbortController | null>(null);
   const detailRequestRef = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -305,6 +305,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const previewPollRef = useRef({ starts: 0, generation: 0, timer: null as number | null });
   const listAbortRef = useRef<AbortController | null>(null);
   const listRequestRef = useRef(0);
+  const listPageRef = useRef<{ cursor: string | null; direction: "after" | "before" }>({ cursor: null, direction: "after" });
   const restoredPageRef = useRef<{ cursor: string | null; direction: "after" | "before" } | null>(null);
   const entryCommandKeysRef = useRef(new Map<string, string>());
 
@@ -365,8 +366,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
 
   useEffect(() => {
     let active = true;
-    if (!seriesRequested) return;
-    setSeriesOptionsLoading(true);
     const cached = workbenchCache.readSeries();
     if (cached) { setSeriesOptions(cached); setSeriesOptionsLoading(false); return; }
     const cacheGeneration = workbenchCache.generation();
@@ -391,13 +390,13 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         setSeriesOptionsLoading(false);
       });
     return () => { active = false; controller.abort(); };
-  }, [workbenchCache, seriesRequested]);
+  }, [workbenchCache]);
 
   useEffect(() => workbenchCache.subscribe(() => {
     // A denial/account change must also remove any restored display data.
     setGroups([]); setPreviewByRowKey({}); setNextCursor(null); setPreviousCursor(null);
     setContractToken(""); setDetail(null);
-    setSeriesOptions([]); setSeriesOptionsLoading(false); setSeriesRequested(false);
+    setSeriesOptions([]); setSeriesOptionsLoading(false);
   }), [workbenchCache]);
 
 
@@ -412,6 +411,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     return () => window.clearTimeout(timer);
   }, [candidateRow, manualRule]);
 
+
+  const rdCandidate = candidates.find((candidate) => candidate.kind === "rd");
+  const productionCandidate = candidates.find((candidate) => candidate.kind === "production");
 
   const candidateManualError = useMemo(() => {
     if (candidateMode !== "manual_minor" || !manualRule?.enabled) return null;
@@ -476,8 +478,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const listUrl = useMemo(() => {
     const params = new URLSearchParams();
     params.set("limit", "100");
-    params.set("includePreviews", "false");
-    params.set("includeTotals", "false");
     if (query.trim()) params.set("query", query.trim());
     serializePdmWorkbenchFilterSelection(params, "layer", layer);
     serializePdmWorkbenchFilterSelection(params, "handling", handling);
@@ -497,92 +497,79 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...selectedValues] });
   }, [seriesFilter, seriesOptions]);
 
-  const load = useCallback(async (cursor?: string | null, direction: "after" | "before" = "after") => {
-    // A new list request starts a new preview polling episode.
-    previewPollRef.current.generation += 1;
-    setPreviewPollGeneration(previewPollRef.current.generation);
-    previewPollRef.current.starts = 0;
-    if (previewPollRef.current.timer !== null) window.clearTimeout(previewPollRef.current.timer);
-    previewPollRef.current.timer = null;
-    setPreviewPollingStopped(false);
-    listAbortRef.current?.abort();
+  const load = useCallback(async (cursor?: string | null, direction: "after" | "before" = "after", options?: { background?: boolean }) => {
+    const background = options?.background === true;
+    if (background && (listAbortRef.current || previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS)) return;
+    if (!background) {
+      // Only a foreground load opens a fresh budget; payload/effect changes do not.
+      previewPollRef.current.generation += 1;
+      setPreviewPollGeneration(previewPollRef.current.generation);
+      previewPollRef.current.starts = 0;
+      if (previewPollRef.current.timer !== null) window.clearTimeout(previewPollRef.current.timer);
+      previewPollRef.current.timer = null;
+      setPreviewPollingStopped(false);
+      listAbortRef.current?.abort();
+    }
     const generation = previewPollRef.current.generation;
     const requestId = ++listRequestRef.current;
     const controller = new AbortController();
     listAbortRef.current = controller;
-    setLoading(true); setError("");
+    if (!background) { setLoading(true); setError(""); }
     if (retiredQuery) {
-      setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setError("此篩選網址已失效"); setLoading(false);
+      if (!background) { setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setError("此篩選網址已失效"); setLoading(false); }
       if (listRequestRef.current === requestId) listAbortRef.current = null;
       return;
     }
     const separator = listUrl.includes("?") ? "&" : "?";
     const requestUrl = cursor ? `${listUrl}${separator}cursor=${encodeURIComponent(cursor)}&direction=${direction}` : listUrl;
     const cacheGeneration = workbenchCache.generation();
-    const snapshot = workbenchCache.readListSnapshot(requestUrl);
-    const cached = snapshot?.data;
+    const cached = !background ? workbenchCache.readList(requestUrl) : null;
     if (cached) {
       setGroups(cached.groups);
-      setPreviewCapability(cached.previewEnabled ?? cached.previewByRowKey !== undefined);
+      setPreviewCapability(cached.previewByRowKey !== undefined);
       setPreviewByRowKey(cached.previewByRowKey ?? {});
-      // Commands obtain their authority through the existing action flow.
-      setNextCursor(cached.nextCursor); setPreviousCursor(cached.previousCursor); setContractToken("");
-      // In-flight drawing work can become the available revision while the user
-      // is away. Refresh those rows before reusing action hints or version data.
-      const hasInProgressVersion = cached.groups.some((group) => group.rows.some((row) => row.drawingVersions?.inProgress));
-      if (snapshot?.fresh && !hasInProgressVersion) {
-        setLoading(false);
-        listAbortRef.current = null;
-        return;
-      }
+      // Cursor and command authority always come from the fresh response.
+      setNextCursor(null); setPreviousCursor(null); setContractToken("");
     }
     try {
+      if (background) previewPollRef.current.starts += 1;
       const response = await fetch(requestUrl, { cache: "no-store", signal: controller.signal });
       const body = await readJson(response);
       if (requestId !== listRequestRef.current || controller.signal.aborted || generation !== previewPollRef.current.generation) return;
       if (!response.ok) {
+        workbenchCache.clear(false);
         const message = errorMessage(body, "清單載入失敗");
-        if (response.status === 401 || response.status === 403) {
-          // pdmPermissionFetch also invalidates the shell's permission projection.
-          workbenchCache.clear();
-          setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setContractToken("");
-          setError(message); setLoading(false);
-          return;
-        }
-        if (cacheGeneration !== workbenchCache.generation()) { setLoading(false); return; }
-        const retained = cached && workbenchCache.readListSnapshot(requestUrl);
-        setError(retained ? `清單更新失敗，顯示先前資料：${message}` : message);
-        if (!retained) { setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setContractToken(""); }
-        setLoading(false);
+        setError(message);
+        if (!background) { setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setLoading(false); }
         return;
       }
-      if (cacheGeneration !== workbenchCache.generation()) { setLoading(false); return; }
+      if (cacheGeneration !== workbenchCache.generation()) { if (!background) setLoading(false); return; }
       const result = body as CanonicalWorkbenchListDto;
       const previewContractError = validatePreviewMapContract(result.data.groups, result.data.previewByRowKey);
       if (previewContractError) {
         workbenchCache.clear(false);
         setGroups([]); setPreviewByRowKey({});
         setError(`預覽資料契約錯誤：${previewContractError}`);
-        setLoading(false);
+        if (!background) setLoading(false);
         return;
       }
+      listPageRef.current = { cursor: cursor ?? null, direction };
       workbenchCache.writeList(requestUrl, result.data, cacheGeneration);
       setGroups(result.data.groups);
-      const hasPreviewCapability = result.data.previewEnabled ?? result.data.previewByRowKey !== undefined;
+      const hasPreviewCapability = result.data.previewByRowKey !== undefined;
       setPreviewCapability(hasPreviewCapability);
       setPreviewByRowKey(result.data.previewByRowKey ?? {});
       if (!hasPreviewCapability) { setLayout("list"); replaceLocation({ layout: null }); }
       setNextCursor(result.data.nextCursor); setPreviousCursor(result.data.previousCursor); setContractToken(result.meta.contractToken); setLoading(false);
     } catch (requestError) {
       if (requestId !== listRequestRef.current || controller.signal.aborted || generation !== previewPollRef.current.generation || (requestError instanceof Error && requestError.name === "AbortError")) return;
-      if (cacheGeneration !== workbenchCache.generation()) { setLoading(false); return; }
-      const retained = cached && workbenchCache.readListSnapshot(requestUrl);
-      setError(retained ? "清單更新失敗，顯示先前資料；請稍後重試。" : "清單載入失敗");
-      if (!retained) { setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setContractToken(""); }
-      setLoading(false);
+      workbenchCache.clear(false);
+      setError("清單載入失敗");
+      if (!background) { setGroups([]); setNextCursor(null); setPreviousCursor(null); setPreviewByRowKey({}); setLoading(false); }
     } finally {
       if (requestId === listRequestRef.current) {
         listAbortRef.current = null;
+        if (background && generation === previewPollRef.current.generation && previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) setPreviewPollingStopped(true);
       }
     }
   }, [listUrl, retiredQuery, workbenchCache]);
@@ -631,14 +618,13 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     let hasDelayed = false;
     for (const row of groups.flatMap((group) => group.rows)) {
       const state = previewByRowKey[row.rowKey]?.state;
-      if (state === undefined || state === "pending") hasPending = true;
+      if (state === "pending") hasPending = true;
       if (state === "delayed") hasDelayed = true;
     }
     return hasPending ? "pending" : hasDelayed ? "delayed" : null;
   }, [groups, previewByRowKey]);
   useEffect(() => {
-    if (previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS && !previewPollingStopped) setPreviewPollingStopped(true);
-    if (previewPollingStopped || !previewCapability || (layout !== "list_3d" && layout !== "preview") || loading || error || !previewPollState || previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) return;
+    if (!previewCapability || (layout !== "list_3d" && layout !== "preview") || loading || error || !previewPollState || previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) return;
     const generation = previewPollRef.current.generation;
     let active = true;
     let inFlight = false;
@@ -657,35 +643,13 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       clearTimer();
       if (!canPoll() || inFlight || listAbortRef.current) return;
       inFlight = true;
-      previewPollRef.current.starts += 1;
-      const controller = new AbortController();
-      ownedController = controller;
-      const rowKeys = groups.flatMap(group => group.rows).filter(row => {
-        const state = previewByRowKey[row.rowKey]?.state;
-        return state === undefined || state === "pending" || state === "delayed";
-      }).map(row => row.rowKey);
-      try {
-        const updates: typeof previewByRowKey = {};
-        for (let offset = 0; offset < rowKeys.length; offset += 100) {
-          const params = new URLSearchParams({ view: "previews" });
-          for (const key of rowKeys.slice(offset, offset + 100)) params.append("rowKey", key);
-          const response = await fetch(`${config.listEndpoint}?${params}`, { cache: "no-store", signal: controller.signal });
-          const body = await readJson(response) as { data?: { previewByRowKey?: typeof previewByRowKey } };
-          if (!active || generation !== previewPollRef.current.generation) return;
-          if (!response.ok || !body.data?.previewByRowKey) {
-            setPreviewPollingStopped(true);
-            return;
-          }
-          Object.assign(updates, body.data.previewByRowKey);
-        }
-        setPreviewByRowKey(current => ({ ...current, ...updates }));
-      } catch (cause) {
-        if (!(cause instanceof Error && cause.name === "AbortError") && canPoll()) setPreviewPollingStopped(true);
-      } finally {
+      const request = load(listPageRef.current.cursor, listPageRef.current.direction, { background: true });
+      ownedController = listAbortRef.current;
+      try { await request; }
+      finally {
         inFlight = false;
         ownedController = null;
-        if (active && previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) setPreviewPollingStopped(true);
-        else if (canPoll()) schedule();
+        if (canPoll()) schedule();
       }
     };
     const handleVisibilityChange = () => {
@@ -693,15 +657,14 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       if (document.visibilityState === "visible" && !inFlight) void runPoll();
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (groups.some(group => group.rows.some(row => !previewByRowKey[row.rowKey]))) void runPoll();
-    else schedule();
+    schedule();
     return () => {
       active = false;
       clearTimer();
-      ownedController?.abort();
+      if (ownedController && listAbortRef.current === ownedController) ownedController.abort();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [config.listEndpoint, error, groups, layout, loading, previewByRowKey, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
+  }, [error, layout, load, loading, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
 
   useEffect(() => {
     const handlePopState = () => restoreLocationState();
@@ -710,61 +673,56 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   }, [restoreLocationState]);
 
   const openDetail = useCallback(async (rowKey: string) => {
+    // Older links used a display-row key without carrying the approved revision.
+    const legacyApproved = entityType === "drawing" && rowKey.endsWith("_approved");
+    const sourceRowKey = legacyApproved ? rowKey.slice(0, -"_approved".length) : rowKey;
     const requestId = ++detailRequestRef.current;
     detailAbortRef.current?.abort();
     const controller = new AbortController();
     detailAbortRef.current = controller;
     setDetail(null); setDetailLoading(true); setDetailError("");
-    let primaryLoaded = false;
     try {
-      const response = await fetch(`${config.detailEndpoint}/${encodeURIComponent(rowKey)}?sections=primary`, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(`${config.detailEndpoint}/${encodeURIComponent(sourceRowKey)}`, { cache: "no-store", signal: controller.signal });
       const body = await readJson(response);
       if (requestId !== detailRequestRef.current) return;
       if (!response.ok) setDetailError(errorMessage(body, "明細載入失敗"));
       else {
         const result = body as Detail;
-        primaryLoaded = true;
-        setDetail({ ...result, data: { ...result.data, sectionsPending: true } }); setContractToken(result.meta.contractToken); setDetailLoading(false);
-        const sectionsResponse = await fetch(`${config.detailEndpoint}/${encodeURIComponent(rowKey)}?sections=deferred`, { cache: "no-store", signal: controller.signal });
-        const sections = await readJson(sectionsResponse) as { data: {
-          rowVersion: number; relationMatrix: Detail["data"]["presentation"]["relationMatrix"];
-          recognition: Detail["data"]["presentation"]["recognition"]; history: import("@/lib/pdm-canonical-workbench-contract").CanonicalDrawingHistory[];
-          approvedDrawingUsage?: import("@/lib/pdm-canonical-workbench-contract").CanonicalPartDetailPresentation["approvedDrawingUsage"];
-        } };
-        if (requestId !== detailRequestRef.current || controller.signal.aborted) return;
-        if (!sectionsResponse.ok) { setDetail({ ...result, data: { ...result.data, sectionsError: errorMessage(sections, "補充明細載入失敗") } }); return; }
-        if (sections.data.rowVersion !== result.data.row.rowVersion) { setDetailError("資料已更新，請重新開啟明細。"); return; }
-        setDetail({ ...result, data: { ...result.data, presentation: {
-          ...result.data.presentation, relationMatrix: sections.data.relationMatrix,
-          recognition: sections.data.recognition,
-          ...(result.data.presentation.kind === "drawing" ? { history: sections.data.history } : { approvedDrawingUsage: sections.data.approvedDrawingUsage })
-        } } });
+        if (legacyApproved) {
+          const revisionId = result.data.row.drawingVersions?.available?.id;
+          if (!revisionId) { setDetailError("目前沒有可開啟的核准版，請重新選擇資料列。"); return; }
+          setHistoryRevisionId(revisionId);
+          replaceLocation({ detail: sourceRowKey, historyRevision: revisionId });
+        }
+        setDetail(result); setContractToken(result.meta.contractToken);
       }
     } catch (requestError) {
       if (requestId !== detailRequestRef.current || (requestError instanceof Error && requestError.name === "AbortError")) return;
-      if (primaryLoaded) {
-        setDetail(current => current ? { ...current, data: {
-          ...current.data, sectionsPending: false, sectionsError: "補充明細載入失敗，請重新開啟明細。"
-        } } : current);
-      } else setDetailError("明細載入失敗");
+      setDetailError("明細載入失敗");
     } finally {
       if (requestId === detailRequestRef.current) {
         detailAbortRef.current = null;
         setDetailLoading(false);
       }
     }
-  }, [config.detailEndpoint]);
+  }, [config.detailEndpoint, entityType]);
 
-  const selectDetail = useCallback((rowKey: string, revisionId: string | null = null) => {
+  const confirmDiscardMatrix = useCallback(() => {
+    if (!matrixDirty) return true;
+    return window.confirm("關聯矩陣尚未儲存，確定要離開並捨棄變更嗎？");
+  }, [matrixDirty]);
+  const selectDetail = useCallback((rowKey: string) => {
+    if (rowKey !== selectedRowKey && !confirmDiscardMatrix()) return;
+    setMatrixDirty(false);
     syncFilterLocation();
     const historyMode = detailKey ? "replace" : "push";
     const row = groups.flatMap(group => group.rows).find(entry => entry.rowKey === rowKey);
     const sourceRowKey = row?.versionView?.sourceRowKey ?? rowKey;
-    const selectedRevision = revisionId ?? row?.versionView?.revisionId ?? null;
-    setHistoryRevisionId(selectedRevision);
+    const revisionId = row?.versionView?.revisionId ?? null;
+    setHistoryRevisionId(revisionId);
     setSelectedRowKey(rowKey); setDetailKey(sourceRowKey);
-    replaceLocation({ detail: sourceRowKey, historyRevision: selectedRevision, historyMode });
-  }, [detailKey, groups, syncFilterLocation]);
+    replaceLocation({ detail: sourceRowKey, historyRevision: revisionId, historyMode });
+  }, [confirmDiscardMatrix, detailKey, groups, selectedRowKey, syncFilterLocation]);
 
   useEffect(() => { if (detailKey) void openDetail(detailKey); }, [detailKey, openDetail]);
   const changeLayout = useCallback((next: CanonicalWorkbenchLayout) => {
@@ -773,31 +731,35 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     writeStoredLayout(entityType === "drawing" ? DRAWING_LAYOUT_STORAGE_KEY : PART_LAYOUT_STORAGE_KEY, next);
     replaceLocation({ layout: next });
   }, [entityType, previewCapability]);
-  const closeDetail = useCallback(() => {
+  const closeDetail = useCallback((discardConfirmed = false) => {
+    if (discardConfirmed !== true && !confirmDiscardMatrix()) return;
     const focusKey = selectedRowKey ?? detailKey;
     detailRequestRef.current += 1;
     detailAbortRef.current?.abort();
     detailAbortRef.current = null;
-    setDetailKey(null); setHistoryRevisionId(null); setDetail(null); setDetailLoading(false); setDetailError(""); replaceLocation({ detail: null });
+    setDetailKey(null); setHistoryRevisionId(null); setDetail(null); setDetailLoading(false); setDetailError(""); setMatrixDirty(false); replaceLocation({ detail: null });
     window.requestAnimationFrame(() => {
       const target = focusKey ? [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? [])].find((element) => element.dataset.rowKey === focusKey) : null;
       (target ?? listRef.current)?.focus({ preventScroll: true });
     });
-  }, [detailKey, selectedRowKey]);
+  }, [confirmDiscardMatrix, detailKey, selectedRowKey]);
   const changeHistoryRevision = useCallback((revisionId: string | null) => {
     setHistoryRevisionId(revisionId);
     replaceLocation({ historyRevision: revisionId, historyMode: "push" });
   }, []);
   const manageAttachments = useCallback((row: CanonicalWorkbenchRowDto) => {
+    if (!confirmDiscardMatrix()) return;
     const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     router.push(`/parts/${encodeURIComponent(row.code)}/attachments?returnTo=${encodeURIComponent(returnTo)}`);
-  }, [router]);
+  }, [confirmDiscardMatrix, router]);
   const openMatrixIdentity = useCallback((detailHref: string) => {
+    if (!confirmDiscardMatrix()) return;
+    setMatrixDirty(false);
     const destination = new URL(detailHref, window.location.href);
     const nextLocation = `${destination.pathname}${destination.search}${destination.hash}`;
     if (destination.pathname === window.location.pathname) router.push(nextLocation);
     else window.location.assign(nextLocation);
-  }, [router]);
+  }, [confirmDiscardMatrix, router]);
 
   const flatRows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const partPreviewCommitted = useCallback((row: CanonicalWorkbenchRowDto, result: PartPreviewMutationResult) => {
@@ -812,9 +774,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             preview: result.preview,
             previewSourceControl: {
               ...current.data.presentation.previewSourceControl,
-              settingRowVersion: result.settingRowVersion,
-              workRowVersion: result.workRowVersion ?? null,
-              pendingSource: result.pendingSource ?? null
+              settingRowVersion: result.settingRowVersion
             }
           }
         }
@@ -826,6 +786,24 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       return next;
     });
   }, [flatRows]);
+  const handleListSelect = useCallback((row: CanonicalWorkbenchRowDto, options: { openDetail: boolean }) => {
+    setSelectedRowKey(row.rowKey);
+    if (options.openDetail) selectDetail(row.rowKey);
+  }, [selectDetail]);
+  const handleListOpen = useCallback((row: CanonicalWorkbenchRowDto) => selectDetail(row.rowKey), [selectDetail]);
+  const listKeyboard = useListKeyboardShortcuts({
+    items: flatRows,
+    selectedKey: selectedRowKey,
+    listRef,
+    rowSelector: "[data-canonical-workbench-row='true']",
+    getKey: (row) => row.rowKey,
+    getCopyText: (row) => row.code,
+    onSelect: handleListSelect,
+    onOpenDetail: handleListOpen,
+    onCloseDetail: closeDetail,
+    isDetailOpen: Boolean(detailKey || detailLoading)
+  });
+
   // The drawer keeps its own controls focusable. When focus is inside the
   // drawer, route the same list navigation to the next/previous row so the
   // user can inspect consecutive records without closing the drawer first.
@@ -852,16 +830,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const command = useCallback(async (row: CanonicalWorkbenchRowDto, href: string, body: Record<string, unknown>, options?: { onFailure?: (message: string) => void; idempotencyKey?: string; discardConfirmed?: boolean }) => {
     setBusy(true); setError("");
     const idempotencyKey = options?.idempotencyKey ?? crypto.randomUUID();
-    let commandToken = contractToken;
     const request = async () => {
-      if (!commandToken) {
-        const authorityResponse = await fetch(`${config.detailEndpoint}/${encodeURIComponent(row.rowKey)}`, { cache: "no-store" });
-        const authority = await readJson(authorityResponse) as Detail;
-        if (!authorityResponse.ok) return { response: authorityResponse, result: authority };
-        commandToken = authority.meta.contractToken;
-      }
       const response = await fetch(href, {
-        method: "POST", headers: { "content-type": "application/json", "if-match": `\"${row.rowVersion}\"`, "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": commandToken }, body: JSON.stringify(body)
+        method: "POST", headers: { "content-type": "application/json", "if-match": `\"${row.rowVersion}\"`, "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": contractToken }, body: JSON.stringify(body)
       });
       return { response, result: await readJson(response) };
     };
@@ -886,9 +857,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       }
       const { response, result } = packet;
       if (!response.ok) { const message = errorMessage(result, "操作失敗"); options?.onFailure?.(message); if (!options?.onFailure) setError(message); return null; }
-      closeDetail(); await load(); return result;
+      closeDetail(options?.discardConfirmed); await load(); return result;
     } finally { setBusy(false); }
-  }, [closeDetail, config.detailEndpoint, contractToken, detailKey, load, openDetail]);
+  }, [closeDetail, contractToken, detailKey, load, openDetail]);
 
   const loadObsoleteImpact = useCallback(async (row: CanonicalWorkbenchRowDto, notice = "") => {
     const entityType = row.entityType === "drawing" ? "drawing_number" : "part_number";
@@ -906,7 +877,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
 
   const onAction = useCallback(async (row: CanonicalWorkbenchRowDto, action: CanonicalWorkbenchAction) => {
     if (busy) return;
-    if (action.key === "submit_work") { selectDetail(row.rowKey); return; }
     if (action.key === "request_obsolete") {
       setObsoleteRow(row); setObsoleteReason("");
       await loadObsoleteImpact(row);
@@ -951,33 +921,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       if (workId && row.entityType === "drawing") router.push(`/numbering/drawings/${encodeURIComponent(row.entityId)}/workspace?workId=${encodeURIComponent(workId)}`);
       if (!workId && row.entityType === "part") setError("修改工作已建立，料號資料尚未變更；請重新整理清單確認目前狀態。");
     }
-  }, [busy, command, loadObsoleteImpact, router, selectDetail, syncFilterLocation]);
-
-  const openVersionRow = useCallback((row: CanonicalWorkbenchRowDto) => {
-    if (row.versionView?.kind === "work") {
-      const action = row.actions.find(entry => entry.key === "edit" || entry.key === "review");
-      if (action) { void onAction(row, action); return; }
-    }
-    selectDetail(row.rowKey);
-  }, [onAction, selectDetail]);
-
-  const handleListSelect = useCallback((row: CanonicalWorkbenchRowDto, options: { openDetail: boolean }) => {
-    setSelectedRowKey(row.rowKey);
-    if (options.openDetail) openVersionRow(row);
-  }, [openVersionRow]);
-  const handleListOpen = openVersionRow;
-  const listKeyboard = useListKeyboardShortcuts({
-    items: flatRows,
-    selectedKey: selectedRowKey,
-    listRef,
-    rowSelector: "[data-canonical-workbench-row='true']",
-    getKey: (row) => row.rowKey,
-    getCopyText: (row) => row.code,
-    onSelect: handleListSelect,
-    onOpenDetail: handleListOpen,
-    onCloseDetail: closeDetail,
-    isDetailOpen: Boolean(detailKey || detailLoading)
-  });
+  }, [busy, command, loadObsoleteImpact, router, syncFilterLocation]);
 
   const deleteWork = useCallback(async (row: CanonicalWorkbenchRowDto, href: string) => {
     if (busy) return "目前有其他操作進行中，請稍後再試。";
@@ -1031,7 +975,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     window.history.replaceState({}, "", `${url.pathname}${url.search}`); setRetiredQuery(false);
   }, []);
 
-  return <>
+  return <div className="canonical-workbench">
     <header className="canonical-workbench-header"><h1>{config.title}</h1><div className="canonical-workbench-header-actions"><CanonicalNumberingCreateAction surface={entityType} /></div></header>
     <section className="canonical-toolbar" aria-label="清單篩選">
       <label className="canonical-search" htmlFor={searchId}><span>搜尋</span><input id={searchId} value={query} onChange={(event) => changeFilter(query, event.target.value, () => setQuery(event.target.value), true)} placeholder={config.searchPlaceholder} /></label>
@@ -1039,7 +983,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       <PdmWorkbenchMultiSelectFilter label="處理" value={handling} options={HANDLING_OPTIONS} onApply={(value) => changeFilter(handling, value, () => setHandling(value))} />
       {entityType === "drawing" ? <PdmWorkbenchMultiSelectFilter label="用途" value={purposeFilter} options={DRAWING_PURPOSE_OPTIONS} onApply={(value) => changeFilter(purposeFilter, value, () => setPurposeFilter(value))} /> : null}
       {entityType === "part" ? <PdmWorkbenchMultiSelectFilter label="料件類型" value={itemKindFilter} options={CANONICAL_NUMBERING_ITEM_KIND_OPTIONS} onApply={(value) => changeFilter(itemKindFilter, value, () => setItemKindFilter(value))} /> : null}
-      <PdmWorkbenchMultiSelectFilter label="系列" value={seriesFilter} options={seriesFilterOptions} searchable onOpen={() => setSeriesRequested(true)} loading={seriesOptionsLoading} onApply={(value) => changeFilter(seriesFilter, value, () => setSeriesFilter(value))} />
+      <PdmWorkbenchMultiSelectFilter label="系列" value={seriesFilter} options={seriesFilterOptions} searchable disabled={seriesOptionsLoading || seriesFilterOptions.length === 0} onApply={(value) => changeFilter(seriesFilter, value, () => setSeriesFilter(value))} />
       {entityType === "part" ? <label className="canonical-domain-filter"><span>材質</span><input value={materialFilter} onChange={(event) => changeFilter(materialFilter, event.target.value, () => setMaterialFilter(event.target.value), true)} placeholder="代碼或名稱" /></label> : null}
       {entityType === "part" ? <label className="canonical-domain-filter"><span>顏色</span><input value={colorFilter} onChange={(event) => changeFilter(colorFilter, event.target.value, () => setColorFilter(event.target.value), true)} placeholder="代碼或名稱" /></label> : null}
     </section>
@@ -1054,23 +998,53 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         selectedKey={selectedRowKey}
         loading={loading}
         onSelect={(row) => setSelectedRowKey(row.rowKey)}
-        onOpen={openVersionRow}
+        onOpen={(row) => selectDetail(row.rowKey)}
         onCloseDetail={closeDetail}
       /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr><th aria-sort={sortBy === "code" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="編號" direction={sort} active={sortBy === "code"} onToggle={() => { if (sortBy === "code") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "code", () => { setSortBy("code"); setSort("asc"); }) }} /></th><th aria-sort={sortBy === "name" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="品名" direction={sort} active={sortBy === "name"} onToggle={() => { if (sortBy === "name") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "name", () => { setSortBy("name"); setSort("asc"); }) }} /></th><th>版本</th><th>資料狀態</th><th>處理</th></tr></thead><tbody>
-         {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => openVersionRow(row)}>
-           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); openVersionRow(row); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><button type="button" className={`canonical-layer canonical-version-button is-${row.layer}`}
-             aria-label={`${row.versionView?.kind === "approved" ? "最新核准版" : row.versionView?.kind === "work" ? "最新編輯版" : "版本"} ${row.layerLabel}`}
-             onKeyDown={event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
-             onClick={event => { event.stopPropagation(); openVersionRow(row); }}>{row.layerLabel}</button>
-           </td>
-           <td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
+         {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => selectDetail(row.rowKey)}>
+           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); selectDetail(row.rowKey); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
         </tr>))}
         {!loading && !groups.length && !error ? <tr><td colSpan={5} className="canonical-empty">沒有符合條件的資料</td></tr> : null}
       </tbody></table></div>}
       <PdmWorkbenchPagination pageIndex={pageIndex} hasPreviousPage={Boolean(previousCursor)} hasNextPage={Boolean(nextCursor)} loading={loading} onPrevious={() => { if (!previousCursor) return; const nextPageIndex = Math.max(0, pageIndex - 1); setPageIndex(nextPageIndex); replaceLocation({ cursor: previousCursor, direction: "before", pageIndex: nextPageIndex, historyMode: "push" }); void load(previousCursor, "before"); }} onNext={() => { if (!nextCursor) return; const nextPageIndex = pageIndex + 1; setPageIndex(nextPageIndex); replaceLocation({ cursor: nextCursor, direction: "after", pageIndex: nextPageIndex, historyMode: "push" }); void load(nextCursor, "after"); }} />
     </section>
     {detailKey ? <Drawer detail={detail} loading={detailLoading} error={detailError} width={drawerWidth} canManageAttachments={canManageAttachments} historyRevisionId={historyRevisionId} onHistoryRevisionChange={changeHistoryRevision} onStartResize={startDrawerResize} onClose={closeDetail} onAction={onAction} onManageAttachments={manageAttachments} onPartPreviewCommitted={partPreviewCommitted} onBeforeCreate={() => true} onOpenMatrixDrawing={openMatrixIdentity} onOpenMatrixPart={openMatrixIdentity} onDeleteWork={deleteWork} onDraftBundleDeleted={() => { closeDetail(); void load(); }} /> : null}
-    {candidateRow ? <div className="canonical-modal-backdrop"><section className="canonical-modal canonical-revision-modal" role="dialog" aria-modal="true" aria-labelledby="canonical-advance-title" onKeyDown={(event) => { if (event.key === "Escape" && !busy) setCandidateRow(null); }}><header><div><h2 id="canonical-advance-title">建立進版工作</h2><p>{candidateRow.code} · {candidateRow.layerLabel}</p></div><button className="secondary-button" type="button" onClick={() => setCandidateRow(null)} disabled={busy}>關閉</button></header>{candidateError ? <p className="canonical-error" role="alert">{candidateError}</p> : null}{busy && !manualRule ? <p className="canonical-modal-status" role="status">正在取得可用版次…</p> : null}{manualRule?.enabled ? <div className="canonical-revision-choice" role="radiogroup" aria-label="進版方式"><label className={candidateMode === "recommended" ? "is-selected" : ""}><input type="radio" name="revision-selection-mode" value="recommended" checked={candidateMode === "recommended"} onChange={() => setCandidateMode("recommended")} /><span><strong>使用系統建議</strong><small>由伺服器選擇下一個未占用版次</small></span></label><label className={candidateMode === "manual_minor" ? "is-selected" : ""}><input type="radio" name="revision-selection-mode" value="manual_minor" checked={candidateMode === "manual_minor"} onChange={() => setCandidateMode("manual_minor")} /><span><strong>自訂研發小版</strong><small>主版次固定為 {manualRule.major}，只能輸入大於 {manualRule.minExclusive} 的小版次</small></span></label></div> : null}{manualRule?.enabled && candidateMode === "recommended" ? <div className="canonical-revision-targets" role="radiogroup" aria-label="伺服器建議版次">{candidates.map((candidate) => <label key={candidate.kind} className={`${candidateKind === candidate.kind ? "is-selected" : ""}${!candidate.enabled ? " is-disabled" : ""}`}><input type="radio" name="revision-target" value={candidate.kind} checked={candidateKind === candidate.kind} disabled={!candidate.enabled || busy} onChange={() => setCandidateKind(candidate.kind)} /><span><strong>{candidate.label}</strong><small>{candidate.reason || (candidate.kind === "rd" ? "建立研發版工作" : "採用為量產版，核准後才會成為正式量產基準")}</small></span></label>)}</div> : null}{manualRule?.enabled && candidateMode === "manual_minor" ? <label className="canonical-manual-minor"><span>研發版 {manualRule.major} .</span><input inputMode="numeric" pattern="[0-9]*" value={manualMinor} onChange={(event) => setManualMinor(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder={`大於 ${manualRule.minExclusive}`} aria-label="自訂研發小版次" /></label> : null}{candidateRecovery ? <div className="canonical-revision-recovery" role="alert"><span>這個研發分支的量產基準已更新，不能沿用舊分支進版。</span><button type="button" className="secondary-button" disabled={busy} onClick={async () => { setCandidateError(""); setManualRule(null); setCandidates([]); setBusy(true); const response = await fetch(candidateRecovery.targetsHref, { cache: "no-store" }); const body = await readJson(response); setBusy(false); if (!response.ok) setCandidateError(errorMessage(body, "無法取得目前量產版")); else { const result = body as RevisionTargetResponse; setCandidateSourceRowKey(result.data.source.rowKey); setCandidateSourceRowVersion(result.data.source.rowVersion); setCandidates(result.data.candidates); setCandidateRecovery(result.data.recovery); setManualRule(result.data.manualRule); setCandidateKind(result.data.candidates.find((candidate) => candidate.kind === "rd" && candidate.enabled) ? "rd" : "production"); setContractToken(result.meta.contractToken); } }}>{candidateRecovery.label}</button></div> : null}{manualRule?.enabled ? <div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={busy || (candidateMode === "manual_minor" ? !manualMinor || Number(manualMinor) <= Number(manualRule.minExclusive) : !candidates.some((candidate) => candidate.kind === candidateKind && candidate.enabled && candidate.candidateToken))} onClick={() => void createRevision()}>{busy ? "建立中…" : "建立進版工作"}</button></div> : null}</section></div> : null}
+    {candidateRow ? <div className="canonical-modal-backdrop"><section className="canonical-modal canonical-revision-modal" role="dialog" aria-modal="true" aria-labelledby="canonical-advance-title" onKeyDown={(event) => { if (event.key === "Escape" && !busy) setCandidateRow(null); }}><header><div><h2 id="canonical-advance-title">建立進版工作</h2><p>{candidateRow.code} · {candidateRow.layerLabel}</p></div><button className="secondary-button" type="button" onClick={() => setCandidateRow(null)} disabled={busy}>關閉</button></header>{candidateError ? <p className="canonical-error" role="alert">{candidateError}</p> : null}{busy && !manualRule ? <p className="canonical-modal-status" role="status">正在取得可用版次…</p> : null}{manualRule?.enabled ? <div className="canonical-revision-routes" role="radiogroup" aria-label="選擇進版路線">
+        <section className={candidateKind === "rd" ? "canonical-revision-route is-selected" : "canonical-revision-route"}>
+          <label className="canonical-revision-route-heading">
+            <input type="radio" name="revision-target" value="rd" checked={candidateKind === "rd"} disabled={(!rdCandidate?.enabled && candidateMode !== "manual_minor") || busy} onChange={() => setCandidateKind("rd")} />
+            <strong>研發版進版路線</strong>
+          </label>
+          <div className="canonical-revision-route-field">
+            <span>目標版次</span>
+            {candidateMode === "manual_minor"
+              ? <label className="canonical-manual-minor"><span>研發版 {manualRule.major}.</span><input inputMode="numeric" pattern="[0-9]*" value={manualMinor} onChange={(event) => setManualMinor(event.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="小版次" aria-label="自訂研發小版次" /></label>
+              : <><strong>{rdCandidate?.label ?? "系統建議"}</strong>{rdCandidate?.reason ? <small>{rdCandidate.reason}</small> : null}</>}
+          </div>
+          <div className="canonical-revision-route-field">
+            <span>配號方式</span>
+            <div className="canonical-revision-mode" role="radiogroup" aria-label="研發版配號方式">
+              <label className={candidateMode === "recommended" ? "is-selected" : ""}><input type="radio" name="revision-selection-mode" value="recommended" checked={candidateMode === "recommended"} disabled={!rdCandidate?.enabled || busy} onChange={() => { setCandidateMode("recommended"); setCandidateKind("rd"); }} /><span>系統建議</span></label>
+              <label className={candidateMode === "manual_minor" ? "is-selected" : ""}><input type="radio" name="revision-selection-mode" value="manual_minor" checked={candidateMode === "manual_minor"} disabled={busy} onChange={() => { setCandidateMode("manual_minor"); setCandidateKind("rd"); }} /><span>自訂小版</span></label>
+            </div>
+          </div>
+        </section>
+        <section className={candidateKind === "production" ? "canonical-revision-route is-selected" : "canonical-revision-route"}>
+          <label className="canonical-revision-route-heading">
+            <input type="radio" name="revision-target" value="production" checked={candidateKind === "production"} disabled={!productionCandidate?.enabled || busy} onChange={() => { setCandidateKind("production"); setCandidateMode("recommended"); }} />
+            <strong>正式版進版路線</strong>
+          </label>
+          <div className="canonical-revision-route-field">
+            <span>目標版次</span>
+            <strong>{productionCandidate?.label ?? "目前沒有可用版次"}</strong>
+            {productionCandidate?.reason ? <small>{productionCandidate.reason}</small> : null}
+          </div>
+          <div className="canonical-revision-route-field">
+            <span>配號方式</span>
+            <span className="canonical-revision-mode-fixed">系統建議</span>
+          </div>
+        </section>
+      </div> : null}{candidateRecovery ? <div className="canonical-revision-recovery" role="alert"><span>這個研發分支的量產基準已更新，不能沿用舊分支進版。</span><button type="button" className="secondary-button" disabled={busy} onClick={async () => { setCandidateError(""); setManualRule(null); setCandidates([]); setBusy(true); const response = await fetch(candidateRecovery.targetsHref, { cache: "no-store" }); const body = await readJson(response); setBusy(false); if (!response.ok) setCandidateError(errorMessage(body, "無法取得目前量產版")); else { const result = body as RevisionTargetResponse; setCandidateSourceRowKey(result.data.source.rowKey); setCandidateSourceRowVersion(result.data.source.rowVersion); setCandidates(result.data.candidates); setCandidateRecovery(result.data.recovery); setManualRule(result.data.manualRule); setCandidateKind(result.data.candidates.find((candidate) => candidate.kind === "rd" && candidate.enabled) ? "rd" : "production"); setContractToken(result.meta.contractToken); } }}>{candidateRecovery.label}</button></div> : null}{manualRule?.enabled ? <div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={busy || (candidateMode === "manual_minor" ? !manualMinor || Number(manualMinor) <= Number(manualRule.minExclusive) : !candidates.some((candidate) => candidate.kind === candidateKind && candidate.enabled && candidate.candidateToken))} onClick={() => void createRevision()}>{busy ? "建立中…" : "建立進版工作"}</button></div> : null}</section></div> : null}
     {obsoleteRow ? <div className="canonical-modal-backdrop"><section className="canonical-modal canonical-obsolete-modal" role="dialog" aria-modal="true" aria-labelledby="canonical-obsolete-title"><header><div><h2 id="canonical-obsolete-title">申請正式資料作廢</h2><p>{obsoleteRow.code} · {obsoleteRow.layerLabel}</p></div><button className="secondary-button" type="button" onClick={() => setObsoleteRow(null)} disabled={busy}>關閉</button></header>{obsoleteLoading ? <><p role="status">正在讀取最新影響範圍…</p>{obsoleteError ? <p className="canonical-error" role="alert">{obsoleteError}</p> : null}</> : obsoleteError && !obsoleteImpact ? <p className="canonical-error" role="alert">{obsoleteError}</p> : obsoleteImpact ? <><p>影響項目：{obsoleteImpact.dependencies.length} 筆。送出前會再次驗證範圍；若資料已變更，系統會載入新範圍並要求重新確認。</p>{obsoleteImpact.dependencies.length ? <ul className="canonical-record-list">{obsoleteImpact.dependencies.map((dependency) => <li className="canonical-record" key={`${dependency.kind}:${dependency.id}`}><span>{dependency.code}</span><small>受影響項目</small></li>)}</ul> : <p className="canonical-empty">目前沒有其他受影響項目</p>}<label className="canonical-obsolete-reason"><span>作廢原因</span><textarea value={obsoleteReason} onChange={(event) => setObsoleteReason(event.target.value)} placeholder="請說明正式資料為何需要作廢" rows={3} /></label>{obsoleteError ? <p className="canonical-error" role="alert">{obsoleteError}</p> : null}<div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={!obsoleteReason.trim() || busy} onClick={() => void requestObsolete()}>{busy ? "送出中…" : "送出作廢申請"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => setObsoleteRow(null)}>取消</button></div></> : null}</section></div> : null}
-  </>;
+  </div>;
 }

@@ -31,7 +31,7 @@ const packageJson = JSON.parse(read("package.json"));
 const scripts = packageJson.scripts ?? {};
 const launcher = read("scripts/start-localhost-3000.ps1");
 const localTestAdminLauncher = read("scripts/start-local-test-admin.ps1");
-const dailyLauncher = read("scripts/local-sandbox-client.mjs");
+const dailyLauncher = read("scripts/dev-local-entry.mjs");
 const stateFlowStatusRoute = read("src/app/api/numbering/state-flow/status/route.ts");
 const cleanNext = read("scripts/clean-next.mjs");
 const nextConfig = read("next.config.mjs");
@@ -49,11 +49,14 @@ if (scripts["dev:local"] !== "node scripts/dev-local-entry.mjs") {
   failures.push("package.json scripts.dev:local must use the solo/joint dispatcher");
 }
 for (const args of [[], ["--status"], ["--stop"], ["--no-browser"]]) {
-  const invocation = resolveDevLocalInvocation(args);
-  if (invocation.entry !== "../local-sandbox-client.mjs" || JSON.stringify(invocation.args) !== JSON.stringify(args)) {
-    failures.push("no-mode dispatcher must preserve the legacy daily controller and exact arguments");
-  }
+ const invocation=resolveDevLocalInvocation(args);
+ const action=args[0] === '--status' ? 'status' : args[0] === '--stop' ? 'stop' : 'start';
+ const expectedArgs=['--standalone',...args.filter(x=>x==='--no-browser')];
+ if(invocation.entry!=='../local-host.mjs'||invocation.mode!=='solo'||invocation.action!==action||JSON.stringify(invocation.args)!==JSON.stringify(expectedArgs)) {
+  failures.push('default dispatcher must use App-owned solo, including status/stop');
+ }
 }
+if(fs.existsSync(path.join(root,'scripts/local-sandbox-client.mjs'))) failures.push('retired daily wrapper must be absent');
 for (const [mode, flag] of [["solo", "--standalone"], ["joint", "--integrated"]]) {
   const invocation = resolveDevLocalInvocation([mode, "--check"]);
   if (invocation.entry !== "../local-host.mjs" || JSON.stringify(invocation.args) !== JSON.stringify([flag, "--check"])) {
@@ -66,11 +69,8 @@ assertIncludes("isolated test-admin maintenance options", localTestAdminLauncher
   'if ($CleanNext) { $launcherParameters.CleanNext = $true }',
 ]);
 
-assertIncludes("standalone PDM source and request forwarding", dailyLauncher, [
-  "'--git-common-dir'",
-  "'scripts/dev-local-daily.mjs'",
-  "runDailyLocal(process.argv.slice(2), platformRoot, { ownerWorktree, app: 'ai-pdm' })"
-]);
+assertIncludes("App-owned lifecycle entry", dailyLauncher,["runManagedLocalHost", "resolveDevLocalInvocation"]);
+assertNotIncludes("App-owned lifecycle entry", dailyLauncher,["runDailyLocal", "Jenfu-Platform"]);
 
 for (const [mode, port] of [["integrated", 1020], ["standalone", 1021]]) {
   const check = origin => spawnSync(process.execPath, ["scripts/local-sandbox-server.mjs", "--check"], {

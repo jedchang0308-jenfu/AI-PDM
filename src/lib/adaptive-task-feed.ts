@@ -243,13 +243,13 @@ export function buildAdaptiveTaskFeed(input: AdaptiveTaskFeedInput): TaskSummary
         {
           id: "no-blocking-task",
           title: "目前沒有高優先阻塞",
-          detail: "保留既有工作台入口，依角色執行下一個日常流程。",
+          detail: "可繼續處理日常作業。",
           source: "submission",
           signal: "none",
           severity: "success",
           roleAffinity: [input.role],
-          href: input.role === "Engineer" ? "/upload" : "/",
-          primaryActionLabel: input.role === "Engineer" ? "建立送審" : "回工作台",
+          href: input.role === "Engineer" ? "/upload" : "/numbering/search",
+          primaryActionLabel: input.role === "Engineer" ? "建立送審" : "前往編號搜尋",
           evidence: "empty adaptive feed fallback",
           updatedAt: null
         },

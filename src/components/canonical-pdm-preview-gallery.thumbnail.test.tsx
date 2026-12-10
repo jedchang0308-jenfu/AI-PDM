@@ -21,7 +21,8 @@ vi.mock("@/components/canonical-preview-media", () => ({
   }
 }));
 
-import { CanonicalPreviewThumbnail } from "@/components/canonical-pdm-preview-gallery";
+import { CanonicalEntityPreviewGallery, CanonicalPreviewThumbnail } from "@/components/canonical-pdm-preview-gallery";
+import type { CanonicalWorkbenchRowDto } from "@/lib/pdm-canonical-workbench-contract";
 
 const observers: MockIntersectionObserver[] = [];
 
@@ -101,6 +102,34 @@ afterEach(() => {
 });
 
 describe("CanonicalPreviewThumbnail lazy media mounting", () => {
+  it("opens the exact revision while thumbnails are loading and keeps its card when a sibling fails", async () => {
+    const row: CanonicalWorkbenchRowDto = {
+      rowKey: "cw_d431bb9e-35d0-4232-a278-6fe1f46cef89", entityType: "drawing", entityId: "a0007",
+      code: "A0007-M01", name: "柵條固定板_BS_左", layer: "rd", layerLabel: "研發版 0.1", revision: "0.1",
+      handling: "owner", handlingLabel: "負責人處理", dataState: "editing", dataStateLabel: "編輯中",
+      blockerReason: null, rowVersion: 1, basisState: null, actions: [], detailHref: "/numbering/drawings",
+    };
+    const sibling = { ...row, rowKey: "sibling", code: "A0008-M01" };
+    const onOpen = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    cleanupViews.push(() => act(() => root.unmount()));
+    const render = (previewByRowKey: Record<string, CanonicalPreviewProjection | null>) =>
+      act(async () => root.render(createElement(CanonicalEntityPreviewGallery, {
+        rows: [row, sibling], previewByRowKey, selectedKey: null, loading: false,
+        onOpen, onSelect: vi.fn(), onCloseDetail: vi.fn(),
+      })));
+    await render({});
+    const card = container.querySelector("button")!;
+    expect(card.getAttribute("aria-label")).toContain("研發版 0.1");
+    expect(card.textContent).toContain(row.name);
+    card.click();
+    expect(onOpen).toHaveBeenCalledWith(row);
+    await render({ [row.rowKey]: preview(), sibling: null });
+    expect(container.querySelector("button")).toBe(card);
+    expect(card.dataset.previewState).toBe("ready");
+    expect(container.querySelectorAll("button")[1].textContent).toContain("預覽無法載入");
+  });
   it.each(["gallery", "inline"] as const)("keeps the %s placeholder until it enters the preload range", async (density) => {
     const view = await mountThumbnail(density);
 

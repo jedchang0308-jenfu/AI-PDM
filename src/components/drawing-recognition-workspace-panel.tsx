@@ -5,7 +5,7 @@ import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-stat
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { DrawingPartSelection } from "./use-drawing-part-selection";
-import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch, X } from "lucide-react";
 import {
   SharedNativePdfOcrStatus,
   useDrawingRecognitionBrowserOcr,
@@ -38,6 +38,17 @@ type Observation = DrawingRecognitionEvidence & {
   sourceFileName?: string | null;
   sourceRole?: string | null;
 };
+
+function RecognitionField({ label, sources, signals, onLocate, children, ...props }: React.ComponentProps<"article"> & {
+  label: string; sources?: React.ReactNode; signals?: React.ReactNode; onLocate: () => void;
+}) {
+  return <article {...props} onFocusCapture={event => {
+    if (event.target instanceof HTMLInputElement) onLocate();
+  }}>
+    <header><strong>{label}</strong><span className="dev079-recognition-field-signals">{sources}{signals}</span></header>
+    {children}
+  </article>;
+}
 
 type ReviewGroup = {
   id: string;
@@ -215,8 +226,8 @@ export function shouldAcceptRecognitionProjection(current: Pick<Session, "id" | 
   return !current || current.id !== next.id || next.rowVersion >= current.rowVersion;
 }
 
-export function shouldShowSharedNativePdfOcrStatus(session: Pick<Session, "sharedNativeWorkPending"> | null): session is Session {
-  return session?.sharedNativeWorkPending === true;
+export function shouldShowSharedNativePdfOcrStatus(session: (Pick<Session, "sharedNativeWorkPending"> & Partial<Pick<Session, "pdfOcrSources">>) | null): session is Session {
+  return Boolean(session && (session.sharedNativeWorkPending === true || session.pdfOcrSources?.some(source => source.status !== "succeeded")));
 }
 
 function isHiddenCandidate(candidate: Candidate) {
@@ -497,23 +508,22 @@ export function DrawingRecognitionWorkspacePanel({
     }));
   });
 
-  const setProjection = useCallback((next: Session) => {
-    if (!shouldAcceptRecognitionProjection(sessionProjectionRef.current, next)) return;
+  const setProjection = useCallback((next: Session, resetDrafts = false) => {
+    const previous = sessionProjectionRef.current;
+    if (!shouldAcceptRecognitionProjection(previous, next)) return;
+    const reset = resetDrafts || previous?.id !== next.id;
+    const previousValues = new Map(previous?.candidates.map(candidate => [candidate.id, candidate.proposedValue ?? ""]));
     sessionProjectionRef.current = next;
     setSession(next);
-    setDrafts(Object.fromEntries(next.candidates.map((candidate) => [candidate.id, candidate.proposedValue ?? ""])));
+    setDrafts(current => Object.fromEntries(next.candidates.map(candidate => [candidate.id,
+      !reset && candidate.id in current && previousValues.has(candidate.id) && current[candidate.id] !== previousValues.get(candidate.id)
+        ? current[candidate.id] : candidate.proposedValue ?? ""])));
+    if (!reset) return;
     setHandoffCommonDraft({});
     setHandoffOverrideDraft({});
     setHandoffOwnerAssignments({});
     setHandoffWorkChoices({});
     setNewException(null);
-  }, []);
-
-  const mergeProjection = useCallback((next: Session) => {
-    if (!shouldAcceptRecognitionProjection(sessionProjectionRef.current, next)) return;
-    sessionProjectionRef.current = next;
-    setSession(next);
-    setDrafts((current) => Object.fromEntries(next.candidates.map((candidate) => [candidate.id, current[candidate.id] ?? candidate.proposedValue ?? ""])));
   }, []);
 
   useEffect(() => {
@@ -530,12 +540,12 @@ export function DrawingRecognitionWorkspacePanel({
 
   const pdfOcr = useDrawingRecognitionBrowserOcr({
     session: snapshotMode ? null : session,
-    onProjection: mergeProjection,
+    onProjection: setProjection,
     onError: setError,
     onNotice: setNotice
   });
 
-  const loadSession = useCallback(async (sessionId: string, quiet = false, signal?: AbortSignal) => {
+  const loadSession = useCallback(async (sessionId: string, quiet = false, signal?: AbortSignal, resetDrafts = false) => {
     if (!quiet) setLoading(true);
     setError("");
     try {
@@ -585,7 +595,7 @@ export function DrawingRecognitionWorkspacePanel({
           continue;
         }
         setRestricted(null);
-        setProjection(next);
+        setProjection(next, resetDrafts);
         return;
       }
     } catch (cause) {
@@ -672,12 +682,18 @@ export function DrawingRecognitionWorkspacePanel({
   useEffect(() => () => latestLoadAbortRef.current?.abort(), []);
   useEffect(() => { onDirtyChange?.(hasDraftChanges || hasHandoffDraftChanges); }, [hasDraftChanges, hasHandoffDraftChanges, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  const pollingSessionId = session && ["queued", "extracting"].includes(session.status) ? session.id : null;
   useEffect(() => {
-    if (snapshotMode || !session || !["queued", "extracting"].includes(session.status)) return;
+    if (snapshotMode || !pollingSessionId) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => void loadSession(session.id, true, controller.signal), 2_500);
-    return () => { window.clearInterval(timer); controller.abort(); };
-  }, [loadSession, session, snapshotMode]);
+    let timer: number;
+    const poll = async () => {
+      await loadSession(pollingSessionId, true, controller.signal);
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 2_500);
+    };
+    timer = window.setTimeout(poll, 2_500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [loadSession, pollingSessionId, snapshotMode]);
 
   function collectDecisions() {
     return visibleReviewGroups.reduce<BatchDecision[]>((result, group) => {
@@ -722,7 +738,7 @@ export function DrawingRecognitionWorkspacePanel({
       if (!response.ok) throw new Error(messageFrom(body, "寫入 PDM 失敗；目前修改仍保留在畫面上。"));
       setNotice(Number(body.result?.appliedCount ?? 0) === 0 ? "PDM 已是最新，已完成同步確認。" : "已寫入 PDM，送審前仍可編輯辨識結果。");
       commitIdempotencyKeyRef.current = null;
-      await loadSession(session.id, true);
+      await loadSession(session.id, true, undefined, true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "寫入 PDM 失敗；目前修改仍保留在畫面上。");
     } finally {
@@ -798,7 +814,7 @@ export function DrawingRecognitionWorkspacePanel({
       handoffIdempotencyKeyRef.current = null;
       const result = body.handoff;
       setNotice(Number(result?.workMutationCount ?? 0) > 0 ? `已儲存並帶入 ${result.workMutationCount} 個料號工作` : "資料已儲存且一致，沒有需要新增的料號工作");
-      await loadSession(session.id, true);
+      await loadSession(session.id, true, undefined, true);
       const destination = typeof result?.destination?.path === "string" ? result.destination.path : "";
       if (destination && !snapshotMode) window.location.assign(destination);
     } catch (cause) {
@@ -864,7 +880,7 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function rerunNativeMetadata() {
-    if (!session || disabled || busy || hasDraftChanges || ["queued", "extracting"].includes(session.status)) return;
+    if (!session || disabled || busy || hasDraftChanges || hasHandoffDraftChanges || ["queued", "extracting"].includes(session.status)) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -891,7 +907,12 @@ export function DrawingRecognitionWorkspacePanel({
       const rightPdf = /\.pdf$/iu.test(right.sourceFileName ?? "");
       return Number(rightPdf && isNormalizedPageGeometry(right.geometry)) - Number(leftPdf && isNormalizedPageGeometry(left.geometry));
     }).find((item) => isNormalizedPageGeometry(item.geometry)) ?? observations[0];
-    if (!observation || !onEvidenceSelect) return;
+    if (!onEvidenceSelect) return;
+    if (!observation) {
+      onEvidenceSelect({ sessionId: session?.id ?? null, sourceId: null, sourceRole: null, rawText: "", fileName: null,
+        pageNumber: null, sheetName: null, configurationName: null, geometry: null, locatable: false });
+      return;
+    }
     onEvidenceSelect({
       sessionId: session?.id ?? null,
       sourceId: observation.sourceId,
@@ -904,6 +925,20 @@ export function DrawingRecognitionWorkspacePanel({
       geometry: observation.geometry,
       locatable: isNormalizedPageGeometry(observation.geometry)
     });
+  }
+
+  function renderEvidenceSources({ fieldLabel, observations }: Pick<ReviewGroup, "fieldLabel" | "observations">) {
+    if (observations.length === 0) return null;
+    const sources = [...new Map(observations.map(observation => [observation.id, observation])).values()];
+    return <details className={styles.sourceDetails}>
+      <summary aria-label={`${fieldLabel}辨識來源`}>來源</summary>
+      <ul>{sources.map(observation => <li key={observation.id}>
+        <span>{observation.sourceFileName ?? session?.sources.find(source => source.id === observation.sourceId)?.fileName ?? evidenceSourceLabel(observation)}</span>
+        {observation.configurationName ? <span>{observation.configurationName}</span> : null}
+        {observation.rawText ? <span>{observation.rawText}</span> : null}
+        {onEvidenceSelect ? <button type="button" className="link-button" onClick={() => selectEvidence([observation])}>查看來源</button> : null}
+      </li>)}</ul>
+    </details>;
   }
 
   function renderHandoffField(field: (typeof handoffFieldRows)[number]) {
@@ -948,8 +983,8 @@ export function DrawingRecognitionWorkspacePanel({
     };
 
     return (
-      <article key={fieldKey} className="dev079-recognition-candidate" data-recognition-field-key={fieldKey}>
-        <header><strong>{label}</strong></header>
+      <RecognitionField key={fieldKey} label={label} className="dev079-recognition-candidate" data-recognition-field-key={fieldKey}
+        sources={renderEvidenceSources({fieldLabel: label, observations: [...sources.values()]})} onLocate={() => selectEvidence([...sources.values()])}>
         {eligibleParts.length > 0 && session?.status !== "formalized" && session?.ownerConflicts?.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
           <label key={conflict.candidateId}>
             <span>{conflict.value}</span>
@@ -976,6 +1011,10 @@ export function DrawingRecognitionWorkspacePanel({
           <label>
             <input aria-label={`${label}帶入值`} value={value} readOnly={readOnly} onChange={(event) => updateValue(event.target.value)} />
           </label>
+          {fieldKey === "material" && value ? <button type="button" className="dev079-recognition-clear"
+            aria-label="清除材質內容" title="清除材質內容" disabled={readOnly} onClick={() => updateValue("")}>
+            <X size={16} aria-hidden="true" />
+          </button> : null}
         </div>
         {workConflicts.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
           <label key={conflict.key}>
@@ -991,22 +1030,6 @@ export function DrawingRecognitionWorkspacePanel({
             </select>
           </label>
         ))}
-        {sources.size > 0 ? (
-          <details className={styles.fieldDetails}>
-            <summary>辨識來源</summary>
-            <ul>
-              {[...sources.values()].map((observation) => (
-                <li key={observation.id}>
-                  <span>{observation.sourceFileName ?? session?.sources.find((source) => source.id === observation.sourceId)?.fileName ?? evidenceSourceLabel(observation)}</span>
-                  {observation.rawText ? <span>{observation.rawText}</span> : null}
-                  {onEvidenceSelect ? (
-                    <button type="button" className="link-button" onClick={() => selectEvidence([observation])}>查看來源</button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
         {eligibleParts.length > 1 && (exceptions.length > 0 || !readOnly) ? (
           <details className={styles.fieldDetails}>
             <summary>{exceptions.length > 0 ? `${exceptions.length} 個料號例外` : "設定料號例外"}</summary>
@@ -1060,30 +1083,14 @@ export function DrawingRecognitionWorkspacePanel({
             ) : null}
           </details>
         ) : null}
-      </article>
+      </RecognitionField>
     );
   }
 
   const recognitionProcessing = Boolean(session && ["queued", "extracting"].includes(session.status));
   const hasPdfSource = Boolean(session?.sources.some((source) => /\.pdf$/iu.test(source.fileName)));
-  const pdfOcrComplete = Boolean(hasPdfSource && (session?.pdfOcrSources?.length ?? 0) > 0
-    && session?.pdfOcrSources?.every((source) => source.status === "succeeded"));
-  const pdfOcrTerminalIssue = Boolean(hasPdfSource && (session?.pdfOcrSources ?? []).some((source) => ["failed", "timeout", "unsupported"].includes(source.status)));
   return (
     <div className={`${styles.panelStyles} dev079-recognition-panel`} data-dev079-recognition={snapshotMode ? "immutable-review" : "embedded"}>
-      {partSelection && !restricted && featureEnabled && !snapshotMode ? <div className="dev079-recognition-value-row">
-        <label htmlFor={partInputId}>料號
-          <input id={partInputId} list={`${partInputId}-options`} value={partSelection.value} readOnly={disabled || !partSelection.editable}
-            aria-invalid={Boolean(partSelection.issue)} aria-describedby={partSelection.issue ? `${partInputId}-issue` : undefined}
-            onChange={event => partSelection.edit(event.currentTarget.value)} onCompositionStart={partSelection.compositionStart}
-            onCompositionEnd={event => partSelection.compositionEnd(event.currentTarget.value)} />
-        </label>
-        <datalist id={`${partInputId}-options`}>{partSelection.options.map(part => <option key={part.id} value={part.number} />)}</datalist>
-        {partSelection.issue ? <small id={`${partInputId}-issue`} role="status">{partSelection.issue}</small> : null}
-        {partCandidates.flatMap(candidate => candidate.observations.length ? [<button key={candidate.id} type="button"
-          className="link-button" title={candidate.proposedValue ?? undefined}
-          onClick={() => selectEvidence(candidate.observations)}>來源 · {candidate.proposedValue}</button>] : [])}
-      </div> : null}
       {snapshotMode && session ? <div className="canonical-note" role="status"><strong>辨識送審快照</strong><span>投影 {snapshotProjection?.projectionHash.slice(0, 12)} · {session.sources.length} 個來源</span></div> : null}
       {restricted ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>{restricted.title}</strong><span>{restricted.description}</span></div> : null}
       {!restricted && !featureEnabled ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>智慧辨識尚未啟用</strong><span>版次與檔案功能仍可正常使用。</span></div> : null}
@@ -1099,18 +1106,16 @@ export function DrawingRecognitionWorkspacePanel({
         ? <CompanyParserWorkNotice status={session.parserStatus} onRefresh={() => void loadSession(session.id, true)} />
         : recognitionProcessing && <div className="dev079-recognition-state" role="status"><LoaderCircle className="spin" size={18} /><strong>智慧辨識處理中</strong><span>完成後會自動顯示辨識結果。</span></div>}
 
-      {shouldShowSharedNativePdfOcrStatus(session) ? <SharedNativePdfOcrStatus
+      {session && (shouldShowSharedNativePdfOcrStatus(session) || pdfOcr.activity || pdfOcr.pendingFailure) ? <SharedNativePdfOcrStatus
         session={session}
         activity={pdfOcr.activity}
         pendingFailure={pdfOcr.pendingFailure}
         onRetryPending={pdfOcr.retryPending}
+        onRerun={!disabled && !busy && !hasDraftChanges && !hasHandoffDraftChanges ? () => void rerunNativeMetadata() : undefined}
       /> : null}
 
-      {session && !recognitionProcessing ? <div className="dev130-recognition-source-summary" role="status">
-        {!hasPdfSource ? <><strong>{session.adapterHealth?.nativeMetadata && !["ready", "empty"].includes(session.adapterHealth.nativeMetadata.state) ? "原生檔屬性辨識未完整完成" : "已完成原生檔屬性辨識"}</strong><span>未提供 PDF，因此未辨識圖框與圖面文字。</span></>
-          : pdfOcrComplete ? <><strong>辨識來源已完成</strong><span>已辨識原生檔屬性與 PDF 圖面文字。</span></>
-            : pdfOcrTerminalIssue ? <><strong>圖面文字辨識未完成</strong><span>PDF 圖面文字辨識未完成；可重試或重新上傳 PDF，不影響版次送出。</span></>
-              : null}
+      {session && !recognitionProcessing && !hasPdfSource ? <div className="dev130-recognition-source-summary" role="status">
+        <><strong>{session.adapterHealth?.nativeMetadata && !["ready", "empty"].includes(session.adapterHealth.nativeMetadata.state) ? "原生檔屬性辨識未完整完成" : "已完成原生檔屬性辨識"}</strong><span>未提供 PDF，因此未辨識圖框與圖面文字。</span></>
         {!hasPdfSource && !disabled && onRequestPdfUpload ? <button type="button" className="secondary-button" onClick={onRequestPdfUpload}>上傳 PDF 以辨識圖框與文字</button> : null}
       </div> : null}
 
@@ -1125,16 +1130,30 @@ export function DrawingRecognitionWorkspacePanel({
           />
           {snapshotMode && snapshotProjection?.handoff && !snapshotProjection.handoff.relationScopeFingerprint?.trim()
             ? <p className="canonical-note">歷史移交關聯範圍未記錄</p> : null}
-          {visibleCandidates.length > 0 || session.applicationScope ? (
+          {visibleCandidates.length > 0 || session.applicationScope || partSelection ? (
             <>
               <div className="dev079-recognition-sections">
                 {sections.map((section) => {
                   const showHandoffFields = Boolean(session.applicationScope) && section.key === "part_attribute";
                   const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
                     && (!session.applicationScope || !HANDOFF_FIELD_OPTIONS.some((field) => field.fieldKey === canonicalDisplayFieldKey(group.fieldKey))));
-                  if (groups.length === 0 && !showHandoffFields) return null;
+                  const showPartSelection = section.key === "part_attribute" && partSelection && !restricted && featureEnabled && !snapshotMode;
+                  if (groups.length === 0 && !showHandoffFields && !showPartSelection) return null;
                   return (
                     <section key={section.key} className="dev079-recognition-section" aria-label={section.title}>
+                      {showPartSelection ? <RecognitionField label="關聯料號" className="dev079-recognition-candidate"
+                        sources={renderEvidenceSources({fieldLabel: "關聯料號", observations: partCandidates.flatMap(candidate => candidate.observations)})}
+                        onLocate={() => selectEvidence(partCandidates.flatMap(candidate => candidate.observations))}>
+                        <div className="dev079-recognition-value-row"><label htmlFor={partInputId}>
+                          <input id={partInputId} list={`${partInputId}-options`} value={partSelection.value} readOnly={disabled || !partSelection.editable}
+                            aria-label="關聯料號"
+                            aria-invalid={Boolean(partSelection.issue)} aria-describedby={partSelection.issue ? `${partInputId}-issue` : undefined}
+                            onChange={event => partSelection.edit(event.currentTarget.value)} onCompositionStart={partSelection.compositionStart}
+                            onCompositionEnd={event => partSelection.compositionEnd(event.currentTarget.value)} />
+                        </label></div>
+                        <datalist id={`${partInputId}-options`}>{partSelection.options.map(part => <option key={part.id} value={part.number} />)}</datalist>
+                        {partSelection.issue ? <small id={`${partInputId}-issue`} role="status">{partSelection.issue}</small> : null}
+                      </RecognitionField> : null}
                       {showHandoffFields ? handoffFieldRows.map(renderHandoffField) : null}
                       {groups.map((group) => {
                         const candidate = visibleCandidates.find((item) => item.id === group.primaryCandidateId) ?? visibleCandidates.find((item) => group.memberCandidateIds.includes(item.id));
@@ -1157,36 +1176,12 @@ export function DrawingRecognitionWorkspacePanel({
                           setNotice("");
                           setDrafts((current) => ({ ...current, ...Object.fromEntries(candidateIds.map((id) => [id, value])) }));
                         };
-                        const renderEvidenceSources = (reviewGroup: Pick<ReviewGroup, "fieldLabel" | "observations">) => {
-                          if (reviewGroup.observations.length <= 1) return null;
-                          const sortedObservations = [...reviewGroup.observations].sort((left, right) => (left.sourceFileName ?? "").localeCompare(right.sourceFileName ?? "", "zh-Hant") || (left.configurationName ?? "").localeCompare(right.configurationName ?? "", "zh-Hant") || left.id.localeCompare(right.id));
-                          const observationsBySourceLabel = new Map<string, typeof sortedObservations>();
-                          for (const observation of sortedObservations) {
-                            const label = evidenceSourceLabel(observation);
-                            observationsBySourceLabel.set(label, [...(observationsBySourceLabel.get(label) ?? []), observation]);
-                          }
-                          return (
-                            <div className="dev079-recognition-evidence-sources" aria-label={`${reviewGroup.fieldLabel}來源證據`}>
-                              <div>
-                                {[...observationsBySourceLabel.entries()].map(([label, observations]) => (
-                                <button
-                                  key={label}
-                                  type="button"
-                                  className="dev079-recognition-evidence-source"
-                                  data-evidence-source-id={observations[0]?.sourceId}
-                                  data-evidence-observation-count={observations.length}
-                                  onClick={() => selectEvidence(observations)}
-                                  disabled={disabled || busy}
-                                >
-                                  {label}
-                                </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        };
                         return (
-                          <article
+                          <RecognitionField
+                            label={group.fieldLabel}
+                            sources={!crossScopeConflict ? renderEvidenceSources(group) : null}
+                            onLocate={() => { if (!crossScopeConflict) selectEvidence(group.observations); }}
+                            signals={<>{modified ? <small className="is-modified">已修改</small> : null}{unresolvedPartOwner ? <small className="is-owner-required"><AlertTriangle size={12} aria-hidden="true" />需指定料號</small> : exception && exceptionHelp ? <TextHint title={exceptionHelp} className="dev079-recognition-exception-hint"><small className="is-exception">{exception}</small></TextHint> : null}</>}
                             key={group.id}
                             className={`dev079-recognition-candidate is-${group.reviewState}${modified ? " is-modified" : ""}${unresolvedPartOwner ? " is-owner-required" : ""}`}
                             data-recognition-field-key={group.fieldKey ?? ""}
@@ -1195,7 +1190,6 @@ export function DrawingRecognitionWorkspacePanel({
                             data-owner-required={unresolvedPartOwner ? "true" : undefined}
                             data-owner-resolution={group.ownerResolution}
                           >
-                            <header><strong>{group.fieldLabel}</strong><span className="dev079-recognition-field-signals">{modified ? <small className="is-modified">已修改</small> : null}{unresolvedPartOwner ? <small className="is-owner-required"><AlertTriangle size={12} aria-hidden="true" />需指定料號</small> : exception && exceptionHelp ? <TextHint title={exceptionHelp} className="dev079-recognition-exception-hint"><small className="is-exception">{exception}</small></TextHint> : null}</span></header>
                             {unresolvedPartOwner ? <p id={ownerErrorId} className="dev079-recognition-field-error" role="alert"><AlertTriangle size={14} aria-hidden="true" />尚未指定料號歸屬；系統無法唯一判定，此欄位不會納入批次儲存，其他版次操作不受影響。</p> : null}
                             {group.distinctValues.length > 1 ? <div className="dev079-recognition-conflict" role="status">{crossScopeConflict ? "不同適用範圍辨識出不同值，請逐項核對。" : `跨來源候選：${group.distinctValues.join(" ／ ")}；請人工選定唯一值`}</div> : null}
                             {crossScopeConflict ? (
@@ -1210,11 +1204,10 @@ export function DrawingRecognitionWorkspacePanel({
                                   });
                                   return (
                                     <div key={reviewGroup.id} className="dev079-recognition-scope-row">
-                                      <small>{reviewScope}</small>
+                                      <div className={styles.sourceHeading}><small>{reviewScope}</small>{renderEvidenceSources(reviewGroup)}</div>
                                       <label>
                                         <input aria-label={`${group.fieldLabel}－${reviewScope}辨識／修正值${reviewModified ? "，已修改" : ""}`} aria-invalid={requiresPartOwner(reviewCandidate) || undefined} aria-describedby={requiresPartOwner(reviewCandidate) ? ownerErrorId : undefined} value={drafts[reviewCandidate.id] ?? ""} readOnly={disabled || busy || session.status === "formalized" || requiresPartOwner(reviewCandidate)} onFocus={() => selectEvidence(reviewGroup.observations)} onChange={(event) => updateDrafts(reviewGroup.memberCandidateIds, event.target.value)} />
                                       </label>
-                                      {renderEvidenceSources(reviewGroup)}
                                     </div>
                                   );
                                 })}
@@ -1222,12 +1215,11 @@ export function DrawingRecognitionWorkspacePanel({
                             ) : (
                               <div className="dev079-recognition-value-row">
                                 <label>
-                                  <input aria-label={`${group.fieldLabel}辨識／修正值${modified ? "，已修改" : ""}`} aria-invalid={unresolvedPartOwner || undefined} aria-describedby={unresolvedPartOwner ? ownerErrorId : undefined} value={drafts[candidate.id] ?? ""} readOnly={disabled || busy || session.status === "formalized" || unresolvedPartOwner} data-merged-candidate-count={group.memberCandidateIds.length} onFocus={() => selectEvidence(group.observations)} onChange={(event) => updateDrafts(group.memberCandidateIds, event.target.value)} />
+                                  <input aria-label={`${group.fieldLabel}辨識／修正值${modified ? "，已修改" : ""}`} aria-invalid={unresolvedPartOwner || undefined} aria-describedby={unresolvedPartOwner ? ownerErrorId : undefined} value={drafts[candidate.id] ?? ""} readOnly={disabled || busy || session.status === "formalized" || unresolvedPartOwner} data-merged-candidate-count={group.memberCandidateIds.length} onChange={(event) => updateDrafts(group.memberCandidateIds, event.target.value)} />
                                 </label>
-                                {renderEvidenceSources(group)}
                               </div>
                             )}
-                          </article>
+                          </RecognitionField>
                         );
                       })}
                     </section>

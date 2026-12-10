@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { localHostBackgroundAuthority } from "@/lib/local-host-background-authority";
 import { JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { JenfuPrincipalAdmissionRepository } from "@/lib/jenfu-principal-admission-repository";
 import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-published-grant-validation";
@@ -25,6 +26,11 @@ export async function requireWindowsServiceOwnerAuthorization(snapshot: AsyncDat
     throw new WindowsServiceOwnerAuthorizationError("WORKER_DEVICE_AUTH_UNAVAILABLE", 503);
   }
   try {
+    const local = await localHostBackgroundAuthority(snapshot, owner, permissionCode ? [{ permissionKind: "action", permissionCode }] : []);
+    if (local) {
+      if (local.some(decision => !decision.allowed)) throw new WindowsServiceOwnerAuthorizationError("WORKER_DEVICE_UNAUTHORIZED", 403);
+      return;
+    }
     const typed = await new JenfuPrincipalAdmissionRepository(snapshot)
       .requireActiveTypedPrincipal(owner.identityIssuer, owner.identitySubject);
     const account = await new JenfuPrincipalAccountRepository(snapshot).requireActive(owner.principalId);

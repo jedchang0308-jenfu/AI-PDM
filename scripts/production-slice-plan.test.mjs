@@ -29,6 +29,14 @@ test('DEV-130 isolated UI and transaction runners select application checks', ()
   assert.equal(createProductionSlicePlan(['scripts/qc-dev130-unknown.mjs']).classification, 'FULL')
 })
 
+test('DEV-129 fixed-reference native evidence stays in the application slice', () => {
+  const plan = createProductionSlicePlan(['scripts/qc-dev129-reference-native.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.infrastructure, false)
+  assert.equal(plan.gates.releaseCore, false)
+})
+
 test('isolated daily fluency browser evidence belongs to application checks', () => {
   const plan = createProductionSlicePlan(['scripts/qc-daily-fluency-browser.mjs'])
   assert.equal(plan.classification, 'AFFECTED_SLICES')

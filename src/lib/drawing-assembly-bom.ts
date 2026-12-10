@@ -8,13 +8,18 @@ import { isSharedDailySystemTestAdministrator, requireSharedDailySystemTestAdmin
 import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
 import permissionRegistry from "../../config/access-control/role-policy-editor-registry.v3.json" with { type: "json" };
+import type { BomComparison } from "@/lib/assembly-bom-comparison";
 export type AssemblyBomRow = {
   rowKey: string; parentKey: string | null; entryKey: string | null; configuration: string;
   occurrencePath?: string; occurrenceKey?:string; cadPartNumber?: string | null; drawingNumber?: string | null;
+  reference?:string;componentName?:string;
   quantity: string | null; unit: string | null; disposition: string; partId?: string | null;
   partNumber?: string | null; partRecordStatus?: string | null; evidence?: unknown; [key: string]: unknown;
+  suggestedPartId?: string | null; suggestedPartNumber?: string | null;
 };
-export type AssemblyConfigurationResult = { name: string; references: NativeAssemblyAnalysisResult["configurations"][number]["references"]; bom: { rows: AssemblyBomRow[]; [key: string]: unknown } };
+export type AssemblyConfigurationResult = Omit<NativeAssemblyAnalysisResult["configurations"][number], "bom"> & {
+  bom: { rows: AssemblyBomRow[]; issues?: NativeAssemblyAnalysisResult["configurations"][number]["bom"]["issues"]; [key: string]: unknown }
+};
 export type AssemblyAnalysisResult = Omit<NativeAssemblyAnalysisResult,"configurations"> & {configurations:AssemblyConfigurationResult[]};
 
 /** Positive decimal strings are kept exact, never converted through floating point. */
@@ -57,8 +62,9 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
     for(const row of [...siblings].sort((a,b)=>String(a.occurrenceKey??a.rowKey).localeCompare(String(b.occurrenceKey??b.rowKey)))){
       if(visited.has(row.rowKey))continue;
       const nested=(children.get(row.rowKey)??[]).map(value=>signatures.get(value.rowKey));
-      const eligible=row.entryKey && row.quantity && row.unit && row.partId && row.disposition==="matched" && !nested.some(value=>value==null);
-      const key=eligible?JSON.stringify([row.entryKey,row.configuration,row.partId,row.unit,nested.sort()]):row.rowKey;
+      const materialIdentity = row.disposition==="matched" ? row.partId : row.disposition==="suggested" ? row.suggestedPartId : null;
+      const eligible=row.entryKey && row.quantity && row.unit && materialIdentity && !nested.some(value=>value==null);
+      const key=eligible?JSON.stringify([row.entryKey,row.configuration,materialIdentity,row.unit,nested.sort()]):row.rowKey;
       const group=groups.get(key)??[];group.push(row);groups.set(key,group);
     }
     for(const [key,group] of groups){
@@ -164,21 +170,35 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
         : Array.from((row.cadPartNumber ? byPart : byDrawing)?.values() ?? []);
       const conflicting = (row.cadPartNumber && row.drawingNumber && (byPart?.size || byDrawing?.size) && matches.length !== 1) || matches.length > 1;
       const excluded = row.disposition === "excluded";
-      const match = matches.length === 1 && !conflicting ? matches[0] : null;
-      const disposition = excluded ? "excluded" : quantity === null ? "quantity_unknown" : conflicting ? "conflict" : match ? "matched" : !canReadParts && (row.cadPartNumber || row.drawingNumber) ? "needs_mapping" : row.cadPartNumber || row.drawingNumber ? "needs_record" : "needs_purpose";
+      const candidate = matches.length === 1 && !conflicting ? matches[0] : null;
+      const match = row.cadPartNumber ? candidate : null;
+      const disposition = excluded ? "excluded" : quantity === null ? "quantity_unknown" : conflicting ? "conflict" : match ? "matched" : candidate ? "suggested" : !canReadParts && (row.cadPartNumber || row.drawingNumber) ? "needs_mapping" : row.cadPartNumber || row.drawingNumber ? "needs_record" : "needs_purpose";
       return { ...row, rowKey: keyMap.get(row.occurrenceKey)!, parentKey: row.parentKey ? keyMap.get(row.parentKey) ?? row.parentKey : null,
         quantity, partId: excluded ? null : match?.id ?? null, partNumber: excluded ? null : match?.part_number ?? null,
         partRecordStatus: excluded ? null : match?.record_status ?? null,
+        suggestedPartId: excluded || match ? null : candidate?.id ?? null,
+        suggestedPartNumber: excluded || match ? null : candidate?.part_number ?? null,
         disposition, sourceEvidence: { packageId: pkg.id, archiveSha256: pkg.archive_sha256, mainEntryKey: source.main_entry_key, configuration: config.name, occurrencePath: row.occurrenceKey,
-          ...(match && filename ? { matchBasis: "exact_manifest_filename", matchedFilename: filename } : {}) } };
+          ...(candidate && filename ? { matchBasis: "exact_manifest_filename", matchedFilename: filename } : {}) } };
     });
     return { ...config, bom: { ...config.bom, rows:aggregateAssemblyBomRows(rows,[pkg.archive_sha256,source.main_entry_key,config.name]) } };
   }) };
 }
 
-export function assemblyBomProjection(result: AssemblyAnalysisResult | null, overrides: Record<string, Record<string, Partial<AssemblyBomRow>>>, configuration: string) {
+export function assemblyBomProjection(result: AssemblyAnalysisResult | null, overrides: Record<string, Record<string, Partial<AssemblyBomRow>>>, configuration: string, comparison?: BomComparison | null, currentDraft = false) {
   const config = result?.configurations.find(value => value.name === configuration);
   const edits=Object.hasOwn(overrides,configuration)?overrides[configuration]:{};
-  return config ? { ...config.bom, rows: config.bom.rows.map(row => ({ ...row, ...(Object.hasOwn(edits,row.rowKey)?edits[row.rowKey]:{}) }))
+  const changes=comparison && Object.hasOwn(comparison.changes,configuration)?comparison.changes[configuration]:{};
+  return config ? { ...config.bom, parentPart: Object.hasOwn(edits,"$mother") ? edits.$mother : null, rows: config.bom.rows.map(row => {
+    const edit = Object.hasOwn(edits,row.rowKey) ? edits[row.rowKey] : {};
+    const legacySuggestion = currentDraft && !edit.partId && row.partId && !row.cadPartNumber;
+    const base = legacySuggestion ? { ...row, partId:null, partNumber:null, partRecordStatus:null,
+      suggestedPartId:row.partId, suggestedPartNumber:row.partNumber,
+      disposition:row.disposition === "matched" ? "suggested" : row.disposition } : row;
+    const adopted={...base,...edit};
+    if(adopted.disposition==="matched" && !adopted.partId) adopted.disposition=adopted.suggestedPartId?"suggested":"needs_mapping";
+    return { ...adopted,
+      cadQuantity:row.quantity,cadUnit:row.unit,quantityChange:changes && Object.hasOwn(changes,row.rowKey)?changes[row.rowKey]:null };
+    })
     .sort((a, b) => Number(["matched","excluded"].includes(a.disposition)) - Number(["matched","excluded"].includes(b.disposition))) } : null;
 }

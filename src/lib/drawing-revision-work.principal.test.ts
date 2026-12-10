@@ -435,6 +435,22 @@ describe("principal drawing revision work read", () => {
       expect.objectContaining({ reviewerUserId: "reviewer-principal-profile",
         snapshotHash: "review-package-hash" }));
   });
+  it("seals PostgreSQL adapter timestamps as JSON strings before computing the review decision hash", async () => {
+    const original = vi.mocked(client.query).getMockImplementation()!;
+    vi.mocked(client.query).mockImplementation(async (sql, params) => {
+      if (sql.includes("SELECT id, status, warning_count")) return [{ id: "session-date", status: "complete", warning_count: 0, error_code: null, error_summary: null }] as never;
+      if (sql.includes("SELECT source_id, adapter_code")) return [{ source_id: "source-date", adapter_code: "cad.v1", status: "complete", diagnostics_json: [], completed_at: new Date("2026-12-08T00:00:00.000Z") }] as never;
+      return original(sql, params);
+    });
+    try {
+      mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
+      await new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified,
+        { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "submit-postgres-date" });
+      const basis = mocks.buildReviewPackage.mock.calls.at(-1)![1].decisionBasis;
+      expect(basis.payload.dev130RecognitionSnapshot.adapters[0].completed_at).toBe("2026-12-08T00:00:00.000Z");
+      expect(reviewDecisionBasisHash(basis)).toBe(reviewDecisionBasisHash(JSON.parse(JSON.stringify(basis))));
+    } finally { vi.mocked(client.query).mockImplementation(original); }
+  });
 
   it("freezes the mapped master and requires a publish-capable reviewer for major submission", async () => {
     const lifecycle = { intent: "production_release" as const,

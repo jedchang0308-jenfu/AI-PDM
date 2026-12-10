@@ -160,6 +160,7 @@ type CanonicalLinkedDetailBase = CanonicalDetailBase & {
 
 export type CanonicalDrawingDetailPresentation = CanonicalLinkedDetailBase & {
   kind: "drawing";
+  assemblyReadSource?: { kind: "work" | "review" | "revision"; id: string };
   preview: CanonicalPreviewProjection;
   previews: [DrawingPreviewSlotModel, DrawingPreviewSlotModel];
   history: CanonicalDrawingHistory[];

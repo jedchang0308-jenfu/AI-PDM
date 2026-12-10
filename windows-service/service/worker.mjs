@@ -333,7 +333,7 @@ const companyParserCheckCapabilities = [
   { code: "solidworks_3d_preview_png", fixture: "3d-preview.SLDPRT", readerVersion: "company-parser-check.v1" },
   { code: "solidworks_2d_preview_png", fixture: "2d-preview.SLDDRW", readerVersion: "company-parser-check.v1" },
   { code: "solidworks_document_manager", fixture: "3d-preview.SLDPRT", readerVersion: "solidworks-native-properties.v1" },
-  { code: "solidworks_assembly_analysis", fixture: "assembly/main.SLDASM", readerVersion: "solidworks-document-manager.assembly.v2" }
+  { code: "solidworks_assembly_analysis", fixture: "assembly/main.SLDASM", readerVersion: "solidworks-document-manager.assembly.v3" }
 ];
 
 function pngDimensions(bytes) {
@@ -572,7 +572,7 @@ export async function runWindowsWorker({ credentials, workerId, isStopping, log,
   }), now);
   const supportsAssembly = await fs.access(path.join(extractors,"AipdmAssemblyAnalyzer.exe")).then(()=>true,()=>false);
   const assembly = createClaimPoll(async () => (await claim("/api/assembly-analysis-jobs/claim",{
-    workerId,protocolVersion:1,parserVersion:"solidworks-document-manager.assembly.v2"
+    workerId,protocolVersion:1,parserVersion:"solidworks-document-manager.assembly.v3"
   }))?.job,now);
   const work = {
     preview: async () => processPreview(credentials, workerId, await preview.take(), isStopping, probe, sleep),

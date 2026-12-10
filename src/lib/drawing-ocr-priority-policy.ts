@@ -256,8 +256,7 @@ export function drawingOcrTextLayerIsSufficient(pageText: string, documentPrinta
 }
 
 function confidenceBand(block: DrawingOcrTextBlock): DrawingRecognitionConfidence {
-  if (block.source === "text_layer") return "high";
-  const confidence = Number(block.confidence ?? 0);
+  const confidence = Number(block.confidence ?? (block.source === "text_layer" ? 100 : 0));
   return confidence >= 85 ? "high" : confidence >= 65 ? "medium" : confidence > 0 ? "low" : "unknown";
 }
 
