@@ -31,7 +31,7 @@ const packageJson = JSON.parse(read("package.json"));
 const scripts = packageJson.scripts ?? {};
 const launcher = read("scripts/start-localhost-3000.ps1");
 const localTestAdminLauncher = read("scripts/start-local-test-admin.ps1");
-const dailyLauncher = read("scripts/local-sandbox-client.mjs");
+const dailyLauncher = read("scripts/dev-local-entry.mjs");
 const stateFlowStatusRoute = read("src/app/api/numbering/state-flow/status/route.ts");
 const cleanNext = read("scripts/clean-next.mjs");
 const nextConfig = read("next.config.mjs");
@@ -72,12 +72,11 @@ assertIncludes("isolated test-admin maintenance options", localTestAdminLauncher
   'if ($CleanNext) { $launcherParameters.CleanNext = $true }',
 ]);
 
-assertIncludes("standalone PDM source and request forwarding", dailyLauncher, [
-  "'--git-common-dir'",
-  "'scripts/dev-local-daily.mjs'",
-  "runDailyLocal(process.argv.slice(2), platformRoot, { ownerWorktree, app: 'ai-pdm' })"
-]);
-
+assertIncludes("App-owned lifecycle entry", dailyLauncher, ["runManagedLocalHost", "resolveDevLocalInvocation"]);
+assertNotIncludes("App-owned lifecycle entry", dailyLauncher, ["runDailyLocal", "Jenfu-Platform"]);
+if (fs.existsSync(path.join(root, "scripts/local-sandbox-client.mjs"))) {
+  failures.push("retired daily wrapper must be absent");
+}
 for (const [mode, port] of [["integrated", 1020], ["standalone", 1021]]) {
   const check = origin => spawnSync(process.execPath, ["scripts/local-sandbox-server.mjs", "--check"], {
     cwd: root, encoding: "utf8", timeout: 10_000, windowsHide: true,
