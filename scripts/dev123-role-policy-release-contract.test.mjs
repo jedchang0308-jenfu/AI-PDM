@@ -21,9 +21,9 @@ function reseal(input) {
   input.files.set(profilePath,Buffer.from(canonicalize(input.profile)))
   return input
 }
-test('current owner proof accepts shared CAD dispatch and preserves the existing migration prefix',()=>{
+test('current owner proof accepts shared login state and preserves the existing migration prefix',()=>{
   const input=fixture()
-  assert.equal(input.bundle.entries.length,52)
+  assert.equal(input.bundle.entries.length,53)
   assert.equal(input.bundle.baselineCount,15)
   assert.doesNotThrow(()=>assertAiPdmMigrationContent(input))
   assert.equal(input.bundle.entries[40].version,'ai-pdm-096')
@@ -38,6 +38,7 @@ test('current owner proof accepts shared CAD dispatch and preserves the existing
   assert.equal(input.bundle.entries[49].version,'ai-pdm-109')
   assert.equal(input.bundle.entries[50].version,'ai-pdm-111')
   assert.equal(input.bundle.entries[51].version,'ai-pdm-112')
+  assert.equal(input.bundle.entries[52].version,'ai-pdm-113')
   assert.equal(input.bundle.entries.some(entry=>/^ai-pdm-09[1-5]$/u.test(entry.version)),false)
   const previous=structuredClone(input.profile)
   previous.migrations.entries=previous.migrations.entries.slice(0,35)
