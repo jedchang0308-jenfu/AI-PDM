@@ -63,8 +63,10 @@ try {
   await owner.query(manager.slice(manager.indexOf('CREATE TABLE ai_pdm_core.role_policy_session_authority'),
     manager.indexOf('CREATE FUNCTION ai_pdm_core.record_role_policy_session_authority_v1')))
   await owner.query('ALTER TABLE ai_pdm_core.role_policy_session_authority OWNER TO jenfu_ai_pdm_migrator')
+  await owner.query('SET ROLE jenfu_ai_pdm_migrator')
   await owner.query(manager.slice(manager.indexOf('CREATE FUNCTION ai_pdm_core.lock_role_policy_catalog_v1'),
     manager.indexOf('CREATE FUNCTION ai_pdm_core.role_policy_lock_apply_snapshot_v1')))
+  await owner.query('RESET ROLE')
   await owner.query('GRANT EXECUTE ON FUNCTION ai_pdm_core.require_role_policy_session_manager_v1(text,text,text,text) TO jenfu_ai_pdm_runtime')
   await owner.query('CREATE TABLE ai_pdm_core.principal_identity_cutovers(principal_id text PRIMARY KEY); ALTER TABLE ai_pdm_core.principal_identity_cutovers OWNER TO jenfu_ai_pdm_migrator')
   await owner.query(readFileSync(new URL('../db/postgres/113_dev121_principal_login_state.sql',import.meta.url),'utf8'))
