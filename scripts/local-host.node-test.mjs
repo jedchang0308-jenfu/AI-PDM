@@ -76,6 +76,7 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
   const child=await execute(process.execPath,['scripts/local-host.mjs',...(mode==='integrated'?['--integrated']:[])],
    {cwd:root,windowsHide:true,env:{...process.env,PDM_LOCAL_HOST_BINDING:binding,PDM_LOCAL_PRINCIPAL_SANDBOX:'1'},timeout:15000})
   const events=child.stdout.trim().split('\n').map(JSON.parse)
+  assert.ok(child.stderr.includes(`Local URL: ${appOrigin}`))
   assert.deepEqual(events.find(row=>row.boundary),{boundary:'required',mode,data,repository,origin:appOrigin,assetsPrepared:true})
   assert.equal(probes,mode==='integrated'?2:0)
   assert.equal(events.filter(row=>row.event==='LOCAL_HOST_RECEIVER_READY').length,mode==='integrated'?1:0)
