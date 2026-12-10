@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { hashJenfuPrincipalSessionId, JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
-import type { JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
+import type { BoundedJenfuPrincipalSessionClaims, LocalPersistentJenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 
-const claims: JenfuPrincipalSessionClaims = {
+const claims: BoundedJenfuPrincipalSessionClaims = {
   version: 2, contractVersion: "jenfu.ai-pdm-session.v2", appId: "ai-pdm",
   tokenIssuer: "https://pdm.example.test", tokenAudience: "ai-pdm",
   sessionId: "session-0123456789abcdef", principalId: "principal-one", employeeId: "employee-one",
@@ -12,6 +12,12 @@ const claims: JenfuPrincipalSessionClaims = {
   authenticatedAt: 1_799_999_900, assuranceLevel: "aal1", secondFactor: null,
   assurancePolicyHash: "a".repeat(64)
 };
+const localClaims: LocalPersistentJenfuPrincipalSessionClaims = {
+  ...claims, version: 3, contractVersion: "jenfu.ai-pdm-session.v3", expiresAt: null,
+  tokenIssuer: "ai-pdm-local-host:integrated:http://localhost:12020",
+  persistence: "local-unbounded", policyVersion: "jenfu.local-session-policy.v1",
+  localMode: "integrated", localOrigin: "http://localhost:12020", authorizationValidUntil: null,
+};
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
@@ -19,6 +25,7 @@ function row(overrides: Record<string, unknown> = {}) {
     lifecycle_version: claims.accountLifecycleVersion, profile_version: claims.profileVersion,
     authenticated_at: new Date(claims.authenticatedAt * 1000),
     issued_at: new Date(claims.issuedAt * 1000), expires_at: new Date(claims.expiresAt * 1000),
+    session_persistence: "bounded", authorization_valid_until: null,
     revoked_at: null, assurance_level: claims.assuranceLevel,
     assurance_policy_hash: claims.assurancePolicyHash,
     ...overrides
@@ -64,6 +71,25 @@ describe("DEV-121 principal-keyed target session registry", () => {
       execute: async () => 1 } as never);
     expect(await sqlite.isActive(claims, claims.issuedAt * 1000)).toBe(false);
     await expect(sqlite.register(claims)).rejects.toThrow("PRINCIPAL_SESSION_REGISTRY_UNAVAILABLE");
+  });
+
+  it("persists a local-unbounded session with null expiry and honors finite authorization bounds", async () => {
+    const writes: Array<{ sql: string; params: Record<string, unknown> }> = [];
+    let current = row({ expires_at: null, session_persistence: "local-unbounded", authorization_valid_until: null });
+    const registry = new JenfuPrincipalSessionRegistry({ kind: "postgres",
+      queryOne: async () => current,
+      execute: async (sql: string, params: unknown) => { writes.push({ sql, params: params as Record<string, unknown> }); return 1; }
+    } as never);
+    await registry.register(localClaims);
+    expect(writes[0].params).toMatchObject({ expiresAt: null, sessionPersistence: "local-unbounded",
+      authorizationValidUntil: null });
+    expect(await registry.isActive(localClaims, (localClaims.issuedAt + 700 * 24 * 60 * 60) * 1000)).toBe(true);
+
+    const limitedUntil = localClaims.issuedAt + 24 * 60 * 60;
+    const limited = { ...localClaims, authorizationValidUntil: limitedUntil };
+    current = row({ expires_at: null, session_persistence: "local-unbounded",
+      authorization_valid_until: new Date(limitedUntil * 1000) });
+    expect(await registry.isActive(limited, limitedUntil * 1000)).toBe(false);
   });
 
   it("uses a dedicated session hash domain and revokes by principal plus hash", async () => {

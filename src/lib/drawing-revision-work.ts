@@ -273,7 +273,7 @@ export class DrawingRevisionWorkService {
   private async requirePrincipalCapability(verified: VerifiedPrincipalRequest,
     permissionCode: string, capability?: ReadPrincipalRouteCapability) {
     if (this.client.kind !== "postgres" || this.client.transactionScope !== "postgres" ||
-        verified.session.contractVersion !== "jenfu.ai-pdm-session.v2") {
+        !["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(verified.session.contractVersion)) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     const decision = capability
@@ -298,7 +298,7 @@ export class DrawingRevisionWorkService {
 
   async readPrincipal(workId: string, verified: VerifiedPrincipalRequest) {
     if (this.client.kind !== "postgres" || this.client.transactionScope !== "postgres" ||
-        verified.session.contractVersion !== "jenfu.ai-pdm-session.v2") {
+        !["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(verified.session.contractVersion)) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     const decisions = await drawingWorkReadPermissions(this.client, verified);

@@ -49,6 +49,7 @@ if (process.argv.includes('--check')) {
   console.log(JSON.stringify({mode,root,origin,database:database.pathname.slice(1),dataDirectory:binding.dataDirectory,
     repositoryDirectory:binding.repositoryDirectory,callback:mode === 'integrated' ? origin+'/api/auth/jenfu-sso/callback' : null}))
 } else {
+  console.log(`Local URL: ${origin}`)
   const execute = promisify(execFile)
   // Managed PostgreSQL start/stop, lock waits and Windows ownership checks can exceed 30s.
   // Only data-service lifecycle commands get this bound; OCR preparation remains 30s.

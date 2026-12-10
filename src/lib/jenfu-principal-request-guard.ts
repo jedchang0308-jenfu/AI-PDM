@@ -9,6 +9,7 @@ import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-p
 import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
 import { verifyJenfuPrincipalSession } from "@/lib/jenfu-principal-session";
 import { JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
+import { LOCAL_HOST_ISSUER } from "@/lib/local-host";
 import type { PlatformSessionKeyRing } from "@/lib/platform-session-v2";
 import { reportLocalPrincipalDiagnostic } from "@/lib/local-principal-diagnostics";
 import { LOCAL_IDENTITY_ISSUER } from "../../contracts/local-principal-sandbox/v1/protocol.mjs";
@@ -24,7 +25,7 @@ function knownInactivePrincipal(error: unknown): boolean {
 }
 
 export type VerifiedJenfuPrincipalAppSession = {
-  contractVersion: "jenfu.ai-pdm-session.v2";
+  contractVersion: "jenfu.ai-pdm-session.v2" | "jenfu.ai-pdm-session.v3";
   appId: "ai-pdm";
   sessionId: string;
   identityIssuer: string;
@@ -36,7 +37,10 @@ export type VerifiedJenfuPrincipalAppSession = {
   accountLifecycleVersion: number;
   authenticatedAt: string;
   issuedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
+  authorizationValidUntil?: string | null;
+  persistence?: "local-unbounded";
+  policyVersion?: "jenfu.local-session-policy.v1";
   assuranceLevel: "aal1" | "aal2";
 };
 
@@ -57,7 +61,7 @@ export type VerifiedPrincipalRequest = {
 
 function principalSession(claims: JenfuPrincipalSessionClaims): VerifiedJenfuPrincipalAppSession {
   return {
-    contractVersion: "jenfu.ai-pdm-session.v2",
+    contractVersion: claims.contractVersion,
     appId: "ai-pdm",
     sessionId: claims.sessionId,
     identityIssuer: claims.identityIssuer,
@@ -69,7 +73,10 @@ function principalSession(claims: JenfuPrincipalSessionClaims): VerifiedJenfuPri
     accountLifecycleVersion: claims.accountLifecycleVersion,
     authenticatedAt: new Date(claims.authenticatedAt * 1000).toISOString(),
     issuedAt: new Date(claims.issuedAt * 1000).toISOString(),
-    expiresAt: new Date(claims.expiresAt * 1000).toISOString(),
+    expiresAt: claims.expiresAt === null ? null : new Date(claims.expiresAt * 1000).toISOString(),
+    authorizationValidUntil: claims.version === 3 && claims.authorizationValidUntil !== null
+      ? new Date(claims.authorizationValidUntil * 1000).toISOString() : null,
+    ...(claims.version === 3 ? { persistence: claims.persistence, policyVersion: claims.policyVersion } : {}),
     assuranceLevel: claims.assuranceLevel
   };
 }
@@ -94,6 +101,13 @@ export async function withVerifiedJenfuPrincipalRequest<TResult>(
   if (claims.identityIssuer !== input.identityIssuer ||
     claims.assurancePolicyHash !== principalAssurancePolicyHash(input.trustPolicy) ||
     input.database.kind !== "postgres") {
+    throw new JenfuPrincipalRequestError("auth_session_invalid");
+  }
+  if (claims.version === 3 && ((claims.identityIssuer !== LOCAL_HOST_ISSUER &&
+    claims.identityIssuer !== input.identityIssuer) ||
+    claims.localMode !== process.env.PDM_LOCAL_HOST_MODE ||
+    claims.localOrigin !== process.env.PDM_PUBLIC_BASE_URL ||
+    input.keyRing.issuer !== `ai-pdm-local-host:${claims.localMode}:${claims.localOrigin}`)) {
     throw new JenfuPrincipalRequestError("auth_session_invalid");
   }
 

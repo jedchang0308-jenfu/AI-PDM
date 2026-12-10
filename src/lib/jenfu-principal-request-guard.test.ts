@@ -154,13 +154,15 @@ function database(overrides: Record<string, unknown> = {}) {
         system_role_enabled: true, minimum_assurance: "aal1", session_invalid_before: null, login_state: "ACTIVE"
       } : overrides.account;
       if (sql.includes("FROM ai_pdm_core.principal_session_records")) {
+        expect(currentClaims.version).toBe(2);
         expect(params?.sessionIdHash).toBe(hashJenfuPrincipalSessionId(currentClaims.sessionId));
         return overrides.session === undefined ? {
           principal_id: claims.principalId, principal_auth_epoch: 0,
           lifecycle_version: 3, profile_version: 2,
           authenticated_at: new Date(currentClaims.authenticatedAt * 1000),
           issued_at: new Date(currentClaims.issuedAt * 1000),
-          expires_at: new Date(currentClaims.expiresAt * 1000), revoked_at: null,
+          expires_at: currentClaims.expiresAt === null ? null : new Date(currentClaims.expiresAt * 1000), revoked_at: null,
+          session_persistence: "bounded", authorization_valid_until: null,
           assurance_level: currentClaims.assuranceLevel,
           assurance_policy_hash: currentClaims.assurancePolicyHash
         } : overrides.session;

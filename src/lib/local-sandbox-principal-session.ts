@@ -238,7 +238,7 @@ async function assertCurrentTarget(input: {
 function assertNativeClaims(claims: JenfuPrincipalSessionClaims, assertion: LocalAssertion,
   targetFingerprint: string, nowMs: number) {
   const nativeAssurancePolicyHash = principalAssurancePolicyHash(LOCAL_SANDBOX_PRINCIPAL_TRUST_POLICY)
-  if (claims.contractVersion !== JENFU_PRINCIPAL_SESSION_CONTRACT_VERSION || claims.appId !== 'ai-pdm' ||
+  if (claims.version !== 2 || claims.contractVersion !== JENFU_PRINCIPAL_SESSION_CONTRACT_VERSION || claims.appId !== 'ai-pdm' ||
     claims.identityIssuer !== LOCAL_IDENTITY_ISSUER || claims.identitySubject !== assertion.identitySubject ||
     claims.principalId !== assertion.principalId || claims.employeeId !== assertion.employeeId ||
     claims.authEpoch !== assertion.authEpoch || claims.accountLifecycleVersion !== assertion.accountLifecycleVersion ||
@@ -250,6 +250,7 @@ function assertNativeClaims(claims: JenfuPrincipalSessionClaims, assertion: Loca
 
 function bindingFrom(assertion: LocalAssertion, claims: JenfuPrincipalSessionClaims, targetFingerprint: string,
   nativeSessionIdHash: string): LocalSandboxPrincipalSessionBinding {
+  if (claims.version !== 2) fail('LOCAL_SANDBOX_NATIVE_SESSION_MISMATCH')
   return Object.freeze({
     contractVersion: 'jenfu.local-sandbox-principal-binding.v1',
     status: 'pending_central_registration',

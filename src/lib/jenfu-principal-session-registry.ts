@@ -17,7 +17,9 @@ type PrincipalSessionRow = {
   profile_version: number | string;
   authenticated_at: Date | string;
   issued_at: Date | string;
-  expires_at: Date | string;
+  expires_at: Date | string | null;
+  session_persistence: "bounded" | "local-unbounded";
+  authorization_valid_until: Date | string | null;
   revoked_at: Date | string | null;
   assurance_level: "aal1" | "aal2";
   assurance_policy_hash: string;
@@ -37,11 +39,11 @@ export class JenfuPrincipalSessionRegistry {
     await this.client.execute(`
       INSERT INTO ai_pdm_core.principal_session_records
         (principal_id,session_id_hash,principal_auth_epoch,lifecycle_version,
-         profile_version,authenticated_at,issued_at,expires_at,assurance_level,assurance_policy_hash
+         profile_version,authenticated_at,issued_at,expires_at,session_persistence,authorization_valid_until,assurance_level,assurance_policy_hash
          ${permissions ? ",permission_snapshot" : ""})
       VALUES
         (:principalId,:sessionIdHash,:authEpoch,:lifecycleVersion,
-         :profileVersion,:authenticatedAt,:issuedAt,:expiresAt,:assuranceLevel,:assurancePolicyHash
+         :profileVersion,:authenticatedAt,:issuedAt,:expiresAt,:sessionPersistence,:authorizationValidUntil,:assuranceLevel,:assurancePolicyHash
          ${permissions ? ",:permissionSnapshot" : ""})
     `, {
       principalId: claims.principalId,
@@ -51,7 +53,10 @@ export class JenfuPrincipalSessionRegistry {
       profileVersion: claims.profileVersion,
       authenticatedAt: new Date(claims.authenticatedAt * 1000).toISOString(),
       issuedAt: new Date(claims.issuedAt * 1000).toISOString(),
-      expiresAt: new Date(claims.expiresAt * 1000).toISOString(),
+      expiresAt: claims.expiresAt === null ? null : new Date(claims.expiresAt * 1000).toISOString(),
+      sessionPersistence: claims.version === 3 ? "local-unbounded" : "bounded",
+      authorizationValidUntil: claims.version === 3 && claims.authorizationValidUntil !== null
+        ? new Date(claims.authorizationValidUntil * 1000).toISOString() : null,
       assuranceLevel: claims.assuranceLevel,
       assurancePolicyHash: claims.assurancePolicyHash,
       ...(permissions ? { permissionSnapshot: JSON.stringify(permissions) } : {})
@@ -65,8 +70,12 @@ export class JenfuPrincipalSessionRegistry {
       JOIN ai_pdm_core.principal_accounts account USING (principal_id)
       JOIN ai_pdm_core.users profile ON profile.id=account.pdm_user_id AND profile.company_id=account.company_id
       WHERE session.principal_id=:principalId AND session.session_id_hash=:sessionIdHash
-        AND session.revoked_at IS NULL AND session.expires_at>clock_timestamp()
-        AND session.issued_at=:issuedAt AND session.expires_at=:expiresAt
+        AND session.revoked_at IS NULL
+        AND (session.expires_at IS NULL OR session.expires_at>clock_timestamp())
+        AND (session.authorization_valid_until IS NULL OR session.authorization_valid_until>clock_timestamp())
+        AND session.session_persistence=:sessionPersistence
+        AND session.issued_at=:issuedAt AND session.expires_at IS NOT DISTINCT FROM :expiresAt
+        AND session.authorization_valid_until IS NOT DISTINCT FROM :authorizationValidUntil
         AND session.authenticated_at=:authenticatedAt AND session.principal_auth_epoch=:authEpoch
         AND session.assurance_level=:assuranceLevel AND session.assurance_policy_hash=:assurancePolicyHash
         AND session.lifecycle_version=:lifecycleVersion AND session.profile_version=:profileVersion
@@ -74,13 +83,22 @@ export class JenfuPrincipalSessionRegistry {
         AND account.company_id=:companyId AND account.employee_id=:employeeId
         AND account.account_status='active' AND account.system_role_enabled
         AND (account.session_invalid_before IS NULL OR session.issued_at>account.session_invalid_before)
+        ${claims.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
+          SELECT 1 FROM ai_pdm_core.local_host_test_people person
+          WHERE person.id=:localHostPersonId AND person.active
+            AND person.version=session.principal_auth_epoch
+        )` : ""}
         AND session.permission_snapshot->>'version'='1'
         AND session.permission_snapshot->>'resolutionVersion'='2'
       ${lock ? "FOR SHARE OF session" : ""}
     `, {
       principalId: claims.principalId, sessionIdHash: hashJenfuPrincipalSessionId(claims.sessionId),
       issuedAt: new Date(claims.issuedAt * 1000).toISOString(),
-      expiresAt: new Date(claims.expiresAt * 1000).toISOString(),
+      expiresAt: claims.expiresAt === null ? null : new Date(claims.expiresAt * 1000).toISOString(),
+      authorizationValidUntil: claims.version === 3 && claims.authorizationValidUntil !== null
+        ? new Date(claims.authorizationValidUntil * 1000).toISOString() : null,
+      sessionPersistence: claims.version === 3 ? "local-unbounded" : "bounded",
+      localHostPersonId: claims.identityIssuer === "urn:ai-pdm:standalone-test" ? claims.identitySubject : null,
       authenticatedAt: new Date(claims.authenticatedAt * 1000).toISOString(),
       authEpoch: claims.authEpoch, assuranceLevel: claims.assuranceLevel,
       assurancePolicyHash: claims.assurancePolicyHash, lifecycleVersion: claims.accountLifecycleVersion,
@@ -94,7 +112,7 @@ export class JenfuPrincipalSessionRegistry {
     if (this.client.kind !== "postgres" || !Number.isSafeInteger(nowMs)) return false;
     const row = await this.client.queryOne<PrincipalSessionRow>(`
       SELECT principal_id,principal_auth_epoch,lifecycle_version,profile_version,
-             authenticated_at,issued_at,expires_at,revoked_at,assurance_level,assurance_policy_hash
+             authenticated_at,issued_at,expires_at,session_persistence,authorization_valid_until,revoked_at,assurance_level,assurance_policy_hash
       FROM ai_pdm_core.principal_session_records
       WHERE principal_id=:principalId AND session_id_hash=:sessionIdHash
     `, {
@@ -107,8 +125,14 @@ export class JenfuPrincipalSessionRegistry {
       Number(row.profile_version) === claims.profileVersion &&
       milliseconds(row.authenticated_at) === claims.authenticatedAt * 1000 &&
       milliseconds(row.issued_at) === claims.issuedAt * 1000 &&
-      milliseconds(row.expires_at) === claims.expiresAt * 1000 &&
-      milliseconds(row.expires_at) > nowMs &&
+      row.session_persistence === (claims.version === 3 ? "local-unbounded" : "bounded") &&
+      (claims.version !== 3 || (claims.authorizationValidUntil === null
+        ? row.authorization_valid_until === null
+        : row.authorization_valid_until !== null && milliseconds(row.authorization_valid_until) === claims.authorizationValidUntil * 1000)) &&
+      (row.authorization_valid_until === null || milliseconds(row.authorization_valid_until) > nowMs) &&
+      (claims.expiresAt === null
+        ? row.expires_at === null
+        : row.expires_at !== null && milliseconds(row.expires_at) === claims.expiresAt * 1000 && milliseconds(row.expires_at) > nowMs) &&
       row.assurance_level === claims.assuranceLevel &&
       row.assurance_policy_hash === claims.assurancePolicyHash);
   }

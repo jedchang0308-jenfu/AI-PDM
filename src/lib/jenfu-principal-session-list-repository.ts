@@ -6,7 +6,8 @@ type SessionRow = {
   assurance_level: string;
   issued_at: Date | string;
   last_seen_at: Date | string;
-  expires_at: Date | string;
+  expires_at: Date | string | null;
+  session_persistence: "bounded" | "local-unbounded";
   revoked_at: Date | string | null;
 };
 
@@ -20,7 +21,8 @@ export type PrincipalSessionListItem = {
   ipSummary: null;
   issuedAt: string;
   lastSeenAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
+  persistence: "bounded" | "local-unbounded";
   revokedAt: string | null;
   current: boolean;
 };
@@ -41,7 +43,7 @@ export class JenfuPrincipalSessionListRepository {
       throw new Error("PRINCIPAL_SESSION_READBACK_UNAVAILABLE");
     }
     const rows = await this.client.query<SessionRow>(`
-      SELECT principal_id,session_id_hash,assurance_level,issued_at,last_seen_at,expires_at,revoked_at
+      SELECT principal_id,session_id_hash,assurance_level,issued_at,last_seen_at,expires_at,session_persistence,revoked_at
       FROM ai_pdm_core.principal_session_records
       WHERE principal_id=:principalId
       ORDER BY issued_at DESC,session_id_hash DESC
@@ -62,7 +64,8 @@ export class JenfuPrincipalSessionListRepository {
         ipSummary: null,
         issuedAt: iso(row.issued_at),
         lastSeenAt: iso(row.last_seen_at),
-        expiresAt: iso(row.expires_at),
+        expiresAt: row.expires_at === null ? null : iso(row.expires_at),
+        persistence: row.session_persistence,
         revokedAt: row.revoked_at ? iso(row.revoked_at) : null,
         current: row.session_id_hash === currentSessionIdHash
       };

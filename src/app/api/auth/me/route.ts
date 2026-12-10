@@ -7,6 +7,7 @@ import { JenfuPrincipalRequestError, withVerifiedJenfuPrincipalRequest } from "@
 import { AsyncUserRepository } from "@/lib/repositories/user-async-repository";
 import { readPrincipalChineseEmployeeName } from "@/lib/principal-employee-display-name-repository";
 import { isVerifiedLocalTestAdmin } from "@/lib/local-test-admin";
+import { localHostSessionCookie } from "@/lib/local-host";
 
 export const runtime = "nodejs";
 
@@ -34,12 +35,16 @@ export async function GET(request: Request) {
         ? verified.permissions.employeeName
         : await readPrincipalChineseEmployeeName(snapshot, verified.session.principalId, verified.session.employeeId);
       // The historical profile role is never returned as a principal capability.
-      return NextResponse.json({
+      const response = NextResponse.json({
         user: { id: profile.id, display_name: profile.display_name, employee_name: employeeName, email: profile.email,
           role: null, default_company: companyAccess, companies: [companyAccess] },
         session: verified.session,
         ...(testAdmin ? { localTestAdmin: true } : {}),
       }, { headers: { "cache-control": "no-store" } });
+      if (verified.session.persistence === "local-unbounded") {
+        response.headers.append("set-cookie", localHostSessionCookie(principalToken));
+      }
+      return response;
     });
   } catch (error) {
     return principalRequestFailure(error);

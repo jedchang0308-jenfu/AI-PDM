@@ -88,6 +88,7 @@ export async function GET(request: Request) {
       keyRing: local.keyRing,
       ports: local.ports,
     });
+    if (issued.claims.version !== 2) throw new Error("LOCAL_SANDBOX_SESSION_POLICY_INVALID");
     const response = NextResponse.redirect(new URL("/", local.config.origin), 303);
     response.headers.set("cache-control", "no-store");
     response.headers.set("referrer-policy", "no-referrer");

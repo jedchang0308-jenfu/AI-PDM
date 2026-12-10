@@ -1,5 +1,15 @@
 # DEV-126：AI-PDM 地端 SSO、單一前端權限來源與無感換頁
 
+## DEV-126 本機持續登入增量（2026-12-10，候選）
+
+沿 `JENFU/DEV-021#local-persistent-login`，AI-PDM owner native task 為 `AIPDM/DEV-126#local-principal-quick-login`。正常入口改由 `npm run dev:local` 管理：預設 `solo`，明確 `joint`；launcher 轉交原生 `scripts/local-host.mjs` 的 standalone/integrated 模式。僅在 owner 驗證 development、loopback origin、模式、keyring 與本機 `jenfu_local_*` PostgreSQL target 成功時簽發 Principal session v3：`expiresAt:null`、`persistence:local-unbounded`、`policyVersion:jenfu.local-session-policy.v1`。有效 `/api/auth/me` 回應續存有界 400 天 cookie；伺服器 session 無固定時間期限。正式 Google／其他 v2 session 仍使用原有限期限，central handoff v1 也只核發有限 session。
+
+Joint parser 精確支援 central-test `jenfu.local-host-handoff.v1`（有限）與 v2（null source expiry），另支援 Google `jenfu.local-google-handoff.v1`。Google proof 只接受精確的 verified email、`google.com` 與 `secondFactor:null|totp`，保留 AAL1/AAL2；三種交接均保留一次性 code、issuer/audience/callback、PKCE、mapping、auth epoch、assignment 與最多 60 秒 assertion 驗證。登入 callback 使用已驗 integrated launcher 的 local DB，不做日常 upstream authorization introspection。
+
+撤銷沿 PDM 原生 registry、Principal auth epoch、帳戶 lifecycle/profile version、登入人物版本、管理員停用與登出/切換人物檢查；local-only `113` 需在正式 schema `db/postgres/114_dev021_local_unbounded_principal_sessions.sql` 與 local `113` 安裝後使用，前置 local `112`。Platform 在 Google authorize/token exchange 會 fresh 核對 provider disabled、email 與 `tokensValidAfterTime`；PDM 不在一般業務請求查上游。Platform provider 撤銷在 PDM session 建立後的非同步傳播尚未由本 owner 證明，須納入共同撤銷驗收，不宣稱通過。
+
+本候選目前 parser/session/launcher focused tests 與 DB boundary 通過；app typecheck 曾失敗，已按 v2/v3 union 錯誤修正但受主控 RAM 排程限制尚未重跑。第一次 disposable PG component 使用缺少專案 TS loader 的命令，未到達 component assertions；其精確 PostgreSQL 18 cluster/port 已正常停止清理。下一個 heavy gate 為帶 `scripts/qc-ts-path-loader.mjs` 的 disposable PG component 與 app typecheck，完成後再安排 app/authorization 路由和跨專案 joint 組合驗收。保持 draft，未合併或發布。結構化進度與 fixture 見 [`handoff.json`](../../output/dev021-local-persistent-login/handoff.json)。
+
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
 ### 2026-12-04 真 Google 實鏈與獨立合成補測

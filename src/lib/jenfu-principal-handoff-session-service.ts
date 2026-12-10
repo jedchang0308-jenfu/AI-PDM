@@ -7,7 +7,8 @@ import { JenfuPrincipalAdmissionRepository } from "@/lib/jenfu-principal-admissi
 import { resolvePrincipalHandoffAssurance } from "@/lib/jenfu-principal-assurance";
 import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-published-grant-validation";
 import type { JenfuPrincipalHandoff } from "@/lib/jenfu-principal-handoff";
-import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession } from "@/lib/jenfu-principal-session";
+import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession,
+  type JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import { hashJenfuPrincipalSessionId, JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import { resolveJenfuTargetSessionExpiry } from "@/lib/jenfu-target-session-expiry";
 import type { PlatformSessionKeyRing } from "@/lib/platform-session-v2";
@@ -23,6 +24,8 @@ export async function issueSessionForPrincipalHandoff(input: {
   nowMs?: number;
   expectedAssignmentVersion?: number;
   expectedMappingVersion?: number;
+  localPersistence?: { mode: "standalone" | "integrated"; origin: string; source: "central-test" | "google" };
+  replaceLocalSession?: JenfuPrincipalSessionClaims;
   /** Local-only owner projection, after native first-login admission and before signing. */
   synchronizeLocalAccountLifecycle?: (snapshot: AsyncDatabaseClient) => Promise<void>;
 }) {
@@ -35,6 +38,23 @@ export async function issueSessionForPrincipalHandoff(input: {
   if (!Number.isFinite(authenticatedAt) || authenticatedAt > nowMs + 60_000 ||
     !Number.isFinite(proofExpiresAt)) throw new Error("HANDOFF_INVALID");
   if (proofExpiresAt <= nowMs) throw new Error("HANDOFF_EXPIRED");
+  if (input.localPersistence && (handoff.sourceSessionExpiresAt !== null ||
+      process.env.NODE_ENV !== "development" ||
+      process.env.PDM_LOCAL_HOST_MODE !== input.localPersistence.mode ||
+      process.env.PDM_PUBLIC_BASE_URL !== input.localPersistence.origin ||
+      !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):[0-9]+$/u.test(input.localPersistence.origin) ||
+      input.localPersistence.mode !== "integrated" ||
+      input.localPersistence.source === "central-test" && handoff.identity.identityIssuer !== "urn:jenfu:local-principal-sandbox" ||
+      input.localPersistence.source === "google" &&
+        (handoff.identity.identityIssuer !== input.expectedIdentityIssuer ||
+          handoff.authentication.signInProvider !== "google.com" || !handoff.authentication.emailVerified))) {
+    throw new Error("HANDOFF_LOCAL_PERSISTENCE_FORBIDDEN");
+  }
+  if (!input.localPersistence && handoff.sourceSessionExpiresAt === null) throw new Error("HANDOFF_SOURCE_EXPIRY_REQUIRED");
+  if (input.replaceLocalSession && (!input.localPersistence ||
+    input.replaceLocalSession.tokenIssuer !== input.keyRing.issuer)) {
+    throw new Error("HANDOFF_LOCAL_SESSION_REPLACEMENT_FORBIDDEN");
+  }
   if (input.synchronizeLocalAccountLifecycle !== undefined &&
     (typeof input.synchronizeLocalAccountLifecycle !== "function" ||
       handoff.identity.identityIssuer !== "urn:jenfu:local-principal-sandbox" ||
@@ -158,10 +178,14 @@ export async function issueSessionForPrincipalHandoff(input: {
     if (!Number.isSafeInteger(barrierSeconds) || barrierSeconds > actualNowSeconds + 1) {
       throw new Error("PRINCIPAL_SESSION_BARRIER_INVALID");
     }
-    const maxExpiry = Math.min(resolveJenfuTargetSessionExpiry(actualNowSeconds, handoff.sourceSessionExpiresAt),
-      permissions ? Math.floor(permissions.nextExpiry / 1000) : Infinity);
+    const authorizationValidUntil = permissions && Number.isFinite(permissions.nextExpiry)
+      ? Math.floor(permissions.nextExpiry / 1000) : null;
+    const maxExpiry = input.localPersistence
+      ? (authorizationValidUntil ?? Infinity)
+      : Math.min(resolveJenfuTargetSessionExpiry(actualNowSeconds, handoff.sourceSessionExpiresAt!),
+        authorizationValidUntil ?? Infinity);
     if (barrierSeconds >= maxExpiry) throw new Error("HANDOFF_EXPIRED");
-    const token = issueJenfuPrincipalSession({
+    const sessionInput = {
       sessionId,
       principalId: account.principalId, employeeId: account.employeeId,
       identityIssuer: handoff.identity.identityIssuer,
@@ -173,14 +197,17 @@ export async function issueSessionForPrincipalHandoff(input: {
       authenticatedAt: Math.floor(authenticatedAt / 1000),
       assuranceLevel: assurance.assuranceLevel,
       secondFactor: assurance.secondFactor,
-      assurancePolicyHash: assurance.assurancePolicyHash,
-      maxAgeSeconds: maxExpiry - barrierSeconds
-    }, input.keyRing, barrierSeconds);
+      assurancePolicyHash: assurance.assurancePolicyHash
+    };
+    const token = issueJenfuPrincipalSession(input.localPersistence
+      ? { ...sessionInput, localPersistence: { ...input.localPersistence, authorizationValidUntil } }
+      : { ...sessionInput, maxAgeSeconds: maxExpiry - barrierSeconds }, input.keyRing, barrierSeconds);
     const claims = verifyJenfuPrincipalSession(token, input.keyRing, { nowSeconds: actualNowSeconds });
     try {
       const registry = new JenfuPrincipalSessionRegistry(snapshot);
       if (permissions) await registry.register(claims, permissions.snapshot);
       else await registry.register(claims);
+      if (input.replaceLocalSession) await registry.revoke(input.replaceLocalSession, "local_login_replaced_session");
     } catch (error) {
       if (error instanceof Error && error.message === "AIPDM_PRINCIPAL_SESSION_ISSUANCE_BLOCKED") {
         throw new Error("STALE_HANDOFF");

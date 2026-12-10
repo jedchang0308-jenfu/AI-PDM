@@ -4,6 +4,7 @@ import { getGoogleWorkspaceMfaTrustPolicy, getJenfuIdentityConfig } from "@/lib/
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuPrincipalRequestError, type PrincipalRequestInput } from "@/lib/jenfu-principal-request-guard";
 import { getPlatformSessionKeyRing } from "@/lib/platform-session-key-ring";
+import { verifyJenfuPrincipalSession } from "@/lib/jenfu-principal-session";
 import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
 import { jenfuEntitlementFailureResponse } from "@/lib/jenfu-entitlement-http";
 import { reportLocalPrincipalDiagnostic } from "@/lib/local-principal-diagnostics";
@@ -45,7 +46,7 @@ export function principalSessionTokenFromRequest(request: Request): string | nul
     const value: unknown = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
     if (value && typeof value === "object" && !Array.isArray(value) &&
       (value as { type?: unknown }).type === "JENFU-AI-PDM-PRINCIPAL" &&
-      (value as { version?: unknown }).version === 2) return token;
+      [2, 3].includes((value as { version?: unknown }).version as number)) return token;
   } catch { /* Other sessions are handled by their own exact verifier. */ }
   return null;
 }
@@ -65,10 +66,18 @@ export async function principalRequestInput(token: string, request: Request): Pr
   const tokenIdentityIssuer = unverifiedIdentityIssuer(token);
   if (localHostMode()) {
     const local = await localHostRuntime(request);
-    const issuer = localHostMode() === "standalone" ? LOCAL_HOST_ISSUER :
+    const mode = localHostMode();
+    const issuer = mode === "standalone" ? LOCAL_HOST_ISSUER :
       tokenIdentityIssuer === LOCAL_IDENTITY_ISSUER ? LOCAL_IDENTITY_ISSUER : getJenfuIdentityConfig().identityIssuer;
     if (readLocalHostToken(request) !== token || tokenIdentityIssuer !== issuer) throw new JenfuPrincipalRequestError("auth_session_invalid");
-    return { token, ...local, identityIssuer: issuer, trustPolicy: LOCAL_HOST_POLICY };
+    const claims = verifyJenfuPrincipalSession(token, local.keyRing);
+    if (claims.version === 3 && (claims.localMode !== mode || claims.localOrigin !== process.env.PDM_PUBLIC_BASE_URL ||
+      claims.persistence !== "local-unbounded" || claims.policyVersion !== "jenfu.local-session-policy.v1")) {
+      throw new JenfuPrincipalRequestError("auth_session_invalid");
+    }
+    return { token, ...local, identityIssuer: issuer,
+      trustPolicy: issuer === LOCAL_HOST_ISSUER || issuer === LOCAL_IDENTITY_ISSUER
+        ? LOCAL_HOST_POLICY : getGoogleWorkspaceMfaTrustPolicy() };
   }
   if (tokenIdentityIssuer === LOCAL_HOST_ISSUER) throw new JenfuPrincipalRequestError("auth_session_invalid");
   if (isLocalTestAdminRequested()) {

@@ -2,9 +2,9 @@
 
 ## 本機 solo／joint 入口
 
-`npm run dev:local solo`（單機）與 `npm run dev:local joint`（Portal 整合）沿用既有 local:host 與原生 IPC／lease 收尾。兩模式共用私有 `.local-host.local.json`，分別讀取 `origins.standalone`／`origins.integrated` 與各自 session key；`PDM_LOCAL_HOST_BINDING` 仍可指定絕對路徑。設定不入版控，啟動器不建立或改寫憑證。`-- --check` 可做既有無 runtime preflight。
+`npm run dev:local` 或 `npm run dev:local -- solo` 啟動單機模式；`npm run dev:local -- joint` 啟動 Portal 整合模式。兩模式共用私有 `.local-host.local.json`，分別讀取 `origins.standalone`／`origins.integrated` 與各自 session key；`PDM_LOCAL_HOST_BINDING` 仍可指定絕對路徑。設定不入版控，啟動器不建立或改寫憑證。啟動維持前景並沿原生 IPC／lease 收尾；`-- --check` 可做無 runtime preflight，`-- solo --status`／`-- solo --stop` 管理 solo owner，joint 也須明示 `joint`。
 
-無模式 `npm run dev:local` 與舊旗標保留原日常入口。
+solo 測試人物與 joint handoff 都建立 PDM 自有 Principal session。只有本機模式、loopback origin、資料 target 及正常登入／交換全部驗證成功時，session 採 `jenfu.local-session-policy.v1` 持續語意；short-lived assertion/code、臨時授權期限、登出、人物切換和撤權仍生效。正式與其他非本機 runtime 維持有限 session。
 
 AI PDM 是一套以 SolidWorks 圖面送審、審核、發布與檔案追溯為核心的 PDM MVP。系統目前包含 Next.js Web Admin UI、SQLite 本地資料庫、檔案 repository、Google Drive 整合、AI 助手、備份還原工具，以及 SolidWorks C# Add-in 雛形。
 
@@ -33,14 +33,16 @@ PowerShell 可能會攔截 `npm.ps1`，本專案建議使用 `npm.cmd`。
 
 ## 快速啟動
 
-在本專案根目錄雙擊 `啟動本系統.bat`。啟動器使用目前工作樹，背景開啟必要服務。開啟 `http://localhost:1021`，需要登入時會轉到 Platform 的 `http://localhost:1001/login`，登入後返回 AI-PDM。關閉啟動視窗後可繼續使用。
+在本專案根目錄雙擊 `啟動本系統.bat`。啟動器使用目前工作樹並以前景 owner 管理必要服務。開啟 `http://localhost:1021`，選擇本機測試人物登入；整合模式則由 Platform Portal 進入 `http://localhost:1020`。
 
 雙擊本專案的 `停止本系統.bat` 可停止這次單機環境。命令列可執行下列指令。
 
 ```powershell
 npm.cmd run dev:local
-npm.cmd run dev:local -- --status
-npm.cmd run dev:local -- --stop
+npm.cmd run dev:local -- solo --status
+npm.cmd run dev:local -- solo --stop
+npm.cmd run dev:local -- joint --status
+npm.cmd run dev:local -- joint --stop
 ```
 
 做跨系統驗證時，在 Jenfu-Platform 根目錄雙擊 `啟動全系統.bat`，從 `http://localhost:1000/login` 進入 AI-PDM 的 `1020`；結束時使用 Platform 的 `停止全系統.bat`。兩種模式可同時使用，各自停止。日常資料與附件共用，重設、批次覆寫及刪除演練須使用任務專屬的隔離副本。

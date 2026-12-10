@@ -51,9 +51,10 @@ export async function revalidateRolePolicyManager(client: AsyncDatabaseClient, v
   }
   const session = await client.queryOne<{
     principal_auth_epoch: string | number; lifecycle_version: string | number; profile_version: string | number;
-    expires_at: string | Date; issued_at: string | Date; authenticated_at: string | Date;
+    expires_at: string | Date | null; session_persistence: "bounded" | "local-unbounded";
+    authorization_valid_until: string | Date | null; issued_at: string | Date; authenticated_at: string | Date;
     assurance_level: string; revoked_at: string | Date | null
-  }>(`SELECT principal_auth_epoch,lifecycle_version,profile_version,expires_at,issued_at,
+  }>(`SELECT principal_auth_epoch,lifecycle_version,profile_version,expires_at,session_persistence,authorization_valid_until,issued_at,
       authenticated_at,assurance_level,revoked_at FROM ai_pdm_core.principal_session_records
     WHERE principal_id=:principalId AND session_id_hash=:sessionHash`,
   { principalId: claims.principalId, sessionHash })
@@ -63,6 +64,8 @@ export async function revalidateRolePolicyManager(client: AsyncDatabaseClient, v
   const epoch = localAdmin ? { authEpoch: 0, revokedBefore: null }
     : await new JenfuAuthEpochRepository(client).readCanonicalPrincipalState(claims.principalId)
   const now = Date.now()
+  const persistentLocal = claims.contractVersion === 'jenfu.ai-pdm-session.v3' && claims.persistence === "local-unbounded" &&
+    claims.policyVersion === "jenfu.local-session-policy.v1" && verified.session.persistence === "local-unbounded";
   const validAssuranceLevel = claims.assuranceLevel === 'aal1' || claims.assuranceLevel === 'aal2'
   if (!validAssuranceLevel || !['human_personal', 'human_privileged'].includes(account.accountType) ||
       account.employeeId !== claims.employeeId || account.pdmUserId !== verified.profile.pdmUserId ||
@@ -76,8 +79,12 @@ export async function revalidateRolePolicyManager(client: AsyncDatabaseClient, v
       Number(session.lifecycle_version) !== claims.accountLifecycleVersion || Number(session.profile_version) !== claims.profileVersion ||
       new Date(session.issued_at).getTime() !== Date.parse(claims.issuedAt) ||
       new Date(session.authenticated_at).getTime() !== Date.parse(claims.authenticatedAt) ||
-      new Date(session.expires_at).getTime() !== Date.parse(claims.expiresAt) ||
-      !Number.isFinite(Date.parse(claims.expiresAt)) || Date.parse(claims.expiresAt) <= now) {
+      session.session_persistence !== (persistentLocal ? "local-unbounded" : "bounded") ||
+      (persistentLocal
+        ? session.expires_at !== null || (claims.authorizationValidUntil === null
+          ? session.authorization_valid_until !== null
+          : !claims.authorizationValidUntil || !session.authorization_valid_until || new Date(session.authorization_valid_until).getTime() !== Date.parse(claims.authorizationValidUntil) || Date.parse(claims.authorizationValidUntil) <= now)
+        : !claims.expiresAt || !session.expires_at || new Date(session.expires_at).getTime() !== Date.parse(claims.expiresAt) || Date.parse(claims.expiresAt) <= now)) {
     throw new RolePolicyHttpError('ROLE_POLICY_MANAGER_REQUIRED', 403)
   }
   if (localAdmin) return
