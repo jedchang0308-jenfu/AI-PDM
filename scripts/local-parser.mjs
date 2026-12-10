@@ -4,6 +4,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 // Separate credentials and native work directory; never reads the installed service's credentials.
 const binding = JSON.parse(await fs.readFile('.local-host.local.json', 'utf8'));
@@ -41,6 +42,11 @@ try {
     serviceVersion: 'local-parser', protocolVersion: 1 }, true);
   await fs.mkdir(path.join(dir, 'service'));
   await fs.cp('C:/Program Files/AI-PDM Windows Service/extractors', path.join(dir, 'extractors'), { recursive: true });
+  execFileSync('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe', [
+    '/nologo', '/platform:x64', '/target:exe', '/out:' + path.join(dir, 'extractors/AipdmAssemblyAnalyzer.exe'),
+    '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Security.dll', '/reference:System.Web.Extensions.dll',
+    path.resolve('windows-service/tools/SolidWorksDocumentManagerRuntime.cs'), path.resolve('windows-service/tools/AipdmAssemblyAnalyzer.cs'),
+  ], { windowsHide: true, stdio: 'pipe' });
   for (const name of ['worker.mjs', 'metadata-mapper.mjs', 'assembly-analysis.mjs'])
     await fs.copyFile(path.join('windows-service/service', name), path.join(dir, 'service', name));
   await fs.copyFile('config/solidworks-metadata-field-aliases.json', path.join(dir, 'service/solidworks-metadata-field-aliases.json'));

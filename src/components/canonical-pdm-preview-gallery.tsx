@@ -20,13 +20,25 @@ export function stateLabel(preview: CanonicalPreviewProjection) {
   return previewText(preview);
 }
 
-export function CanonicalPreviewThumbnail({
-  preview,
-  density
-}: {
+type ThumbnailProps = {
   preview: CanonicalPreviewProjection;
   density: "gallery" | "inline";
+};
+
+export function CanonicalPreviewThumbnail({ preview, density }: {
+  preview: CanonicalPreviewProjection | null | undefined;
+  density: ThumbnailProps["density"];
 }) {
+  if (preview) return <ProjectedThumbnail preview={preview} density={density} />;
+  return <span className={`canonical-preview-thumbnail is-${density}`}>
+    <span className="canonical-preview-placeholder">{preview === null ? "預覽無法載入" : "正在載入預覽"}</span>
+  </span>;
+}
+
+function ProjectedThumbnail({
+  preview,
+  density
+}: ThumbnailProps) {
   const [mediaFailed, setMediaFailed] = useState(false);
   const [hasEnteredLoadRange, setHasEnteredLoadRange] = useState(false);
   const thumbnailRef = useRef<HTMLSpanElement>(null);
@@ -76,7 +88,7 @@ export function CanonicalEntityPreviewGallery({
   onCloseDetail
 }: {
   rows: readonly CanonicalWorkbenchRowDto[];
-  previewByRowKey: Record<string, CanonicalPreviewProjection>;
+  previewByRowKey: Record<string, CanonicalPreviewProjection | null>;
   selectedKey: string | null;
   loading: boolean;
   onSelect: (row: CanonicalWorkbenchRowDto) => void;
@@ -92,21 +104,17 @@ export function CanonicalEntityPreviewGallery({
     const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))];
     if (next) focusRow(next);
   };
-  const hasMissingProjection = rows.some((row) => !previewByRowKey[row.rowKey]);
-  if (hasMissingProjection) {
-    return <div className="canonical-preview-gallery" role="alert">預覽資料暫時無法顯示</div>;
-  }
-
   return <div className="canonical-preview-gallery" role="grid" aria-label="工作台預覽圖" aria-busy={loading} aria-keyshortcuts="ArrowRight ArrowLeft ArrowDown ArrowUp Home End PageUp PageDown Enter Space Escape">
     {loading && rows.length === 0 ? <p className="canonical-empty"><LoadingIndicator>正在載入預覽圖…</LoadingIndicator></p> : null}
     {!loading && rows.length === 0 ? <p className="canonical-empty">沒有符合條件的資料</p> : null}
     {rows.map((row, index) => {
-      const preview = previewByRowKey[row.rowKey]!;
-      const isInProgress = preview.state === "pending" || preview.state === "delayed";
-      const accessibleState = stateLabel(preview);
-      const sourceIdentity = preview.sourceDrawingNumber
+      const preview = previewByRowKey[row.rowKey];
+      const state = preview?.state ?? (preview === null ? "load-error" : "loading");
+      const isInProgress = state === "loading" || state === "pending" || state === "delayed";
+      const accessibleState = preview ? stateLabel(preview) : preview === null ? "預覽無法載入" : "正在載入預覽";
+      const sourceIdentity = preview?.sourceDrawingNumber
         ? `${preview.sourceLabel}，${preview.sourceDrawingNumber}${preview.sourceRevision ? `，${preview.sourceRevision}` : ""}`
-        : preview.sourceLabel;
+        : preview?.sourceLabel;
       const accessibleName = [row.code, row.name, sourceIdentity, row.layerLabel, row.handlingLabel, accessibleState].filter(Boolean).join("，");
       return <button
         key={row.rowKey}
@@ -115,7 +123,7 @@ export function CanonicalEntityPreviewGallery({
         className={`canonical-preview-card${selectedKey === row.rowKey ? " is-selected" : ""}`}
         data-canonical-preview-card="true"
         data-row-key={row.rowKey}
-        data-preview-state={preview.state}
+        data-preview-state={state}
         aria-label={accessibleName}
         aria-pressed={selectedKey === row.rowKey}
         aria-busy={isInProgress ? "true" : undefined}
@@ -142,7 +150,7 @@ export function CanonicalEntityPreviewGallery({
             <span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span>
             <span className="canonical-preview-card-name" title={row.name || undefined}>{row.name || "—"}</span>
           </span>
-          {preview.sourceDrawingNumber && preview.sourceDrawingNumber !== row.code && (
+          {preview?.sourceDrawingNumber && preview.sourceDrawingNumber !== row.code && (
             <span className="canonical-preview-card-source">{preview.sourceDrawingNumber}{preview.sourceRevision ? ` · ${preview.sourceRevision}` : ""}</span>
           )}
           <span className="canonical-preview-card-meta"><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></span>

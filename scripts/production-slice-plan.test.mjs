@@ -29,6 +29,14 @@ test('DEV-130 isolated UI and transaction runners select application checks', ()
   assert.equal(createProductionSlicePlan(['scripts/qc-dev130-unknown.mjs']).classification, 'FULL')
 })
 
+test('DEV-129 fixed-reference native evidence stays in the application slice', () => {
+  const plan = createProductionSlicePlan(['scripts/qc-dev129-reference-native.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.infrastructure, false)
+  assert.equal(plan.gates.releaseCore, false)
+})
+
 test('isolated daily fluency browser evidence belongs to application checks', () => {
   const plan = createProductionSlicePlan(['scripts/qc-daily-fluency-browser.mjs'])
   assert.equal(plan.classification, 'AFFECTED_SLICES')
@@ -418,4 +426,34 @@ test('planner requests AI COO review for the second failure without adding a rel
     limit: 2,
     action: 'TRIGGER_AI_COO_REVIEW',
   })
+})
+
+test('DEV-105 recognition contract runner selects its affected responsibility', () => {
+  const plan = createProductionSlicePlan(['scripts/qc-dev-105-contract.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.recognition, true)
+  assert.equal(plan.gates.database, false)
+  assert.equal(plan.gates.releaseCore, false)
+})
+
+test('reviewed recognition configuration and revision browser inputs keep their real scope', () => {
+  const config = createProductionSlicePlan(['config/drawing-ocr-field-priorities.json'])
+  assert.equal(config.classification, 'AFFECTED_SLICES')
+  assert.equal(config.gates.recognition, true)
+  assert.equal(config.gates.application, true)
+  const browser = createProductionSlicePlan(['scripts/qc-dev-082-browser.mjs'])
+  assert.equal(browser.classification, 'AFFECTED_SLICES')
+  assert.equal(browser.gates.application, true)
+  assert.equal(browser.gates.database, false)
+  assert.equal(createProductionSlicePlan(['config/unknown-ocr-policy.json']).classification, 'FULL')
+})
+test('retired local sandbox dispatcher and its contract stay local', () => {
+  for (const file of ['scripts/local-sandbox-client.mjs','scripts/local-sandbox-client.test.mjs']) {
+    const plan = createProductionSlicePlan([file])
+    assert.equal(plan.classification, 'LOCAL_ONLY')
+    assert.equal(plan.gates.localRuntime, true)
+    assert.equal(plan.gates.database, false)
+    assert.equal(plan.gates.releaseCore, false)
+  }
 })

@@ -13,7 +13,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 // The test caller dispatches the real work routes in its isolated PostgreSQL fixture.
 // Only this loopback origin and this one file panel are exposed to the browser.
 export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workId="work",fileName="UJoint-browser.zip",receivedArchivePath=null,afterUpload=null,
-  inputDirectory=null,inputFiles=null,canonical=false,bomWorkspace=null}={}) {
+  inputDirectory=null,inputFiles=null,canonical=false,bomWorkspace=null,referenceWorkspace=null}={}) {
   const root = process.cwd();
   const tempBase = path.join(root, ".tmp");
   await fs.mkdir(tempBase, {recursive:true});
@@ -28,7 +28,12 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     const unified=Boolean(inputDirectory || inputFiles || canonical);
     const navigation=path.join(dir,"navigation.ts");
     await fs.writeFile(navigation,'const router={push:(href:string)=>{(window as any).__navigation=href}};export const useRouter=()=>router;export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);');
-    if(bomWorkspace) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomDraft}from"@/components/drawing-assembly-bom-draft";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<div style={{height:"90vh",display:"flex",flexDirection:"column"}}><AssemblyBomDraft url=${JSON.stringify(base+"/"+bomWorkspace.packageId+"/bom")} configurations={["Default"]} editable graph mainLabel="Fixture assembly"/></div>);`);
+    const referencePermissions=path.join(dir,"reference-permissions.ts");
+    if(referenceWorkspace) {
+      await fs.writeFile(referencePermissions,'export const usePdmPermissions=()=>({allowsAction:()=>true});');
+      await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomWorkspace}from"@/components/assembly-bom-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<AssemblyBomWorkspace workId=${JSON.stringify(workId)} packageId={new URLSearchParams(location.search).get("packageId")||${JSON.stringify(referenceWorkspace.packageId)}} initialConfiguration=${JSON.stringify(referenceWorkspace.configuration??"Default")} focusAttention={false} returnTo="/"/>);`);
+    }
+    else if(bomWorkspace) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomDraft}from"@/components/drawing-assembly-bom-draft";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<div style={{height:"90vh",display:"flex",flexDirection:"column"}}><AssemblyBomDraft url=${JSON.stringify(base+"/"+bomWorkspace.packageId+"/bom")} configurations={["Default"]} editable graph mainEntryKey={${JSON.stringify(bomWorkspace.mainEntryKey)}} mainLabel="Fixture assembly"/></div>);`);
     else if(canonical) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace workId="${workId}"/>);`);
     else
     await fs.writeFile(entry,`import React from "react"; import { createRoot } from "react-dom/client";
@@ -41,7 +46,7 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
         onUploadFile={async()=>{throw new Error("This native fixture must not assign child drawings as the assembly master")}}/>}` : ''}/>);`);
     const output = path.join(dir,"bundle");
     await build({configFile:false,root,logLevel:"error",define:{"process.env.NODE_ENV":JSON.stringify("development")},
-      oxc:{jsx:{runtime:"automatic"}}, resolve:{alias:{"@":path.join(root,"src"),"next/navigation":navigation}},
+      oxc:{jsx:{runtime:"automatic"}}, resolve:{alias:{...(referenceWorkspace?{"@/components/pdm-permission-provider":referencePermissions}:{}),"@":path.join(root,"src"),"next/navigation":navigation}},
       build:{outDir:output,emptyOutDir:false,lib:{entry,name:"Dev129Panel",formats:["iife"],fileName:()=>"panel.js"}}});
     if(afterUpload) {
       const permissionFixture=path.join(dir,"permissions.ts");
@@ -87,14 +92,30 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     await new Promise((resolve,reject)=>server.once("error",reject).listen(0,"127.0.0.1",resolve));
     console.log(JSON.stringify({purpose:"DEV-129 Edge file panel with isolated work routes",port:server.address().port,ownerPid:process.pid,cleanup:"close server and browser at fixture exit"}));
     await page.goto("http://127.0.0.1:"+server.address().port);
+    if(referenceWorkspace) {
+      const result=await referenceWorkspace.verify({page,calls});
+      assert.deepEqual(pageErrors,[]);
+      return {...result,browser:await browser.version(),scope:"shared file tree and picker, actual work routes, isolated PostgreSQL; fixture Principal"};
+    }
     if(bomWorkspace) {
       await page.locator("[data-select]").first().click();
       await page.getByRole("textbox",{name:"用量",exact:true}).fill("7");
       await page.getByRole("button",{name:"儲存用量",exact:true}).click();
       await page.getByRole("button",{name:"儲存用量",exact:true}).waitFor({state:"visible"});
-      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 EA"));
+      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
       await page.reload();
-      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 EA"));
+      await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
+      if(bomWorkspace.dualView) {
+        const before=calls.length;
+        await page.getByRole("button",{name:"圖檔結構",exact:true}).click();
+        await page.locator("[data-select]").first().click();
+        const detail=page.getByRole("complementary",{name:"圖檔明細"});
+        await detail.waitFor();
+        assert.equal(await detail.locator("input,select").count(),0);
+        await page.getByRole("button",{name:/^用料 BOM 草稿/}).click();
+        await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
+        assert.equal(calls.length,before,"switching projections never queues parsing or reloads data");
+      }
       assert.deepEqual(pageErrors,[]);
       return {scope:"BOM shared editor and real work GET/PATCH, isolated PostgreSQL, fixture Principal",
         adoptedQuantity:"7",reloadRetained:true,browser:await browser.version()};
@@ -106,7 +127,7 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
       expectedFileName=current.data.identity.code+".zip";
     }
     // A previous fixture upload may already be active when this optional case runs.
-    const upload=unified?page.getByRole("button",{name:/^(拖入檔案或資料夾|加入檔案)/u}):page.getByRole("button",{name:/^(上傳組立包|補正組立包)$/});
+    const upload=unified?page.getByRole("button",{name:/^(拖入檔案或資料夾|加入(?:其他)?檔案)/u}):page.getByRole("button",{name:/^(上傳組立包|補正組立包)$/});
     try {
       if(inputDirectory){
         await page.getByRole("button",{name:"其他選檔方式"}).click();

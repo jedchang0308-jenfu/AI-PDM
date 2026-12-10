@@ -19,9 +19,9 @@ export async function installDev129SubmitFixture(client, prefix="submit") {
     ALTER TABLE drawing_numbers ADD COLUMN part_root_id text,ADD COLUMN record_status text DEFAULT 'Draft',
       ADD COLUMN updated_at timestamptz DEFAULT CURRENT_TIMESTAMP,ADD COLUMN purpose_code text DEFAULT 'M',
       ADD COLUMN purpose_description text DEFAULT 'Fixture drawing',ADD COLUMN is_primary_manufacturing integer DEFAULT 0;
-    ALTER TABLE part_numbers ADD COLUMN part_root_id text,ADD COLUMN part_name text;
+    ALTER TABLE part_numbers ADD COLUMN part_root_id text,ADD COLUMN IF NOT EXISTS part_name text;
     CREATE TABLE part_change_works(id text PRIMARY KEY,company_id text,part_id text,owner_user_id text,proposed_payload jsonb DEFAULT '{}');
-    ALTER TABLE drawing_part_links ADD COLUMN link_type text DEFAULT 'reference';
+    ALTER TABLE drawing_part_links ADD COLUMN IF NOT EXISTS link_type text DEFAULT 'reference';
     ALTER TABLE file_assets ADD COLUMN hash_algorithm text DEFAULT 'SHA-256',ADD COLUMN created_at timestamptz DEFAULT CURRENT_TIMESTAMP;
     ALTER TABLE pdm_work_review_requests ADD COLUMN created_at timestamptz DEFAULT CURRENT_TIMESTAMP;
     CREATE TABLE drawing_rd_branches(id text PRIMARY KEY,company_id text,drawing_id text,base_production_revision_id text,

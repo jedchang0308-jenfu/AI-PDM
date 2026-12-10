@@ -14,10 +14,29 @@ export type BomTreeRow = {
   partNumber?: string | null;
   partRecordStatus?: string | null;
   disposition: string;
+  fileStatus?: "found" | "missing" | "embedded" | "suppressed";
+  referenceKind?: "geometry";
+  instanceCount?: number;
+  instanceKeys?: string[];
+  virtual?: boolean;
   quantityChange?: { reason: string; resolved?: boolean } | null;
 };
 
+/** Localize the CAD unit abbreviation for BOM screens without changing stored source units. */
+export function bomUnitLabel(unit: string | null | undefined) {
+  const value = unit?.trim();
+  return value?.toLocaleUpperCase() === "EA" ? "件" : value ?? "";
+}
+
+/** Keep the original CAD unit when the editor still shows its localized label. */
+export function bomUnitEditValue(value: string, sourceUnit: string | null) {
+  const edited = value.trim();
+  if (edited === bomUnitLabel(sourceUnit)) return sourceUnit;
+  return edited || null;
+}
+
 export function bomRowLabel(row: BomTreeRow) {
+  if (row.fileStatus) return row.reference?.split(/[\\/]/u).at(-1) || row.componentName || "內嵌件";
   const cadNumber = row.cadPartNumber?.trim();
   const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
   const fileName = row.reference?.split(/[\\/]/u).at(-1);

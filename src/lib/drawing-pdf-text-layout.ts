@@ -1,7 +1,9 @@
 import {
   DRAWING_OCR_POLICY,
+  hasKnownDrawingOcrLabel,
   type DrawingOcrTextBlock
 } from "@/lib/drawing-ocr-priority-policy";
+import { selectDrawingLabelValue } from "@/lib/drawing-label-value-layout";
 
 export type DrawingPdfTextItem = {
   str?: string;
@@ -62,35 +64,23 @@ function geometry(items: PositionedText[], pageWidth: number, pageHeight: number
 function titleBlockPairs(items: PositionedText[], pageNumber: number, pageWidth: number, pageHeight: number, pageRotation: number, readingOrderStart: number) {
   const titleItems = items.filter((item) => item.y <= pageHeight * 0.42);
   const labels = titleItems.map(exactLabel).filter((item): item is ExactLabel => Boolean(item));
-  const labelItems = new Set(labels.map((item) => `${item.x}\u0000${item.y}\u0000${item.text}`));
-  const blocks: DrawingOcrTextBlock[] = [];
+  const inlineItems = titleItems.filter(item => !exactLabel(item) && hasKnownDrawingOcrLabel(item.text));
+  const blocks: DrawingOcrTextBlock[] = inlineItems.map((item, index) => ({
+    text: item.text, pageNumber, readingOrder: readingOrderStart + index, source: "text_layer",
+    confidence: 100, titleBlockOrTable: true, geometry: geometry([item], pageWidth, pageHeight, pageRotation)
+  }));
+  const box = (item: PositionedText) => ({ ...item, y: pageHeight - item.y - item.height });
+  const labelBoxes = labels.map(box);
+  const values = titleItems.filter(item => !hasKnownDrawingOcrLabel(item.text)).map(item => ({ ...box(item), item }));
   for (const [index, label] of labels.entries()) {
-    const rightBoundary = labels
-      .filter((other) => other.x > label.x && Math.abs(other.y - label.y) <= 3)
-      .reduce((nearest, other) => Math.min(nearest, other.x), Number.POSITIVE_INFINITY);
-    const candidates = titleItems
-      .filter((item) => {
-        const verticalDrop = label.y - item.y;
-        return verticalDrop >= -2
-          && verticalDrop <= 24
-          && item.x >= label.x + Math.min(4, Math.max(0, label.width * 0.25))
-          && item.x < rightBoundary - 1
-          && !labelItems.has(`${item.x}\u0000${item.y}\u0000${item.text}`);
-      })
-      .sort((left, right) => {
-        const leftDrop = Math.max(0, label.y - left.y);
-        const rightDrop = Math.max(0, label.y - right.y);
-        return leftDrop * 3 + Math.max(0, left.x - label.x)
-          - (rightDrop * 3 + Math.max(0, right.x - label.x));
-      });
-    const value = candidates[0];
+    const value = selectDrawingLabelValue(labelBoxes[index], values, labelBoxes)?.item;
     if (!value) continue;
     blocks.push({
       text: `${label.text}: ${value.text}`,
       pageNumber,
-      readingOrder: readingOrderStart + index,
+      readingOrder: readingOrderStart + inlineItems.length + index,
       source: "text_layer",
-      confidence: 100,
+      confidence: 80,
       titleBlockOrTable: true,
       geometry: geometry([label, value], pageWidth, pageHeight, pageRotation)
     });

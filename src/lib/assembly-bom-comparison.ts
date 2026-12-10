@@ -70,6 +70,14 @@ export function compareAssemblyBomSources(input: {
       if (key) newCounts.set(key, (newCounts.get(key) ?? 0) + 1);
     }
     const edits: Record<string, Partial<AssemblyBomRow>> = Object.create(null);
+    const oldMain = input.previousManifest.entries.find(entry => entry.entryKey === input.previous.mainEntryKey);
+    const nextMain = input.nextManifest.entries.find(entry => entry.entryKey === input.next.mainEntryKey);
+    // Supplementing a referenced file does not change the target mother. Carry
+    // it only when the root model itself is the exact same immutable content.
+    if (configEdits.$mother?.partId && oldMain?.sha256 && oldMain.sha256 === nextMain?.sha256 && oldMain.windowsKey === nextMain.windowsKey) {
+      const { partId, partNumber, partRecordStatus } = configEdits.$mother;
+      edits.$mother = { partId, partNumber, partRecordStatus };
+    }
     const differences: Record<string, BomQuantityChange> = Object.create(null);
     for (const row of config.bom.rows) {
       const key = identity(row, config.name, nextPaths, input.next.mainEntryKey);
@@ -96,8 +104,10 @@ export function compareAssemblyBomSources(input: {
         continue;
       }
       const carried: Partial<AssemblyBomRow> = {};
-      for (const field of ["partId", "partNumber", "partRecordStatus", "disposition"] as const) {
-        if (Object.hasOwn(patch, field)) carried[field] = patch[field] as never;
+      if (old.cadPartNumber === row.cadPartNumber && old.drawingNumber === row.drawingNumber) {
+        for (const field of ["partId", "partNumber", "partRecordStatus", "disposition"] as const) {
+          if (Object.hasOwn(patch, field)) carried[field] = patch[field] as never;
+        }
       }
       if (Object.hasOwn(patch, "quantity") || Object.hasOwn(patch, "unit")) {
         const oldQuantity = quantity(old.quantity);

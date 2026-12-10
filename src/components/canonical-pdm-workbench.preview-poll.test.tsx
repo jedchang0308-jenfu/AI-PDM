@@ -76,6 +76,8 @@ function harness(locationMode = false, workbenchCache = createPdmWorkbenchCache(
     visibility(value: string) { document.visibilityState = value; for (const fn of [...listeners]) fn(); },
     restore(url?: string) { if (url) location.href = new URL(url, location).href; h.effects[0].fn(); h.render(); },
     query(value: string) { findNode(tree, p => p.placeholder === "搜尋圖號、品名或料號").props.onChange({ target: { value } }); h.render(); },
+    gallery() { return findNode(tree, p => Array.isArray(p.rows) && typeof p.onOpen === "function").props; },
+    retryPreviews() { findNode(tree, p => p.children === "重試預覽").props.onClick(); h.render(); },
     select() { findNode(tree, p => p.className === "canonical-row-open").props.onClick({ stopPropagation() {} }); h.render(); },
     action() { return findNode(tree, p => typeof p.onAction === "function").props.onAction(row, { key: "review", href: "/approvals/dev122-owned-request" }); },
     applyLayer(value: any) { findNode(tree, p => p.label === "版本" && typeof p.onApply === "function").props.onApply(value); h.render(); },
@@ -230,11 +232,41 @@ describe("DEV122 imported workbench list polling lifetime (captured hooks)", () 
     await vi.advanceTimersByTimeAsync(30_000); expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("a failed list GET stops polling", async () => {
-    const { h, fetch } = await start(); fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { message: "Owned fixture failure" } }), { status: 503 }));
+  it("retries a transient preview GET once, then offers a manual retry", async () => {
+    const { h, fetch } = await start();
+    fetch.mockImplementation(async () => new Response("{}", { status: 503 }));
     await vi.advanceTimersByTimeAsync(2500); h.render();
+    await vi.advanceTimersByTimeAsync(2500); h.render();
+    expect(h.text()).toContain("重試預覽");
     expect(vi.getTimerCount()).toBe(0); expect(h.listeners.size).toBe(0);
-    await vi.advanceTimersByTimeAsync(30_000); expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000); expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps version rows available during a deferred batch and retries only an omitted key", async () => {
+    vi.useFakeTimers();
+    const a = { ...row, code: "A0007-M01", rowKey: "cw_d431bb9e-35d0-4232-a278-6fe1f46cef89", layerLabel: "研發版 0.1" };
+    const fetch = vi.fn(async (_url: string) => Response.json({
+      data: { groups: [{ rows: [a, row] }], previewEnabled: true }, meta: {}
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const h = harness(); await h.load(); h.render();
+    let finish!: (r: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.layout("preview");
+    expect(h.gallery().rows[0]).toMatchObject(a);
+    expect(h.gallery().previewByRowKey).toEqual({});
+    const ready = { state: "ready", media: { mode: "image", href: "/a0007.png" } };
+    finish(Response.json({ data: { previewByRowKey: { [a.rowKey]: ready } } }));
+    await vi.advanceTimersByTimeAsync(0); h.render();
+    expect(h.gallery().previewByRowKey).toEqual({ [a.rowKey]: ready, [row.rowKey]: null });
+    expect(vi.getTimerCount()).toBe(0);
+    fetch.mockResolvedValueOnce(response("missing"));
+    h.retryPreviews();
+    expect(new URL(fetch.mock.calls.at(-1)![0], h.location).searchParams.getAll("rowKey")).toEqual([row.rowKey]);
+    await vi.advanceTimersByTimeAsync(0); h.render();
+    expect(h.gallery().previewByRowKey[row.rowKey].state).toBe("missing");
+    expect(h.gallery().previewByRowKey[a.rowKey]).toEqual(ready);
+    expect(h.text()).not.toContain("重試預覽");
   });
 
   it("new foreground cursor/direction rejects the old background completion and preserves its own controller", async () => {

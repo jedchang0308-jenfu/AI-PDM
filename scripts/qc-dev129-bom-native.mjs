@@ -8,6 +8,7 @@ import { validateAssemblyArchive } from '../src/lib/assembly-archive.ts';
 import { aggregateAssemblyBomRows, assemblyBomRowKey } from '../src/lib/drawing-assembly-bom.ts';
 import { compareAssemblyBomSources } from '../src/lib/assembly-bom-comparison.ts';
 import { readWindowsDpapiSecret } from '../src/lib/windows-dpapi-secret-provider.ts';
+import { validateAssemblyAnalysisResult } from '../src/lib/assembly-analysis-result.ts';
 
 const root = process.cwd();
 const source = process.env.DEV129_NATIVE_SOURCE;
@@ -67,6 +68,9 @@ try {
       windowsHide: true, env: { ...process.env, PDM_SOLIDWORKS_DOCUMENT_MANAGER_KEY: key }, encoding: 'utf8',
     }));
     assert.equal(raw.status, 'complete', raw.diagnostic);
+    validateAssemblyAnalysisResult(raw, manifest, main.entryKey, ['預設']);
+    assert.equal(raw.parserVersion, 'solidworks-document-manager.assembly.v3');
+    assert.ok(raw.configurations[0].structure.rows.length >= raw.configurations[0].bom.rows.length);
     const pkg = { archive_sha256: manifest.sha256, main_entry_key: main.entryKey };
     const projected = { ...raw, configurations: raw.configurations.map(config => {
       const keys = new Map(config.bom.rows.map(row => [row.occurrenceKey, assemblyBomRowKey(pkg, config.name, row)]));

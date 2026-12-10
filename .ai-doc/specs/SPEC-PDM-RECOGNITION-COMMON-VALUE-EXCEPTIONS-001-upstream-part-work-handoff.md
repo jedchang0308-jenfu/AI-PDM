@@ -1,5 +1,9 @@
 # SPEC-PDM-RECOGNITION-COMMON-VALUE-EXCEPTIONS-001 — 智慧辨識共用值、料號例外與 Part Work 移交
 
+> 本輪移交缺陷的修復要求、對應程式與回歸案例見 [DEV-132 §6.2.2 六項修復](DEV-132-rd-part-number-batch-formal-release.md#recognition-handoff-repairs)。先前階段的測試紀錄不計入這六項的修復驗收。
+
+> 2026-12-02 目標契約增修：[DEV-132 §6.2.1](DEV-132-rd-part-number-batch-formal-release.md#revision-recognition-part-values) 為圖版原文顯示、研發草稿目標、人工選共用值與個別差異的現行規格。讀取圖版可有零個料號；人確認帶入後才產生料號工作異動。§5 的 clear／not_applicable 是明確操作，原文 `無`、`TBD` 均按文字保存；多組態異值須由人選用。舊階段的實作紀錄及驗證結果保留。
+
 > 2026-12-02 **DEV-132 已同意 UI 目標修訂（尚未實作／啟用）**：[定案 UI](DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)及該文件第 6.2 節將料號欄位與矩陣改為同一份工作草稿、唯一有效匹配直接帶入及人工修改立即雙向同步，取消額外連結確認。這不取代本文件的 common／exception 屬性 handoff，也不授權用 UI 候選擴張 eligible targets：關聯須經既有 owner 持久化、重驗後才重建 scope。來源證據、Part work owner、正式值核准分界及下方歷史結果保留。
 
 - Status：`RD Implemented Locally / Human Confirmed / Full QC Passed 60/60 / Production Release Gated`

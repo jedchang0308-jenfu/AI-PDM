@@ -7,6 +7,17 @@ const result=()=>({version:1,status:"complete",parserVersion:"solidworks-documen
   configurationNames:["Standard","Service"],configurations:[{name:"Standard",references:{status:"passed",issues:[]},
     bom:{rows:[{entryKey:"part",parentKey:"main",occurrenceKey:"bolt-1",configuration:"Default",quantity:"1",unit:"EA",disposition:"pending"}]}}]});
 describe("assembly CAD results",()=>{
+  it("validates a v3 source tree independently from a promoted BOM",()=>{
+    const value=result();
+    const promoted={...value.configurations[0].bom.rows[0],occurrenceKey:"main/1/2"};
+    Object.assign(value,{parserVersion:"solidworks-document-manager.assembly.v3"});
+    Object.assign(value.configurations[0],{structure:{rows:[
+      {...promoted,occurrenceKey:"main/1",parentKey:"main"},
+      {...promoted,parentKey:"main/1"}],externalReferences:[]},bom:{rows:[promoted],issues:[]}});
+    expect(validateAssemblyAnalysisResult(value,manifest,"main",["Standard"]).configurations[0].structure?.rows).toHaveLength(2);
+    Object.assign(value.configurations[0],{structure:{rows:[{...promoted,parentKey:"unknown"}],externalReferences:[]}});
+    expect(()=>validateAssemblyAnalysisResult(value,manifest,"main",["Standard"])).toThrow("ASSEMBLY_RESULT_INVALID");
+  });
   it("accepts checked geometry even when material is awaiting matching",()=>{
     expect(validateAssemblyAnalysisResult(result(),manifest,"main",["Standard"]).status).toBe("complete");
   });

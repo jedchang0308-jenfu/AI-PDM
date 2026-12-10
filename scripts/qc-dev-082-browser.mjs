@@ -656,7 +656,7 @@ try {
     runtime: { port, pid: child.pid, owned: true, cleanupCondition: "suite finally block" },
     fixturePolicy: "runtime-generated production-safe synthetic PDFs; no customer bytes retained in evidence",
     fixtureFont: fontPath ? path.basename(fontPath) : "Arial fallback",
-    versions: { pdfjs: "6.2.108", tesseract: "7.0.0", languages: ["chi_tra", "eng"], policy: "2026-08-20.2" },
+    versions: { pdfjs: "6.2.108", tesseract: "7.0.0", languages: ["chi_tra", "eng"], policy: JSON.parse(fs.readFileSync(path.join(root, "config", "drawing-ocr-field-priorities.json"), "utf8")).policyVersion },
     sources,
     instrumentation,
     network: { origins: [...networkOrigins], thirdPartyOrigins: [...networkOrigins].filter((origin) => origin !== baseUrl), consoleErrors, unexpectedResponses },

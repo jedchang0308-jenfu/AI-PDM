@@ -1,20 +1,61 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
-import { bomNeedsAttention, bomRowLabel, buildBomTree, type BomTreeRow } from "@/lib/assembly-bom-tree";
+import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
+import { bomNeedsAttention, bomRowLabel, bomUnitLabel, buildBomTree, type BomTreeRow } from "@/lib/assembly-bom-tree";
 import styles from "./assembly-bom-tree.module.css";
+import type { AssemblyFileDependency } from "@/lib/assembly-file-tree";
+import { AssemblyModelPreview } from "./assembly-model-preview";
 
 type Props = {
   rows: BomTreeRow[];
   mainEntryKey?: string | null;
   mainLabel?: string;
+  rootContent?: ReactNode;
+  configuration?: string;
+  configurations?: string[];
+  onConfigurationChange?: (value: string) => void;
   selected: string | null;
   onSelect: (key: string) => void;
+  onToggleSelect: (key: string) => void;
   issues?: { parentKey: string; reference: string; code: string }[];
+  kind?: "files" | "bom";
+  attentionAvailable?: boolean;
+  dependencies?: AssemblyFileDependency[];
+  previewHref?: (entryKey: string | null | undefined, configuration: string) => string | undefined;
 };
 
-export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSelect, issues=[] }: Props) {
+const solidWorksExtension = /\.(sldasm|sldprt)$/iu;
+
+function CadTypeIcon({ type }: { type: "sldasm" | "sldprt" }) {
+  if (type === "sldasm") return <svg className={styles.fileType} data-file-type={type} width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m2 9 6-3.5 6 3.5v6l-6 3.5L2 15z" fill="#ffd64a" stroke="#263238" strokeLinejoin="round" />
+    <path d="M8 5.5 14 9v6l-6-3.5z" fill="#e5a800" stroke="#263238" strokeLinejoin="round" />
+    <path d="m8 5.5 6 3.5-6 3.5L2 9z" fill="#fff079" stroke="#263238" strokeLinejoin="round" />
+    <path d="m12 4 5-2.5L22 4.5v5l-5 3-5-3z" fill="#b9e94b" stroke="#263238" strokeLinejoin="round" />
+    <path d="M17 6.8 22 4.5v5l-5 3z" fill="#39b95a" stroke="#263238" strokeLinejoin="round" />
+    <path d="m17 1.5 5 3-5 2.3-5-2.8z" fill="#e0ff69" stroke="#263238" strokeLinejoin="round" />
+  </svg>;
+  return <svg className={styles.fileType} data-file-type={type} width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m2 9 6-3.5 6 3.5v6l-6 3.5L2 15z" fill="#ffd64a" stroke="#263238" strokeLinejoin="round" />
+    <path d="M8 12.5v6l6-3.5V9z" fill="#e5a800" stroke="#263238" strokeLinejoin="round" />
+    <path d="m8 5.5 6 3.5-6 3.5L2 9z" fill="#fff079" stroke="#263238" strokeLinejoin="round" />
+    <path d="m8 5.5 5-3 6 3.5-5 3z" fill="#ffe566" stroke="#263238" strokeLinejoin="round" />
+    <path d="M14 9v6l5-3V6z" fill="#e5a800" stroke="#263238" strokeLinejoin="round" />
+  </svg>;
+}
+
+function FileNodeLabel({ name }: { name: string }) {
+  const extension = name.match(solidWorksExtension)?.[1].toLowerCase();
+  const type = extension === "sldasm" || extension === "sldprt" ? extension : null;
+  return <>
+    {type && <CadTypeIcon type={type} />}
+    <span className={styles.label}>{type ? name.replace(solidWorksExtension, "") : name}</span>
+  </>;
+}
+
+export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, configuration, configurations=[], onConfigurationChange,
+  selected, onSelect, onToggleSelect, issues=[], kind="bom",attentionAvailable=true,dependencies=[],previewHref }: Props) {
   const tree = useMemo(() => buildBomTree(rows, mainEntryKey), [rows, mainEntryKey]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     const ancestors=new Set<string>();
@@ -32,11 +73,26 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
   const [zoom, setZoom] = useState(1);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
-  const attention = rows.filter(bomNeedsAttention);
+  const attention = [...rows.filter(bomNeedsAttention),...dependencies.filter(bomNeedsAttention)];
+  const representedIssues=new Set(attention.map(row=>{
+    const parent=row.parentKey===mainEntryKey?mainEntryKey:tree.byKey.get(row.parentKey??"")?.entryKey??row.parentKey;
+    return JSON.stringify([parent,row.reference]);
+  }));
+  const pendingIssues=kind==="files"?issues.filter(issue=>!representedIssues.has(JSON.stringify([issue.parentKey,issue.reference]))):issues;
+  const attentionCount = attention.length + pendingIssues.length;
+  const dependencyAttention=new Set(dependencies.filter(bomNeedsAttention).map(row=>row.ownerKey));
+  for(const issue of pendingIssues) {
+    const parents=rows.filter(row=>row.entryKey===issue.parentKey || row.rowKey===issue.parentKey);
+    if(parents.length)parents.forEach(row=>dependencyAttention.add(row.rowKey));
+    else if(mainEntryKey)dependencyAttention.add(mainEntryKey);
+  }
+  const dependencyNeedsAttention=(key:string)=>dependencyAttention.has(key);
 
   function reveal(key: string) {
+    const dependency=dependencies.find(row=>row.rowKey===key);
+    const ownerKey=dependency?.ownerKey??key;
     const parents = new Set<string>();
-    let row = tree.byKey.get(key);
+    let row = tree.byKey.get(ownerKey);
     while (row?.parentKey && !parents.has(row.parentKey)) {
       parents.add(row.parentKey);
       row = tree.byKey.get(row.parentKey);
@@ -45,7 +101,11 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
     onSelect(key);
     requestAnimationFrame(() => {
       const target = Array.from(viewport.current?.querySelectorAll<HTMLElement>("[data-bom-key]") ?? [])
-        .find(element => element.dataset.bomKey === key);
+        .find(element => element.dataset.bomKey === ownerKey);
+      if(ownerKey===mainEntryKey) {
+        const root=viewport.current?.querySelector<HTMLElement>("[data-bom-root]");
+        root?.scrollIntoView?.({block:"nearest",inline:"nearest"});root?.focus({preventScroll:true});
+      }
       target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       target?.querySelector<HTMLButtonElement>("button[data-select]")?.focus({ preventScroll: true });
     });
@@ -66,18 +126,26 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
     const nested = tree.children.get(row.rowKey) ?? [];
     const expanded = !collapsed.has(row.rowKey);
     const title = bomRowLabel(row);
+    const imageHref=row.virtual || row.fileStatus==="embedded"?undefined:previewHref?.(row.entryKey,row.configuration);
+    const fileStatus = row.fileStatus && { found: "", missing: "缺檔", embedded: "內嵌", suppressed: "已抑制" }[row.fileStatus];
     return <li key={row.rowKey} data-bom-key={row.rowKey}>
-      <div className={styles.node} data-selected={selected === row.rowKey} data-attention={bomNeedsAttention(row)}>
+      <div className={styles.node} data-selected={selected === row.rowKey} data-attention={bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)}>
         {nested.length > 0 && <button type="button" className={styles.expand}
           aria-label={`${expanded ? "收合" : "展開"} ${title}`} aria-expanded={expanded} onClick={() => toggle(row.rowKey)}>
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>}
         <button data-select type="button" className={styles.select} aria-pressed={selected === row.rowKey}
-          title={title} onClick={() => onSelect(row.rowKey)}>
-          <Box size={19} aria-hidden="true" />
-          <span className={styles.label}>{title}</span>
-          <span className={styles.quantity}>{row.quantity ?? "?"} {row.unit}</span>
-          {bomNeedsAttention(row) && <span className={styles.issue} aria-label="待處理">!</span>}
+          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}`}
+          title={`${selected === row.rowKey ? "關閉明細" : "開啟明細"}：${title}`} onClick={() => onToggleSelect(row.rowKey)}>
+          {imageHref && <AssemblyModelPreview href={imageHref} name={title}/>}
+          <span className={styles.identity}>
+          {kind === "files" ? <FileNodeLabel name={title}/> : <span className={styles.label}>{title}</span>}
+          {kind==="files" && (row.instanceCount??1)>1 && <span className={styles.instanceCount}
+            aria-label={`${row.instanceCount} 個實例`} title={`${row.instanceCount} 個實例`}>{row.instanceCount}</span>}
+          {kind === "files" ? fileStatus && <span className={styles.quantity}>{fileStatus}</span> :
+            <span className={styles.quantity}>{row.quantity ?? "?"} {bomUnitLabel(row.unit)}</span>}
+          {(bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
+          </span>
         </button>
       </div>
       {nested.length > 0 && expanded && <ul className={table ? styles.tableChildren : styles.branch}>
@@ -88,7 +156,13 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
 
   const table = mode === "table";
   return <div className={styles.workspace}>
-    <div className={styles.toolbar}>
+    <div className={styles.toolbar} role="toolbar" aria-label="BOM 工具列">
+      {configuration && onConfigurationChange && <label className={styles.configuration}>
+        <span>組態</span>
+        <select aria-label="目前編輯的 SOLIDWORKS 組態" value={configuration} onChange={event => onConfigurationChange(event.target.value)}>
+          {configurations.map(name=><option key={name}>{name}</option>)}
+        </select>
+      </label>}
       <form onSubmit={event => {
         event.preventDefault();
         const found = rows.find(row => [bomRowLabel(row), row.reference, row.componentName]
@@ -98,10 +172,19 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
         <input aria-label="搜尋 BOM 組件" placeholder="搜尋組件" value={query} onChange={event => setQuery(event.target.value)} />
         <button type="submit" className="secondary-button" disabled={!query.trim()}>定位</button>
       </form>
-      <button type="button" className="ghost-button" disabled={!attention.length} onClick={() => {
+      {attentionAvailable && <button type="button" className="ghost-button" disabled={!attentionCount} onClick={() => {
+        if (!attention.length) {
+          const parent=rows.find(row=>row.entryKey===pendingIssues[0]?.parentKey);
+          if(parent)reveal(parent.rowKey);
+          else if(mainEntryKey) {
+            onSelect(mainEntryKey);
+            viewport.current?.querySelector<HTMLElement>("[data-bom-root]")?.focus();
+          }
+          return;
+        }
         const current = attention.findIndex(row => row.rowKey === selected);
         reveal(attention[(current + 1) % attention.length].rowKey);
-      }}>待處理 {attention.length}</button>
+      }}>待處理 {attentionCount}</button>}
       <div className={styles.views}>
         <button type="button" className="ghost-button" aria-pressed={!table} onClick={() => setMode("tree")}>結構圖</button>
         <button type="button" className="ghost-button" aria-pressed={table} onClick={() => setMode("table")}>階層表</button>
@@ -113,7 +196,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
       </>}
     </div>
     <div className={styles.viewport} ref={viewport} onPointerDown={event => {
-      if (event.button !== 0 || (event.target as HTMLElement).closest("button,input")) return;
+      if (event.button !== 0 || (event.target as HTMLElement).closest("button,input,select,summary,[role='button']")) return;
       const element = event.currentTarget;
       drag.current = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
       element.setPointerCapture(event.pointerId);
@@ -123,7 +206,18 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, selected, onSel
       event.currentTarget.scrollTop = drag.current.top + drag.current.y - event.clientY;
     }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
       <div className={table ? styles.table : styles.tree} style={table ? undefined : { zoom }}>
-        <div className={styles.root} data-bom-root tabIndex={-1}><Box size={20} />{mainLabel || "主組立"}</div>
+        <div className={styles.root} data-bom-root tabIndex={kind==="files"?0:-1} title={kind === "files" ? mainLabel : undefined}
+          role={kind==="files"?"button":undefined}
+          onClick={kind==="files"?()=>{if(mainEntryKey)onToggleSelect(mainEntryKey);}:undefined}
+          onKeyDown={kind==="files"?event=>{
+            if(event.key==="Enter"||event.key===" ") {event.preventDefault();if(mainEntryKey)onToggleSelect(mainEntryKey);}
+          }:undefined}
+          aria-pressed={kind==="files"?selected===mainEntryKey:undefined}
+          aria-label={kind === "files" ? mainLabel : undefined}>
+          {previewHref?.(mainEntryKey,configuration??"") && <AssemblyModelPreview href={previewHref(mainEntryKey,configuration??"")!} name={mainLabel||"主組立"}/>}
+          {rootContent ?? <span className={styles.identity}>{kind === "files" ? <FileNodeLabel name={mainLabel || "主組立"}/> : mainLabel || "主組立"}</span>}
+          {kind==="files" && mainEntryKey && dependencyNeedsAttention(mainEntryKey) && <span className={styles.issue} aria-label="依賴檔案待處理">!</span>}
+        </div>
         <ul className={table ? styles.tableChildren : styles.branch}>
           {tree.roots.map(row => node(row, new Set(), table))}
         </ul>

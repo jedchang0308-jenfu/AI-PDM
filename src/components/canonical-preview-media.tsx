@@ -292,7 +292,7 @@ export function CanonicalPreviewMedia({
   if (enabled && !previewBlocked && loadState === "waiting" && parserNotice?.href === media.href) {
     return interactive && !compact
       ? <CompanyParserWorkNotice status={parserNotice.status} onRefresh={() => setRetryToken(n => n + 1)} />
-      : <span className="drawing-preview-placeholder" role="status">{companyParserMessages[parserNotice.status.state]}</span>;
+      : <span className="drawing-preview-placeholder"><LoadingIndicator>{companyParserMessages[parserNotice.status.state]}</LoadingIndicator></span>;
   }
 
   if (loadState === "failed" && media.fallback) {

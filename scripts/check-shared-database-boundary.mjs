@@ -86,6 +86,13 @@ function validateSql(sql, filePath, config) {
     header.compatibility = 'backward-compatible'
   }
 
+  // Already-installed local setup SQL: correct only its frozen metadata.
+  // Both exact Git checkout line endings retain full executable SQL validation.
+  if (config.app === 'ai-pdm' && label === 'db/postgres/local/115_dev021_local_unbounded_application_administrator.sql' &&
+      ['cde58b9a27d17415f98459c20506fef30c051b0ab0a21abbc518146eb4c888ec', '2f9110697eea56ea77d11ebf7a87679ef745c8ccb54a8f2083fba565706c0a9d'].includes(sourceHash)) {
+    header.compatibility = 'additive'
+  }
+
   if (!header.marker) errors.push(`${label}: missing -- DB-CHANGE marker in the first 20 lines`)
   if (header.owner !== config.app) errors.push(`${label}: owner must be ${config.app}`)
   if (header.schemas.length === 0) errors.push(`${label}: schemas must list at least one owned schema`)
@@ -196,7 +203,7 @@ function runSelfTest(config) {
   })
 
   if (config.app === 'ai-pdm') {
-    for (const file of ['092_dev126_local_orgmaster_catalog_read.sql', '093_dev126_local_workbench_authority_acl.sql']) {
+    for (const file of ['092_dev126_local_orgmaster_catalog_read.sql', '093_dev126_local_workbench_authority_acl.sql', 'local/115_dev021_local_unbounded_application_administrator.sql']) {
       const label = 'db/postgres/' + file
       const sql = fs.readFileSync(path.join(process.cwd(), label), 'utf8')
       if (validateSql(sql, label, config).errors.length !== 0 ||

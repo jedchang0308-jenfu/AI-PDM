@@ -65,6 +65,7 @@ export function AssemblyBomWorkspace({ workId, packageId, initialConfiguration, 
       editable={pkg.active === true && pkg.editable===true && permissions.allowsAction("numbering.workspace.update")} graph
       canCreate={permissions.allowsAction("numbering.create")}
       initialConfiguration={initialConfiguration} focusAttention={focusAttention} initialSelected={initialSelected}
+      onSourceChanged={nextId=>{const destination=new URL(window.location.href);destination.searchParams.set("packageId",nextId);window.location.assign(destination.href);}}
       createdPart={createdPart} createdPartCode={createdPartCode}/>}
   </main>;
 }

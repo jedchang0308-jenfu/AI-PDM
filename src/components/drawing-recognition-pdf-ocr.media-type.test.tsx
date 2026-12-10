@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useDrawingRecognitionBrowserOcr, type DrawingRecognitionBrowserOcrSession } from "./drawing-recognition-pdf-ocr";
+import { SharedNativePdfOcrStatus, useDrawingRecognitionBrowserOcr, type DrawingRecognitionBrowserOcrSession } from "./drawing-recognition-pdf-ocr";
 
 const ocr = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("@/lib/browser-pdf-ocr", () => ({ runBrowserPdfOcr: ocr.run }));
@@ -19,8 +19,24 @@ beforeEach(() => {
   ocr.run.mockResolvedValue({ adapterCode: "browser-pdf-ocr.v1", adapterVersion: "1", status: "succeeded", diagnostics: [], observations: [] });
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+it("keeps the PDF retry visible after native CAD has finished", async () => {
+  const retry = vi.fn();
+  await act(async () => root.render(<SharedNativePdfOcrStatus session={{ ...session, sharedNativeWorkPending: false }} activity={null}
+    pendingFailure={{ sourceId: "source", fileName: "drawing.pdf", message: "下載中斷" }} onRetryPending={retry} />));
+  expect(container.textContent).toContain("下載中斷");
+  await act(async () => container.querySelector("button")!.click());
+  expect(retry).toHaveBeenCalledOnce();
+});
+it.each(["pending", "partial", "failed", "succeeded"] as const)("renders compact PDF %s independently of native CAD", async status => {
+  await act(async () => root.render(<SharedNativePdfOcrStatus session={{ ...session, sharedNativeWorkPending: false,
+    pdfOcrSources: [{ sourceId: "source", fileName: "drawing.pdf", status, observationCount: 0, diagnostics: [], requiredOutcomes: [] }] }}
+    activity={null} pendingFailure={null} onRetryPending={vi.fn()} onRerun={vi.fn()} />));
+  if (status === "succeeded") expect(container.textContent).toBe("");
+  else if (status === "pending") expect(container.querySelector(".spin")).not.toBeNull();
+  else { expect(container.textContent).toContain("未完整完成"); expect(container.textContent).toContain("重新辨識"); }
+});
 it("resumes an interrupted current PDF on remount but does not rerun a terminal source", async () => {
-  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
+  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST" || String(_url).endsWith("/session")
     ? Response.json({ session: { ...session, pendingClientAdapters: [] } })
     : new Response("%PDF-source", { headers: { "content-type": "application/pdf", "content-hash": "hash" } }));
   ocr.run.mockRejectedValueOnce(new DOMException("interrupted", "AbortError"));
@@ -38,7 +54,7 @@ it("resumes an interrupted current PDF on remount but does not rerun a terminal 
 
 it.each(["queued", "extracting"] as const)("runs PDF OCR during shared native %s work only when the server marks the mixed lease", async (status) => {
   const mixedSession = { ...session, status, sharedNativeWorkPending: true };
-  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
+  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST" || String(_url).endsWith("/session")
     ? Response.json({ session: { ...mixedSession, pendingClientAdapters: [], pdfOcrSources: [] } })
     : new Response("%PDF-source", { headers: { "content-type": "application/pdf", "content-hash": "hash" } }));
   await act(async () => root.render(<Harness value={mixedSession} />));
@@ -86,7 +102,7 @@ it.each([
   ["application/octet-stream", "hash", false],
   ["application/pdf; charset=binary", "changed-hash", false]
 ])("checks response media type and content hash before OCR or submission: %s / %s", async (mimeType, hash, accepted) => {
-  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST"
+  fetchMock.mockImplementation(async (_url, init) => init?.method === "POST" || String(_url).endsWith("/session")
     ? Response.json({ session: { ...session, pendingClientAdapters: [] } })
     : new Response("%PDF-source", { headers: { "content-type": mimeType, "content-hash": hash } }));
   await act(async () => root.render(<Harness />));
@@ -98,4 +114,17 @@ it.each([
     expect(onError).toHaveBeenCalledWith(hash === "hash" ? "伺服器回傳的來源不是 PDF。" : "PDF 內容已變更，請重新整理後再辨識。");
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   }
+});
+
+it("refreshes derived review fields after PDF candidates are written", async () => {
+  const projection = { ...session, rowVersion: 4, pendingClientAdapters: [],
+    reviewFields: [{ fieldKey: "title", proposedValue: "從動軸組_BS_3xX" }] };
+  fetchMock.mockImplementation(async (input, init) => {
+    if (init?.method === "POST") return Response.json({ session: { ...session, rowVersion: 4, pendingClientAdapters: [] } });
+    if (String(input).endsWith("/session")) return Response.json({ session: projection, meta: { contractToken: "fresh-contract" } });
+    return new Response("%PDF-source", { headers: { "content-type": "application/pdf", "content-hash": "hash" } });
+  });
+  await act(async () => root.render(<Harness />));
+  expect(onProjection).toHaveBeenCalledWith({ ...projection, contractToken: "fresh-contract" });
+  expect(onError).not.toHaveBeenCalled();
 });

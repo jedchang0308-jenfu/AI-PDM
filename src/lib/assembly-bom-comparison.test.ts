@@ -24,6 +24,14 @@ function compare(next = result("new", "4")) {
 }
 
 describe("DEV-129 source quantity decision 2B", () => {
+  it("retains the confirmed mother when supplementing unchanged root bytes, but resets it for a different root", () => {
+    const previousManifest = { ...manifest, entries: manifest.entries.map(entry => ({ ...entry, sha256: entry.entryKey === "root" ? "root-content-A" : "part-content" })) };
+    const input = { previous: result("old", "2"), next: result("new", "2"), previousManifest, nextManifest: previousManifest,
+      overrides: { Default: { $mother: { partId: "mother", partNumber: "REF-P01" } } } };
+    expect(compareAssemblyBomSources(input).overrides.Default.$mother?.partId).toBe("mother");
+    const changed = { ...previousManifest, entries: previousManifest.entries.map(entry => entry.entryKey === "root" ? { ...entry, sha256: "root-content-B" } : entry) };
+    expect(compareAssemblyBomSources({ ...input, nextManifest: changed }).overrides.Default.$mother).toBeUndefined();
+  });
   it("keeps A as the manual baseline when B finished discovery without a readable BOM and C replaces B",async()=>{
     const execute=vi.fn(),source={analysisId:"analysis-A",packageId:"package-A",draftVersion:5};
     await captureAssemblyBomSource({execute} as unknown as AsyncDatabaseClient,

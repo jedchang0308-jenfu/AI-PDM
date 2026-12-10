@@ -14,7 +14,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheckBig,
-  ClipboardCheck,
   Factory,
   FileText,
   FlaskConical,
@@ -38,7 +37,6 @@ type NavItem = {
   label: string;
   icon: LucideIcon;
   navGlyph?: "圖" | "料";
-  exact?: boolean;
   badge?: "approvalPending";
 };
 
@@ -68,12 +66,6 @@ type SidebarUser = {
 type SidebarLogoutState = "idle" | "processing" | "failed";
 
 const navSections: NavSection[] = [
-  {
-    label: "",
-    items: [
-      { href: "/", label: "工作台", icon: ClipboardCheck, exact: true },
-    ]
-  },
   {
     label: "圖料管理",
     items: [
@@ -325,7 +317,7 @@ export function SidebarNav() {
                   const signedInEntry = item.href === "/login" && currentUser;
                   const EntryIcon = signedInEntry ? LogOut : Icon;
                   const label = signedInEntry ? principalHeaderDisplayName(currentUser) : item.label;
-                  const active = hydrated && (item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`));
+                  const active = hydrated && (pathname === item.href || pathname.startsWith(`${item.href}/`));
                   const badgeCount = item.badge === "approvalPending" ? pendingApprovalCount : null;
                   const hasBadge = typeof badgeCount === "number" && badgeCount > 0;
                   const unopened = !isOpenInProductionSlice(item, productionSlice);

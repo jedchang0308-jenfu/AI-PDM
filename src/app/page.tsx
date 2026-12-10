@@ -1,5 +1,5 @@
-import { CleanHomeWorkbench } from "@/components/clean-home-workbench";
+import { redirect } from "next/navigation";
 
 export default function HomePage() {
-  return <CleanHomeWorkbench />;
+  redirect("/numbering/search");
 }

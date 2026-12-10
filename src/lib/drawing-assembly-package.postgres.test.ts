@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
+import {execFileSync} from "node:child_process";
 import {createAsyncDatabaseClient,type AsyncDatabaseClient} from "./db-async-provider";
 import {assemblyCrc32} from "./assembly-archive";
 import {DrawingAssemblyPackageService,readAssemblyPackage,bindAssemblyPackageMain,assemblyJson} from "./drawing-assembly-package";
@@ -18,6 +19,10 @@ import {POST as finalizePOST} from "../app/api/pdm/drawing-revision-works/[workI
 import {claimAssemblyAnalysis,assemblyJobContent,assemblyJobReceipt,finishAssembly,pulseAssembly,verifyAssemblyLease,readAssemblyLease} from "./assembly-analysis-jobs";
 import { readCompanyParserLeaseGeneration, readCompanyParserWorkStatus } from "./windows-service-company-dispatch";
 import { GET as bomGET, PATCH as bomPATCH } from "../app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/bom/route";
+import { GET as packageGET, PATCH as packagePATCH } from "../app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/route";
+import { createFileStorageService } from "./file-storage";
+import { extractAssemblyArchiveEntry, validateAssemblyArchive } from "./assembly-archive";
+import type { ReferenceManifest } from "./assembly-reference";
 import type { CompanyParserInstance } from "./windows-service-company-dispatch";
 
 const state=vi.hoisted(()=>({client:null as unknown as AsyncDatabaseClient,allowed:true,bytes:true,revoked:false,updateAllowed:true,realWorkRepo:false,numberingFixture:false,deviceToken:"",workerId:"test-device:instance",companyParser:undefined as CompanyParserInstance|undefined}));
@@ -107,9 +112,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       CREATE TABLE drawing_revision_files(id text PRIMARY KEY,company_id text,drawing_revision_id text,source_file_asset_id text,role text,role_source text,display_name text,description text,sort_order integer,is_primary integer,created_by text,removed_at timestamptz,removed_by text,updated_at timestamptz);
       CREATE TABLE drawing_revision_work_files(work_id text,file_binding_id text,ordinal integer,content_hash text);
       CREATE TABLE platform_command_receipts(id text PRIMARY KEY,company_id text,command_name text,schema_version integer,idempotency_key text,actor_id text,principal_id text,platform_principal_id text,platform_organization_id text,correlation_id text,command_status text,response_json text,request_hash text,effect_key text,completed_at timestamptz,UNIQUE(company_id,command_name,idempotency_key));
-      CREATE TABLE part_numbers(id text PRIMARY KEY,company_id text,part_number text,record_status text);
+      CREATE TABLE part_numbers(id text PRIMARY KEY,company_id text,part_number text,record_status text,part_name text DEFAULT '');
       CREATE TABLE drawing_numbers(id text PRIMARY KEY,company_id text,drawing_number text);
-      CREATE TABLE drawing_part_links(part_number_id text,drawing_number_id text);
+      CREATE TABLE drawing_part_links(part_number_id text,drawing_number_id text,link_type text DEFAULT 'primary_manufacturing');
       CREATE TABLE pdm_work_review_requests(id text,company_id text,request_kind text,entity_type text,canonical_entity_id text,work_id text,branch_id text,reviewer_user_id text,review_cycle_id text,snapshot_payload text,snapshot_hash text,request_status text,row_version integer);
       INSERT INTO companies VALUES('company'),('other');INSERT INTO users VALUES('user','company');INSERT INTO part_roots VALUES('root','company');INSERT INTO drawings VALUES('drawing','company','root');INSERT INTO drawing_revisions VALUES('revision','company','drawing');
       INSERT INTO drawing_revision_works VALUES('work','company','drawing','revision','user','owner',1,'1.1',CURRENT_TIMESTAMP);
@@ -178,7 +183,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
   });
   it("matches exact same-company materials, retains multi-material drawing ambiguity and unknown purpose",async()=>{
     await state.client.execute(`INSERT INTO part_numbers VALUES('p1','company','P1','Draft'),('p2','company','P2','Released'),('foreign','other','P1','Released');
-      INSERT INTO drawing_numbers VALUES('d1','company','D1');INSERT INTO drawing_part_links VALUES('p1','d1'),('p2','d1');`);
+      INSERT INTO drawing_numbers VALUES('d1','company','D1');INSERT INTO drawing_part_links(part_number_id,drawing_number_id) VALUES('p1','d1'),('p2','d1');`);
     const pkg={id:"mapping-fixture",company_id:"company",archive_sha256:"a".repeat(64),main_entry_key:"main",initiator_authority_json:JSON.stringify(principalJobInitiatorFromVerifiedRequest(verified))} as AssemblyPackageRow;
     const row=(key:string,cadPartNumber:string|null,drawingNumber:string|null)=>({occurrenceKey:key,parentKey:"root",entryKey:key,configuration:"Default",quantity:"1",unit:"EA",disposition:"material",cadPartNumber,drawingNumber});
     const result=await projectAssemblyAnalysisResult(state.client,pkg,{version:1,parserVersion:"solidworks-document-manager.assembly.v2",status:"complete",mainEntryKey:"main",mainCandidates:["main"],configurationNames:["Default"],configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows:[row("one","P1",null),row("many",null,"D1"),row("unknown",null,null)]}}]});
@@ -253,6 +258,59 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const review={...frozen!.reviewAssignment!};await state.client.transaction(tx=>approveAssemblyReview(tx,work,review));
     expect(await state.client.queryOne("SELECT id FROM drawing_assembly_review_snapshots WHERE effective_at IS NOT NULL")).toBeTruthy();
     await expect(state.client.execute("UPDATE drawing_assembly_review_snapshots SET snapshot_json='{}'")).rejects.toThrow(/IMMUTABLE/u);
+  },120000);
+  it("shares a read-only source tree and an explicitly targeted material draft across the real routes",async context=>{
+    if(!mainBound){context.skip();return;}
+    const pkg=(await readAssemblyPackage(state.client,"company",firstId))!;
+    const analysis=await state.client.queryOne<{result_json:string}>("SELECT result_json FROM drawing_assembly_analysis WHERE package_id=:id",{id:firstId});
+    const result=JSON.parse(analysis!.result_json);
+    const source={...result.configurations[0].bom.rows[0],parentKey:pkg.main_entry_key,occurrenceKey:"source-one",reference:"Assembly/Main.SLDASM"};
+    result.configurations[0].bom.rows[0].occurrenceKey=source.occurrenceKey;
+    result.configurations[0].structure={rows:[source],externalReferences:[]};
+    await state.client.execute("UPDATE drawing_assembly_analysis SET result_json=:result WHERE package_id=:id",{id:firstId,result:JSON.stringify(result)});
+    await state.client.execute("INSERT INTO part_numbers VALUES('mother','company','MOTHER-ONLY','Draft')");
+    const current=(await service().bom("fixture",request(),"work",firstId,"Default")).data;
+    expect(current.motherCandidates).toHaveLength(2);
+    await expect(service().bom("fixture",request(),"work",firstId,"Default",{
+      rowKey:"$mother",selectionVersion:1,draftVersion:current.draftVersion,partId:"p1",action:"adopt_mother_suggestion"
+    })).rejects.toMatchObject({status:409});
+    await state.client.execute("UPDATE drawing_part_links SET link_type='reference' WHERE part_number_id='p2'");
+    const suggested=(await service().bom("fixture",request(),"work",firstId,"Default")).data;
+    expect(suggested.motherCandidates).toEqual([{partId:"p1",partNumber:"P1",partName:""}]);
+    const suggestionApplied=(await service().bom("fixture",request(),"work",firstId,"Default",{
+      rowKey:"$mother",selectionVersion:1,draftVersion:suggested.draftVersion,partId:"p1",action:"adopt_mother_suggestion"
+    })).data;
+    expect(suggestionApplied.parentPart?.partId).toBe("p1");
+    const adopted=(await service().bom("fixture",request(),"work",firstId,"Default",{
+      rowKey:"$mother",selectionVersion:1,draftVersion:suggestionApplied.draftVersion,partId:"mother"
+    })).data;
+    expect(adopted.parentPart).toMatchObject({partId:"mother",partNumber:"MOTHER-ONLY"});
+    expect(adopted.structure).toEqual(current.structure);
+    const list=await service().list("fixture",request("GET","http://localhost/api/pdm/assembly-boms?query=MOTHER-ONLY"));
+    expect(list.data).toEqual([expect.objectContaining({packageId:firstId,parentPartNumber:"MOTHER-ONLY"})]);
+    await expect(service().bom("fixture",request(),"work",firstId,"Default",{
+      rowKey:"$mother",selectionVersion:1,draftVersion:current.draftVersion,partId:"p1"
+    })).rejects.toMatchObject({status:409});
+    await service().bom("fixture",request(),"work",firstId,"Default",{
+      rowKey:"row",selectionVersion:1,draftVersion:adopted.draftVersion,quantity:"6"
+    });
+    const browserModule=await import(pathToFileURL(path.resolve("scripts/qc-dev129-assembly-browser.mjs")).href);
+    const browser=await browserModule.verifyAssemblyPackageBrowser((req:Request)=>{
+      const params={params:Promise.resolve({workId:"work",id:firstId})};
+      return req.method==="PATCH"?bomPATCH(req,params):bomGET(req,params);
+    },path.join(process.env.PDM_REPOSITORY_DIR!,"bom-editor-source.zip"),{
+      bomWorkspace:{packageId:firstId,mainEntryKey:pkg.main_entry_key,dualView:true}
+    });
+    expect(browser.reloadRetained).toBe(true);
+    expect((await readAssemblyReviewSnapshot(state.client,"company","review"))?.bom.Default.rows[0].quantity).toBe("1");
+    expect((await service().bom("fixture",request(),"work",firstId,"Default")).data.structure).toEqual(current.structure);
+    await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('review-target','company','drawing_revision','drawing','drawing','work',NULL,'reviewer','cycle','{}','target-hash','pending',1)`);
+    const work=(await state.client.queryOne<DrawingWorkRow>("SELECT * FROM drawing_revision_works WHERE id='work'"))!;
+    await state.client.transaction(tx=>freezeAssemblyReview(tx,work,"review-target"));
+    const frozen=await readAssemblyReviewSnapshot(state.client,"company","review-target");
+    expect(frozen?.bom.Default.parentPart?.partNumber).toBe("MOTHER-ONLY");
+    expect(frozen?.result.configurations[0].structure).toEqual(current.structure);
+    expect(frozen?.bom.Default.rows[0].quantity).toBe("7");
   },120000);
   it("keeps previous active download during replacement and rejects stale submission after new intake",async context=>{
     if(!mainBound){console.log("NOT_RUN replacement conflict: controlled main prerequisite failed");context.skip();return;}
@@ -410,6 +468,8 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         routePath=`src/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/${file}.ts`;params={workId:"live-work",id};
       } else if(pathname==="/api/pdm/drawing-revision-works/live-work") {
         routePath="src/app/api/pdm/drawing-revision-works/[workId]/route.ts";params={workId:"live-work"};
+      } else if(pathname==="/api/pdm/drawing-revision-works/live-work/files") {
+        routePath="src/app/api/pdm/drawing-revision-works/[workId]/files/route.ts";params={workId:"live-work"};
       } else if(pathname.startsWith("/api/assembly-analysis-jobs/")) {
         const suffix=pathname.slice("/api/assembly-analysis-jobs/".length).split("/");
         routePath=suffix[0]==="claim"?"src/app/api/assembly-analysis-jobs/claim/route.ts":`src/app/api/assembly-analysis-jobs/[jobId]/${suffix[1]}/route.ts`;params={jobId:suffix[0]};
@@ -478,7 +538,17 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           expect(actual).toEqual([...oracle.components].sort((a,b)=>a.relativePath.localeCompare(b.relativePath)));
           await fs.writeFile(path.join(evidence,"independent-bom-comparison.json"),JSON.stringify({expected:oracle,actual,match:true},null,2)+"\n",{flag:"wx"});
         }
-        await page.getByRole("link",{name:/^BOM 工作圖/u}).click({timeout:15000});
+        if(process.env.DEV129_UPLOAD_CANONICAL==="1") {
+          await page.getByRole("tab",{name:"組立圖關聯",exact:true}).click();
+          const files=page.getByRole("button",{name:"圖檔結構",exact:true});
+          await files.waitFor();expect(await files.getAttribute("aria-pressed")).toBe("true");
+          await page.locator("[data-select]").first().click();
+          const sourceDetail=page.getByRole("complementary",{name:"圖檔明細"});
+          await sourceDetail.waitFor();expect(await sourceDetail.locator("input,select").count()).toBe(0);
+          await page.screenshot({path:path.join(evidence,"file-structure.png"),fullPage:true});
+          await page.getByRole("button",{name:"關閉明細",exact:true}).click();
+          await page.getByRole("button",{name:"用料 BOM 草稿",exact:true}).click();
+        } else await page.getByRole("link",{name:/^BOM 工作圖/u}).click({timeout:15000});
         const openedAt=Date.now();
         await page.waitForFunction(expected=>document.querySelectorAll("[data-bom-key]").length===expected,draft.data.rows.length,{timeout:15000});
         let hierarchyProbe;
@@ -767,7 +837,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         exercise:async({page}:{page:import("playwright").Page})=>{
           await page.getByRole("textbox",{name:"用量",exact:true}).fill("3");
           await page.getByRole("button",{name:"儲存用量",exact:true}).click();
-          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 EA",{exact:true}).waitFor();
+          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
           expect((await read("標準")).rows.find(row=>row.rowKey===right.child.rowKey)?.quantity).toBe("2");
           const configuration=page.getByRole("combobox",{name:/^草稿組態/u});await configuration.selectOption("維修");
           const missing=page.getByRole("region",{name:"參照待處理"});await missing.getByText("MissingBolt.SLDPRT",{exact:false}).waitFor();
@@ -778,7 +848,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.getByRole("button",{name:"階層表",exact:true}).click();
           expect(await page.locator(`[data-bom-key="${maintenanceRight.parent.rowKey}"] > div > [data-select]`).getAttribute("aria-pressed")).toBe("true");
           expect(find(await read("維修"),"左子組立").child.quantity).toBe("4");expect(find(await read("維修"),"右子組立").child.quantity).toBe("6");
-          await configuration.selectOption("標準");await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 EA",{exact:true}).waitFor();
+          await configuration.selectOption("標準");await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
           await page.locator(`[data-bom-key="${left.child.rowKey}"] [data-select]`).click();
           expect(await page.getByRole("textbox",{name:"用量",exact:true}).inputValue()).toBe("3");
           const latest=await read("標準");
@@ -810,4 +880,221 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       await fs.writeFile(path.join(evidence,"receipt.json"),JSON.stringify({...receipt,scope:"typed CAD result fixture over real archive manifest; actual worker completion, PostgreSQL projection and BOM UI GET/PATCH; fixture Principal admission; no native geometry claim"},null,2)+"\n",{flag:"wx"});
     } finally {state.realWorkRepo=false;}
   },60000);
+  it("adopts an authorized saved research draft into immutable package bytes and rejects stale or denied references", async () => {
+    const { installDev129SubmitFixture } = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/lib/dev129-submit-postgres-fixture.mjs")).href);
+    await installDev129SubmitFixture(state.client, "reference");
+    await installDev129SubmitFixture(state.client, "child");
+    await state.client.execute("ALTER TABLE drawings ADD COLUMN IF NOT EXISTS lifecycle_state text DEFAULT 'building'");
+    state.realWorkRepo = true;
+    try {
+      const base = "/api/pdm/drawing-revision-works/reference-work/assembly-packages";
+      const req = (method = "GET", suffix = "", body?: unknown, key = "") => request(method, "http://localhost" + base + suffix,
+        body === undefined ? undefined : JSON.stringify(body), { "content-type": "application/json", "Idempotency-Key": key });
+      const nativeInput = process.env.DEV129_REFERENCE_NATIVE_INPUT;
+      const nativeReceipt = nativeInput ? JSON.parse(await fs.readFile(path.join(nativeInput, "receipt.json"), "utf8")) : null;
+      const configuration = nativeReceipt?.configuration ?? "Default";
+      const original = nativeInput ? await fs.readFile(path.join(nativeInput, "missing.zip")) : zip("reference main");
+      const started = await service().start("fixture", req(), "reference-work", { fileName: "reference.zip", byteSize: original.length }, "reference-original");
+      const id = started.data!.packageId;
+      await service().content("fixture", req(), "reference-work", id, `bytes 0-${original.length - 1}/${original.length}`, original);
+      await service().finalize("fixture", req(), "reference-work", id);
+      const pkg = (await readAssemblyPackage(state.client, "company", id))!;
+      const manifest = assemblyJson<ReferenceManifest>(pkg.manifest_json, null!);
+      const fixtureRaw = { occurrenceKey: "missing-child", parentKey: pkg.main_entry_key, entryKey: null, reference: "Child.SLDPRT", configuration: "Default", quantity: "1", unit: "EA", disposition: "material" };
+      const fixtureResult = { version: 1, parserVersion: "solidworks-document-manager.assembly.v3", status: "blocked", mainEntryKey: pkg.main_entry_key,
+        mainCandidates: [pkg.main_entry_key], configurationNames: ["Default"], configurations: [{ name: "Default",
+          references: { status: "blocked", issues: [{ parentKey: pkg.main_entry_key, reference: fixtureRaw.reference, code: "assembly_reference_missing" }] },
+          structure: { rows: [fixtureRaw], externalReferences: [] }, bom: { rows: [{ ...fixtureRaw, rowKey: fixtureRaw.occurrenceKey }] } }] };
+      const dispatchNative = async (incoming: Request) => {
+        const pathname = new URL(incoming.url).pathname;
+        let routePath: string, values: Record<string, string>;
+        if (pathname.startsWith("/api/assembly-analysis-jobs/")) {
+          const suffix = pathname.slice("/api/assembly-analysis-jobs/".length).split("/");
+          routePath = suffix[0] === "claim" ? "src/app/api/assembly-analysis-jobs/claim/route.ts" : `src/app/api/assembly-analysis-jobs/[jobId]/${suffix[1]}/route.ts`; values = { jobId: suffix[0] };
+        } else if (pathname.startsWith("/api/windows-service/jobs/assembly_analysis/")) {
+          routePath = "src/app/api/windows-service/jobs/[kind]/[jobId]/route.ts"; values = { kind: "assembly_analysis", jobId: pathname.split("/").at(-1)! };
+        } else return new Response(null, { status: 404 });
+        const handlers = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(routePath)).href);
+        return handlers[incoming.method](incoming, { params: Promise.resolve(values) });
+      };
+      let runNative: ((archivePath: string, label: string) => Promise<unknown>) | null = null;
+      const evidence = path.resolve(process.env.DEV129_REFERENCE_OUTPUT ?? "output/qa/dev129-reference-" + Date.now());
+      await fs.mkdir(evidence, { recursive: true });
+      if (nativeInput) {
+        const tools = path.join(process.env.PDM_DATA_DIR!, "reference-native-tools"); await fs.mkdir(tools, { recursive: true });
+        const reader = path.join(tools, "AipdmAssemblyAnalyzer.exe");
+        execFileSync("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", ["/nologo", "/platform:x64", "/target:exe", "/out:" + reader,
+          "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Security.dll", "/reference:System.Web.Extensions.dll",
+          path.resolve("windows-service/tools/SolidWorksDocumentManagerRuntime.cs"), path.resolve("windows-service/tools/AipdmAssemblyAnalyzer.cs")], { windowsHide: true, stdio: "pipe" });
+        const { verifyAssemblyLiveWorker } = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/qc-dev129-assembly-live-worker.mjs")).href);
+        const keyReader = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(".tmp/dev131-pilot/local-fixture-key.mjs")).href);
+        const actor = { id: "test-device:instance", companyId: "company", ownerPrincipalId: "principal" };
+        runNative = (archivePath, label) => verifyAssemblyLiveWorker({ archivePath, extractorPath: reader, dispatch: dispatchNative,
+          workerId: actor.id, readDocumentManagerKey: keyReader.readAuthorizedDocumentManagerKey,
+          onDeviceCredential: (token: string, workerId: string) => { state.deviceToken = token; state.workerId = workerId; },
+          validateKeyLease: async (incoming: Request, jobId: string) => verifyAssemblyLease(actor, jobId, readAssemblyLease(incoming)), outputDirectory: path.join(evidence, label) });
+        await runNative(path.join(nativeInput, "missing.zip"), "missing-worker");
+      } else {
+        await state.client.execute("UPDATE drawing_assembly_packages SET configurations_json='[\"Default\"]' WHERE id=:id", { id });
+        await state.client.execute("UPDATE drawing_assembly_analysis SET status='blocked',result_json=:result,raw_result_json=:result WHERE package_id=:id", { id, result: JSON.stringify(fixtureResult) });
+      }
+      let current = (await service().bom("fixture", req(), "reference-work", id, configuration)).data;
+      let correctedEntry: string | null = null;
+      if (nativeInput) {
+        await state.client.execute("INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES('reference-mother','company','REF-P01','Draft')");
+        current = (await service().bom("fixture", req(), "reference-work", id, configuration, {
+          rowKey: "$mother", partId: "reference-mother", selectionVersion: current.selectionVersion, draftVersion: current.draftVersion })).data;
+        const editableRow = current.rows.find(row => row.entryKey && row.quantity !== null && row.disposition !== "excluded");
+        expect(editableRow).toBeTruthy(); correctedEntry = editableRow!.entryKey;
+        current = (await service().bom("fixture", req(), "reference-work", id, configuration, {
+          rowKey: editableRow!.rowKey, quantity: "7", selectionVersion: current.selectionVersion, draftVersion: current.draftVersion })).data;
+      }
+      const raw = current.structure!.rows.find(row => !row.entryKey && /\.sldprt$/iu.test(String(row.reference??"")))!;
+      expect(raw).toBeTruthy();
+      const fileName = String(raw.reference).split(/[\\/]/u).at(-1)!;
+      const targetPath = nativeReceipt?.missingReference ?? "Assembly/Child.SLDPRT";
+      const sourceBytes = nativeInput ? await fs.readFile(path.join(nativeInput, "source-entry.bin")) : Buffer.from("saved draft child A");
+      const source = await createFileStorageService().putObject({ key: "reference-child-A.sldprt", bytes: sourceBytes });
+      for (const sql of [`INSERT INTO file_assets(id,storage_provider,original_path,storage_key,file_name,file_ext,file_size,content_hash,linked_entity_type,linked_entity_id,document_category)
+        VALUES('reference-child-A','local_repository',:filePath,:storageKey,:fileName,'sldprt',:size,:hash,'drawing_revision','child-revision','cad_3d')`,
+        `INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,is_primary,sort_order)
+        VALUES('reference-child-binding','company','child-revision','reference-child-A','cad_3d',1,0)`,
+        `INSERT INTO drawing_revision_work_files VALUES('child-work','reference-child-binding',0,:hash)`]) await state.client.execute(sql,
+        { filePath: source.localPath, storageKey: source.key, size: sourceBytes.length, hash: source.sha256, fileName });
+      // A same-name foreign binding must not appear or be accepted, even when
+      // its immutable bytes happen to be deduplicated with our own file.
+      await state.client.execute(`INSERT INTO drawings(id,company_id,drawing_number) VALUES('reference-foreign-drawing','other','FOREIGN-M01');
+        INSERT INTO drawing_revisions(id,company_id,drawing_id,revision) VALUES('reference-foreign-revision','other','reference-foreign-drawing','0.1');
+        INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role)
+        VALUES('reference-foreign-binding','other','reference-foreign-revision','reference-child-A','cad_3d')`);
+      const params = { params: Promise.resolve({ workId: "reference-work", id }) };
+      const lookup = { action: "reference-candidates", selectionVersion: String(current.selectionVersion), configuration, rowKey: raw.occurrenceKey, query: fileName };
+      const find = () => packageGET(req("GET", "/" + id + "?" + new URLSearchParams(lookup)), params);
+      const response = await find(); expect(response.status).toBe(200);
+      const candidates = (await response.json()).data;
+      expect(candidates).toHaveLength(1); expect(candidates[0]).toMatchObject({ assetId: "reference-child-A", revision: "0.1", lifecycleState: "preparing" });
+      expect(candidates[0]).not.toHaveProperty("storage_key");
+      await state.client.execute(`INSERT INTO drawing_revisions(id,company_id,drawing_id,revision)
+        SELECT 'reference-page-'||i,'company','child-drawing','0.'||(9000+i) FROM generate_series(1,42) AS i;
+        INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role)
+        SELECT 'reference-page-binding-'||i,'company','reference-page-'||i,'reference-child-A','cad_3d' FROM generate_series(1,42) AS i`);
+      const pageOne = await (await find()).json();
+      expect(pageOne.data).toHaveLength(40); expect(pageOne.nextCursor).toBeTruthy();
+      const pageTwo = await (await packageGET(req("GET", "/" + id + "?" + new URLSearchParams({ ...lookup, cursor: pageOne.nextCursor })), params)).json();
+      expect(new Set([...pageOne.data, ...pageTwo.data].map(value => value.bindingId)).size).toBe(43);
+      expect(pageTwo.nextCursor).toBeNull();
+      await state.client.execute("DELETE FROM drawing_revision_files WHERE id LIKE 'reference-page-binding-%'; DELETE FROM drawing_revisions WHERE id LIKE 'reference-page-%'");
+      state.bytes = false; expect((await find()).status).toBe(403); state.bytes = true;
+      const proposal = { action: "adopt-reference", selectionVersion: current.selectionVersion, draftVersion: current.draftVersion, configuration, rowKey: raw.occurrenceKey,
+        bindingId: candidates[0].bindingId, assetId: candidates[0].assetId, contentHash: candidates[0].contentHash };
+      let adoptionKey = "reference-adopt";
+      const adopt = (body = proposal, key = adoptionKey) => packagePATCH(req("PATCH", "/" + id, body, key), params);
+      expect((await adopt({ ...proposal, selectionVersion: current.selectionVersion + 1 }, "reference-stale")).status).toBe(409);
+      expect((await adopt({ ...proposal, draftVersion: current.draftVersion + 1 }, "reference-stale-edit")).status).toBe(409);
+      expect((await adopt({ ...proposal, contentHash: "0".repeat(64) }, "reference-changed")).status).toBe(409);
+      expect((await adopt({ ...proposal, bindingId: "reference-foreign-binding" }, "reference-foreign")).status).toBe(409);
+      await state.client.execute("UPDATE drawing_revision_files SET removed_at=CURRENT_TIMESTAMP WHERE id='reference-child-binding'");
+      expect((await adopt(proposal, "reference-unavailable")).status).toBe(409);
+      await state.client.execute("UPDATE drawing_revision_files SET removed_at=NULL WHERE id='reference-child-binding'");
+      state.updateAllowed = false; expect((await adopt()).status).toBe(403); state.updateAllowed = true;
+      let nextId = "";
+      const dispatch = async (incoming: Request) => {
+        const suffix = new URL(incoming.url).pathname.slice(base.length).split("/").filter(Boolean);
+        const file = suffix.length === 1 ? "[id]/route" : `[id]/${suffix[1]}/route`;
+        const handlers = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(`src/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/${file}.ts`)).href);
+        const response: Response = await handlers[incoming.method](incoming, { params: Promise.resolve({ workId: "reference-work", id: suffix[0] }) });
+        if (incoming.method === "PATCH" && response.ok) {
+          adoptionKey = incoming.headers.get("idempotency-key")!;
+          nextId = (await response.clone().json()).data.packageId;
+          const stored = (await readAssemblyPackage(state.client, "company", nextId))!;
+          const imported = assemblyJson<ReferenceManifest>(stored.manifest_json, null!).entries.find(entry => entry.relativePath === targetPath)!;
+          // Typed parser fixture for the browser/transaction lane. The native
+          // CAD lane below uses the actual reader against the same fixed bytes.
+          const completed = { ...fixtureResult, status: "complete", configurations: [{ ...fixtureResult.configurations[0],
+            references: { status: "passed", issues: [] }, structure: { rows: [{ ...raw, entryKey: imported.entryKey }], externalReferences: [] },
+            bom: { rows: [{ ...raw, rowKey: raw.occurrenceKey, entryKey: imported.entryKey }] } }] };
+          if (runNative) {
+            const receivedPath = path.join(process.env.PDM_REPOSITORY_DIR!, "reference-repaired.zip");
+            await fs.writeFile(receivedPath, Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer()));
+            await runNative(receivedPath, "repaired-worker");
+          } else {
+            await state.client.execute("UPDATE drawing_assembly_analysis SET status='complete',result_json=:result,raw_result_json=:result,result_digest='reference-fixture' WHERE package_id=:id", { id: nextId, result: JSON.stringify(completed) });
+            await bindAssemblyPackageMain({ client: state.client, companyId: "company", packageId: nextId, selectionVersion: 1, mainEntryKey: stored.main_entry_key! });
+          }
+        }
+        return response;
+      };
+      const archivePath = path.join(process.env.PDM_REPOSITORY_DIR!, "reference-browser-source.zip");
+      await fs.writeFile(archivePath, original);
+      const { verifyAssemblyPackageBrowser } = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/qc-dev129-assembly-browser.mjs")).href);
+      const browser = await verifyAssemblyPackageBrowser(dispatch, archivePath, { workId: "reference-work", referenceWorkspace: { packageId: id, configuration,
+        verify: async ({ page }: { page: import("playwright").Page }) => {
+          await page.setViewportSize({ width: 1242, height: 678 });
+          await page.getByRole("button", { name: "圖檔結構", exact: true }).click();
+          await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
+          await page.getByRole("button", { name: "從 PDM 補入", exact: true }).click();
+          const radio = page.getByRole("radio").first(); await radio.waitFor(); await radio.check();
+          await page.screenshot({ path: path.join(evidence, "select-draft.png"), fullPage: true });
+          const applying = page.waitForResponse(response => response.request().method() === "PATCH");
+          await page.getByRole("button", { name: "確認採用此版本", exact: true }).click();
+          expect((await applying).status()).toBe(200);
+          await page.waitForURL(url => url.searchParams.get("packageId") === nextId);
+          await page.getByRole("button", { name: "圖檔結構", exact: true }).click();
+          await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
+          await page.getByText("引用來源 CHILD-M01 · 0.1（固定採用時內容）", { exact: true }).waitFor();
+          expect(await page.getByText(/3D 必要參照 已齊/u).count()).toBe(0);
+          await page.locator("[data-bom-root]").waitFor();
+          await page.screenshot({ path: path.join(evidence, "fixed-source.png"), fullPage: true });
+          const download = await page.request.get(new URL(base + "/" + nextId + "/download", page.url()).toString());
+          expect(download.status()).toBe(200);
+          return { confirmedDraft: true, sourceShown: true, downloadedSha256: crypto.createHash("sha256").update(await download.body()).digest("hex") };
+        } } });
+      expect(nextId).not.toBe(id);
+      const next = (await readAssemblyPackage(state.client, "company", nextId))!;
+      if (nativeInput) {
+        const preserved = (await service().bom("fixture", req(), "reference-work", nextId, configuration)).data;
+        expect(preserved.parentPart?.partId).toBe("reference-mother");
+        expect(preserved.rows.find(row => row.entryKey === correctedEntry)?.quantity).toBe("7");
+      }
+      expect(next.main_entry_key).toBe(pkg.main_entry_key); expect(next.configurations_json).toBe(JSON.stringify([configuration]));
+      expect((await state.client.queryOne<{ status: string }>("SELECT status FROM drawing_assembly_analysis WHERE package_id=:id", { id: nextId }))?.status).toBe("complete");
+      const downloaded = Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer());
+      const sourceOf = (bytes: Buffer) => ({ byteSize: bytes.length, readRange: async (start: number, end: number) => bytes.subarray(start, end),
+        stream: async function* (start = 0, end = bytes.length) { yield bytes.subarray(start, end); } });
+      const nextManifest = await validateAssemblyArchive(sourceOf(downloaded));
+      const imported = nextManifest.entries.find(entry => entry.relativePath === targetPath)!;
+      expect(await extractAssemblyArchiveEntry(sourceOf(downloaded), nextManifest, imported.entryKey, sourceBytes.length)).toEqual(sourceBytes);
+      expect(nextManifest.entries.find(entry => entry.entryKey === pkg.main_entry_key)?.sha256).toBe(manifest.entries.find(entry=>entry.entryKey===pkg.main_entry_key)?.sha256);
+      expect(assemblyJson<ReferenceManifest>(next.manifest_json, null!).referenceImports?.[0]).toMatchObject({ assetId: "reference-child-A", lifecycleState: "preparing", contentHash: source.sha256 });
+      expectSameArchive(Buffer.from(await (await service().download("fixture", req(), "reference-work", id)).arrayBuffer()), original);
+      await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('reference-review','company','drawing_revision','drawing','reference-drawing','reference-work',NULL,'reviewer','cycle','{}','reference-review-hash','pending',1)`);
+      const work = (await state.client.queryOne<DrawingWorkRow>("SELECT * FROM drawing_revision_works WHERE id='reference-work'"))!;
+      work.revision_id = "reference-revision";
+      await state.client.transaction(tx => freezeAssemblyReview(tx, work, "reference-review"));
+      const snapshot = await readAssemblyReviewSnapshot(state.client, "company", "reference-review");
+      expect(snapshot?.referenceImports?.[0].contentHash).toBe(source.sha256);
+      await state.client.execute("UPDATE drawing_revision_files SET removed_at=CURRENT_TIMESTAMP WHERE id='reference-child-binding'; DELETE FROM drawing_revision_work_files WHERE file_binding_id='reference-child-binding'");
+      const replacement = await createFileStorageService().putObject({ key: "reference-child-B.sldprt", bytes: Buffer.from("later draft child B") });
+      for (const sql of [`INSERT INTO file_assets(id,storage_provider,original_path,storage_key,file_name,file_ext,file_size,content_hash,document_category)
+        VALUES('reference-child-B','local_repository',:filePath,:storageKey,'Child.SLDPRT','sldprt',:size,:hash,'cad_3d')`,
+        `INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,is_primary,sort_order)
+        VALUES('reference-child-new-binding','company','child-revision','reference-child-B','cad_3d',1,0)`,
+        `INSERT INTO drawing_revision_work_files VALUES('child-work','reference-child-new-binding',0,:hash)`]) await state.client.execute(sql,
+        { filePath: replacement.localPath, storageKey: replacement.key, size: replacement.bytes, hash: replacement.sha256 });
+      expectSameArchive(Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer()), downloaded);
+      expect((await (await adopt()).json()).data.packageId).toBe(nextId);
+      expect((await state.client.queryOne<{ lifecycle_state: string }>("SELECT lifecycle_state FROM drawing_revisions WHERE id='child-revision'"))?.lifecycle_state).toBe("preparing");
+      expect((await state.client.queryOne<{ lifecycle_state: string }>("SELECT lifecycle_state FROM drawing_revisions WHERE id='reference-revision'"))?.lifecycle_state).toBe("preparing");
+      const frozen = await state.client.transaction(tx => assemblyFrozenResponse(tx, verified, snapshot!, "download", ""), { readOnly: true });
+      expectSameArchive(Buffer.from(await (await frozen()).arrayBuffer()), downloaded);
+      await fs.writeFile(path.join(evidence, "receipt.json"), JSON.stringify({ browser, originalRetained: true, draftReplacementRetainsBytes: true,
+        frozenDownloadRetainsBytes: true, staleSelectionRejected: true, staleDraftRejected: true, deniedReadRejected: true, deniedWriteRejected: true,
+        adoptionReplaySamePackage: true, adoptedContentHash: source.sha256,
+        foreignCandidateRejected: true, unavailableCandidateRejected: true,
+        all43CandidateVersionsReachable: true,
+        ...(nativeInput ? { manualQuantityRetained: true, motherPartRetained: true } : {}),
+        scope: nativeInput ? "actual native CAD and installed Windows worker before/after adoption; actual routes, fixed storage, isolated PostgreSQL, headless Edge; fixture Principal/device admission"
+          : "actual routes, fixed storage, isolated PostgreSQL, headless Edge; typed CAD result fixture; no native geometry claim" }, null, 2) + "\n", { flag: "wx" });
+    } finally { state.realWorkRepo = false; }
+  }, 60000);
 });

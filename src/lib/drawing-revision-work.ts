@@ -179,7 +179,7 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
     }
   }
   const adapters = selected ? await client.query<{
-    source_id: string; adapter_code: string; status: string; diagnostics_json: unknown; completed_at: string;
+    source_id: string; adapter_code: string; status: string; diagnostics_json: unknown; completed_at: string | Date | null;
   }>(
     `SELECT source_id, adapter_code, status, diagnostics_json, completed_at
        FROM drawing_recognition_adapter_results
@@ -197,7 +197,8 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
     errorCode: selected?.error_code ?? null,
     errorSummary: selected?.error_summary ?? null,
     sourceAssetIds: expected,
-    adapters,
+    adapters: adapters.map(adapter => ({ ...adapter,
+      completed_at: adapter.completed_at instanceof Date ? adapter.completed_at.toISOString() : adapter.completed_at })),
     pdf: { provided: input.hasPdf, adapterStatus: !input.hasPdf ? "not_applicable" : pdfAdapter?.status ?? (selected ? "pending" : "not_started") }
   };
 }

@@ -30,6 +30,7 @@ const LOCAL_DATA_REFRESH = [
 // These files select and verify the shared daily controller or the retained
 // loopback-only development profile. They never enter a production image.
 const LOCAL_RUNTIME = [
+  /^scripts\/local-sandbox-client(?:\.test)?\.mjs$/u,
   /^scripts\/(?:install-local-parser-schema|local-parser)\.mjs$/u,
   /^scripts\/dev021-local-data-service\.mjs$/u,
   /^tools\/local-dev\/jenfu-local-data-service-1\.0\.1\.tgz$/u,
@@ -119,6 +120,8 @@ const PREVIEW = [
 ]
 
 const RECOGNITION = [
+  /^config\/drawing-ocr-field-priorities\.json$/u,
+  /^scripts\/qc-dev-105-contract\.mjs$/u,
   /^src\/.*(?:recognition|ocr|tesseract)/u,
   /^scripts\/.*(?:recognition|ocr|tesseract)/u,
   /^scripts\/qc-dev-110-browser-real\.mjs$/u,
@@ -141,7 +144,11 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^config\/drawing-ocr-field-priorities\.json$/u,
+  /^scripts\/qc-dev-082-browser\.mjs$/u,
+  /^scripts\/qc-dev-105-contract\.mjs$/u,
   /^scripts\/qc-dev129-bom-(?:workspace|native)\.mjs$/u,
+  /^scripts\/qc-dev129-reference-native\.mjs$/u,
   /^scripts\/dev129-bom-quantity-fixture\.cs$/u,
   /^scripts\/dev021-integration\/(?:pdm-call-trace|pdm-window|function-counts|window-matrix|audit-upstream-coverage|safe-window-error(?:\.node-test)?)\.mjs$/u,
   /^scripts\/dev021-integration\/synthetic-http-(?:session(?:\.node-test)?|window)\.mjs$/u,

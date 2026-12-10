@@ -1,7 +1,7 @@
-- **2026-12-08 / DEV-121 與 OrgMaster DEV-057 共用資格**：新增 PDM 113 最小帳號生命週期契約，Principal account reader 與 OrgMaster 共用有效判定；保留原帳號／UUID／權限／資料。OrgMaster 090 依賴本契約，必須先完成 PDM owner migration 與 consumer 發布。來源與隔離證據見[現行開發契約](specs/DEV-121-target-authorization-boundary.md)；required CI 與正式帳戶讀回尚待確認，未正式發布。
-
 
 - 2026-11-25 Platform DEV-015 consumer source candidate：[SSO 拒絕／取消返回及原目的頁恢復](specs/DEV-013-ai-pdm-sso-consumer.md#dev015-sso-error-return)。68 focused tests／app typecheck／isolated build PASS（限制見契約）；留獨立 worktree 給 Platform 整鏈，未發布。
+
+- 2026-12-09 JENFU/DEV-021：本 App `dev:local` 缺省改原生 solo，明示僅 solo／joint；BAT 明示 solo，stop／status 使用本 checkout 私有 owner 通道與原 IPC／lease 收尾。公開入口拒絕 legacy flags，內部舊控制器暫留給主控退役既有 runtime。本輪 RD 自查：入口／原生 lifecycle 9/9、保留 engineering caller 1/1 PASS（TEMP 假 child／隨機 port，含 shutdown 等待與 cleanup 失敗非成功）。首輪 fake socket 收尾等待已修正並重跑，未操作日常 runtime。來源與隔離測試不代替日常 live 切換／登入驗收；日常 runtime 與資料由主控保留。另已逐段修正README快速啟動與owner文件中的1001登入、背景關窗、舊預設埠／控制器及不存在別名指示；`owner-running`僅為程序狀態，HTTP模式與登入readiness由主控live驗證。本輪未改native auth或啟停runtime。詳 [README 本機入口](../README.md)。
 
 <a id="pdm-session-revocation"></a>
 
@@ -2060,7 +2060,10 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 <a id="dev-129-assembly-package-cad-bom-draft"></a>
 
-- ◐ DEV-129 [交付點] [RD 實作完成／正式發布未執行] 組立包上傳與自動 BOM 草稿
+- ◐ DEV-129 [交付點] [雙檢視與固定版本引用 RD 完成／正式發布未執行] 組立包上傳與自動 BOM 草稿
+  - 2026-12-10 [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection) 首版 RD 開發與本機自查完成。唯一有效製造關聯可在樹根一鍵採用，候選附品名。6A 允許人工選有效且有權查看的既有料號。39 個不同聚焦／授權案例、隔離 PostgreSQL／Edge 11 案、型別、lint、DB 邊界及隔離建置通過；6 個原生或專用模式案例本輪未執行，依既有來源證據引用。1021 A0054 樹根建議已唯讀查核。測試環境與建置暫存已清理、容量預留已釋放。成果保留於本機既有未提交工作樹。
+  - 2026-12-09 引導決策 3A／4B／5A 已實作：首版 BOM 不人工改掛父件；缺檔可確認採用同公司有權查看／下載的既有確切 CAD 版本，包含未核准研發草稿。固定採用時內容，產生新來源後重驗，不隨後續修改或進版變動。A0054 的原生 Windows worker／隔離 PostgreSQL／Edge／凍結下載完整流程通過，母件與人工用量保留；UJoint 補回子組立仍缺後代時維持 blocked。43 版本分頁及權限／版本衝突拒絕已驗。聚焦 88 案、PostgreSQL／Edge 預設 11 案、型別、lint、DB 邊界與隔離建置通過；詳見[固定版本引用實作與 V6 證據](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#fixed-reference-validation)。保留所有既有未提交修改；未執行正式發布。
+  - 2026-12-09 雙檢視 RD 已實作：[圖檔結構與用料 BOM 草稿](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view)。reader v3 保存原始父子與幾何參照，圖號入口預設核檔、BOM 入口預設用料；候選料號需採用，母件指定與人工修改保留在組態草稿。V1–V5 的原生提升／缺檔、11 實例完整上傳／worker／雙檢視、原生 2B 與隔離母件／快照已查核，層級及引用見規格。聚焦 56 案、原生接點 76 案、worker 14 案與 PostgreSQL／Edge 預設 10 案通過；正式發布依既有流程。
   - 後續開發任務：[獨立 BOM 工作台與組立工作圖](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md)。1A／2B 的共用草稿、緊湊樹、跨包用量比對、前值還原及唯讀已實作。1021 A0054 首屏、原生 CAD 2→人工3→新 CAD4、隔離 PostgreSQL 承接／還原與快照、worker、UI 送審及 11 節點真實巢狀 CAD 通過。實際領號往返、重送單筆、跨父件／組態／缺件／409／快取／唯讀 UI 查核通過；聚焦 169 案與 migration 112 接線 61 案、型別及資料庫邊界通過。僅提取任務來源至隔離分支；required CI／隔離建置與合併結果見 [PR #663](https://github.com/jedchang0308-jenfu/AI-PDM/pull/663)。正式發布與正式身分驗收未執行。
   - 目標為從同一圖號版次下載完整 SolidWorks 組立包，並從同一份來源自動產生指定組態的 BOM 草稿。2026-11-19 後續統一上傳入口，支援多檔／資料夾／ZIP；本次只接 1021 試用，1020 保持 main，未合併或正式部署。
   - 2026-11-19 已確認引導決策 1A、2C、3A、4A。正常交接只需上傳一次及下載一次，背景綁定 3D 主檔、檢查必要參照並產生 BOM 草稿，只提示需要處理的例外。

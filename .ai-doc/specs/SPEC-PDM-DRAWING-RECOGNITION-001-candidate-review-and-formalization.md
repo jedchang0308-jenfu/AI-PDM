@@ -1,5 +1,15 @@
 # SPEC-PDM-DRAWING-RECOGNITION-001 - 圖面／CAD 全項辨識候選、人工審核與正式化
 
+## 2026-12-09 智慧辨識精簡與可靠性修復
+
+- PDF 文字層與掃描 OCR 共用保守的標籤／值空間配對：限制距離、對齊及相鄰標籤邊界；模糊配對留白。保留明確同列原文，不靠材質字典判斷內容。空間推估的信心等級與精確文字讀取分開，策略版本為 `2026-12-09.1`。既有辨識證據不回寫；新規則於新批次／重新辨識生效。
+- 所有伺服器投影沿用同一草稿合併入口：同批次只保留真正人工修改值，未修改值跟隨新結果；common／exception 草稿保留。儲存成功或切換批次時才重設。舊 rowVersion 不覆蓋新投影。輪詢以前一次完成後再排下一次，避免重疊。
+- 共用欄位容器處理來源、定位與標題，涵蓋一般候選、帶入值、料號例外及關聯料號；跨適用範圍仍使用各自證據。有 PDF 座標時定位，無來源／無座標時清除舊定位，不虛構位置。
+- PDF 精簡狀態獨立於 CAD 是否完成：待處理顯示動畫、部分完成或失敗提供核對提示、可用時提供重新辨識；已有人工修改時保留修改，不允許重新辨識捨棄草稿。
+- RD 驗證：8 個聚焦測試檔共 61 項通過（配欄、人工值與例外值保留、未修改值更新、舊回應拒收、欄位定位與 2D 頁碼／矩形傳遞、無來源清除、PDF 狀態／重試、既有移交規劃及證據邊界）。使用合成文字／掃描座標及 jsdom 互動；不是原始 PDF 或正式資料驗收。原圖 1021 端到端查證未執行：2026-12-09 唯讀連線回覆 `ECONNREFUSED`。
+
+> 2026-12-02 圖版辨識資料歸屬修訂：精確圖號與版次是原文的保存及查閱入口。零料號亦可顯示原文，多組態保留各自來源，後續人工選值帶入料號工作。開發與驗收依 [DEV-132 §6.2.1](DEV-132-rd-part-number-batch-formal-release.md#revision-recognition-part-values)。
+
 > 2026-12-02 **DEV-132 已同意 UI 目標修訂（尚未實作／啟用）**：[定案 UI](DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)及該文件第 6.2 節規定料號唯一 exact 匹配到可操作的既有 identity 時，直接帶入關聯工作草稿；人工修正與矩陣即時雙向同步，不另按連結確認。只替換目前列，原證據保留；不自動建立 identity、不直接改寫正式屬性。server relation owner、範圍與版本重驗維持；其他辨識值仍沿用原人工核對與屬性 handoff。本註不改寫下方歷史完成紀錄。
 
 Status: DEV-082 RD Implemented / Local QA-QC Complete / OCR-082-001..044 PASS；DEV-107 RD Implemented Locally / Human Confirmed / Local QA-QC Complete 38/38 PASS / Production Release Gated；DEV-110 RD Implemented Locally / Human Confirmed / Full QC Passed 60/60 / Production Release Gated

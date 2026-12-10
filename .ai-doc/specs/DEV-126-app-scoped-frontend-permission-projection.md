@@ -107,7 +107,7 @@ focused 入口與 IPC 回歸涵蓋兩模式、無關／重複訊息、父斷線�
 
 工作樹為 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
 
-正常命令為 `npm run local:host`，整合由同一工作樹執行 `npm run local:host -- --integrated`。兩者要求環境中的 `PDM_LOCAL_HOST_BINDING` 指向私有絕對 JSON。預設 origin 分別為 1021、1020，隔離驗收可在 binding 的 origins 明確綁定其他 loopback 埠。程序只啟目前 App。舊 `dev:local` 保留原控制器入口。
+現行正常命令為 `npm run dev:local`（預設 solo／1021）或 `npm run dev:local -- joint`（整合／1020）。兩模式讀取本工作樹私有 `.local-host.local.json`；`PDM_LOCAL_HOST_BINDING` 可指定私有絕對 JSON，隔離驗收可明示其他 loopback origins。solo 在本 App 選測試人物登入，joint 才接 Platform 1000。程序只啟目前 App；stop／status 用同一公開入口、明示相同模式，沿 App owner IPC／lease 收尾。`local:host` 是保留的底層工程入口，直接執行時不屬新版 managed owner。既存舊控制器只供原 runtime 退役，不再是 `dev:local` fallback。
 
 私有 binding v1 包含 `version:1`、`databaseUrl`（本機低權限 runtime）、`dataDirectory`、`repositoryDirectory`、`origins:{standalone,integrated}`、`sessionKeys:{standalone,integrated}`（各自至少 32-byte base64url）、`platformOrigin` 與該 client 專用 `callerToken`。資料服務由 `dataServiceCli` 指向自有安裝工具的 cli.mjs，`dataServiceBinding` 指向 Platform §7.1 的 binding。啟動及停止分別 acquire/release 同 consumer 及 lease。外部管理 PG 可明式設 `dataServiceMode:"external"` 省略工具，啟停由外部管理者負責。
 
@@ -156,9 +156,9 @@ AI-PDM 目前至少六個 consumer 直接呼叫 /api/numbering/permissions：
 
 其中 create action 使用 cache: no-store 並在 mount 時顯示「確認權限中…」。Root layout 雖持有 SidebarNav，page action／workbench 仍各自 fetch，因此換頁會重複等待，並可能把 dependency unavailable 誤投影成 action 消失。
 
-本任務交付：
+前階段整合切片交付（本節 1020／12020 為 joint／隔離整合來源，非現行 solo 缺省）：
 
-1. 預設 http://localhost:1020、可由本 session 覆寫為 http://localhost:12020 的 task-owned local runtime。
+1. 整合 http://localhost:1020、可由該驗收 session 覆寫為 http://localhost:12020 的 task-owned local runtime。
 2. 沿用 jenfu.sso-handoff.v2 的 Platform SSO callback與 AI-PDM app-local session。
 3. Root app shell 唯一 PdmPermissionProvider；六個 consumer 不再 direct fetch 同一 projection。
 4. Loading、ready、unauthenticated、unavailable 分流；route change 無重取、無反覆「確認權限中…」。
@@ -172,7 +172,7 @@ AI-PDM 目前至少六個 consumer 直接呼叫 /api/numbering/permissions：
 - 六個已知 consumer 改接；實作時再以 rg 確認沒有新 direct consumer。
 - Permission endpoint 的最小 versioned response contract，不改 permission evaluator 或 catalog ownership。
 - Logout、換帳號、Principal/session stale、App permission mutation 及 server 403 的 snapshot invalidation。
-- 1020 default／12020 override local entrypoint、SSO config contract、focused tests 與三頁 permission-provider browser acceptance；真實 SSO browser journey deferred。
+- joint 1020／隔離整合12020 的 SSO config contract、focused tests 與三頁 permission-provider browser acceptance；原驗收時點的真實 SSO browser journey deferred，不代表現行 solo 必須走中央。
 
 ### Out of scope
 
@@ -266,7 +266,7 @@ JENFU_SSO_IMPERSONATE_SERVICE_ACCOUNT=<ai-pdm-nonprod-service-account>
 
 所有可寫 local runtime 必須使用本 worktree 下 task-owned PDM_DATA_DIR／PDM_REPOSITORY_DIR。不得 seed、清理或修復 primary data，也不得干擾已安裝的 DEV-125 Windows service。
 
-npm run dev:local 預設 1020；既有 scripts/start-localhost-3000.ps1 在本切片保留相容入口名稱，但需支援 -Port 12020、-NoBrowser、-CheckOnly，且 PID／status／log filename 依實際 port。Underlying npm run dev:server 使用相同 port，不可 script 寫 1020 而 Next 仍開 3000。
+現行 `npm run dev:local` 預設 solo／1021；整合須 `npm run dev:local -- joint`（1020）。以下較早 12020 驗證只代表其指定隔離來源；`scripts/start-localhost-3000.ps1`、`dev:server` 及 TestAdmin 是保留工程入口，不是日常 dispatcher。現行 origin、mode 與私有綁定須相符，不依舊預設 3000／1020 或啟動順序推導。
 
 SSO callback 建立 AI-PDM local session 後，permission projection 不應依賴 Platform page 或 runtime 持續在線。
 
@@ -393,11 +393,13 @@ Principal 撤權依使用者明確決定 `DEFERRED / NOT_RUN`，不以 app-grant
 
 <a id="local-principal-quick-login"></a>
 
-## 13. 現行切片：Principal v2 quick login、v7九角色及隔離CRUD／reset（2026-10-29）
+## 13. 既有整合 sandbox：Principal v2 quick login、v7九角色及隔離CRUD／reset（2026-10-29）
 
 Native=`AIPDM/DEV-126#local-principal-quick-login`；來源=`JENFU/DEV-021#local-principal-sandbox`。共用session／版本join／local gate／發布A～J鏈由Platform DEV-021 spec §14維護；OrgMaster DEV-060供synthetic lifecycle fixture，FMS DEV-069獨立擁有財務capability。DEV-121既有已結案身分轉換不重開。
 
 ### 13.1 現況與實作責任
+
+本節保留中央 sandbox 的工程契約與歷史驗收分母；中央 issuer／generation／handoff 前置條件只適用其整合／隔離入口，不要求現行 native solo 啟動或登入中央。日常 solo／joint 操作依本文開頭與 README。
 
 2026-10-29來源盤點（歷史）：`local-quick-login-config.ts`只有Engineer、R&D Manager、Admin、Manufacturing、Procurement五個legacy demo帳號；`/api/auth/local-quick-login`呼叫`issueRegisteredLegacySessionCookieAsync`，且目前與`firebase_bff`互斥。這不符合本輪Principal v2目標。以下 2026-11-02 的 corrective slice 已取代這段歷史實作，但不改寫原始缺口證據。
 
@@ -485,14 +487,15 @@ OrgMaster同步相同版本定義，產生虛構任用；不同角色的permissi
 ```powershell
 npm run local:test-admin:plan
 npm run local:test-admin:install
-npm run dev:local:test-admin -- -SandboxRoot <隔離 sandbox 根目錄> -Port 12020
+powershell.exe -NoProfile -File scripts/start-localhost-3000.ps1 -TestAdmin -SandboxRoot <既有隔離 sandbox 絕對路徑> -Port 12020 -NoBrowser
 ```
 
-日常標準入口 `npm run dev:local` 已由 `scripts/start-local-daily.mjs` 交給相鄰 Platform 的固定背景控制器，使用其一次綁定的 `51870/jenfu_local_shared_daily`、資料與檔案庫路徑；獨立 PDM 與整組日常環境可並行，依啟動順序使用 1020／1021。用 `--status` 檢查、`--stop` 停止目前入口；Platform 的 `--stop-all` 完整關閉四系統、獨立 PDM 及共用 PostgreSQL，保留測試資料。固定路徑與生命週期沿 Platform DEV-021。
+日常標準入口現在為本 App `scripts/dev-local-entry.mjs`：預設 solo／1021，明示 joint／1020，經 `scripts/lib/dev-local-managed.mjs` 啟動 native host。兩模式讀取自己的私有 binding、沿既有共用業務資料與 lease，不再匯入相鄰 Platform source。前景終端機保持開啟；Ctrl+C 或同模式 `--stop` 透過原生 IPC 等待 Next 與 lease 收尾。既存背景控制器不受新控制通道接管，由原 owner 退役；Platform 全套清理由主控執行。
 
-既有選測器將精確的 `scripts/start-local-daily.mjs` 納入 `local-runtime`，由日常入口 QC 驗證其委派關係；未知相似腳本仍選 `FULL`。Cookie／Principal runtime 變更維持 authorization 與 application 檢查，package 與 planner 變更仍選各自責任，不因地端入口改動重跑未受影響的 infrastructure／DEV-101 審核包驗證。
+`--status` 的 `owner-running` 只表示程序存活，未實作 HTTP／登入 readiness。solo 的實際模式以 `/api/auth/mode` 的 `localHostStandalone:true`、`ssoHandoffEnabled:false` 核對，再沿原生人物登入、受保護讀取及登出撤銷驗證。較早日常控制器的選測／委派結果僅為該版工程證據，不作現行入口契約。現行 focused tests 為 `scripts/dev-local-entry.test.mjs` 與 `scripts/dev-local-managed.test.mjs`；其餘 authorization／application／release 選測責任沿原契約。
 
-原 `.local/AI_PDM/test-admin-1020` 遮罩快照另由 `npm run dev:local:retained-test-admin` 明確選用；下列固定 TestAdmin、`dev:local:check`、`dev:local:restart` 與資料保留規則只適用此保留模式。此模式仍核對已綁定的 PostgreSQL 18 資料目錄與 loopback listener，重啟沿用同一快照，不能當成共用日常資料來源。
+
+原 `.local/AI_PDM/test-admin-1020` 遮罩快照只屬歷史隔離工程模式，不能當成共用日常資料來源；上方直接 PowerShell 的 `-TestAdmin -SandboxRoot` 是目前保留的明示工程入口。舊 `dev:local:test-admin`／`dev:local:retained-test-admin`／`dev:local:check`／`dev:local:restart` npm 別名已不存在，不可照舊命令操作。此工程模式仍核對既有 profile 與專屬 PostgreSQL target，不得替換日常 runtime。
 
 埠必須與 profile origin 相符，可用 1020 或 12020；既有非本模式或非本工作樹程序不會被替換。安裝僅接受兩個固定 source，source hash 與本機 receipt 原子提交；未知結果先 fresh readback，不重放 DDL。登入頁顯示「以測試超級管理員登入」，不要求帳密或轉向 SSO。
 
@@ -504,9 +507,21 @@ npm run dev:local:test-admin -- -SandboxRoot <隔離 sandbox 根目錄> -Port 12
 
 沿 `JENFU/DEV-021#daily-local-test-binding`，由本次 Platform Codex session 主控四系統整合。AI-PDM 負責辨識原 1020 有效資料來源，及啟動後實際採用的 PostgreSQL、`PDM_DATA_DIR` 與 `PDM_REPOSITORY_DIR`。
 
-- 以 `scripts/start-localhost-3000.ps1` 的有效 env 和 sandbox profile 為檢查點。一般啟動有以該埠下的 data／repository 覆寫環境值的路徑，也存在現有 TestAdmin 入口。日常整合必須明式進入 sandbox 模式，直接驗證並使用一次綁定的 PostgreSQL、data 和 repository；子程序不得改用舊預設目錄或獨立 TestAdmin profile。各模式使用其已驗 target。
-- 日常資料根目錄固定為 `C:\VIBE CODING\.local\jenfu-shared-daily`。AI-PDM 的 PostgreSQL schema／runtime role 維持 owner 邊界，檔案固定在 `profile\data` 與 `profile\repository`。Platform 的一次綁定是日常路徑權威，各專案不再保存平行指標。DEV-128 仍行使既有來源／遮罩契約；本切片只使用許可的地端測試資料。
+- 現行以 `scripts/local-host.mjs` 解析的私有 binding 與 child 有效環境為檢查點，核對 mode、origin、PostgreSQL、data 和 repository。舊 `scripts/start-localhost-3000.ps1`／TestAdmin profile 只供保留工程模式，不作日常 fallback，也不因埠或啟動順序改變資料來源。
+- 日常資料根目錄固定為 `C:\VIBE CODING\.local\jenfu-shared-daily`。AI-PDM 的 PostgreSQL schema／runtime role 維持 owner 邊界，檔案固定在 `profile\data` 與 `profile\repository`。共用資料來源沿主控已驗綁定；App 私有 binding 保存已核對的同一 target 及各自模式設定，不在每次啟動重新推導或改寫。DEV-128 仍行使既有來源／遮罩契約；本切片只使用許可的地端測試資料。
 - 切換與後續重啟驗證使用標記的測試附件，從正常 SSO 上傳並重開讀回同一檔案，核對 `jenfu_local_shared_daily` 的 metadata、檔案內容與實際 repository 路徑。缺失／漂移的綁定應在寫入前停止。2026-11-16 在舊日常綁定取得的附件讀回結果保留為歷史證據；共用名稱切換後的實際版本與讀回結果由 `JENFU/DEV-021#daily-local-test-binding` 統一記錄。訪客 API 維持 `401`。
+
+## 日常地端請求精簡（2026-12-03）
+
+使用者決議：地端資料可拋棄；額外保護只保留防止影響正式資源，或驗證正式環境同等機制者。這不是取消 Session／權限驗證，也不變更正式環境。
+
+- 已登入的日常 sandbox 請求改用 `getLocalSandboxPrincipalRequestRuntime`：僅核對 development／非雲端環境、沒有正式登入設定、loopback request／mutation origin、已綁定的本機 PostgreSQL database／runtime role／實際 server address。這些是防止測試身分及操作誤入正式環境的邊界。
+- 從日常請求移除 OS listener 探查、測試樣本檔讀取及 hash、reset target／generation／fingerprint、Central registration binding readback 與每次 Platform introspection。Platform 暫時無法使用不再單獨阻擋已登入的日常操作。
+- 後續仍走與正式相同的 `withVerifiedJenfuPrincipalRequest`：簽章、期限、原生 Session 撤銷／帳號狀態、登入權限快照或既有授權判斷均保留；不因地端模式而直接授予權限。
+- 完整 loader 與跨系統 admission helper 留在初始登入、明確的合約測試及可繞過原生授權的 TestAdmin 專用入口；日常入口不以這些專項條件重複攔截每次請求。專項 helper PASS 不代表日常 API 仍逐次執行 Central introspection；只改動 sandbox Central 的狀態不再是日常 API 的撤權來源，撤權以 PDM 原生 Session 狀態為準。
+- 不停機、不切換日常資料來源、不修改資料或憑證、不新增模式開關。驗證以兩種 listener mode、缺少 fixture 仍可載入日常 runtime、錯誤 DB／role／非 loopback／正式環境拒絕，以及共用 Session allow／deny／撤權回歸為準。真人 UI 與正式環境驗收另記，不以替身測試宣稱完成。
+- 地端權限等待使用 server layout 判定的 development sandbox 布林值，不新增環境開關：10 秒後只顯示「載入較久，仍在處理」及取消入口，保留同一在途請求；3 分鐘為整體等待上限，包含暫時性 HTTP 失敗後的既有有限重試。到最終期限不再自動重送，須人工重新載入。取消、登出、換帳號與 policy store 更換均中止請求及計時器，晚到回覆不能恢復權限；未取得有效投影前不開放操作。正式環境保留原本等待策略，資料庫及 SQL／lock 逾時均不改。
+- 本次 1020 實機診斷仍為 `NOT_PASSED`：曾成功核發 Session，但 API／頁面持續逾時，搜尋未完成、看圖及 Platform 故障後的正向存取驗證阻塞；見 `output/playwright/local-sandbox-simplification/verification-summary.json`。等待介面修改不追認該次驗證為通過，也不宣稱已修復 API 停滯。
 
 <a id="daily-fluency-text-recovery"></a>
 

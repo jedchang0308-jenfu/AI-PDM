@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Web.Script.Serialization;
 
-// Test-only authoring of a copied CAD part. The product analyzer stays read-only.
+// Test-only authoring of copied CAD quantity and BOM display fixtures.
 internal static class Dev129BomQuantityFixture
 {
     [STAThread]
@@ -18,7 +18,8 @@ internal static class Dev129BomQuantityFixture
             if (args.Length != 2) throw new InvalidDataException();
             string root = Path.GetFullPath(args[0]).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string source = Path.GetFullPath(args[1]);
-            if (!source.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !source.EndsWith(".SLDPRT", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+            bool assembly = source.EndsWith(".SLDASM", StringComparison.OrdinalIgnoreCase);
+            if (!source.StartsWith(root, StringComparison.OrdinalIgnoreCase) || (!assembly && !source.EndsWith(".SLDPRT", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException();
             var input = new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(Console.In.ReadToEnd());
             stage="runtime";
             runtime = SolidWorksDocumentManagerRuntime.Load();
@@ -26,13 +27,15 @@ internal static class Dev129BomQuantityFixture
             input["key"] = null;
             int error;
             stage="open";
-            document = runtime.OpenDocument(app, source, 1, out error);
+            document = runtime.OpenDocument(app, source, assembly ? 2 : 1, out error);
             if (document == null || error != 0) throw new InvalidDataException();
             Type propertyType = Assembly.LoadFrom(runtime.InteropAssemblyPath).GetType("SolidWorks.Interop.swdocumentmgr.SwDmCustomInfoType", true);
             stage="document-properties";
-            Set(runtime, "ISwDMDocument", document, propertyType, "UNIT_OF_MEASURE", "BOM_QTY");
-            Set(runtime, "ISwDMDocument", document, propertyType, "BOM_QTY", input["quantity"]);
-            Set(runtime, "ISwDMDocument", document, propertyType, "Unit", "EA");
+            if (!assembly) {
+                Set(runtime, "ISwDMDocument", document, propertyType, "UNIT_OF_MEASURE", "BOM_QTY");
+                Set(runtime, "ISwDMDocument", document, propertyType, "BOM_QTY", input["quantity"]);
+                Set(runtime, "ISwDMDocument", document, propertyType, "Unit", "EA");
+            }
             stage="configuration";
             manager = runtime.GetConfigurationManager(document);
             Array names=runtime.GetConfigurationNames(manager,out error) as Array;
@@ -42,9 +45,15 @@ internal static class Dev129BomQuantityFixture
                 configuration=runtime.GetConfigurationByName(manager,Convert.ToString(name),out error);
                 if (configuration == null || error != 0) throw new InvalidDataException();
                 stage="configuration-properties";
-                Set(runtime, "ISwDMConfiguration", configuration, propertyType, "UNIT_OF_MEASURE", "BOM_QTY");
-                Set(runtime, "ISwDMConfiguration", configuration, propertyType, "BOM_QTY", input["quantity"]);
-                Set(runtime, "ISwDMConfiguration", configuration, propertyType, "Unit", "EA");
+                if (assembly) {
+                    int display = Int32.Parse(input["display"]);
+                    if (display < 0 || display > 2) throw new InvalidDataException();
+                    runtime.AssemblySetProperty("ISwDMConfiguration15", configuration, "ShowChildComponentsInBOM2", display);
+                } else {
+                    Set(runtime, "ISwDMConfiguration", configuration, propertyType, "UNIT_OF_MEASURE", "BOM_QTY");
+                    Set(runtime, "ISwDMConfiguration", configuration, propertyType, "BOM_QTY", input["quantity"]);
+                    Set(runtime, "ISwDMConfiguration", configuration, propertyType, "Unit", "EA");
+                }
                 SolidWorksDocumentManagerRuntime.Release(configuration);configuration=null;
             }
             stage="save";

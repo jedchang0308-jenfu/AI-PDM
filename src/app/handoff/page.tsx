@@ -95,8 +95,8 @@ export default function ManufacturingHandoffPage() {
           <p>每個料號只顯示最新已發布版本，集中發布包、檔案雜湊、核准者與發布時間。</p>
         </div>
         <div className="actions">
-          <Link className="secondary-button" href="/">
-            回工作台
+          <Link className="secondary-button" href="/numbering/search">
+            前往編號搜尋
           </Link>
           <a className="secondary-button" href="/api/handoff/export">
             <FileDown size={16} aria-hidden="true" />

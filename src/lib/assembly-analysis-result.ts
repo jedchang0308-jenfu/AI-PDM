@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { AssemblyArchiveManifest } from "./assembly-archive";
 import { isSupportedAssemblyParserVersion } from "./assembly-parser-version";
+import { validateAssemblyModelPreviews, type AssemblyModelPreview } from "./assembly-model-previews";
 
 export type AssemblyResultRow = {
   occurrenceKey: string; parentKey: string; entryKey: string | null; configuration: string;
@@ -8,12 +9,17 @@ export type AssemblyResultRow = {
   unit: string | null; disposition: string; [field: string]: unknown;
   componentName?:string;
 };
-type Issue = { code: string; parentKey: string; reference: string };
+export type AssemblyIssue = { code: string; parentKey: string; reference: string };
+export type AssemblyStructure = {
+  rows: AssemblyResultRow[];
+  externalReferences: { parentKey: string; parentConfiguration?:string; entryKey: string | null; reference: string; configuration: string }[];
+};
 export type AssemblyAnalysisResult = {
+  previews?: AssemblyModelPreview[];
   version: 1; parserVersion: string; status: "complete" | "needs_input" | "blocked";
   mainEntryKey: string | null; mainCandidates: string[]; configurationNames: string[]; diagnostic?: string;
-  configurations: { name: string; references: {status: "passed" | "blocked" | "unknown"; issues: Issue[]};
-    bom: {rows: AssemblyResultRow[]} }[];
+  configurations: { name: string; structure?: AssemblyStructure; references: {status: "passed" | "blocked" | "unknown"; issues: AssemblyIssue[]};
+    bom: {rows: AssemblyResultRow[]; issues?: AssemblyIssue[]} }[];
 };
 function invalid(): never { throw Object.assign(new Error("ASSEMBLY_RESULT_INVALID"), { status: 422 }); }
 function record(value: unknown): Record<string, unknown> {
@@ -32,6 +38,36 @@ function uniqueLabels(input: unknown, limit: number) {
   const values = list(input, limit).map(v => label(v));
   if (new Set(values).size !== values.length) invalid();
   return values;
+}
+function validateRows(input: unknown, entries: ReadonlySet<string>, main: string | null) {
+  const rows = list(input, 100_000).map(value => record(value));
+  const parents = new Map<string, string>();
+  for (const row of rows) {
+    const occurrence = label(row.occurrenceKey, 4096);
+    if (parents.has(occurrence) || occurrence === main) invalid();
+    parents.set(occurrence, label(row.parentKey, 4096));
+    label(row.configuration);label(row.disposition, 64);
+    if (row.entryKey !== null && !entries.has(label(row.entryKey))) invalid();
+    if (row.quantity !== null && !/^(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,12})?$/u.test(label(row.quantity, 40))) invalid();
+    if (typeof row.quantity === "string" && !/[1-9]/u.test(row.quantity)) invalid();
+    if (row.unit !== null) label(row.unit, 80);
+    for (const key of ["cadPartNumber", "drawingNumber"]) if (row[key] != null) label(row[key], 256);
+    for (const key of ["componentName", "reference"]) {
+      if (row[key] != null && /^(?:[a-z]:|[\\/])/iu.test(label(row[key]))) invalid();
+    }
+  }
+  const checked = new Set<string>();
+  for (const start of parents.keys()) {
+    const branch = new Set<string>();
+    let cursor = start;
+    while (cursor !== main && !checked.has(cursor)) {
+      const parent = parents.get(cursor);
+      if (parent === undefined || branch.has(cursor) || branch.size >= 128) invalid();
+      branch.add(cursor);cursor = parent;
+    }
+    for (const key of branch) checked.add(key);
+  }
+  return rows as AssemblyResultRow[];
 }
 export function validateAssemblyAnalysisResult(input: unknown, manifest: AssemblyArchiveManifest,
   selectedMain: string | null, selectedConfigurations: string[]): AssemblyAnalysisResult {
@@ -64,33 +100,29 @@ export function validateAssemblyAnalysisResult(input: unknown, manifest: Assembl
       if (!entries.has(label(issue.parentKey))) invalid();
       if (/^(?:[a-z]:|[\\/])/iu.test(label(issue.reference))) invalid();
     }
-    const occurrences = new Set<string>();
-    for (const item of list(record(config.bom).rows, 100_000)) {
-      const row = record(item);
-      const occurrence = label(row.occurrenceKey, 4096);
-      if (occurrences.has(occurrence)) invalid();
-      occurrences.add(occurrence);
-      label(row.parentKey, 4096); label(row.configuration); label(row.disposition, 64);
-      if (row.entryKey !== null && !entries.has(label(row.entryKey))) invalid();
-      if (row.quantity !== null && !/^(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,12})?$/u.test(label(row.quantity, 40))) invalid();
-      if (typeof row.quantity === "string" && !/[1-9]/u.test(row.quantity)) invalid();
-      if (row.unit !== null) label(row.unit, 80);
-      for (const key of ["cadPartNumber", "drawingNumber"]) if (row[key] != null) label(row[key], 256);
-      if(row.componentName!=null && /^(?:[a-z]:|[\\/])/iu.test(label(row.componentName,1024)))invalid();
-      if (row.reference != null && /^(?:[a-z]:|[\\/])/iu.test(label(row.reference))) invalid();
-    }
-    const parents = new Map((record(config.bom).rows as AssemblyResultRow[]).map(row => [row.occurrenceKey,row.parentKey]));
-    const checked = new Set<string>();
-    for (const start of occurrences) {
-      const branch = new Set<string>();
-      let cursor = start;
-      while (cursor !== main && !checked.has(cursor)) {
-        const parent = parents.get(cursor);
-        if (parent === undefined || branch.has(cursor) || branch.size >= 128) invalid();
-        branch.add(cursor);
-        cursor = parent;
+    const bomRows = validateRows(record(config.bom).rows, entries, main);
+    if (raw.parserVersion === "solidworks-document-manager.assembly.v3") {
+      const structure = record(config.structure);
+      const sourceRows = validateRows(structure.rows, entries, main);
+      const sourceByKey = new Map(sourceRows.map(row => [row.occurrenceKey, row]));
+      for (const row of bomRows) {
+        const source = sourceByKey.get(row.occurrenceKey);
+        if (!source || ["entryKey", "configuration", "quantity", "unit", "cadPartNumber", "drawingNumber"].some(key => row[key] !== source[key])) invalid();
       }
-      for (const key of branch) checked.add(key);
+      const structureParents = new Set([main, ...entries, ...sourceByKey.keys()]);
+      for (const value of list(structure.externalReferences, 50_000)) {
+        const edge = record(value);
+        if (!structureParents.has(label(edge.parentKey, 4096))) invalid();
+        if (edge.entryKey !== null && !entries.has(label(edge.entryKey))) invalid();
+        if (/^(?:[a-z]:|[\\/])/iu.test(label(edge.reference))) invalid();
+        if (typeof edge.configuration !== "string" || edge.configuration.length > 1024) invalid();
+        if (edge.parentConfiguration != null) label(edge.parentConfiguration);
+      }
+      for (const value of list(record(config.bom).issues, 50_000)) {
+        const issue = record(value);
+        label(issue.code, 120);
+        if (!entries.has(label(issue.parentKey)) || /^(?:[a-z]:|[\\/])/iu.test(label(issue.reference))) invalid();
+      }
     }
   }
   if (raw.status === "complete" && (!main || !seen.size || !allPassed)) invalid();
@@ -98,6 +130,7 @@ export function validateAssemblyAnalysisResult(input: unknown, manifest: Assembl
       (seen.size !== selectedConfigurations.length || selectedConfigurations.some(name => !seen.has(name)))) invalid();
   if (raw.status === "needs_input" && !main && !(raw.mainCandidates as string[]).length) invalid();
   if (raw.diagnostic != null) label(raw.diagnostic, 2048);
+  validateAssemblyModelPreviews(raw as AssemblyAnalysisResult, manifest);
   return raw as AssemblyAnalysisResult;
 }
 export function assemblyResultDigest(value: unknown) {
