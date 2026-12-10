@@ -43,8 +43,9 @@ export class JenfuPrincipalSessionListRepository {
       throw new Error("PRINCIPAL_SESSION_READBACK_UNAVAILABLE");
     }
     const rows = await this.client.query<SessionRow>(`
-      SELECT principal_id,session_id_hash,assurance_level,issued_at,last_seen_at,expires_at,session_persistence,revoked_at
-      FROM ai_pdm_core.principal_session_records
+      SELECT principal_id,session_id_hash,assurance_level,issued_at,last_seen_at,expires_at,
+        COALESCE(to_jsonb(session)->>'session_persistence','bounded') AS session_persistence,revoked_at
+      FROM ai_pdm_core.principal_session_records session
       WHERE principal_id=:principalId
       ORDER BY issued_at DESC,session_id_hash DESC
       LIMIT 20

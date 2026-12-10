@@ -71,8 +71,6 @@ try {
   const installed=spawnSync(process.execPath,['scripts/install-local-host-people.mjs'],{encoding:'utf8',windowsHide:true,
     env:{...process.env,PDM_LOCAL_HOST_INSTALL_URL:`postgresql://postgres@127.0.0.1:${port}/jenfu_local_dev021_component`}})
   assert.equal(installed.status,0,installed.stderr)
-  await owner.query(readFileSync(new URL('../db/postgres/114_dev021_local_unbounded_principal_sessions.sql',import.meta.url),'utf8'))
-  await owner.query(readFileSync(new URL('../db/postgres/local/113_dev021_local_unbounded_application_administrator.sql',import.meta.url),'utf8'))
   const managerGuard=(await owner.query(`SELECT pg_get_functiondef(
     'ai_pdm_core.assert_principal_account_manager_v1(text,text,text,text,text,text)'::regprocedure) AS definition`)).rows[0].definition
   assert.match(managerGuard,/session\.expires_at IS NULL/u)
@@ -141,8 +139,12 @@ try {
   console.log(JSON.stringify({status:'PASS',checks,environment:'disposable PostgreSQL component, synthetic catalog',
     productDrawingAndAttachmentJourney:'NOT_RUN'}))
 } finally {
-  const {closeAsyncDatabaseClient}=await import('../src/lib/db-async-provider.ts')
-  await closeAsyncDatabaseClient()
+  try {
+    const {closeAsyncDatabaseClient}=await import('../src/lib/db-async-provider.ts')
+    await closeAsyncDatabaseClient()
+  } catch (error) {
+    console.error(JSON.stringify({event:'component-client-cleanup-unavailable',code:error.code ?? 'CLEANUP_IMPORT_FAILED'}))
+  }
   await owner?.end()
   await admin?.end()
   if(started) run('pg_ctl',['-D',data,'-m','fast','-w','stop'])

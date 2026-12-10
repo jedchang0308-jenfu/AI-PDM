@@ -54,8 +54,10 @@ export async function revalidateRolePolicyManager(client: AsyncDatabaseClient, v
     expires_at: string | Date | null; session_persistence: "bounded" | "local-unbounded";
     authorization_valid_until: string | Date | null; issued_at: string | Date; authenticated_at: string | Date;
     assurance_level: string; revoked_at: string | Date | null
-  }>(`SELECT principal_auth_epoch,lifecycle_version,profile_version,expires_at,session_persistence,authorization_valid_until,issued_at,
-      authenticated_at,assurance_level,revoked_at FROM ai_pdm_core.principal_session_records
+  }>(`SELECT principal_auth_epoch,lifecycle_version,profile_version,expires_at,
+      COALESCE(to_jsonb(session)->>'session_persistence','bounded') AS session_persistence,
+      (to_jsonb(session)->>'authorization_valid_until')::timestamptz AS authorization_valid_until,issued_at,
+      authenticated_at,assurance_level,revoked_at FROM ai_pdm_core.principal_session_records session
     WHERE principal_id=:principalId AND session_id_hash=:sessionHash`,
   { principalId: claims.principalId, sessionHash })
   // This brand is issued only after the separate local account/session verifier.

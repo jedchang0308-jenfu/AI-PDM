@@ -39,11 +39,11 @@ export class JenfuPrincipalSessionRegistry {
     await this.client.execute(`
       INSERT INTO ai_pdm_core.principal_session_records
         (principal_id,session_id_hash,principal_auth_epoch,lifecycle_version,
-         profile_version,authenticated_at,issued_at,expires_at,session_persistence,authorization_valid_until,assurance_level,assurance_policy_hash
+         profile_version,authenticated_at,issued_at,expires_at${claims.version === 3 ? ',session_persistence,authorization_valid_until' : ''},assurance_level,assurance_policy_hash
          ${permissions ? ",permission_snapshot" : ""})
       VALUES
         (:principalId,:sessionIdHash,:authEpoch,:lifecycleVersion,
-         :profileVersion,:authenticatedAt,:issuedAt,:expiresAt,:sessionPersistence,:authorizationValidUntil,:assuranceLevel,:assurancePolicyHash
+         :profileVersion,:authenticatedAt,:issuedAt,:expiresAt${claims.version === 3 ? ',:sessionPersistence,:authorizationValidUntil' : ''},:assuranceLevel,:assurancePolicyHash
          ${permissions ? ",:permissionSnapshot" : ""})
     `, {
       principalId: claims.principalId,
@@ -72,10 +72,11 @@ export class JenfuPrincipalSessionRegistry {
       WHERE session.principal_id=:principalId AND session.session_id_hash=:sessionIdHash
         AND session.revoked_at IS NULL
         AND (session.expires_at IS NULL OR session.expires_at>clock_timestamp())
-        AND (session.authorization_valid_until IS NULL OR session.authorization_valid_until>clock_timestamp())
-        AND session.session_persistence=:sessionPersistence
+        AND ((to_jsonb(session)->>'authorization_valid_until') IS NULL OR
+          (to_jsonb(session)->>'authorization_valid_until')::timestamptz>clock_timestamp())
+        AND COALESCE(to_jsonb(session)->>'session_persistence','bounded')=:sessionPersistence
         AND session.issued_at=:issuedAt AND session.expires_at IS NOT DISTINCT FROM :expiresAt
-        AND session.authorization_valid_until IS NOT DISTINCT FROM :authorizationValidUntil
+        AND (to_jsonb(session)->>'authorization_valid_until')::timestamptz IS NOT DISTINCT FROM :authorizationValidUntil
         AND session.authenticated_at=:authenticatedAt AND session.principal_auth_epoch=:authEpoch
         AND session.assurance_level=:assuranceLevel AND session.assurance_policy_hash=:assurancePolicyHash
         AND session.lifecycle_version=:lifecycleVersion AND session.profile_version=:profileVersion
@@ -112,8 +113,11 @@ export class JenfuPrincipalSessionRegistry {
     if (this.client.kind !== "postgres" || !Number.isSafeInteger(nowMs)) return false;
     const row = await this.client.queryOne<PrincipalSessionRow>(`
       SELECT principal_id,principal_auth_epoch,lifecycle_version,profile_version,
-             authenticated_at,issued_at,expires_at,session_persistence,authorization_valid_until,revoked_at,assurance_level,assurance_policy_hash
-      FROM ai_pdm_core.principal_session_records
+             authenticated_at,issued_at,expires_at,
+             COALESCE(to_jsonb(session)->>'session_persistence','bounded') AS session_persistence,
+             (to_jsonb(session)->>'authorization_valid_until')::timestamptz AS authorization_valid_until,
+             revoked_at,assurance_level,assurance_policy_hash
+      FROM ai_pdm_core.principal_session_records session
       WHERE principal_id=:principalId AND session_id_hash=:sessionIdHash
     `, {
       principalId: claims.principalId,

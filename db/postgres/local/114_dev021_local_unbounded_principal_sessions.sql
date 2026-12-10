@@ -4,6 +4,14 @@
 -- contract-impact: none
 -- compatibility: additive
 BEGIN;
+DO $target$
+BEGIN
+  IF current_database() !~ '^jenfu_local_[a-z0-9_]+$' OR
+    COALESCE(host(inet_server_addr()),'') NOT IN ('127.0.0.1','::1') THEN
+    RAISE EXCEPTION 'LOCAL_UNBOUNDED_SESSION_TARGET_REQUIRED' USING ERRCODE='42501';
+  END IF;
+END
+$target$;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 SET LOCAL ROLE jenfu_ai_pdm_migrator;

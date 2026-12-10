@@ -288,7 +288,7 @@ export async function jenfuSsoCallback(request: Request) {
         stage = "session_issue";
         const issued = await issueSessionForPrincipalHandoff({
           handoff, database: local?.database ?? getAsyncDatabaseClient(),
-          ...(replaceLocalSession && localHandoff?.persistence === "local-unbounded" ? { replaceLocalSession } : {}),
+          ...(replaceLocalSession ? { replaceLocalSession } : {}),
           expectedIdentityIssuer: localHandoff?.source === "central-test"
             ? "urn:jenfu:local-principal-sandbox" : getJenfuIdentityConfig().identityIssuer,
           keyRing: getPlatformSessionKeyRing(),

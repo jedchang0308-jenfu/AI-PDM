@@ -42,6 +42,7 @@ describe("DEV-121 principal-keyed target session registry", () => {
     await registry.register(claims);
     expect(writes).toHaveLength(1);
     expect(writes[0].sql).toContain("principal_session_records");
+    expect(writes[0].sql).not.toMatch(/session_persistence|authorization_valid_until/);
     expect(writes[0].params).toMatchObject({ principalId: "principal-one", authEpoch: 0,
       lifecycleVersion: 3, profileVersion: 2, assuranceLevel: "aal1", assurancePolicyHash: "a".repeat(64) });
     expect(writes[0].params).not.toHaveProperty("pdmUserId");

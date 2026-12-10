@@ -32,5 +32,13 @@ try {
   await client.query('COMMIT')
   const installed = await client.query("SELECT to_regprocedure('ai_pdm_core.record_local_host_administrator_session_v1(text,text)') IS NOT NULL AS present")
   if (!installed.rows[0].present) await client.query(readFileSync(new URL('../db/postgres/local/112_dev021_local_application_administrator.sql',import.meta.url),'utf8'))
+  const persistence = await client.query(`SELECT count(*)::int AS columns
+    FROM information_schema.columns WHERE table_schema='ai_pdm_core'
+      AND table_name='principal_session_records'
+      AND column_name IN ('session_persistence','authorization_valid_until')`)
+  if (persistence.rows[0].columns === 0) {
+    await client.query(readFileSync(new URL('../db/postgres/local/114_dev021_local_unbounded_principal_sessions.sql',import.meta.url),'utf8'))
+  } else if (persistence.rows[0].columns !== 2) throw new Error('LOCAL_HOST_SESSION_SCHEMA_INCOMPLETE')
+  await client.query(readFileSync(new URL('../db/postgres/local/115_dev021_local_unbounded_application_administrator.sql',import.meta.url),'utf8'))
   console.log('LOCAL_HOST_PEOPLE_INSTALLED')
 } finally { await client.end() }

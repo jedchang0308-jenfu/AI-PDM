@@ -51,7 +51,8 @@ export async function issueSessionForPrincipalHandoff(input: {
     throw new Error("HANDOFF_LOCAL_PERSISTENCE_FORBIDDEN");
   }
   if (!input.localPersistence && handoff.sourceSessionExpiresAt === null) throw new Error("HANDOFF_SOURCE_EXPIRY_REQUIRED");
-  if (input.replaceLocalSession && (!input.localPersistence ||
+  if (input.replaceLocalSession && (process.env.PDM_LOCAL_HOST_MODE !== "integrated" ||
+    input.keyRing.issuer !== `ai-pdm-local-host:integrated:${process.env.PDM_PUBLIC_BASE_URL}` ||
     input.replaceLocalSession.tokenIssuer !== input.keyRing.issuer)) {
     throw new Error("HANDOFF_LOCAL_SESSION_REPLACEMENT_FORBIDDEN");
   }
