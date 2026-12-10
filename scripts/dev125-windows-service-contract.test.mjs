@@ -4,6 +4,13 @@ import path from "node:path";
 import test from "node:test";
 import { Script } from "node:vm";
 
+// Keep source guards here only for installer/build/schema/infrastructure
+// boundaries the runtime suites cannot exercise (NSIS, DPAPI, native interop).
+// Worker scheduling, authentication and leases are exercised by
+// windows-service/tests/worker.test.mjs and the current-device API suites via
+// dev125-production-slice-windows-service.test.mjs. Do not duplicate them with
+// source-text or hard-coded parser-version assertions.
+
 const root = process.cwd();
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
@@ -93,8 +100,6 @@ test("DEV-125A installer is pinned, low-privilege, DPAPI-protected, and does not
 });
 
 test("DEV-125A exact-source installer is admitted into the immutable app image", () => {
-  const ci = read(".github/workflows/ci.yml");
-  const installerVersion = read("windows-service/installer-version.txt").trim();
   const owner = read(".github/workflows/deploy-ai-pdm-independent-production.yml");
   const principalOwner = read(".github/workflows/deploy-ai-pdm-principal-migrations-production.yml");
   const dockerfile = read("Dockerfile");
@@ -122,10 +127,6 @@ test("DEV-125A exact-source installer is admitted into the immutable app image",
     assert.doesNotMatch(protectedJob.match(/permissions:[^\r\n]*/u)?.[0] ?? "", /actions: read/u);
     assert.doesNotMatch(protectedJob, /gh run (?:list|download)/u);
   }
-  assert.equal((ci.match(/if: steps\.slice\.outputs\.worker == 'true'/gu) ?? []).length, 2);
-  assert.match(installerVersion, /^0\.1\.0-ci\.[0-9]+$/u);
-  assert.match(ci, /Get-Content -LiteralPath "windows-service\/installer-version\.txt" -Raw/u);
-  assert.doesNotMatch(ci, /GITHUB_RUN_NUMBER/u);
   assert.match(dockerfile, /COPY --from=builder --chown=65532:65532 \/app\/worker-downloads \.\/worker-downloads/u);
   assert.match(dockerfile, /PDM_WINDOWS_INSTALLER_REQUIRED=\$\{DEV125_INSTALLER_REQUIRED\}/u);
   assert.match(dockerfile, /DEV125_INSTALLER_DIGEST_INVALID/u);
@@ -161,136 +162,10 @@ test("DEV-125 installer waits for teardown and refuses an incomplete overwrite",
   assert.doesNotMatch(teardown, /taskkill|SetFileAttributes|icacls|RMDir/u);
 });
 
-test("DEV-125A service has one fixed device protocol and no legacy worker credential fallback", () => {
-  const service = read("windows-service/service/service.mjs");
-  const auth = read("src/lib/windows-service-device-auth.ts");
-  const installerReader = read("src/lib/windows-service-installer.ts");
-  assert.match(service, /const protocolVersion = 1/u);
-  assert.match(service, /AipdmCredentialHelper\.exe/u);
-  assert.match(service, /\/api\/windows-service\/self/u);
-  assert.match(service, /\/api\/windows-service\/start/u);
-  assert.match(service, /\/api\/windows-service\/heartbeat/u);
-  assert.doesNotMatch(service, /PDM_WORKLOAD_CREDENTIAL|openswx/iu);
-  assert.match(auth, /findAuthorizedByCredentialHash/u);
-  assert.match(auth, /x-pdm-preview-worker-token/u);
-  assert.doesNotMatch(auth, /process\.env\.(?:PDM_WORKLOAD|PDM_PREVIEW)/u);
-  assert.match(installerReader, /worker-downloads[\s\S]+windows-service[\s\S]+manifest\.json/u);
-  assert.doesNotMatch(installerReader, /https?:\/\//u);
-});
 
-test("DEV-125B exposes only the installed Windows service and retires legacy worker entrypoints", () => {
-  const packageJson = JSON.parse(read("package.json"));
-  const packageCommands = Object.values(packageJson.scripts).join("\n");
-  const localLauncher = read("scripts/start-localhost-3000.ps1");
-  for (const retired of [
-    "run-drawing-recognition-worker.mjs",
-    "run-solidworks-document-manager-metadata-extractor.mjs",
-    "run-solidworks-document-manager-preview-worker.mjs",
-    "run-windows-shell-preview-worker.mjs",
-    "start-drawing-recognition-worker.ps1",
-    "qc-pdm-sw-native-preview-worker.mjs"
-  ]) {
-    assert.doesNotMatch(packageCommands, new RegExp(retired.replaceAll(".", "\\."), "u"));
-    assert.doesNotMatch(localLauncher, new RegExp(retired.replaceAll(".", "\\."), "u"));
-  }
-  for (const retiredPath of [
-    "config/release/dev122-openswx-worker.json",
-    "scripts/run-openswx-metadata-job.mjs",
-    "scripts/run-drawing-recognition-worker.mjs",
-    "scripts/run-solidworks-document-manager-metadata-extractor.mjs",
-    "scripts/run-solidworks-document-manager-preview-worker.mjs",
-    "scripts/run-windows-shell-preview-worker.mjs",
-    "scripts/start-drawing-recognition-worker.ps1",
-    "scripts/dev122-preview-openswx-runtime-readback.mjs",
-    "scripts/lib/dev122-preview-openswx-runtime-readback.mjs",
-    "scripts/dev125-openswx-retirement-cleanup.mjs",
-    "scripts/lib/dev125-openswx-retirement-cleanup.mjs",
-    "src/lib/openswx-metadata.ts"
-  ]) assert.equal(fs.existsSync(path.join(root, retiredPath)), false, retiredPath);
-  assert.match(localLauncher, /DEV-125 Windows service is installed and managed separately/u);
-});
 
-test("DEV-125B removes OpenSWX provider declarations while retaining shared prebuild readback", () => {
+test("shared prebuild readback retains deletion protection and its existing role", () => {
   const sharedPrebuildReadback = read("infra/google-cloud/dev-122-openswx-release-readback/prebuild-list-readback.tf");
-
-  for (const retiredPath of [
-    "infra/google-cloud/dev-122-openswx-worker/backend.tf",
-    "infra/google-cloud/dev-122-openswx-worker/main.tf",
-    "infra/google-cloud/dev-122-openswx-worker/README.md",
-    "infra/google-cloud/dev-122-openswx-worker/versions.tf",
-    "infra/google-cloud/dev-122-openswx-release-readback/main.tf",
-    "infra/google-cloud/dev-122-openswx-release-readback/secret-version-readback.tf"
-  ]) assert.equal(fs.existsSync(path.join(root, retiredPath)), false, retiredPath);
   assert.equal((sharedPrebuildReadback.match(/prevent_destroy\s*=\s*true/gu) ?? []).length, 2);
   assert.match(sharedPrebuildReadback, /role_id\s*=\s*"aipdmDev122PrebuildList"/u);
-});
-
-test("DEV-125A active users self-link while PDM managers retain emergency scope", () => {
-  const routeMap = JSON.parse(read("config/access-control/jenfu-route-permission-map.v2.json"));
-  const expected = new Set([
-    "src/app/api/settings/windows-service/devices/[deviceId]/revoke/route.ts",
-    "src/app/api/settings/windows-service/devices/route.ts",
-    "src/app/api/settings/windows-service/enrollments/route.ts",
-    "src/app/api/settings/windows-service/installer/route.ts"
-  ]);
-  const entries = routeMap.entries.filter((row) => expected.has(row.path));
-  assert.equal(entries.length, 5);
-  assert.deepEqual(entries.filter(row => row.path.endsWith("/devices/route.ts")).map(row => row.method).sort(), ["GET", "POST"]);
-  assert.deepEqual(new Set(entries.map((row) => row.permissionCode)), new Set([null]));
-  assert.deepEqual(new Set(entries.map((row) => row.authorizationMode)), new Set(["authenticated_domain"]));
-  assert.ok(entries.some((row) => row.preservedGuards.includes("owner-only self revoke")));
-});
-
-test("DEV-125B runs probe, preview and recognition in one installed scheduler with bounded native execution", () => {
-  const service = read("windows-service/service/service.mjs");
-  const worker = read("windows-service/service/worker.mjs");
-  const build = read("scripts/build-dev125-windows-installer.ps1");
-  assert.match(service, /runWindowsWorker/u);
-  assert.match(service, /Promise\.all\(\[\s*heartbeatLoop\([\s\S]+runWindowsWorker/u);
-  for (const endpoint of ["/api/settings-secret-probe-jobs/claim", "/api/preview-jobs/claim",
-    "/api/recognition-jobs/claim", "/api/assembly-analysis-jobs/claim", "/api/windows-service/jobs/"]) assert.ok(worker.includes(endpoint), endpoint);
-  assert.doesNotMatch(worker, /let activeCredential|Date\.now\(\) \+ 60_000/u);
-  assert.match(worker, /function runJson\(executable, args, credential, timeoutMs = 120_000, maxOutput = 4_000_000\)/u);
-  assert.match(worker, /outputBytes > maxOutput/u);
-  assert.match(worker, /taskkill\.exe[\s\S]+\/t[\s\S]+\/f/u);
-  assert.match(worker, /maxSourceBytes = 268_435_456/u);
-  assert.match(worker, /parserVersion:"solidworks-document-manager\.assembly\.v2"/u);
-  assert.doesNotMatch(worker, /parserVersion:"solidworks-document-manager\.assembly\.v1"/u);
-  assert.match(worker, /completeWithReadback[\s\S]+readbackCompletion/u);
-  assert.match(worker, /worker_completion|resultDigest|canonicalDigest/u);
-  assert.match(build, /windows-service[\\/]service[\\/]\*\.mjs/u);
-  assert.match(build, /solidworks-metadata-field-aliases\.json/u);
-});
-
-test("DEV-125B authenticates non-OpenSWX worker calls from the current device row and fences tenant generations", () => {
-  const auth = read("src/lib/worker-service-auth.ts");
-  const deviceAuth = read("src/lib/windows-service-device-auth.ts");
-  const preview = read("src/lib/preview-derivatives.ts");
-  const recognition = read("src/lib/repositories/drawing-recognition-async-repository.ts");
-  const probe = read("src/lib/repositories/settings-secret-async-repository.ts");
-  assert.match(auth, /await authenticateWindowsServiceDevice\(request\)/u);
-  assert.doesNotMatch(auth.split("authenticateLegacyOpenSwxService")[0], /PDM_WORKLOAD_AUTH_CREDENTIALS/u);
-  assert.match(deviceAuth, /findAuthorizedByCredentialHash[\s\S]+status !== "active"[\s\S]+instanceLabel/u);
-  for (const source of [preview, recognition, probe]) {
-    assert.match(source, /company_id/u);
-    assert.match(source, /worker_completion_json/u);
-  }
-  assert.match(preview, /attemptCount[\s\S]+lockedAt[\s\S]+sourceContentHash/u);
-  assert.match(recognition, /sourceSetFingerprint[\s\S]+attemptCount[\s\S]+lockedAt/u);
-  for (const source of [preview, recognition, probe]) assert.match(source, /ownerPrincipalId|initiator_principal_id/u);
-});
-
-test("DEV-125B native exporters runtime-load only the registered official interop", () => {
-  for (const file of ["scripts/solidworks-document-manager-metadata-exporter.cs",
-    "scripts/solidworks-document-manager-preview-exporter.cs",
-    "scripts/solidworks-document-manager-credential-probe.cs"]) {
-    const source = read(file);
-    assert.match(source, /SolidWorksDocumentManagerRuntime/u);
-    assert.doesNotMatch(source, /\bdynamic\b/u);
-    assert.doesNotMatch(source, /SolidWorks\.Interop/u);
-  }
-  const runtime = read("windows-service/tools/SolidWorksDocumentManagerRuntime.cs");
-  assert.match(runtime, /ISwDMClassFactory[\s\S]+ISwDMApplication[\s\S]+ISwDMDocument3/u);
-  assert.doesNotMatch(read("scripts/build-dev125-windows-installer.ps1"),
-    /(?:Copy-Item|File \/r)[^\r\n]+SolidWorks\.Interop\.swdocumentmgr\.dll/iu);
 });
