@@ -1,5 +1,15 @@
 # DEV-126：AI-PDM 地端 SSO、單一前端權限來源與無感換頁
 
+## DEV-126 本機持續登入增量（2026-12-10，候選）
+
+沿 `JENFU/DEV-021#local-persistent-login`，AI-PDM owner native task 為 `AIPDM/DEV-126#local-principal-quick-login`。正常入口改由 `npm run dev:local` 管理：預設 `solo`，明確 `joint`；launcher 轉交原生 `scripts/local-host.mjs` 的 standalone/integrated 模式。僅在 owner 驗證 development、loopback origin、模式、keyring 與本機 `jenfu_local_*` PostgreSQL target 成功時簽發 Principal session v3：`expiresAt:null`、`persistence:local-unbounded`、`policyVersion:jenfu.local-session-policy.v1`。有效 `/api/auth/me` 回應續存有界 400 天 cookie；伺服器 session 無固定時間期限。正式 Google／其他 v2 session 仍使用原有限期限，central handoff v1 也只核發有限 session。
+
+Joint parser 精確支援 central-test `jenfu.local-host-handoff.v1`（有限）與 v2（null source expiry），另支援 Google `jenfu.local-google-handoff.v1`。Google proof 只接受精確的 verified email、`google.com` 與 `secondFactor:null|totp`，保留 AAL1/AAL2；三種交接均保留一次性 code、issuer/audience/callback、PKCE、mapping、auth epoch、assignment 與最多 60 秒 assertion 驗證。登入 callback 使用已驗 integrated launcher 的 local DB，不做日常 upstream authorization introspection。
+
+撤銷沿 PDM 原生 registry、Principal auth epoch、帳戶 lifecycle/profile version、登入人物版本、管理員停用與登出/切換人物檢查；只使用 local-only `114_dev021_local_unbounded_principal_sessions.sql` 與 `115_dev021_local_unbounded_application_administrator.sql`，前置 local `112`；由既有 `local:host:install-people` 在已驗 loopback target 依序安裝。不加入正式 manifest；bounded session 相容既有正式 schema。Platform 在 Google authorize/token exchange 會 fresh 核對 provider disabled、email 與 `tokensValidAfterTime`；PDM 不在一般業務請求查上游。Platform provider 撤銷在 PDM session 建立後的非同步傳播尚未由本 owner 證明，須納入共同撤銷驗收，不宣稱通過。
+
+本候選 focused session/parser/launcher、targeted 固定入口 QC、process ownership 與 DB boundary 通過。Disposable PostgreSQL 18 原生 component 已驗 local114/115 實際安裝、700 天 session、公司範圍、人物停用、原生 policy manager／review／publish 及登出撤銷，中央 HTTP 完全停用；完整 log 為 `output/dev021-local-persistent-login/tests/persistent-native-postgres-r3.log`。首次 runner 缺 TS loader、fixture 遺漏 migrator role、過期 launcher QC oracle、stdout 混入人類 URL 及 bounded mock 缺 version 的失敗各自保留，修正後 targeted 檢查通過。兩次 task-owned PG ports 62988／53994 已釋放且臨時目錄移除。本輪不再本機 full build/typecheck；依主控排程重用後續 required CI 的 app 檢查。PR #666 保持 draft，required CI 與共同 solo/joint 正常讀寫／回訪／撤銷組合驗收尚未完成。結構化進度與 fixture 見 [`handoff.json`](../../output/dev021-local-persistent-login/handoff.json)。
+
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
 ### 2026-12-04 真 Google 實鏈與獨立合成補測

@@ -27,6 +27,7 @@ export async function POST(request: Request) {
 
     const runtime = await getLocalSandboxPrincipalRuntime();
     const issued = await issueLocalPrincipalQuickLoginSession(request, runtime);
+    if (issued.claims.version !== 2) throw new Error("LOCAL_QUICK_LOGIN_SESSION_POLICY_INVALID");
     const response = NextResponse.json({
       authenticated: true,
       principalId: issued.claims.principalId,

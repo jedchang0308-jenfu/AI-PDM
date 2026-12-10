@@ -44,6 +44,13 @@ try {
       ADD COLUMN permission_snapshot jsonb,ADD COLUMN revoke_reason text;
     GRANT SELECT ON ai_pdm_core.users,ai_pdm_core.principal_accounts TO jenfu_ai_pdm_runtime;
     GRANT SELECT,INSERT,UPDATE ON ai_pdm_core.principal_session_records TO jenfu_ai_pdm_runtime;`)
+  await owner.query(`ALTER TABLE ai_pdm_core.principal_session_records
+    ALTER COLUMN expires_at SET NOT NULL,
+    ADD CONSTRAINT principal_session_time_order CHECK (expires_at>issued_at AND expires_at<=issued_at+interval '16 hours')`)
+  const accountManager=readFileSync(new URL('../db/postgres/076_dev121_principal_account_command_grants_v4.sql',import.meta.url),'utf8')
+  await owner.query('SET ROLE jenfu_ai_pdm_migrator')
+  await owner.query(accountManager.slice(accountManager.indexOf('CREATE OR REPLACE FUNCTION'),accountManager.indexOf('ALTER FUNCTION')))
+  await owner.query('RESET ROLE')
   const consumer=readFileSync(new URL('../db/postgres/096_dev127_platform_super_admin_consumer.sql',import.meta.url),'utf8')
   await owner.query(consumer.slice(consumer.indexOf('CREATE VIEW ai_pdm_contract.v_application_role_catalog_v3'),
     consumer.indexOf('-- Source-protected installation command:')))
@@ -56,18 +63,24 @@ try {
   await owner.query(manager.slice(manager.indexOf('CREATE TABLE ai_pdm_core.role_policy_session_authority'),
     manager.indexOf('CREATE FUNCTION ai_pdm_core.record_role_policy_session_authority_v1')))
   await owner.query('ALTER TABLE ai_pdm_core.role_policy_session_authority OWNER TO jenfu_ai_pdm_migrator')
+  await owner.query('SET ROLE jenfu_ai_pdm_migrator')
   await owner.query(manager.slice(manager.indexOf('CREATE FUNCTION ai_pdm_core.lock_role_policy_catalog_v1'),
     manager.indexOf('CREATE FUNCTION ai_pdm_core.role_policy_lock_apply_snapshot_v1')))
+  await owner.query('RESET ROLE')
   await owner.query('GRANT EXECUTE ON FUNCTION ai_pdm_core.require_role_policy_session_manager_v1(text,text,text,text) TO jenfu_ai_pdm_runtime')
   await owner.query('CREATE TABLE ai_pdm_core.principal_identity_cutovers(principal_id text PRIMARY KEY); ALTER TABLE ai_pdm_core.principal_identity_cutovers OWNER TO jenfu_ai_pdm_migrator')
   await owner.query(readFileSync(new URL('../db/postgres/113_dev121_principal_login_state.sql',import.meta.url),'utf8'))
   const installed=spawnSync(process.execPath,['scripts/install-local-host-people.mjs'],{encoding:'utf8',windowsHide:true,
     env:{...process.env,PDM_LOCAL_HOST_INSTALL_URL:`postgresql://postgres@127.0.0.1:${port}/jenfu_local_dev021_component`}})
   assert.equal(installed.status,0,installed.stderr)
+  const managerGuard=(await owner.query(`SELECT pg_get_functiondef(
+    'ai_pdm_core.assert_principal_account_manager_v1(text,text,text,text,text,text)'::regprocedure) AS definition`)).rows[0].definition
+  assert.match(managerGuard,/session\.expires_at IS NULL/u)
+  assert.match(managerGuard,/session\.authorization_valid_until IS NULL/u)
   Object.assign(process.env,{NODE_ENV:'development',PDM_LOCAL_HOST_MODE:'standalone',
     PDM_DB_PROVIDER:'postgres',PDM_POSTGRES_URL:`postgresql://jenfu_ai_pdm_runtime:test@127.0.0.1:${port}/jenfu_local_dev021_component`,
     PDM_PUBLIC_BASE_URL:'http://localhost:12021',PDM_SESSION_REVOCATION_ENABLED:'1',PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED:'1',
-    PDM_SESSION_ISSUER:'pdm-component',PDM_SESSION_AUDIENCE:'ai-pdm',PDM_SESSION_CURRENT_KEY_ID:'component',
+    PDM_SESSION_ISSUER:'ai-pdm-local-host:standalone:http://localhost:12021',PDM_SESSION_AUDIENCE:'ai-pdm',PDM_SESSION_CURRENT_KEY_ID:'component',
     PDM_SESSION_CURRENT_SECRET:'c'.repeat(43),PDM_POSTGRES_POOLER_MODE:'off'})
   const local=await import('../src/lib/local-host.ts')
   const http=await import('../src/lib/jenfu-principal-http.ts')
@@ -77,6 +90,13 @@ try {
   const request=(token='',method='POST')=>new Request('http://localhost:12021/api/auth/local-host',{method,
     headers:{origin:'http://localhost:12021',...(token?{cookie:local.localHostSessionCookie(token).split(';')[0]}:{})}})
   const token=await local.loginLocalHost(request(),'engineer')
+  const {verifyJenfuPrincipalSession}=await import('../src/lib/jenfu-principal-session.ts')
+  const runtime=await local.localHostRuntime(request())
+  const claims=verifyJenfuPrincipalSession(token,runtime.keyRing)
+  assert.equal(claims.version,3)
+  assert.equal(claims.expiresAt,null)
+  assert.equal(claims.persistence,'local-unbounded')
+  assert.equal(claims.policyVersion,'jenfu.local-session-policy.v1')
   const input=await http.principalRequestInput(token,request(token,'GET'))
   await guard.withVerifiedJenfuPrincipalRequest(input,async(tx,actor)=>{
     const {revalidateRolePolicyManager}=await import('../src/lib/role-policy-apply-authorization.ts')
@@ -90,8 +110,10 @@ try {
     ],{workspaceCode:'another-company'})
     assert.equal(foreign[0].allowed,false)
   })
+  await guard.withVerifiedJenfuPrincipalRequest({...input,nowSeconds:claims.issuedAt+700*24*60*60},async()=>true)
+  checks.push('native-session-survives-700-days-within-local-eligibility')
   checks.push('native-login-reload-role-company-scope-central-disabled')
-  const localRuntime=await local.localHostRuntime(request())
+  const localRuntime=runtime
   await assert.rejects(localRuntime.database.transaction(tx=>tx.query(
     "SELECT ai_pdm_core.record_local_host_administrator_session_v1('engineer',:hash)",
     {hash:'a'.repeat(64)}),{isolationLevel:'serializable'}),{code:'42501'})
@@ -119,8 +141,12 @@ try {
   console.log(JSON.stringify({status:'PASS',checks,environment:'disposable PostgreSQL component, synthetic catalog',
     productDrawingAndAttachmentJourney:'NOT_RUN'}))
 } finally {
-  const {closeAsyncDatabaseClient}=await import('../src/lib/db-async-provider.ts')
-  await closeAsyncDatabaseClient()
+  try {
+    const {closeAsyncDatabaseClient}=await import('../src/lib/db-async-provider.ts')
+    await closeAsyncDatabaseClient()
+  } catch (error) {
+    console.error(JSON.stringify({event:'component-client-cleanup-unavailable',code:error.code ?? 'CLEANUP_IMPORT_FAILED'}))
+  }
   await owner?.end()
   await admin?.end()
   if(started) run('pg_ctl',['-D',data,'-m','fast','-w','stop'])

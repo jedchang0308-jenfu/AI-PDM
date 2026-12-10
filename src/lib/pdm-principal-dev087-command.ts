@@ -53,7 +53,7 @@ export async function runPrincipalDev087Command<T>(
 ): Promise<T> {
   const { profile, session } = verified;
   if (tx.kind !== "postgres" || tx.transactionScope !== "postgres" ||
-      session.contractVersion !== "jenfu.ai-pdm-session.v2" || session.appId !== "ai-pdm" ||
+      !["jenfu.ai-pdm-session.v2", "jenfu.ai-pdm-session.v3"].includes(session.contractVersion) || session.appId !== "ai-pdm" ||
       !session.principalId || !profile.pdmUserId || !profile.companyId ||
       !input.command.trim() || !input.effectKey.trim() ||
       !input.idempotencyKey.trim() || input.idempotencyKey.length > 200) {

@@ -66,3 +66,29 @@ describe("AI-PDM principal session v2", () => {
       .toThrow("JENFU_PRINCIPAL_SESSION_CLAIMS_INVALID");
   });
 });
+
+describe("AI-PDM local-unbounded session v3", () => {
+  const localOrigin = "http://localhost:1021";
+  const localRing = { ...ring, issuer: `ai-pdm-local-host:standalone:${localOrigin}` };
+
+  it("has no server expiry and remains valid across long elapsed time while preserving a grant boundary", () => {
+    const token = issueJenfuPrincipalSession({ ...input, maxAgeSeconds: undefined,
+      localPersistence: { mode: "standalone", origin: localOrigin, authorizationValidUntil: now + 90 * 86400 } }, localRing, now);
+    const claims = verifyJenfuPrincipalSession(token, localRing, { nowSeconds: now + 700 * 86400 });
+    expect(claims).toMatchObject({ version: 3, contractVersion: "jenfu.ai-pdm-session.v3", expiresAt: null,
+      persistence: "local-unbounded", policyVersion: "jenfu.local-session-policy.v1", localMode: "standalone",
+      localOrigin, authorizationValidUntil: now + 90 * 86400 });
+  });
+
+  it("rejects local persistence without exact local issuer, origin or mode binding", () => {
+    const policy = { mode: "standalone" as const, origin: localOrigin };
+    expect(() => issueJenfuPrincipalSession({ ...input, maxAgeSeconds: undefined, localPersistence: policy }, ring, now))
+      .toThrow("JENFU_PRINCIPAL_SESSION_POLICY_CONFLICT");
+    expect(() => issueJenfuPrincipalSession({ ...input, maxAgeSeconds: undefined,
+      localPersistence: { mode: "integrated", origin: localOrigin } }, localRing, now))
+      .toThrow("JENFU_PRINCIPAL_SESSION_POLICY_CONFLICT");
+    const token = issueJenfuPrincipalSession({ ...input, maxAgeSeconds: undefined, localPersistence: policy }, localRing, now);
+    const malformed = signedMutation(token, (_header, claims) => { claims.localOrigin = "https://remote.example"; });
+    expect(() => verifyJenfuPrincipalSession(malformed, localRing, { nowSeconds: now })).toThrow("JENFU_PRINCIPAL_SESSION_CLAIMS_INVALID");
+  });
+});

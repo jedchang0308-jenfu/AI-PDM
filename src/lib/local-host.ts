@@ -14,6 +14,7 @@ import registry from "../../config/access-control/role-policy-editor-registry.v3
 
 export const LOCAL_HOST_ISSUER = "urn:ai-pdm:standalone-test";
 export const LOCAL_HOST_POLICY = { enabled: false, domains: [], allowAal1PrivilegedPilot: false };
+export const LOCAL_HOST_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 export function localHostMode() {
   const mode = process.env.PDM_LOCAL_HOST_MODE;
   if (!mode) return null;
@@ -41,7 +42,7 @@ export function readLocalHostToken(request: Request) {
     .filter(part => part.startsWith(localHostCookie() + "="));
   return values.length === 1 ? values[0].slice(localHostCookie().length + 1) : null;
 }
-export function localHostSessionCookie(token: string, maxAge = 3600) {
+export function localHostSessionCookie(token: string, maxAge = LOCAL_HOST_COOKIE_MAX_AGE_SECONDS) {
   return `${localHostCookie()}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
 export async function localHostRuntime(request: Request) {
@@ -124,11 +125,15 @@ export async function loginLocalHost(request: Request, id: string) {
     let previous;
     try { previous = old ? verifyJenfuPrincipalSession(old, keyRing) : null; } catch { previous = null; }
     if (previous) await new JenfuPrincipalSessionRegistry(tx).revoke(previous, "local_person_switch");
+    const mode = localHostMode();
+    if (!mode) throw new Error("LOCAL_HOST_DISABLED");
+    const origin = process.env.PDM_PUBLIC_BASE_URL!;
     const token = issueJenfuPrincipalSession({ principalId: account.principalId, employeeId: account.employeeId,
       identityIssuer: LOCAL_HOST_ISSUER, identitySubject: id, companyId: account.companyId,
       authEpoch: person.version, accountLifecycleVersion: account.lifecycleVersion, profileVersion: account.profileVersion,
       authenticatedAt: Math.floor(Date.now() / 1000), assuranceLevel: "aal1", secondFactor: null,
-      assurancePolicyHash: principalAssurancePolicyHash(LOCAL_HOST_POLICY), maxAgeSeconds: 3600 }, keyRing);
+      assurancePolicyHash: principalAssurancePolicyHash(LOCAL_HOST_POLICY),
+      localPersistence: { mode, origin } }, keyRing);
     const claims = verifyJenfuPrincipalSession(token, keyRing);
     await new JenfuPrincipalSessionRegistry(tx).register(claims, permissions);
     if (administrator) await tx.query(

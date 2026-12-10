@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { localHostMode, localHostRuntime, localHostSessionCookie } from "@/lib/local-host";
+import { localHostMode, localHostRuntime, localHostSessionCookie, readLocalHostToken, LOCAL_HOST_POLICY } from "@/lib/local-host";
 import { parseLocalHostHandoff } from "@/lib/local-host-handoff";
 import path from "node:path";
 import { GoogleAuth, Impersonated } from "google-auth-library";
@@ -8,6 +8,7 @@ import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { setJenfuPlatformSessionResponseCookie } from "@/lib/auth-response-cookies";
 import { getGoogleWorkspaceMfaTrustPolicy, getJenfuIdentityConfig, getJenfuSsoHandoffConfig } from "@/lib/auth-config";
 import { parseJenfuPrincipalHandoff } from "@/lib/jenfu-principal-handoff";
+import { verifyJenfuPrincipalSession, type JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import { issueSessionForPrincipalHandoff } from "@/lib/jenfu-principal-handoff-session-service";
 import { withPdmShortLivedPermissionDiagnostic } from "@/lib/pdm-short-lived-permission-diagnostic";
 import { JenfuPrincipalAccountError } from "@/lib/jenfu-principal-account-repository";
@@ -188,12 +189,14 @@ export function safeJenfuSsoReturnTo(value: string | null | undefined) {
   return "/";
 }
 
-function callbackSuccess(config: ReturnType<typeof setup>, tx: Transaction, sessionToken: string) {
+function callbackSuccess(config: ReturnType<typeof setup>, tx: Transaction, sessionToken: string,
+  claims: JenfuPrincipalSessionClaims) {
   const response = NextResponse.redirect(new URL(tx.returnTo, config.base), 303);
   response.headers.set("cache-control", "no-store");
   response.headers.set("referrer-policy", "no-referrer");
   response.cookies.set(transactionCookieName(config), "", { httpOnly: true, sameSite: "lax", secure: config.base.startsWith("https://"), path: "/", maxAge: 0 });
-  if (localHostMode()) response.headers.append("set-cookie", localHostSessionCookie(sessionToken));
+  if (localHostMode()) response.headers.append("set-cookie", localHostSessionCookie(sessionToken,
+    claims.expiresAt === null ? undefined : Math.max(0, claims.expiresAt - Math.floor(Date.now() / 1000))));
   else setJenfuPlatformSessionResponseCookie(response, sessionToken);
   return response;
 }
@@ -267,22 +270,38 @@ export async function jenfuSsoCallback(request: Request) {
     }
     stage = "handoff_parse";
     const local = localHostMode() === "integrated" ? await localHostRuntime(request) : null;
-    const central = local && (proof as { contractVersion?: string })?.contractVersion === "jenfu.local-host-handoff.v1"
+    let replaceLocalSession: JenfuPrincipalSessionClaims | undefined;
+    if (local) {
+      const previousToken = readLocalHostToken(request);
+      if (previousToken) {
+        try { replaceLocalSession = verifyJenfuPrincipalSession(previousToken, local.keyRing); }
+        catch { /* An invalid old cookie never grants revocation authority. */ }
+      }
+    }
+    const localHandoff = local && ["jenfu.local-host-handoff.v1", "jenfu.local-host-handoff.v2",
+      "jenfu.local-google-handoff.v1"]
+      .includes(String((proof as { contractVersion?: string })?.contractVersion))
       ? parseLocalHostHandoff(proof, config.issuer) : null;
-    const handoff = central?.handoff ?? parseJenfuPrincipalHandoff(proof, config.issuer);
+    const handoff = localHandoff?.handoff ?? parseJenfuPrincipalHandoff(proof, config.issuer);
     return await withPdmShortLivedPermissionDiagnostic("sso_callback", request,
       handoff.identity.employeeId, async () => {
         stage = "session_issue";
         const issued = await issueSessionForPrincipalHandoff({
-          handoff, database: getAsyncDatabaseClient(),
-          expectedIdentityIssuer: central ? "urn:jenfu:local-principal-sandbox" : getJenfuIdentityConfig().identityIssuer,
+          handoff, database: local?.database ?? getAsyncDatabaseClient(),
+          ...(replaceLocalSession ? { replaceLocalSession } : {}),
+          expectedIdentityIssuer: localHandoff?.source === "central-test"
+            ? "urn:jenfu:local-principal-sandbox" : getJenfuIdentityConfig().identityIssuer,
           keyRing: getPlatformSessionKeyRing(),
-          trustPolicy: getGoogleWorkspaceMfaTrustPolicy(),
-          expectedAssignmentVersion: central?.assignmentVersion,
-          expectedMappingVersion: central?.mappingVersion
+          trustPolicy: localHandoff?.source === "central-test" ? LOCAL_HOST_POLICY : getGoogleWorkspaceMfaTrustPolicy(),
+          expectedAssignmentVersion: localHandoff?.assignmentVersion,
+          expectedMappingVersion: localHandoff?.mappingVersion,
+          ...(localHandoff?.persistence === "local-unbounded" ? { localPersistence: {
+            mode: "integrated" as const, origin: process.env.PDM_PUBLIC_BASE_URL ?? "",
+            source: localHandoff.source
+          } } : {})
         });
         stage = "response";
-        return callbackSuccess(config, tx, issued.token);
+        return callbackSuccess(config, tx, issued.token, issued.claims);
       });
   } catch (errorValue) {
     console.error(JSON.stringify({ event: "jenfu_sso_callback_failed", stage, code: callbackFailureCode(errorValue) }));
