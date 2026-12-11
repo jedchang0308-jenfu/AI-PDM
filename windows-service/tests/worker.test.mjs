@@ -81,6 +81,15 @@ async function exercise(mode, context) {
       const url = new URL(address);
       calls.push({ at: clock, path: url.pathname, query: url.searchParams, headers: init.headers,
         body: init.body ? JSON.parse(init.body) : null });
+      if (url.pathname === '/api/windows-service/report') {
+        if (mode === 'idle') {
+          if (clock >= 3_590_000) stopped = true;
+          return new Response(null, { status: 204 });
+        }
+        if (mode === 'queued') return clock < (arrivals[claimed] ?? Infinity)
+          ? new Response(null, { status: 204 }) : Response.json({ kinds: ['recognition'] });
+        return Response.json({ kinds: ['probe','preview','recognition'] });
+      }
       if (url.pathname === '/api/settings-secret-probe-jobs/claim') {
         probePolls += 1;
         return new Response(null, { status: 204 });
@@ -186,43 +195,37 @@ test('empty and forbidden claims back off independently with bounded delays', as
   const preview = times('/api/preview-jobs/claim');
   const recognition = times('/api/recognition-jobs/claim');
   const probe = times('/api/settings-secret-probe-jobs/claim');
-  assert.deepEqual(preview.slice(0, 5), [0, 5_000, 15_000, 35_000, 55_000]);
+  assert.deepEqual(preview.slice(0, 4), [0, 10_000, 20_000, 40_000]);
   assert.ok(preview.slice(3).every((time, index) => time - preview[index + 2] === 20_000));
-  assert.equal(preview.length, 20);
   assert.deepEqual(probe, preview);
-  assert.deepEqual(recognition, [0, 15_000, 45_000, 105_000, 225_000, 345_000]);
-  assert.deepEqual(times('/api/preview-workers/solidworks-document-manager-key'),
-    [...new Set([...preview, ...recognition])].sort((a, b) => a - b));
+  assert.deepEqual(recognition, [0, 20_000, 50_000, 110_000, 230_000, 350_000]);
+  assert.equal(times('/api/windows-service/report').length, 36);
 });
 
-for (const [mode, expectedCompletionTimes, nextEmptyPoll] of [
-  ['queued', [35_000, 40_000, 75_000], 80_000],
-  ['permission-restored', [45_000, 45_000], 50_000]
-]) {
-  test(`${mode} completes every offered task with its lease heartbeat and resets the claim delay`, async () => {
+for (const mode of ['queued', 'permission-restored']) {
+  test(mode + ' completes every offered task and preserves the same lease', async () => {
     const { calls } = await exercise(mode);
     const completions = calls.filter(call => call.path.endsWith('/complete'));
-    assert.deepEqual(completions.map(call => call.at), expectedCompletionTimes);
+    assert.equal(completions.length, mode === 'queued' ? 3 : 2);
+    if (mode === 'queued') {
+      const arrivals = [16_000, 36_000, 61_000];
+      const delays = completions.map((item, index) => item.at - arrivals[index]);
+      assert.deepEqual(delays, [4_000, 4_000, 9_000]);
+    }
     for (const completion of completions) {
       assert.equal(completion.body.results[0].status, 'succeeded');
       const pulse = calls.find(call => call.path === completion.path.replace('/complete', '/heartbeat'));
       assert.ok(pulse && calls.indexOf(pulse) < calls.indexOf(completion));
       assert.deepEqual(pulse.body.leaseBasis, completion.body.leaseBasis);
     }
-    const afterCompletion = calls.slice(calls.indexOf(completions.at(-1)) + 1)
-      .filter(call => call.path === '/api/recognition-jobs/claim');
-    assert.deepEqual(afterCompletion.slice(0, 2).map(call => call.at),
-      [expectedCompletionTimes.at(-1), nextEmptyPoll]);
   });
 }
 
-test('an idle device does not fetch a Document Manager credential or consume work', { timeout: 15000 }, async () => {
+test('one simulated idle hour sends only 360 device reports', async () => {
   const { calls } = await exercise('idle');
-  assert.deepEqual(calls.map(call => call.path), [
-    '/api/settings-secret-probe-jobs/claim', '/api/preview-workers/solidworks-document-manager-key',
-    '/api/preview-jobs/claim', '/api/recognition-jobs/claim'
-  ]);
-  assert.equal(calls[1].query.get('readiness'), '1');
+  assert.equal(calls.length, 360);
+  assert.ok(calls.every((call, index) => call.path === '/api/windows-service/report' &&
+    call.at === index * 10_000 && call.body.busy === false));
 });
 
 test('a device requests the native key only after claim and sends the exact job lease', { timeout: 15000 }, async () => {

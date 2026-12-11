@@ -87,13 +87,16 @@ try {
     CREATE ROLE jenfu_ai_pdm_runtime LOGIN;
     CREATE ROLE jenfu_platform_runtime;
     CREATE ROLE jenfu_orgmaster_runtime;
+    CREATE ROLE jenfu_orgmaster_migrator;
     CREATE ROLE jenfu_r1_verifier;
     CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
+    CREATE SCHEMA ai_pdm_contract AUTHORIZATION jenfu_ai_pdm_migrator;
     CREATE SCHEMA platform_contract;
     CREATE SCHEMA orgmaster_contract;
     SET ROLE jenfu_ai_pdm_migrator;
     CREATE TABLE ai_pdm_core.companies (id text PRIMARY KEY);
     CREATE TABLE ai_pdm_core.users (id text PRIMARY KEY, company_id text NOT NULL REFERENCES ai_pdm_core.companies(id));
+    CREATE TABLE ai_pdm_core.principal_identity_cutovers (principal_id text PRIMARY KEY);
     CREATE TABLE ai_pdm_core.principal_accounts (
       principal_id text PRIMARY KEY, company_id text NOT NULL REFERENCES ai_pdm_core.companies(id),
       pdm_user_id text NOT NULL REFERENCES ai_pdm_core.users(id), employee_id text NOT NULL,
@@ -108,6 +111,7 @@ try {
       lifecycle_version bigint NOT NULL, profile_version bigint NOT NULL,
       authenticated_at timestamptz NOT NULL, issued_at timestamptz NOT NULL,
       expires_at timestamptz NOT NULL, revoked_at timestamptz, assurance_level text NOT NULL,
+      permission_snapshot jsonb DEFAULT '{"version":1,"resolutionVersion":2,"scopes":[],"permissions":{}}',
       PRIMARY KEY(principal_id,session_id_hash)
     );
     -- Match applied migration 001: blocked_until is TEXT, unlike the other timestamps.
@@ -124,18 +128,24 @@ try {
     CREATE TABLE ai_pdm_core.preview_jobs (
       id text PRIMARY KEY, company_id text NOT NULL, status text NOT NULL,
       locked_by text, attempt_count integer NOT NULL DEFAULT 0, locked_at timestamptz,
-      source_content_hash text
+      requested_kind text, updated_at timestamptz, metadata_json text DEFAULT '{}', source_content_hash text
     );
     CREATE TABLE ai_pdm_core.drawing_recognition_sessions (
       id text PRIMARY KEY, company_id text NOT NULL, status text NOT NULL,
       locked_by text, attempt_count integer NOT NULL DEFAULT 0, locked_at timestamptz,
-      source_set_fingerprint text
+      not_before text, heartbeat_at timestamptz, initiator_principal_id text, source_set_fingerprint text
     );
     CREATE TABLE ai_pdm_core.settings_secret_probe_jobs (
       id text PRIMARY KEY, company_id text NOT NULL, status text NOT NULL,
+      purpose text, initiator_principal_id text, updated_at timestamptz,
       locked_by text, attempt_count integer NOT NULL DEFAULT 0, locked_at timestamptz
     );
-    CREATE TABLE ai_pdm_core.drawing_assembly_analysis (id text PRIMARY KEY, company_id text NOT NULL);
+    CREATE TABLE ai_pdm_core.settings_secret_activation_intents(probe_job_id text,company_id text,state text);
+    GRANT SELECT ON ai_pdm_core.settings_secret_activation_intents TO jenfu_ai_pdm_runtime;
+    CREATE TABLE ai_pdm_core.drawing_recognition_sources(session_id text, company_id text, file_ext text);
+    CREATE TABLE ai_pdm_core.drawing_assembly_analysis (id text PRIMARY KEY, company_id text NOT NULL,
+      status text, lease_expires_at timestamptz, initiator_principal_id text);
+    GRANT SELECT ON ai_pdm_core.drawing_recognition_sources, ai_pdm_core.drawing_assembly_analysis TO jenfu_ai_pdm_runtime;
     CREATE TABLE ai_pdm_core.worker_capability_heartbeats (
       worker_id text NOT NULL, capability_code text NOT NULL, status text NOT NULL,
       reader_version text, last_seen_at timestamptz NOT NULL,
@@ -170,6 +180,7 @@ try {
       ai_pdm_core.preview_jobs,ai_pdm_core.drawing_recognition_sessions,
       ai_pdm_core.settings_secret_probe_jobs,ai_pdm_core.worker_capability_heartbeats TO jenfu_ai_pdm_runtime;
     GRANT SELECT,INSERT,UPDATE ON ai_pdm_core.employee_login_rate_limits TO jenfu_ai_pdm_runtime;
+    GRANT UPDATE (revoked_at) ON ai_pdm_core.principal_session_records TO jenfu_ai_pdm_runtime;
     GRANT SELECT,INSERT ON ai_pdm_core.audit_logs TO jenfu_ai_pdm_runtime;
     GRANT EXECUTE ON FUNCTION orgmaster_contract.read_ai_pdm_active_principal_accounts_v1(text),
       orgmaster_contract.read_ai_pdm_principal_effective_grants_v6(text,text) TO jenfu_ai_pdm_runtime;
@@ -198,6 +209,7 @@ try {
        'ai-pdm.role-catalog.2026-09-03.v3','global',NULL,now()-interval '1 day',NULL,now()-interval '1 day');
   `);
   await admin.query(fs.readFileSync(path.join(root, "db/postgres/089_dev125_windows_service_devices.sql"), "utf8"));
+  await admin.query(fs.readFileSync(path.join(root, "db/postgres/113_dev121_principal_login_state.sql"), "utf8"));
   const legacyDeviceId = uuid();
   await admin.query(`
     INSERT INTO ai_pdm_core.windows_service_devices
@@ -206,6 +218,7 @@ try {
   `, [legacyDeviceId, hash(token(20))]);
   await admin.query(fs.readFileSync(path.join(root, "db/postgres/090_dev125_windows_device_owner_principal.sql"), "utf8"));
   await admin.query(fs.readFileSync(path.join(root, "db/postgres/111_dev131_shared_windows_cad_parser.sql"), "utf8"));
+  const { pendingWindowsWork } = await import("../src/lib/windows-service-pending-work.ts");
   await check("migration 090 backfills the permanent Principal owner without changing migration 089", async () => {
     const row = await admin.query("SELECT owner_principal_id FROM ai_pdm_core.windows_service_devices WHERE id=$1", [legacyDeviceId]);
     assert.equal(row.rows[0].owner_principal_id, "principal-rd");
@@ -320,6 +333,31 @@ try {
     assert.equal(retry.instanceId, instanceId);
     await expectCode(() => repository.start({ credentialHash: hash(deviceToken), deviceId, companyId: "company-jenfu",
       instanceId: uuid(), expectedRowVersion: active.rowVersion, serviceVersion: "0.1.0", protocolVersion: 1 }), "WINDOWS_SERVICE_INSTANCE_CONFLICT");
+  });
+
+  await check("an idle personal report keeps its instance online without OrgMaster access", async () => {
+    const actor = { deviceId, companyId: creator.companyId, ownerPrincipalId: creator.createdBy };
+    await admin.query("REVOKE USAGE ON SCHEMA orgmaster_contract FROM jenfu_ai_pdm_runtime");
+    try {
+      const current = await repository.findActiveDevice(hash(deviceToken));
+      assert.equal(current.device.id, deviceId);
+      for (let tick = 0; tick < 360; tick++) {
+        await repository.heartbeat({ ...actor, credentialHash: hash(deviceToken), instanceId });
+        assert.deepEqual(await pendingWindowsWork(runtime, actor, true), []);
+      }
+      await admin.query("INSERT INTO ai_pdm_core.preview_jobs(id,company_id,status,requested_kind,metadata_json) VALUES('hint-one',$1,'queued','native_thumbnail_png',$2)",
+        [actor.companyId, JSON.stringify({initiator:{principalId:actor.ownerPrincipalId}})]);
+      assert.deepEqual(await pendingWindowsWork(runtime, actor, true), ["preview"]);
+      assert.deepEqual(await pendingWindowsWork(runtime, { ...actor, ownerPrincipalId:"principal-b" }, true), []);
+      await admin.query("INSERT INTO ai_pdm_core.settings_secret_probe_jobs(id,company_id,status,purpose,initiator_principal_id) VALUES('probe-done',$1,'passed','settings_secret_probe',$2)", [actor.companyId,actor.ownerPrincipalId]);
+      await admin.query("INSERT INTO ai_pdm_core.settings_secret_activation_intents VALUES('probe-done',$1,'pending')", [actor.companyId]);
+      assert.deepEqual(await pendingWindowsWork(runtime, actor, true), ["probe","preview"]);
+      assert.deepEqual(await pendingWindowsWork(runtime, { ...actor, ownerPrincipalId:"principal-b" }, true), []);
+      await admin.query("UPDATE ai_pdm_core.settings_secret_activation_intents SET state='activated' WHERE probe_job_id='probe-done'");
+      assert.deepEqual(await pendingWindowsWork(runtime, actor, true), ["preview"]);
+    } finally {
+      await admin.query("GRANT USAGE ON SCHEMA orgmaster_contract TO jenfu_ai_pdm_runtime");
+    }
   });
 
   await check("RD, procurement and manufacturing self-enroll independent computers without an administrator role", async () => {
@@ -512,6 +550,14 @@ try {
   await check("revoking the shared station stops new dispatch and fences its prior generation", async () => {
     const id = sharedId, deviceCredential = sharedCredential;
     await admin.query("INSERT INTO ai_pdm_core.windows_service_company_dispatch(company_id,device_id,enabled) VALUES('company-jenfu',$1,true)", [id]);
+    const station = { deviceId: id, companyId: "company-jenfu", companyParser: { deviceId: id } };
+    await admin.query("REVOKE USAGE ON SCHEMA orgmaster_contract FROM jenfu_ai_pdm_runtime");
+    try {
+      for (let tick = 0; tick < 360; tick++) {
+        await repository.heartbeat({ deviceId: id, companyId: station.companyId, credentialHash: deviceCredential, instanceId });
+        assert.deepEqual(await pendingWindowsWork(runtime, station, true), []);
+      }
+    } finally { await admin.query("GRANT USAGE ON SCHEMA orgmaster_contract TO jenfu_ai_pdm_runtime"); }
     const linked = await repository.findAuthorizedByCredentialHash(deviceCredential);
     assert.equal(linked.device.id, id);
     assert.equal(linked.owner, null);

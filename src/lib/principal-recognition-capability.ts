@@ -3,17 +3,17 @@ import type { VerifiedPrincipalRequest } from '@/lib/jenfu-principal-request-gua
 import { DrawingRecognitionError, type DrawingRecognitionImpactChange } from '@/lib/drawing-recognition-contract'
 import { authorizeDynamicResourceCapabilityInSnapshot, canonicalCapabilityGroups,
   isDynamicRolePolicyInSnapshot, type PrincipalCapabilityGroup } from '@/lib/principal-resource-capability'
-import { parsePrincipalJobInitiator, requireCurrentPrincipalJobAuthority } from '@/lib/principal-job-authority'
+import { parsePrincipalJobInitiator, requirePrincipalJobPermissions } from '@/lib/principal-job-authority'
 
 export async function requireRecognitionJobAuthority(snapshot: AsyncDatabaseClient, session: {
   id: string; company_id: string; created_by: string; initiator_principal_id?: string | null;
   initiator_authority_json?: unknown
-}, options: { requireCurrentPolicy?: boolean } = {}) {
+}, options: { requireCurrentPolicy?: boolean; lock?: boolean } = {}) {
   if (!options.requireCurrentPolicy && !await isDynamicRolePolicyInSnapshot(snapshot)) return false
   const initiator = parsePrincipalJobInitiator(session.initiator_authority_json)
   if (!initiator || initiator.principalId !== session.initiator_principal_id ||
       initiator.pdmUserId !== session.created_by || initiator.companyId !== session.company_id) {
-    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '此工作缺少可確認的發起者資料，請重新啟動辨識。', 403)
+    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '此工作缺少原登入關聯，請重新登入後重送辨識。', 403)
   }
   const sources = await snapshot.query<{ source_role: string; document_category: string; linked_entity_type: string }>(
     `SELECT source.source_role,asset.document_category,asset.linked_entity_type FROM ai_pdm_core.drawing_recognition_sources source
@@ -21,15 +21,17 @@ export async function requireRecognitionJobAuthority(snapshot: AsyncDatabaseClie
       WHERE source.session_id=:sessionId AND source.company_id=:companyId`,
     { sessionId: session.id, companyId: session.company_id })
   if (!sources.length) throw new DrawingRecognitionError('RECOGNITION_SOURCE_SCOPE_INVALID', '找不到可授權的辨識來源。', 404)
-  if (sources.some(source => !canonicalCapabilityGroups(source.linked_entity_type, source.source_role || source.document_category).length)) {
-    throw new DrawingRecognitionError('RECOGNITION_SOURCE_SCOPE_INVALID', '辨識來源範圍無法確認。', 503)
+  const groups = new Set<PrincipalCapabilityGroup>(['drawing'])
+  for (const source of sources) {
+    const sourceGroups = canonicalCapabilityGroups(source.linked_entity_type, source.source_role || source.document_category)
+    if (!sourceGroups.length) throw new DrawingRecognitionError('RECOGNITION_SOURCE_SCOPE_INVALID', '辨識來源範圍無法確認。', 503)
+    for (const group of sourceGroups) groups.add(group)
   }
   try {
-    // User-owned Windows parsers receive originals, so view alone cannot grant
-    // local CAD access. Recheck both actions for every actual source group.
-    await requireCurrentPrincipalJobAuthority(snapshot, initiator, { linkedEntityType: 'drawing_revision', action: 'view_and_download' })
-    for (const source of sources) await requireCurrentPrincipalJobAuthority(snapshot, initiator,
-      { linkedEntityType: source.linked_entity_type, documentCategory: source.source_role || source.document_category, action: 'view_and_download' })
+    const operations = [...groups].flatMap(group => ['view', 'download'].map(action => ({
+      permissionKind: 'action' as const, permissionCode: `pdm.${group}.${action}`
+    })))
+    await requirePrincipalJobPermissions(snapshot, initiator, operations, {}, options)
   } catch (error) {
     const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 503
     throw new DrawingRecognitionError('RECOGNITION_INITIATOR_AUTHORITY_DENIED', '辨識發起者的授權已失效，請重新確認角色後再試。', status === 403 ? 403 : 503)

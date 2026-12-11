@@ -48,15 +48,18 @@ if (scripts["dev"] !== "npm run dev:local") {
 if (scripts["dev:local"] !== "node scripts/dev-local-entry.mjs") {
   failures.push("package.json scripts.dev:local must use the solo/joint dispatcher");
 }
-for (const args of [[], ["--status"], ["--stop"], ["--no-browser"]]) {
- const invocation=resolveDevLocalInvocation(args);
- const action=args[0] === '--status' ? 'status' : args[0] === '--stop' ? 'stop' : 'start';
- const expectedArgs=['--standalone',...args.filter(x=>x==='--no-browser')];
- if(invocation.entry!=='../local-host.mjs'||invocation.mode!=='solo'||invocation.action!==action||JSON.stringify(invocation.args)!==JSON.stringify(expectedArgs)) {
-  failures.push('default dispatcher must use App-owned solo, including status/stop');
- }
+for (const [args, action, nativeArgs] of [
+  [[], "start", ["--standalone"]],
+  [["--status"], "status", ["--standalone"]],
+  [["--stop"], "stop", ["--standalone"]],
+  [["--no-browser"], "start", ["--standalone", "--no-browser"]],
+]) {
+  const invocation = resolveDevLocalInvocation(args);
+  if (invocation.mode !== "solo" || invocation.action !== action ||
+    invocation.entry !== "../local-host.mjs" || JSON.stringify(invocation.args) !== JSON.stringify(nativeArgs)) {
+    failures.push("no-mode dispatcher must select native solo and preserve the requested managed action");
+  }
 }
-if(fs.existsSync(path.join(root,'scripts/local-sandbox-client.mjs'))) failures.push('retired daily wrapper must be absent');
 for (const [mode, flag] of [["solo", "--standalone"], ["joint", "--integrated"]]) {
   const invocation = resolveDevLocalInvocation([mode, "--check"]);
   if (invocation.entry !== "../local-host.mjs" || JSON.stringify(invocation.args) !== JSON.stringify([flag, "--check"])) {
@@ -69,9 +72,11 @@ assertIncludes("isolated test-admin maintenance options", localTestAdminLauncher
   'if ($CleanNext) { $launcherParameters.CleanNext = $true }',
 ]);
 
-assertIncludes("App-owned lifecycle entry", dailyLauncher,["runManagedLocalHost", "resolveDevLocalInvocation"]);
-assertNotIncludes("App-owned lifecycle entry", dailyLauncher,["runDailyLocal", "Jenfu-Platform"]);
-
+assertIncludes("App-owned lifecycle entry", dailyLauncher, ["runManagedLocalHost", "resolveDevLocalInvocation"]);
+assertNotIncludes("App-owned lifecycle entry", dailyLauncher, ["runDailyLocal", "Jenfu-Platform"]);
+if (fs.existsSync(path.join(root, "scripts/local-sandbox-client.mjs"))) {
+  failures.push("retired daily wrapper must be absent");
+}
 for (const [mode, port] of [["integrated", 1020], ["standalone", 1021]]) {
   const check = origin => spawnSync(process.execPath, ["scripts/local-sandbox-server.mjs", "--check"], {
     cwd: root, encoding: "utf8", timeout: 10_000, windowsHide: true,

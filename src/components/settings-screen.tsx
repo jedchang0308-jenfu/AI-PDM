@@ -1251,6 +1251,7 @@ function secretWorkflowPresentation(workflow: SettingsSecretWorkflow | null | un
       consent_identity_changed: "帳號資料已變更，需要新的啟用同意。",
       consent_auth_barrier: "帳號驗證已更新，需要新的啟用同意。",
       native_probe_not_passed: "這次測試未通過，原啟用版本仍保留。",
+      probe_original_login_retry_required: "此工作缺少原登入關聯，請重新登入後重送。",
       PROBE_PROTOCOL_UPGRADE_REQUIRED: "Windows 服務需要更新後才能繼續。"
     };
     return { ...base, step: 1, title: workflow.state === "blocked" ? "需要重新送出啟用同意" : "等待啟用同意", detail: `${workflow.state === "blocked" ? reasons[workflow.safeCode ?? ""] ?? "此次設定未完成。" : ""}按「繼續並啟用 v${workflow.version}」即可接續測試與啟用。` };

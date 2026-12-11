@@ -179,12 +179,12 @@ export async function issueSessionForPrincipalHandoff(input: {
     if (!Number.isSafeInteger(barrierSeconds) || barrierSeconds > actualNowSeconds + 1) {
       throw new Error("PRINCIPAL_SESSION_BARRIER_INVALID");
     }
-    const authorizationValidUntil = permissions && Number.isFinite(permissions.nextExpiry)
-      ? Math.floor(permissions.nextExpiry / 1000) : null;
-    const maxExpiry = input.localPersistence
-      ? (authorizationValidUntil ?? Infinity)
-      : Math.min(resolveJenfuTargetSessionExpiry(actualNowSeconds, handoff.sourceSessionExpiresAt!),
-        authorizationValidUntil ?? Infinity);
+    // Permission timing belongs to the immutable login snapshot. Only the
+    // source login lifetime bounds this new session; existing signed bounds
+    // remain enforced by the verifier/registry.
+    const authorizationValidUntil = null;
+    const maxExpiry = input.localPersistence ? Infinity
+      : resolveJenfuTargetSessionExpiry(actualNowSeconds, handoff.sourceSessionExpiresAt!);
     if (barrierSeconds >= maxExpiry) throw new Error("HANDOFF_EXPIRED");
     const sessionInput = {
       sessionId,
@@ -216,5 +216,13 @@ export async function issueSessionForPrincipalHandoff(input: {
       throw error;
     }
     return { token, claims };
-  }, { isolationLevel: "serializable" });
+  }, { isolationLevel: "serializable" }).catch((error: unknown) => {
+    // A publication may commit after this login read its source. The native
+    // issuance row rejects that MVCC snapshot; request a fresh login rather
+    // than retrying a consumed proof or returning an obsolete session.
+    if (error && typeof error === "object" && "code" in error && error.code === "40001") {
+      throw new Error("STALE_HANDOFF", { cause: error });
+    }
+    throw error;
+  });
 }

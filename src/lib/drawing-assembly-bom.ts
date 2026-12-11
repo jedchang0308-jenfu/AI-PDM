@@ -1,13 +1,9 @@
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
-import { parsePrincipalJobInitiator } from "@/lib/principal-job-authority";
+import { parsePrincipalJobInitiator, PrincipalJobAuthorityError, requirePrincipalJobPermissions } from "@/lib/principal-job-authority";
 import type { AssemblyPackageRow } from "@/lib/drawing-assembly-package";
 import type { AssemblyAnalysisResult as NativeAssemblyAnalysisResult } from "@/lib/assembly-analysis-result";
-import { isSharedDailySystemTestAdministrator, requireSharedDailySystemTestAdminOperations } from "@/lib/shared-daily-system-test-admin";
-import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
-import permissionRegistry from "../../config/access-control/role-policy-editor-registry.v3.json" with { type: "json" };
 import type { BomComparison } from "@/lib/assembly-bom-comparison";
 export type AssemblyBomRow = {
   rowKey: string; parentKey: string | null; entryKey: string | null; configuration: string;
@@ -100,18 +96,11 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
   const initiator = parsePrincipalJobInitiator(pkg.initiator_authority_json);
   let canReadParts = false;
   if (initiator) {
-    const [decision] = await evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot(client, {
-      principalId: initiator.principalId, employeeId: initiator.employeeId, identityIssuer: initiator.identityIssuer,
-      identitySubject: initiator.identitySubject, localPrincipalId: initiator.pdmUserId, companyId: initiator.companyId, sessionSchemaVersion: 2
-    }, [{ permissionKind: "action", permissionCode: "pdm.part.view" }]);
-    canReadParts = decision?.allowed === true;
-    if (!canReadParts && await isSharedDailySystemTestAdministrator(client, initiator)) {
-      const role = (await requirePublishedPrincipalCatalog(client)).roles.find(role => role.stableRoleId === "role-system-admin");
-      if (!role) throw new Error("SHARED_DAILY_SYSTEM_TEST_ADMIN_CATALOG_INVALID");
-      const operations = requireSharedDailySystemTestAdminOperations(role);
-      const bindings = permissionRegistry.businessActions.find(action => action.code === "pdm.part.view")!.legacyOperationBindings;
-      canReadParts = bindings.length > 0 && bindings.every(binding => operations.some(operation =>
-        operation.kind === binding.kind && operation.code === binding.code));
+    try {
+      await requirePrincipalJobPermissions(client, initiator, [{ permissionKind: "action", permissionCode: "pdm.part.view" }]);
+      canReadParts = true;
+    } catch (error) {
+      if (!(error instanceof PrincipalJobAuthorityError && error.code === "PRINCIPAL_JOB_RESOURCE_VIEW_DENIED")) throw error;
     }
   }
   // CAD identifiers have priority; otherwise match the exact manifest filename

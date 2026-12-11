@@ -78,6 +78,7 @@ describe("DEV-125 current device authentication", () => {
     expect(rejectWorkerCapability(actor, "solidworks_document_manager")).toBeNull();
     expect(await status(authenticateWorkerService(request(), "settings_secret_probe"))).toBe(200);
     expect(mocks.authenticateDevice).toHaveBeenCalledTimes(1);
+    expect(mocks.authenticateDevice).toHaveBeenCalledWith(expect.any(Request),{deviceOnly:true});
   });
 
   it("propagates current revocation and auth dependency failures without caching", async () => {

@@ -373,6 +373,8 @@ test('required CI does not couple release control to unrelated product gates', (
   assert.match(runner, /if \(plan\.gates\.releaseCore\) groups\.push/u)
   assert.doesNotMatch(runner, /profile === 'owner' \|\| plan\.gates\.releaseCore/u)
   assert.match(source, /steps\.slice\.outputs\.database == 'true'/u)
+  assert.match(source, /- name: Verify DEV-121 frozen login and original job PostgreSQL authority[\s\S]*?steps\.slice\.outputs\.database == 'true' && steps\.slice\.outputs\.authorization == 'true'[\s\S]*?node --test --test-concurrency=1 scripts\/dev121-login-snapshot-postgres\.mjs scripts\/qc-dev121-job-original-login-postgres\.mjs/u)
+
   assert.match(runner, /const RD_PERMISSION_DATABASE_TESTS = \[[\s\S]*dev122-rd-permission-ledger-readback\.test\.mjs[\s\S]*dev122-applied-migration-continuation\.test\.mjs/u)
   assert.match(runner, /plan\.files\.some\(isRdPermissionDatabasePath\)/u)
 })
@@ -426,4 +428,40 @@ test('planner requests AI COO review for the second failure without adding a rel
     limit: 2,
     action: 'TRIGGER_AI_COO_REVIEW',
   })
+})
+
+test('DEV-105 recognition contract runner selects its affected responsibility', () => {
+  const plan = createProductionSlicePlan(['scripts/qc-dev-105-contract.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.recognition, true)
+  assert.equal(plan.gates.database, false)
+  assert.equal(plan.gates.releaseCore, false)
+})
+
+test('reviewed recognition configuration and revision browser inputs keep their real scope', () => {
+  const config = createProductionSlicePlan(['config/drawing-ocr-field-priorities.json'])
+  assert.equal(config.classification, 'AFFECTED_SLICES')
+  assert.equal(config.gates.recognition, true)
+  assert.equal(config.gates.application, true)
+  const browser = createProductionSlicePlan(['scripts/qc-dev-082-browser.mjs'])
+  assert.equal(browser.classification, 'AFFECTED_SLICES')
+  assert.equal(browser.gates.application, true)
+  assert.equal(browser.gates.database, false)
+  assert.equal(createProductionSlicePlan(['config/unknown-ocr-policy.json']).classification, 'FULL')
+})
+test('retired local sandbox dispatcher and its contract stay local', () => {
+  for (const file of ['scripts/local-sandbox-client.mjs','scripts/local-sandbox-client.test.mjs']) {
+    const plan = createProductionSlicePlan([file])
+    assert.equal(plan.classification, 'LOCAL_ONLY')
+    assert.equal(plan.gates.localRuntime, true)
+    assert.equal(plan.gates.database, false)
+    assert.equal(plan.gates.releaseCore, false)
+  }
+})
+
+test('DEV-132 signed API fixture selects its login, database and application checks', () => {
+  const plan = createProductionSlicePlan(['scripts/lib/dev132-api-acceptance.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  for (const gate of ['database', 'application', 'authorization']) assert.equal(plan.gates[gate], true)
 })

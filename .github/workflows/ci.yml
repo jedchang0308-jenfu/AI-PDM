@@ -257,9 +257,31 @@ jobs:
           npm exec vitest run src/app/api/auth/me/principal-me.test.ts src/app/api/auth/logout/principal-logout.test.ts src/app/api/account/sessions/principal-sessions.test.ts 'src/app/api/account/sessions/[sessionId]/revoke/principal-revoke.test.ts' 'src/app/api/pdm/file-assets/[fileAssetId]/principal-review-file.test.ts'
           npm exec vitest run src/lib/settings-secret-lifecycle.principal.test.ts src/app/api/settings/principal-secret-commands.test.ts src/lib/worker-service-auth.test.ts src/app/api/preview-jobs/claim/route.workload.test.ts 'src/app/api/preview-jobs/[jobId]/content/route.principal.test.ts' src/lib/preview-worker-source.principal.test.ts src/lib/drawing-revision-work-file.principal.test.ts src/lib/preview-derivatives.principal-provenance.test.ts 'src/app/api/parts/[partNumber]/attachments/principal-read.test.ts' src/lib/drawing-preview-asset.principal.test.ts src/lib/file-response.security.test.ts src/lib/google-cloud-file-storage.test.ts src/lib/master-attachment-principal-command.test.ts src/lib/master-attachment-response.principal.test.ts src/lib/repositories/master-attachment-company-read.test.ts
           npm exec vitest run src/lib/production-slice.principal-workbench.test.ts src/lib/jenfu-principal-provision-service.test.ts src/lib/jenfu-principal-provision-contract.test.ts src/lib/jenfu-principal-candidate-repository.test.ts src/lib/jenfu-principal-account-repository.test.ts src/lib/jenfu-principal-request-guard.test.ts src/lib/jenfu-sso-principal-callback.test.ts src/lib/jenfu-principal-handoff-session-service.test.ts
-          npm exec vitest run src/lib/pdm-session-revocation.test.ts
+          npm exec vitest run src/lib/pdm-session-revocation.test.ts src/lib/pdm-session-publication.test.ts src/lib/jenfu-principal-session-registry.test.ts src/lib/jenfu-principal-lifecycle-service.test.ts src/lib/jenfu-principal-admin-session-revoke.test.ts
           npm run qc:pdm-principal-account-boundary
           npm run qc:pdm-production-slice-numbering-draft
+
+      - name: Verify DEV-121 frozen login and original job PostgreSQL authority
+        if: always() && !cancelled() && steps.dependencies.outcome == 'success' && steps.slice.outputs.database == 'true' && steps.slice.outputs.authorization == 'true'
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV121_NATIVE_POSTGRES_UNAVAILABLE" }
+          $env:PDM_POSTGRES_BIN = $env:PGBIN
+          node --test --test-concurrency=1 scripts/dev121-login-snapshot-postgres.mjs scripts/qc-dev121-job-original-login-postgres.mjs
+
+      - name: Verify DEV-129 BOM workspace and isolated transactions
+        if: steps.slice.outputs.application == 'true' && steps.slice.outputs.database == 'true'
+        env:
+          CI: true
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm exec -- vitest run --config vitest.config.ts --configLoader runner --no-cache --exclude 'output/**' src/lib/assembly-bom-tree.test.ts src/lib/assembly-bom-comparison.test.ts src/lib/drawing-assembly-bom.test.ts src/lib/drawing-assembly-cache.test.ts src/components/drawing-assembly-bom-draft.test.tsx src/lib/canonical-numbering-create-contract.test.ts src/components/canonical-numbering-create-form.test.tsx src/lib/production-slice.assembly.test.ts src/lib/local-host-background-authority.test.ts
+          if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV129_NATIVE_POSTGRES_UNAVAILABLE" }
+          $env:PDM_POSTGRES_BIN = $env:PGBIN
+          node scripts/qc-dev129-assembly-postgres.mjs
 
       - name: Verify DEV-132 native transactions and signed API workspace
         if: always() && !cancelled() && steps.dependencies.outcome == 'success' && steps.slice.outputs.database == 'true' && steps.slice.outputs.application == 'true'

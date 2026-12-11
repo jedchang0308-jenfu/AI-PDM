@@ -20,7 +20,7 @@ const claim = () => claimPreviewJobAsync(client, { leaseProtocolVersion: 2, work
 const source = () => ({ ...database.prepare("SELECT * FROM file_assets").get() as object, company_id: "company-one" }) as Parameters<typeof enqueuePreviewJobForSourceAsync>[1]["source"];
 const initiator = { kind: "verified_principal" as const, principalId: "principal-one", employeeId: "employee-one",
   pdmUserId: "profile-one", companyId: "company-one", identityIssuer: "test", identitySubject: "worker-fixture",
-  profileVersion: 1, accountLifecycleVersion: 1, authEpoch: 0, authenticatedAt: basis.lockedAt, sessionIssuedAt: basis.lockedAt };
+  profileVersion: 1, accountLifecycleVersion: 1, authEpoch: 0, authenticatedAt: basis.lockedAt, sessionIssuedAt: basis.lockedAt, sessionIdHash: "a".repeat(64) };
 const enqueue = (forceRegenerate = false) => enqueuePreviewJobForSourceAsync(client,
   { source: source(), actorUserId: "profile-one", principalInitiator: initiator, forceRegenerate });
 const snapshot = () => JSON.stringify({ jobs: database.prepare("SELECT * FROM preview_jobs").all(),

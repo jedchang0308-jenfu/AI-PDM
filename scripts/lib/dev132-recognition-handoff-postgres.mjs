@@ -31,7 +31,10 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   const initial = validatePartChangePayload(splitPartWorkPayload((await getWork()).proposed_payload).fields);
   await database.transaction(tx=>repo.update(tx,{companyId,workId:created.workId,expectedRowVersion:1,payload:{...initial,materialLabel:'SUS316'}}),{isolationLevel:'serializable'});
   const token = Buffer.from(JSON.stringify({type:'JENFU-AI-PDM-PRINCIPAL',version:2})).toString('base64url') + '.isolated-fixture';
-  const verified = {session:{principalId:'qc-principal',employeeId:'qc-employee',identityIssuer:'fixture-issuer',identitySubject:'fixture-subject',contractVersion:'jenfu.ai-pdm-session.v2',appId:'ai-pdm'},
+  const verified = {session:{principalId:'qc-principal',employeeId:'qc-employee',identityIssuer:'fixture-issuer',identitySubject:'fixture-subject',
+    contractVersion:'jenfu.ai-pdm-session.v2',appId:'ai-pdm',sessionId:'dev132-native-handoff-session',
+    authEpoch:0,profileVersion:1,accountLifecycleVersion:1,authenticatedAt:'2026-12-11T00:00:00.000Z',
+    issuedAt:'2026-12-11T00:00:00.000Z',expiresAt:new Date(Date.now()+3600000).toISOString(),assuranceLevel:'aal1'},
     profile:{companyId,pdmUserId:actorId},permissions:{catalogVersion:'dev132-native-fixture',scopes:[['global',null]],
       permissions:Object.fromEntries(['numbering.recognition.review','numbering.recognition.formalize','numbering.workspace.create','numbering.workspace.update'].map(code=>['action:'+code,[[0,true,'rd','dev132-fixture']]]))}};
   const actor = createPlatformActorContext({pdmUserId:actorId,organizationId:companyId,authorizationActor:{

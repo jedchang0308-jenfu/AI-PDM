@@ -19,7 +19,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`);
   assert.equal(targetGuard.name,'jenfu_local_'+sandboxId.replaceAll('-','_'));
   assert.equal(targetGuard.marker,'ai-pdm.dev132-api-fixture.v1:'+sandboxId);
-  for(const roleName of ['jenfu_orgmaster_runtime','jenfu_platform_runtime','jenfu_r1_verifier']) {
+  for(const roleName of ['jenfu_orgmaster_runtime','jenfu_orgmaster_migrator','jenfu_platform_runtime','jenfu_r1_verifier']) {
     if(!(await admin.query('SELECT 1 FROM pg_roles WHERE rolname=$1',[roleName])).rowCount)
       await admin.query(`CREATE ROLE ${roleName} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
   }
@@ -34,6 +34,12 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
   await admin.query('RESET ROLE');
   await fixture.upgrade();
   await admin.query(sql('091_dev126_local_principal_sandbox.sql'));
+  await admin.query(sql('113_dev121_principal_login_state.sql'));
+  // The native registry now records exact issuer/subject/account type at login.
+  await admin.query(sql('115_dev121_job_original_login.sql'));
+  assert.equal((await admin.query(`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='ai_pdm_core' AND table_name='principal_session_records'
+      AND column_name IN ('identity_issuer','identity_subject','account_type')`)).rowCount,3);
   await admin.query(sql('109_dev129_assembly_packages.sql'));
   const appPort=await freePort(), platformPort=await freePort();
   const origin=`http://127.0.0.1:${appPort}`, generation=randomUUID();

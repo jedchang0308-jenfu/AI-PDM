@@ -44,6 +44,7 @@ const openPagePaths = [
 ];
 
 const alwaysAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }> = [
+  { method: "POST", pattern: /^\/api\/internal\/pdm-session-publication\/v2(?:\/readback)?$/u },
   // Dedicated workload authentication and the feature switch live in the route.
   { method: "POST", pattern: /^\/api\/internal\/pdm-session-revocation\/v1(?:\/(?:readback|reviewer-bootstrap))?$/u },
   { method: "POST", pattern: /^\/api\/auth\/login$/ },
@@ -74,7 +75,7 @@ const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }
   { method: "POST", pattern: /^\/api\/settings\/windows-service\/enrollments$/u },
   { method: "POST", pattern: /^\/api\/settings\/windows-service\/devices$/u },
   { method: "POST", pattern: /^\/api\/settings\/windows-service\/devices\/[^/]+\/revoke$/u },
-  { method: "POST", pattern: /^\/api\/windows-service\/(?:enroll|start|heartbeat)$/u },
+  { method: "POST", pattern: /^\/api\/windows-service\/(?:enroll|start|heartbeat|report)$/u },
   { method: "POST", pattern: /^\/api\/preview-workers\/heartbeat$/u },
   { method: "POST", pattern: /^\/api\/preview-jobs\/claim$/u },
   { method: "POST", pattern: /^\/api\/preview-jobs\/[^/]+\/(?:heartbeat|complete)$/u },

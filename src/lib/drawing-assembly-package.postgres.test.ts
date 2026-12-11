@@ -26,7 +26,7 @@ import type { ReferenceManifest } from "./assembly-reference";
 import type { CompanyParserInstance } from "./windows-service-company-dispatch";
 
 const state=vi.hoisted(()=>({client:null as unknown as AsyncDatabaseClient,allowed:true,bytes:true,revoked:false,updateAllowed:true,realWorkRepo:false,numberingFixture:false,deviceToken:"",workerId:"test-device:instance",companyParser:undefined as CompanyParserInstance|undefined}));
-const verified={session:{contractVersion:"jenfu.ai-pdm-session.v2",appId:"ai-pdm",principalId:"principal",employeeId:"employee",identityIssuer:"fixture-issuer",identitySubject:"fixture-subject",profileVersion:1,accountLifecycleVersion:1,authEpoch:0,authenticatedAt:"2026-11-19T00:00:00Z",issuedAt:"2026-11-19T00:00:00Z"},profile:{pdmUserId:"user",companyId:"company"}} as VerifiedPrincipalRequest;
+const verified={session:{sessionId:"assembly-pg-original-login",contractVersion:"jenfu.ai-pdm-session.v2",appId:"ai-pdm",principalId:"principal",employeeId:"employee",identityIssuer:"fixture-issuer",identitySubject:"fixture-subject",profileVersion:1,accountLifecycleVersion:1,authEpoch:0,authenticatedAt:"2026-11-19T00:00:00Z",issuedAt:"2026-11-19T00:00:00Z"},profile:{pdmUserId:"user",companyId:"company"}} as VerifiedPrincipalRequest;
 vi.mock("@/lib/db-async-provider",async original=>({...await original<typeof import("./db-async-provider")>(),getAsyncDatabaseClient:()=>state.client}));
 vi.mock("@/lib/jenfu-principal-http",async original=>({...await original<typeof import("./jenfu-principal-http")>(),principalRequestInput:async(token:string)=>({fixtureToken:token}),principalSessionTokenFromRequest:(request:Request)=>request.headers.get("x-fixture-principal")}));
 vi.mock("@/lib/jenfu-principal-request-guard",async original=>({...await original<typeof import("./jenfu-principal-request-guard")>(),withVerifiedJenfuPrincipalRequest:async(input:{database?:AsyncDatabaseClient;fixtureToken?:string},execute:(tx:AsyncDatabaseClient,actor:VerifiedPrincipalRequest)=>unknown,options:unknown)=>{
@@ -39,7 +39,7 @@ vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluatePrincipalWorksp
 }),evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot:async()=>[{allowed:!state.revoked,roleCode:"Engineer"}]}));
 vi.mock("@/lib/principal-resource-capability",()=>({authorizeDynamicResourceCapabilityInSnapshot:async()=>state.bytes?null:new Response(null,{status:403}),isDynamicRolePolicyInSnapshot:async()=>false}));
 vi.mock("@/lib/repositories/pdm-principal-reviewer-selector",()=>({selectPrincipalReviewerInSnapshot:async()=>"reviewer"}));
-vi.mock("@/lib/principal-job-authority",async original=>({...await original<typeof import("./principal-job-authority")>(),requireCurrentPrincipalJobAuthority:async()=>{if(state.revoked)throw Object.assign(new Error("REVOKED"),{status:403});}}));
+vi.mock("@/lib/principal-job-authority",async original=>({...await original<typeof import("./principal-job-authority")>(),requirePrincipalJobPermissions:async()=>{if(state.revoked)throw Object.assign(new Error("REVOKED"),{status:403});},requireCurrentPrincipalJobAuthority:async()=>{if(state.revoked)throw Object.assign(new Error("REVOKED"),{status:403});}}));
 vi.mock("@/lib/pdm-workbench-authority-control",()=>({verifyCanonicalWorkbenchCommandContract:async()=>{},issueCanonicalWorkbenchContract:async()=>"fixture-contract"}));
 vi.mock("@/lib/platform-command-context",async original=>{
   const source=await original<typeof import("./platform-command-context")>();

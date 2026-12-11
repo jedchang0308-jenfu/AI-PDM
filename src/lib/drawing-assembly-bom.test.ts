@@ -3,8 +3,7 @@ import { normalizeAssemblyQuantity,addAssemblyQuantities,assemblyBomRowKey,proje
 import type { AssemblyPackageRow } from "./drawing-assembly-package";
 import type { AsyncDatabaseClient } from "./db-async-provider";
 import type { AssemblyAnalysisResult } from "./assembly-analysis-result";
-vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot:vi.fn(async()=>[{allowed:true}])}));
-vi.mock("@/lib/principal-job-authority",()=>({parsePrincipalJobInitiator:()=>({principalId:"p",employeeId:"e",identityIssuer:"issuer",identitySubject:"subject",pdmUserId:"u",companyId:"c"})}));
+vi.mock("@/lib/principal-job-authority",()=>({requirePrincipalJobPermissions:vi.fn(),parsePrincipalJobInitiator:()=>({principalId:"p",employeeId:"e",identityIssuer:"issuer",identitySubject:"subject",pdmUserId:"u",companyId:"c"})}));
 const pkg={id:"pkg",company_id:"c",archive_sha256:"a".repeat(64),main_entry_key:"main",initiator_authority_json:"{}"} as AssemblyPackageRow;
 function result():AssemblyAnalysisResult{return {version:1,parserVersion:"fixture1",status:"complete",mainEntryKey:"main",mainCandidates:["main"],configurationNames:["Default"],configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows:Array.from({length:12},(_,i)=>({occurrenceKey:`root/bolt${i}`,parentKey:"root",entryKey:"bolt",configuration:"Default",cadPartNumber:"P-BOLT",quantity:"1",unit:"EA",disposition:"material"}))}}]};}
 function projectionResult():import("./drawing-assembly-bom").AssemblyAnalysisResult{

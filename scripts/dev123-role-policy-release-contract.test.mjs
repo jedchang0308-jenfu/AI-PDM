@@ -21,9 +21,9 @@ function reseal(input) {
   input.files.set(profilePath,Buffer.from(canonicalize(input.profile)))
   return input
 }
-test('current owner proof accepts shared CAD dispatch and preserves the existing migration prefix',()=>{
+test('current owner proof accepts the login snapshot and job binding together and preserves the applied prefix',()=>{
   const input=fixture()
-  assert.equal(input.bundle.entries.length,52)
+  assert.equal(input.bundle.entries.length,55)
   assert.equal(input.bundle.baselineCount,15)
   assert.doesNotThrow(()=>assertAiPdmMigrationContent(input))
   assert.equal(input.bundle.entries[40].version,'ai-pdm-096')
@@ -38,12 +38,13 @@ test('current owner proof accepts shared CAD dispatch and preserves the existing
   assert.equal(input.bundle.entries[49].version,'ai-pdm-109')
   assert.equal(input.bundle.entries[50].version,'ai-pdm-111')
   assert.equal(input.bundle.entries[51].version,'ai-pdm-112')
+  assert.deepEqual(input.bundle.entries.slice(52).map(entry => entry.version), ['ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115'])
   assert.equal(input.bundle.entries.some(entry=>/^ai-pdm-09[1-5]$/u.test(entry.version)),false)
   const previous=structuredClone(input.profile)
-  previous.migrations.entries=previous.migrations.entries.slice(0,35)
+  previous.migrations.entries=previous.migrations.entries.slice(0,53)
   const n1c=JSON.parse(readFileSync('config/platform/dev-010-n1c-ai-pdm.json','utf8'))
   const prefix=buildDev117MigrationBundle(previous,buildDev117MigrationPackage(previous,n1c),sourceRevision)
-  assert.deepEqual(input.bundle.entries.slice(0,35),prefix.bundle.entries)
+  assert.deepEqual(input.bundle.entries.slice(0,53),prefix.bundle.entries)
 })
 test('DEV-123 owner proof rejects a substituted source or applied SQL in every appended migration',()=>{
   const current = fixture()
@@ -61,7 +62,7 @@ test('DEV-123 owner proof rejects a substituted source or applied SQL in every a
   }
 })
 test('DEV-123 source authority rejects incomplete, reordered and extended migration bundles',()=>{
-  for(const mutation of ['partial36','partial37','reorder','extra','localOnly091']) {
+  for(const mutation of ['partial36','partial37','partial54','reorder','extra','localOnly091']) {
     const input=fixture()
     if(mutation.startsWith('partial')) input.bundle.entries=input.bundle.entries.slice(0,Number(mutation.slice(7)))
     else if(mutation==='reorder') [input.bundle.entries[35],input.bundle.entries[36]]=[input.bundle.entries[36],input.bundle.entries[35]]

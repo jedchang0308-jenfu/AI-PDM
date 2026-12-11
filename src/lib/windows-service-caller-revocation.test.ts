@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/windows-service-devices", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/windows-service-devices")>(),
   WindowsServiceDeviceRepository: class {
+    findActiveDevice(credentialHash: string) {
+      return mocks.findAuthorizedByCredentialHash(credentialHash);
+    }
     findAuthorizedByCredentialHash(credentialHash: string) {
       return mocks.findAuthorizedByCredentialHash(credentialHash);
     }
@@ -162,7 +165,8 @@ describe.each(callers)("DEV-125 $name caller revalidates the current device", ({
     }
     if (mocks.heartbeatProbeJob.mock.calls.length) {
       expect(mocks.heartbeatProbeJob).toHaveBeenCalledWith("probe-fixture", workerId,
-        owner.companyId, expect.any(String), 2, owner);
+        owner.companyId, expect.any(String), 2, {principalId:owner.principalId,companyId:owner.companyId},
+        expect.objectContaining({id:workerId,ownerPrincipalId:owner.principalId}));
     }
     if (mocks.completeSettingsSecretProbe.mock.calls.length) {
       expect(mocks.completeSettingsSecretProbe).toHaveBeenCalledWith(expect.objectContaining({

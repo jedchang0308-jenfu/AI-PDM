@@ -8,7 +8,7 @@ import {
 import type { PrincipalLifecycleReceipt } from "@/lib/jenfu-principal-lifecycle-service";
 
 export class PrincipalAdminSessionRevokeError extends Error {
-  constructor(readonly code: "invalid_request" | "permission_not_granted" |
+  constructor(readonly code: "auth_session_invalid" | "invalid_request" | "permission_not_granted" |
     "account_not_found" | "operation_conflict" | "principal_session_revoke_unavailable",
   readonly httpStatus: number) {
     super(code);
@@ -34,6 +34,9 @@ function parse(body: unknown) {
 function failure(error: unknown): PrincipalAdminSessionRevokeError {
   if (error instanceof PrincipalAdminSessionRevokeError) return error;
   const message = error instanceof Error ? error.message : "";
+  if (message.includes("AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED")) {
+    return new PrincipalAdminSessionRevokeError("auth_session_invalid", 401);
+  }
   if (message.includes("AIPDM_PROVISION_PERMISSION_DENIED") ||
       message.includes("AIPDM_PROVISION_ACTOR_INVALID") ||
       message.includes("AIPDM_SESSION_REVOKE_SELF_CHANGE_DENIED")) {

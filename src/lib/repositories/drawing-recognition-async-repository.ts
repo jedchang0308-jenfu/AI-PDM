@@ -1045,7 +1045,8 @@ export class DrawingRecognitionAsyncRepository {
           await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: !browserBaseline });
           if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
         } catch (error) {
-          if (!input.companyParser || !(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status)) throw error;
+          if (!(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status) ||
+              (!input.companyParser && error.code !== "RECOGNITION_INITIATOR_RETRY_REQUIRED")) throw error;
           await client.execute(`UPDATE drawing_recognition_sessions SET status='failed', error_code=:code,
             error_summary=:summary, locked_by=NULL, locked_at=NULL, heartbeat_at=NULL, updated_at=:timestamp,
             row_version=row_version+1 WHERE id=:id AND company_id=:companyId`,
@@ -1161,7 +1162,7 @@ export class DrawingRecognitionAsyncRepository {
       throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409, true);
     }
     if (await requireRecognitionJobAuthority(this.client, session,
-      { requireCurrentPolicy: this.client.kind === "postgres" })) {
+      { requireCurrentPolicy: this.client.kind === "postgres", lock: false })) {
       await this.assertCurrentSourceSet(session);
     }
     const source = await this.client.queryOne<SourceRow>(

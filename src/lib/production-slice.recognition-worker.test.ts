@@ -17,7 +17,7 @@ vi.mock("@/lib/windows-service-devices", async (importOriginal) => {
   return {
     ...actual,
     WindowsServiceDeviceRepository: class {
-      findAuthorizedByCredentialHash(credential: string) { return mocks.authorize(credential); }
+      findActiveDevice(credential: string) { return mocks.authorize(credential); }
     }
   };
 });

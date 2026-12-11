@@ -38,4 +38,14 @@ try {
       console.log(JSON.stringify({ event: 'LOCAL_PARSER_SCHEMA_READY', reused: result.reused, sourcePath, sourceSha256: hash(bytes) }));
     } else console.log(JSON.stringify({ event: 'LOCAL_PARSER_SCHEMA_PREFLIGHT', present, sourcePath, sourceSha256: hash(bytes) }));
   }
+  if (process.argv.includes('--apply')) {
+    // Reuse the existing owner installer before parser login. Never pass this
+    // owner connection to the app or expose it as a command-line argument.
+    const installer = new URL(target.href);
+    installer.username = cluster.connection.user ?? 'postgres';
+    installer.password = cluster.connection.password ?? '';
+    execFileSync(process.execPath, ['scripts/install-local-host-people.mjs'], {
+      windowsHide: true, stdio: 'inherit', env: { ...process.env, PDM_LOCAL_HOST_INSTALL_URL: installer.href }
+    });
+  }
 } finally { await client.end(); }

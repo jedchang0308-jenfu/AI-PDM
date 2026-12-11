@@ -593,6 +593,14 @@ export async function claimPreviewJobAsync(
       }
       if (transactionClient.kind === "postgres") {
         const initiator = previewJobInitiatorFromMetadata(selected.metadata_json);
+        if (!initiator) {
+          await transactionClient.execute(`UPDATE preview_jobs SET status='failed',
+            error_code='PRINCIPAL_JOB_LOGIN_RETRY_REQUIRED',
+            error_summary='此工作缺少原登入關聯，請重新登入後重送預覽。',completed_at=CURRENT_TIMESTAMP
+            WHERE id=:id AND status='queued'`, {id:selected.id});
+          skipCandidate("initiator_login_retry_required");
+          continue;
+        }
         if (!initiator || initiator.companyId !== selected.company_id ||
             (!input.companyParser && initiator.principalId !== input.ownerPrincipalId)) {
           skipCandidate("initiator_invalid");
@@ -857,7 +865,7 @@ export async function completePreviewJobAsync(client: AsyncDatabaseClient, input
   if (!parsePreviewLeaseBasis(input.leaseBasis) || !["succeeded", "failed", "skipped", "cancelled"].includes(input.status)) return refused;
   if (input.status === "cancelled" && input.cancelReason !== "operator_shutdown") return refused;
   if (client.kind === "postgres") {
-    const authorized = await client.transaction(snapshot => readClaimedPreviewSourceInSnapshot(snapshot, input),
+    const authorized = await client.transaction(snapshot => readClaimedPreviewSourceInSnapshot(snapshot, input, false),
       { isolationLevel: "repeatable_read", readOnly: true });
     if (!authorized) return refused;
   }
@@ -1168,7 +1176,7 @@ async function finishPreviewJob(client: AsyncDatabaseClient, input: Exclude<Prev
   return client.transaction(async transaction => {
     const owned = await readPreviewLease(transaction, input, true);
     if (!owned) return false;
-    if (input.companyParser && !await readClaimedPreviewSourceInSnapshot(transaction, input)) return false;
+    if (transaction.kind === "postgres" && !await readClaimedPreviewSourceInSnapshot(transaction, input)) return false;
     const cancelled = input.status === "cancelled";
     const completionTime = (await previewClock(transaction)).iso;
     const updated = await transaction.queryOne<{ id: string }>(`UPDATE preview_jobs AS job
@@ -1430,7 +1438,7 @@ function previewSourceCapabilityRole(source: PreviewSourceRow) {
   return source.capability_role ?? source.document_category;
 }
 
-async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient, input: PreviewLeaseInput): Promise<ClaimedPreviewSourceSnapshot | null> {
+async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient, input: PreviewLeaseInput, lock = true): Promise<ClaimedPreviewSourceSnapshot | null> {
   if (snapshot.kind !== "postgres") return null;
   const owned = await readPreviewLease(snapshot, input);
   if (!owned) return null;
@@ -1464,7 +1472,7 @@ async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient,
       linkedEntityType: source.linked_entity_type,
       documentCategory: source.document_category,
       capabilityRole: previewSourceCapabilityRole(source)
-    });
+    }, { lock });
   } catch (error) {
     if (error instanceof PrincipalJobAuthorityError && error.status === 403) return null;
     throw error;
@@ -1474,7 +1482,7 @@ async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient,
 
 /** Check the same current holder/source authority without loading CAD bytes. */
 export async function hasClaimedPreviewSourceAccessAsync(client: AsyncDatabaseClient, input: PreviewLeaseInput) {
-  return client.transaction(async snapshot => Boolean(await readClaimedPreviewSourceInSnapshot(snapshot, input)),
+  return client.transaction(async snapshot => Boolean(await readClaimedPreviewSourceInSnapshot(snapshot, input, false)),
     { isolationLevel: "repeatable_read", readOnly: true });
 }
 
@@ -1482,7 +1490,7 @@ export async function hasClaimedPreviewSourceAccessAsync(client: AsyncDatabaseCl
  * may read this job's same-company immutable source, preserving its Principal. */
 export async function readClaimedPreviewSourceAsync(client: AsyncDatabaseClient, input: PreviewLeaseInput) {
   const observe = async (snapshot: AsyncDatabaseClient) => {
-    const state = await readClaimedPreviewSourceInSnapshot(snapshot, input);
+    const state = await readClaimedPreviewSourceInSnapshot(snapshot, input, false);
     return state ? { ...state, principalId: state.initiator.principalId } : null;
   };
   const resolved = await client.transaction(observe, { isolationLevel: "repeatable_read", readOnly: true });

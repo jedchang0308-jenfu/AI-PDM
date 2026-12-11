@@ -1,16 +1,9 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { localHostBackgroundAuthority } from "@/lib/local-host-background-authority";
-import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
-import { JenfuPrincipalAccountError, JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
-import { JenfuPrincipalAdmissionError, JenfuPrincipalAdmissionRepository } from "@/lib/jenfu-principal-admission-repository";
+import { hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
+import { resolvePrincipalSessionPermissions, type PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
+import type { PrincipalResourceScope, PrincipalWorkspacePermission } from "@/lib/jenfu-principal-permission-service";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
-import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-published-grant-validation";
-import { evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
-import { isDynamicRolePolicyInSnapshot, canonicalCapabilityGroups } from "@/lib/principal-resource-capability";
-import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
-import { isSharedDailySystemTestAdministrator, requireSharedDailySystemTestAdminOperations } from "@/lib/shared-daily-system-test-admin";
-import { requirePublishedPrincipalCatalog } from "@/lib/jenfu-principal-role-catalog";
-import permissionRegistry from "../../config/access-control/role-policy-editor-registry.v3.json" with { type: "json" };
+import { canonicalCapabilityGroups } from "@/lib/principal-resource-capability";
 
 /** Durable initiator data only; it cannot recreate or extend the original session. */
 export type PrincipalJobInitiator = Readonly<{
@@ -26,6 +19,7 @@ export type PrincipalJobInitiator = Readonly<{
   authEpoch: number;
   authenticatedAt: string;
   sessionIssuedAt: string;
+  sessionIdHash: string;
 }>;
 
 /** Canonical entity/category/role values are resolved from owner rows by the caller. */
@@ -34,6 +28,7 @@ export type PrincipalJobCanonicalResource = Readonly<{
   documentCategory?: string | null;
   capabilityRole?: string | null;
   action?: "view" | "download" | "view_and_download";
+  projectCode?: string | null;
 }>;
 
 export class PrincipalJobAuthorityError extends Error {
@@ -73,7 +68,8 @@ export function principalJobInitiatorFromVerifiedRequest(verified: VerifiedPrinc
     accountLifecycleVersion: verified.session.accountLifecycleVersion,
     authEpoch: verified.session.authEpoch,
     authenticatedAt: verified.session.authenticatedAt,
-    sessionIssuedAt: verified.session.issuedAt
+    sessionIssuedAt: verified.session.issuedAt,
+    sessionIdHash: hashJenfuPrincipalSessionId(verified.session.sessionId)
   };
 }
 
@@ -89,13 +85,14 @@ export function parsePrincipalJobInitiator(value: unknown): PrincipalJobInitiato
   const keys = Object.keys(row).sort();
   const expected = ["accountLifecycleVersion", "authEpoch", "authenticatedAt", "companyId",
     "employeeId", "identityIssuer", "identitySubject", "kind", "pdmUserId", "principalId",
-    "profileVersion", "sessionIssuedAt"].sort();
+    "profileVersion", "sessionIssuedAt", "sessionIdHash"].sort();
   if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index]) ||
     row.kind !== "verified_principal" || !requiredText(row.principalId) || !requiredText(row.employeeId) ||
     !requiredText(row.pdmUserId) || !requiredText(row.companyId) || !requiredText(row.identityIssuer, 2048) ||
     !requiredText(row.identitySubject) || !requiredVersion(row.profileVersion) ||
     !requiredVersion(row.accountLifecycleVersion) || !requiredVersion(row.authEpoch, true) ||
-    !requiredTimestamp(row.authenticatedAt) || !requiredTimestamp(row.sessionIssuedAt)) return null;
+    !requiredTimestamp(row.authenticatedAt) || !requiredTimestamp(row.sessionIssuedAt) ||
+    typeof row.sessionIdHash !== "string" || !/^[a-f0-9]{64}$/u.test(row.sessionIdHash)) return null;
   return {
     kind: "verified_principal",
     principalId: row.principalId,
@@ -108,110 +105,71 @@ export function parsePrincipalJobInitiator(value: unknown): PrincipalJobInitiato
     accountLifecycleVersion: row.accountLifecycleVersion,
     authEpoch: row.authEpoch,
     authenticatedAt: row.authenticatedAt,
-    sessionIssuedAt: row.sessionIssuedAt
+    sessionIssuedAt: row.sessionIssuedAt,
+    sessionIdHash: row.sessionIdHash
   };
 }
 
-/** Re-admit the durable actor and require the requested current canonical actions. */
-export async function requireCurrentPrincipalJobAuthority(
-  snapshot: AsyncDatabaseClient,
-  initiator: PrincipalJobInitiator,
-  resource: PrincipalJobCanonicalResource
-): Promise<void> {
-  if (snapshot.kind !== "postgres" || !parsePrincipalJobInitiator(initiator)) {
-    throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE", 503);
+/** Resolve only the original PDM login; never re-admit or recompute the person.
+ * Mutations keep a shared session lock until their owning business transaction commits. */
+export async function requirePrincipalJobPermissions(client: AsyncDatabaseClient, initiator: PrincipalJobInitiator,
+  operations: readonly PrincipalWorkspacePermission[], resource: PrincipalResourceScope = {},
+  options: { lock?: boolean } = {}): Promise<void> {
+  if (client.kind !== "postgres" || !parsePrincipalJobInitiator(initiator)) {
+    throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);
   }
-  const groups = canonicalCapabilityGroups(resource.linkedEntityType, resource.capabilityRole ?? resource.documentCategory);
-  if (!groups.length) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_UNAVAILABLE", 503);
-  const action = resource.action ?? "view";
-
-  const local = await localHostBackgroundAuthority(snapshot, initiator, groups.flatMap(group =>
-    (action === "view_and_download" ? ["view", "download"] : [action]).map(requiredAction => ({
-      permissionKind: "action" as const, permissionCode: `pdm.${group}.${requiredAction}`
-    }))), initiator);
-  if (local) {
-    if (local.some(decision => !decision.allowed)) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED", 403);
-    return;
-  }
-
+  const row = await client.queryOne<{ permission_snapshot: PrincipalSessionPermissions }>(`
+    SELECT session.permission_snapshot
+    FROM ai_pdm_core.principal_session_records session
+    JOIN ai_pdm_core.principal_accounts account USING (principal_id)
+    JOIN ai_pdm_core.users profile ON profile.id=account.pdm_user_id AND profile.company_id=account.company_id
+    WHERE session.principal_id=:principalId AND session.session_id_hash=:sessionIdHash
+      AND session.revoked_at IS NULL
+      AND (session.expires_at IS NULL OR session.expires_at>clock_timestamp())
+      AND ((to_jsonb(session)->>'authorization_valid_until') IS NULL OR
+        (to_jsonb(session)->>'authorization_valid_until')::timestamptz>clock_timestamp())
+      AND session.issued_at=:sessionIssuedAt AND session.authenticated_at=:authenticatedAt
+      AND session.principal_auth_epoch=:authEpoch AND session.lifecycle_version=:accountLifecycleVersion
+      AND session.profile_version=:profileVersion
+      AND session.identity_issuer=:identityIssuer AND session.identity_subject=:identitySubject
+      AND session.account_type=account.account_type AND session.account_type IN ('human_personal','human_privileged')
+      AND account.pdm_user_id=:pdmUserId AND account.company_id=:companyId AND account.employee_id=:employeeId
+      AND account.lifecycle_version=session.lifecycle_version AND account.profile_version=session.profile_version
+      AND account.account_status='active' AND account.system_role_enabled
+      AND (account.session_invalid_before IS NULL OR session.issued_at>account.session_invalid_before)
+      ${initiator.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
+        SELECT 1 FROM ai_pdm_core.local_host_test_people person WHERE person.id=:identitySubject AND person.active)` : ""}
+      AND session.permission_snapshot->>'version'='1'
+      AND session.permission_snapshot->>'resolutionVersion'='2'
+    ${options.lock === false ? "" : "FOR SHARE OF session"}
+  `, { ...initiator });
+  if (!row?.permission_snapshot) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);
   try {
-    const typed = await new JenfuPrincipalAdmissionRepository(snapshot)
-      .requireActiveTypedPrincipal(initiator.identityIssuer, initiator.identitySubject);
-    const account = await new JenfuPrincipalAccountRepository(snapshot).requireActive(initiator.principalId);
-    const state = await new JenfuAuthEpochRepository(snapshot).readCanonicalPrincipalState(initiator.principalId);
-    const profile = await snapshot.queryOne<{ id: string }>(
-      "SELECT id FROM ai_pdm_core.users WHERE id=:pdmUserId AND company_id=:companyId",
-      { pdmUserId: initiator.pdmUserId, companyId: initiator.companyId }
-    );
-    if (typed.principalId !== initiator.principalId || typed.employeeId !== initiator.employeeId ||
-      typed.accountType !== account.accountType || typed.identityIssuer !== initiator.identityIssuer ||
-      typed.identitySubject !== initiator.identitySubject || account.principalId !== initiator.principalId ||
-      account.employeeId !== initiator.employeeId || account.pdmUserId !== initiator.pdmUserId ||
-      account.companyId !== initiator.companyId || account.profileVersion !== initiator.profileVersion ||
-      account.lifecycleVersion !== initiator.accountLifecycleVersion || state.authEpoch !== initiator.authEpoch ||
-      !profile || profile.id !== initiator.pdmUserId ||
-      !Number.isFinite(Date.parse(initiator.authenticatedAt)) || !Number.isFinite(Date.parse(initiator.sessionIssuedAt)) ||
-      (state.revokedBefore && Date.parse(initiator.authenticatedAt) <= Date.parse(state.revokedBefore)) ||
-      (account.sessionInvalidBefore && Date.parse(initiator.sessionIssuedAt) <= Date.parse(account.sessionInvalidBefore))) {
-      throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);
-    }
-    await validatePrincipalPublishedGrantSnapshot(snapshot, {
-      principalId: typed.principalId,
-      employeeId: typed.employeeId,
-      identityIssuer: typed.identityIssuer,
-      identitySubject: typed.identitySubject
-    });
-    // The same explicitly enabled local test administrator used by interactive
-    // requests also needs current authority when its background worker resumes.
-    // Keep admission, lifecycle and grant validation above; never trust a saved
-    // session permission snapshot or extend this exception to another actor.
-    if (await isSharedDailySystemTestAdministrator(snapshot, initiator)) {
-      const catalog = await requirePublishedPrincipalCatalog(snapshot);
-      const role = catalog.roles.find(candidate => candidate.stableRoleId === "role-system-admin");
-      if (!role) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE", 503);
-      const operations = requireSharedDailySystemTestAdminOperations(role);
-      const actions = action === "view_and_download" ? ["view", "download"] as const : [action];
-      if (groups.some(group => actions.some(requiredAction => {
-        const code = `pdm.${group}.${requiredAction}`;
-        const bindings = permissionRegistry.businessActions.find(operation => operation.code === code)?.legacyOperationBindings;
-        return !bindings?.length || bindings.some(binding => !operations.some(operation =>
-          operation.kind === binding.kind && operation.code === binding.code));
-      }))) {
-        throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED", 403);
-      }
-      return;
-    }
-    const dynamicPolicy = await isDynamicRolePolicyInSnapshot(snapshot);
-    if (action === "view_and_download" && !dynamicPolicy) {
-      throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE", 503);
-    }
-    if (dynamicPolicy) {
-      const actions = action === "view_and_download" ? ["view", "download"] as const : [action];
-      const permissions = groups.flatMap(group => actions.map(requiredAction => ({
-        permissionKind: "action" as const, permissionCode: `pdm.${group}.${requiredAction}`
-      })));
-      const decisions = await evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot(snapshot, {
-        principalId: initiator.principalId,
-        employeeId: initiator.employeeId,
-        identityIssuer: initiator.identityIssuer,
-        identitySubject: initiator.identitySubject,
-        localPrincipalId: initiator.pdmUserId,
-        companyId: initiator.companyId,
-        sessionSchemaVersion: 2
-      }, permissions, { workspaceCode: initiator.companyId });
-      if (decisions.length !== permissions.length || decisions.some((decision, index) =>
-        !decision || decision.principalId !== initiator.principalId ||
-        decision.permissionCode !== permissions[index].permissionCode || !decision.allowed)) {
-        throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED", 403);
-      }
+    const decisions = resolvePrincipalSessionPermissions(row.permission_snapshot, initiator, operations,
+      { workspaceCode: initiator.companyId, ...resource });
+    if (decisions.length !== operations.length || decisions.some((decision, index) =>
+      !decision.allowed && !(operations[index].permissionKind === "action" &&
+        (resource.workspaceCode ?? initiator.companyId) === initiator.companyId &&
+        row.permission_snapshot.sharedDailyJobReadActions?.includes(decision.permissionCode)))) {
+      throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED", 403);
     }
   } catch (error) {
     if (error instanceof PrincipalJobAuthorityError) throw error;
-    if ((error instanceof JenfuPrincipalAdmissionError && ["principal_not_active", "principal_ambiguous"].includes(error.code)) ||
-      (error instanceof JenfuPrincipalAccountError && error.code === "principal_account_inactive") ||
-      (error instanceof JenfuEntitlementRepositoryError && error.code === "permission_not_granted")) {
-      throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);
-    }
     throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE", 503);
   }
+}
+
+/** Background jobs use the initiating login's snapshot in every supported mode. */
+export async function requireCurrentPrincipalJobAuthority(client: AsyncDatabaseClient,
+  initiator: PrincipalJobInitiator, resource: PrincipalJobCanonicalResource,
+  options: { lock?: boolean; additionalPermissions?: readonly PrincipalWorkspacePermission[] } = {}) {
+  const groups = canonicalCapabilityGroups(resource.linkedEntityType, resource.capabilityRole ?? resource.documentCategory);
+  if (!groups.length) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_UNAVAILABLE", 503);
+  const action = resource.action ?? "view";
+  const operations: PrincipalWorkspacePermission[] = groups.flatMap(group =>
+    (action === "view_and_download" ? ["view", "download"] : [action]).map(requiredAction => ({
+      permissionKind: "action" as const, permissionCode: `pdm.${group}.${requiredAction}`
+    })));
+  if (options.additionalPermissions) operations.push(...options.additionalPermissions);
+  await requirePrincipalJobPermissions(client, initiator, operations, { projectCode: resource.projectCode }, options);
 }

@@ -66,4 +66,10 @@ describe("principal account lifecycle service", () => {
       .rejects.toMatchObject({ code: "invalid_request", httpStatus: 400 });
     expect(snapshot.queryOne).not.toHaveBeenCalled();
   });
+  it("requests a new login when native management proof is missing", async () => {
+    snapshot.queryOne.mockRejectedValueOnce(new Error("AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED"));
+    await expect(updatePrincipalAccountLifecycle({ pdmUserId: "pdm-target", body } as never))
+      .rejects.toMatchObject({ code: "auth_session_invalid", httpStatus: 401 });
+  });
+
 });

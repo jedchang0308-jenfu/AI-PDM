@@ -1,9 +1,10 @@
+import { recordWindowsCapabilities, type WindowsCapabilityReport } from "@/lib/windows-service-capability-report";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { JenfuPrincipalAccountRepository } from "@/lib/jenfu-principal-account-repository";
 import { validatePrincipalPublishedGrantSnapshot } from "@/lib/jenfu-principal-published-grant-validation";
 import { AsyncAuditRepository } from "@/lib/repositories/audit-async-repository";
-import { requireWindowsServiceOwnerAuthorization } from "@/lib/windows-service-owner-authorization";
+import { resolvePrincipalSessionPermissions, type PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 import type { CompanyParserCheckResult } from "@/lib/windows-service-company-dispatch";
 import { isCompanyParserCheckEvidenceReady, matchesCompanyParserCheckReceipt, parseCompanyParserCheckEvidence } from "@/lib/windows-service-company-check";
 import type { CompanyParserCheckEvidence, CompanyParserCheckReceipt } from "@/lib/windows-service-company-check";
@@ -484,6 +485,15 @@ export class WindowsServiceDeviceRepository {
     }, { isolationLevel: "serializable" });
   }
 
+  async findActiveDevice(credentialHash: string) {
+    if (!validHash(credentialHash)) return null;
+    const row = await this.client.queryOne<DeviceRow>(
+      "SELECT * FROM ai_pdm_core.windows_service_devices WHERE credential_hash=:credentialHash AND status='active'",
+      { credentialHash }
+    );
+    return row ? { device: mapDevice(row), credentialHash, owner: null } : null;
+  }
+
   async findAuthorizedByCredentialHash(credentialHash: string) {
     if (!validHash(credentialHash)) return null;
     return this.client.transaction(async (snapshot) => {
@@ -612,6 +622,7 @@ export class WindowsServiceDeviceRepository {
   }
 
   async heartbeat(input: { credentialHash: string; deviceId: string; companyId: string; instanceId: string;
+    capability?: WindowsCapabilityReport;
     check?: { id: string; result: CompanyParserCheckResult; evidence: CompanyParserCheckEvidence } }) {
     return this.client.transaction(async (client) => {
       const lock = client.kind === "postgres" ? " FOR UPDATE" : "";
@@ -647,6 +658,9 @@ export class WindowsServiceDeviceRepository {
             result: input.check.result, checkedAt: now, evidence: input.check.evidence }
         });
       }
+      if (input.capability) {
+        await recordWindowsCapabilities(client, input.deviceId + ":" + input.instanceId, input.capability, now);
+      }
       return { ...mapDevice(row), lastSeenAt: now, pendingCompanyCheckId: checkId !== input.check?.id ? checkId ?? null : null };
     });
   }
@@ -669,75 +683,39 @@ export class WindowsServiceDeviceRepository {
 
   private async creatorStillAuthorized(client: AsyncDatabaseClient, enrollment: WindowsServiceEnrollment, now: string) {
     if (client.kind !== "postgres") return false;
-    if (enrollment.creatorIdentityIssuer === "urn:ai-pdm:standalone-test") {
-      try {
-        const account = await new JenfuPrincipalAccountRepository(client).requireActive(enrollment.createdBy);
-        const { localHostBackgroundAuthority } = await import("@/lib/local-host-background-authority");
-        const decisions = await localHostBackgroundAuthority(client, { principalId: account.principalId,
-          employeeId: account.employeeId, pdmUserId: account.pdmUserId, companyId: enrollment.companyId,
-          identityIssuer: enrollment.creatorIdentityIssuer, identitySubject: enrollment.creatorIdentitySubject },
-          enrollment.isCompanyParser ? [{ permissionKind: "action", permissionCode: WINDOWS_SERVICE_MANAGE_PERMISSION }] : []);
-        if (!decisions || decisions.some(item => !item.allowed)) return false;
-        const session = await client.queryOne<{ eligible: boolean }>(`SELECT EXISTS (
-          SELECT 1 FROM ai_pdm_core.principal_session_records s
-          JOIN ai_pdm_core.local_host_test_people p ON p.id=:personId AND p.active
-          WHERE s.principal_id=:principalId AND s.session_id_hash=:hash AND s.revoked_at IS NULL
-            AND s.principal_auth_epoch=p.version AND s.principal_auth_epoch=:epoch
-            AND s.lifecycle_version=:lifecycle AND s.profile_version=:profile
-            AND s.issued_at<=CAST(:now AS timestamptz) AND s.expires_at>CAST(:now AS timestamptz)
-            AND (CAST(:invalidBefore AS timestamptz) IS NULL OR s.issued_at>CAST(:invalidBefore AS timestamptz))) AS eligible`,
-          { personId: enrollment.creatorIdentitySubject, principalId: account.principalId, hash: enrollment.creatorSessionHash,
-            epoch: enrollment.creatorAuthEpoch, lifecycle: account.lifecycleVersion, profile: account.profileVersion,
-            invalidBefore: account.sessionInvalidBefore, now });
-        return session?.eligible === true;
-      } catch { return false; }
-    }
-    const row = await client.queryOne<{ eligible: boolean }>(`
-      SELECT EXISTS(
-        SELECT 1 FROM ai_pdm_core.principal_accounts account
-        JOIN ai_pdm_core.principal_session_records session
-          ON session.principal_id=account.principal_id
-          AND session.session_id_hash=:sessionHash
-        JOIN LATERAL platform_contract.read_principal_auth_state_v3(account.principal_id) epoch
-          ON epoch.principal_id=account.principal_id
-        WHERE account.principal_id=:principalId AND account.company_id=:companyId
-          AND account.account_status='active' AND account.system_role_enabled
-          AND session.revoked_at IS NULL AND session.assurance_level IN ('aal1','aal2')
-          AND session.principal_auth_epoch=:authEpoch AND epoch.auth_epoch=:authEpoch
-          AND session.lifecycle_version=account.lifecycle_version
-          AND session.profile_version=account.profile_version
-          AND session.issued_at<=CAST(:now AS timestamptz) AND session.expires_at>CAST(:now AS timestamptz)
-          AND (epoch.revoked_before IS NULL OR session.authenticated_at>epoch.revoked_before)
-          AND (account.session_invalid_before IS NULL OR session.issued_at>account.session_invalid_before)
-      ) AS eligible
-    `, {
-      sessionHash: enrollment.creatorSessionHash, principalId: enrollment.createdBy,
+    // The enrollment already binds a server-verified login. Recheck that exact login
+    // in the enrollment transaction so a completed logout cannot race consumption.
+    const standalone = enrollment.creatorIdentityIssuer === "urn:ai-pdm:standalone-test";
+    const session = await client.queryOne<{ permission_snapshot: PrincipalSessionPermissions }>(`
+      SELECT s.permission_snapshot
+        FROM ai_pdm_core.principal_session_records s
+        JOIN ai_pdm_core.principal_accounts a USING (principal_id)
+        JOIN ai_pdm_core.users p ON p.id=a.pdm_user_id AND p.company_id=a.company_id
+       WHERE s.principal_id=:principalId AND s.session_id_hash=:sessionHash AND a.company_id=:companyId
+         AND s.revoked_at IS NULL AND s.principal_auth_epoch=:authEpoch
+         AND s.assurance_level IN ('aal1','aal2') AND s.issued_at<=CAST(:now AS timestamptz)
+         AND (s.expires_at>CAST(:now AS timestamptz) OR
+           (s.expires_at IS NULL AND to_jsonb(s)->>'session_persistence'='local-unbounded'))
+         AND ((to_jsonb(s)->>'authorization_valid_until') IS NULL OR
+           (to_jsonb(s)->>'authorization_valid_until')::timestamptz>CAST(:now AS timestamptz))
+         AND s.lifecycle_version=a.lifecycle_version AND s.profile_version=a.profile_version
+         AND a.account_status='active' AND a.system_role_enabled
+         AND (a.session_invalid_before IS NULL OR s.issued_at>a.session_invalid_before)
+         AND s.permission_snapshot->>'version'='1' AND s.permission_snapshot->>'resolutionVersion'='2'
+         ${standalone ? `AND EXISTS (SELECT FROM ai_pdm_core.local_host_test_people person
+           WHERE person.id=:identitySubject AND person.active AND s.principal_auth_epoch=person.version)` : ""}
+       FOR SHARE OF s
+    `, { principalId: enrollment.createdBy, sessionHash: enrollment.creatorSessionHash,
       companyId: enrollment.companyId, authEpoch: enrollment.creatorAuthEpoch, now,
-      identityIssuer: enrollment.creatorIdentityIssuer, identitySubject: enrollment.creatorIdentitySubject
-    });
-    if (row?.eligible !== true) return false;
-    try {
-      const account = await new JenfuPrincipalAccountRepository(client).requireActive(enrollment.createdBy);
-      if (account.companyId !== enrollment.companyId) return false;
-      if (enrollment.isCompanyParser) {
-        await requireWindowsServiceOwnerAuthorization(client, {
-          principalId: enrollment.createdBy, employeeId: account.employeeId, pdmUserId: account.pdmUserId,
-          companyId: enrollment.companyId, identityIssuer: enrollment.creatorIdentityIssuer,
-          identitySubject: enrollment.creatorIdentitySubject
-        }, WINDOWS_SERVICE_MANAGE_PERMISSION);
-        return true;
-      }
-      await validatePrincipalPublishedGrantSnapshot(client, {
-        principalId: enrollment.createdBy,
-        employeeId: account.employeeId,
-        identityIssuer: enrollment.creatorIdentityIssuer,
-        identitySubject: enrollment.creatorIdentitySubject
-      });
-      return true;
-    } catch {
-      return false;
-    }
+      identitySubject: enrollment.creatorIdentitySubject });
+    if (!session?.permission_snapshot) return false;
+    if (!enrollment.isCompanyParser) return true;
+    const [permission] = resolvePrincipalSessionPermissions(session.permission_snapshot,
+      { principalId: enrollment.createdBy, companyId: enrollment.companyId },
+      [{ permissionKind: "action", permissionCode: WINDOWS_SERVICE_MANAGE_PERMISSION }], { workspaceCode: enrollment.companyId });
+    return permission?.allowed === true;
   }
+
 }
 
 export function windowsServiceRequestHash(input: { companyId: string; requestId: string; codeHash: string; isCompanyParser?: boolean }) {

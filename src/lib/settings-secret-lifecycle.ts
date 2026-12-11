@@ -31,7 +31,10 @@ import {
   WindowsDpapiSecretError,
   writeWindowsDpapiSecret
 } from "@/lib/windows-dpapi-secret-provider";
-import { requireWindowsServiceOwnerAuthorization } from "@/lib/windows-service-owner-authorization";
+import { requireFreshSettingsSecretProbeDevice } from "@/lib/settings-secret-probe-device";
+import { hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
+import { principalJobInitiatorFromVerifiedRequest, parsePrincipalJobInitiator, requirePrincipalJobPermissions, PrincipalJobAuthorityError } from "@/lib/principal-job-authority";
+import { requireSettingsSecretProbeJobAuthority } from "@/lib/repositories/settings-secret-async-repository";
 
 export type SettingsSecretKind = "solidworks_document_manager";
 
@@ -695,7 +698,7 @@ export async function createSettingsSecretDraft(input: { kind: string; secretVal
       metadataJson: JSON.stringify({ ...stored.metadata, securityActor: humanSecurityActor(verified), companyId: verified.profile.companyId })
     };
     await repository.insertReference(reference);
-    const probeJob = autoActivate ? await createTypedProbeJob(repository, reference, verified, now) : null;
+    const probeJob = autoActivate ? await createTypedProbeJob(snapshot, repository, reference, verified, now) : null;
     const intent = probeJob ? await recordActivationConsent(snapshot, repository, reference, probeJob, verified, now) : null;
     await createLifecycleEvent(repository, { secretReferenceId: reference.id, kind: definition.kind,
       eventType: "created_draft", actorId: verified.profile.pdmUserId, eventAt: now,
@@ -724,12 +727,26 @@ function requireReferenceCompany(reference: SettingsSecretReference, companyId: 
   }
 }
 
-async function createTypedProbeJob(repository: AsyncSettingsSecretRepository, reference: SettingsSecretReference,
+async function requireProbeLoginForSubmission(snapshot: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {
+  try {
+    await requirePrincipalJobPermissions(snapshot,principalJobInitiatorFromVerifiedRequest(verified),
+      [{permissionKind:"action",permissionCode:"settings.secret.manage"}]);
+  } catch(error) {
+    if(error instanceof PrincipalJobAuthorityError && error.status===403) {
+      throw new SettingsSecretLifecycleError("SECRET_PROBE_ORIGINAL_LOGIN_RETRY_REQUIRED","請重新登入後重送設定探測。",403);
+    }
+    throw error;
+  }
+}
+
+async function createTypedProbeJob(snapshot: AsyncDatabaseClient, repository: AsyncSettingsSecretRepository, reference: SettingsSecretReference,
   verified: VerifiedPrincipalRequest, now: string) {
+  await requireProbeLoginForSubmission(snapshot, verified);
   return repository.enqueueProbeJob({ id: `secret-probe-${crypto.randomUUID()}`, secretReferenceId: reference.id,
     kind: reference.kind, createdBy: verified.profile.pdmUserId, createdAt: now,
     companyId: verified.profile.companyId, initiatorPrincipalId: verified.session.principalId,
-    initiatorProfileVersion: verified.session.profileVersion, purpose: "settings_secret_probe" });
+    initiatorProfileVersion: verified.session.profileVersion, purpose: "settings_secret_probe",
+    initiator: principalJobInitiatorFromVerifiedRequest(verified) });
 }
 
 async function recordActivationConsent(snapshot: AsyncDatabaseClient, repository: AsyncSettingsSecretRepository,
@@ -744,6 +761,7 @@ async function recordActivationConsent(snapshot: AsyncDatabaseClient, repository
     await auditSecretCommand(snapshot,verified,"SettingsSecretActivationConsentSuperseded",{intentId:existing.id,probeJobId:existing.probeJobId});
   }
   const newer = await repository.newestConsentedVersion(reference.kind) > reference.version;
+  await requireProbeLoginForSubmission(snapshot, verified);
   if (!newer) await repository.supersedePending(reference.kind, reference.id, now);
   const intent: SettingsSecretActivationIntent = { id: `secret-intent-${crypto.randomUUID()}`,
     secretReferenceId: reference.id, probeJobId: job.id, kind: reference.kind, companyId: verified.profile.companyId,
@@ -753,7 +771,8 @@ async function recordActivationConsent(snapshot: AsyncDatabaseClient, repository
     accountLifecycleVersion: verified.session.accountLifecycleVersion, authEpoch: verified.session.authEpoch,
     authenticatedAt: verified.session.authenticatedAt, sessionIssuedAt: verified.session.issuedAt,
     requestedAt: now, state: newer ? "superseded" : "pending", safeResultCode: newer ? "newer_consent" : null,
-    activatedAt: null, activationTestRunId: null, updatedAt: now };
+    activatedAt: null, activationTestRunId: null, updatedAt: now,
+    sessionIdHash: hashJenfuPrincipalSessionId(verified.session.sessionId) };
   await repository.insertIntent(intent);
   await auditSecretCommand(snapshot, verified, "SettingsSecretActivationConsentRecorded", {
     intentId: intent.id, secretReferenceId: reference.id, probeJobId: job.id, state: intent.state,
@@ -779,6 +798,10 @@ export async function enqueueSettingsSecretProbe(input: { secretReferenceId: str
       }
     }
     let job = await repository.getActiveTypedProbeJob(reference.id);
+    if (job && !parsePrincipalJobInitiator(job.initiatorAuthorityJson)) {
+      await repository.blockUnboundProbeForRetry(job.id, now);
+      job = null;
+    }
     if (!job && autoActivate) {
       const latest = await repository.getLatestProbeJob(reference.id);
       if (latest?.status === "passed") job = latest;
@@ -787,7 +810,7 @@ export async function enqueueSettingsSecretProbe(input: { secretReferenceId: str
       probeProvenance(job);
       if (job.companyId !== verified.profile.companyId) throw new SettingsSecretLifecycleError("SECRET_REFERENCE_SCOPE_MISMATCH", "probe 公司不符。", 403);
     } else {
-      job = await createTypedProbeJob(repository, reference, verified, now);
+      job = await createTypedProbeJob(snapshot, repository, reference, verified, now);
       await auditSecretCommand(snapshot, verified, "SettingsSecretProbeQueued",
         { kind: reference.kind, version: reference.version, secretReferenceId: reference.id, probeJobId: job.id });
     }
@@ -844,7 +867,8 @@ async function activatePendingIntent(snapshot: AsyncDatabaseClient, repository: 
   let state: "blocked" | "superseded" = "blocked";
   if (await repository.newestConsentedVersion(reference.kind) > reference.version) { safeCode = "newer_consent"; state = "superseded"; }
   else if (["retired","revoked"].includes(reference.lifecycleStatus)) safeCode = "reference_inactive";
-  else if (["failed","blocked","expired"].includes(job.status)) safeCode = "native_probe_not_passed";
+  else if (["failed","blocked","expired"].includes(job.status)) safeCode = job.resultCode === "probe_original_login_retry_required"
+    ? "probe_original_login_retry_required" : "native_probe_not_passed";
   else if (job.status !== "passed") return;
   if (!safeCode) {
     try {
@@ -866,15 +890,19 @@ async function activatePendingIntent(snapshot: AsyncDatabaseClient, repository: 
       consentPrincipalId: intent.consentPrincipalId, probeInitiator: probeProvenance(job) } }, snapshot);
 }
 
-export async function reconcilePendingSettingsSecretActivation() {
+export async function reconcilePendingSettingsSecretActivation(worker: VerifiedWorkloadActor) {
   return getAsyncDatabaseClient().transaction(async snapshot => {
     const repository = new AsyncSettingsSecretRepository(snapshot);
     await repository.lockKind("solidworks_document_manager");
-    const intent = await repository.getPendingIntentForReconciliation();
+    const owner = await requireFreshSettingsSecretProbeDevice(snapshot, worker);
+    const intent = await repository.getPendingIntentForReconciliation(owner);
     if (!intent) return;
     const job = await repository.getProbeJobById(intent.probeJobId, true);
     const reference = await repository.getReferenceById(intent.secretReferenceId, true);
     if (!job || !reference) throw new Error("SETTINGS_SECRET_INTENT_BINDING_MISSING");
+    if (intent.companyId !== owner.companyId || job.companyId !== owner.companyId || job.initiatorPrincipalId !== owner.principalId) {
+      throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN","此裝置不屬於設定探測的對帳範圍。",403);
+    }
     await activatePendingIntent(snapshot, repository, reference, job, intent, await repository.databaseNow());
   }, { isolationLevel: "serializable", readOnly: false });
 }
@@ -890,12 +918,12 @@ function probeProvenance(job: SettingsSecretProbeJob) {
 }
 
 function requireProbeWorker(actor: VerifiedWorkloadActor) {
-  if (!actor.owner || actor.companyParser || actor.kind !== "windows_service_device" || !actor.id || !actor.companyId || !actor.instanceId ||
+  if (!actor.ownerPrincipalId || actor.companyParser || actor.kind !== "windows_service_device" || !actor.id || !actor.companyId || !actor.instanceId ||
       !actor.purposes.includes("settings_secret_probe") ||
       !actor.capabilities.includes("solidworks_document_manager")) {
     throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker purpose/capability 不符。", 403);
   }
-  return actor.owner;
+  return {principalId:actor.ownerPrincipalId,companyId:actor.companyId};
 }
 
 function requireProbeLease(job: SettingsSecretProbeJob, actor: VerifiedWorkloadActor, leaseAttempt?: number) {
@@ -937,10 +965,11 @@ export async function completeSettingsSecretProbe(input: {
   return getAsyncDatabaseClient().transaction(async snapshot => {
     const repository = new AsyncSettingsSecretRepository(snapshot);
     await repository.lockKind("solidworks_document_manager");
+    await requireFreshSettingsSecretProbeDevice(snapshot, input.worker);
     const job = await repository.getProbeJobById(input.probeJobId, true);
     if (!job) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
     if (job.companyId !== input.worker.companyId) throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker 公司範圍不符。", 403);
-    await requireWindowsServiceOwnerAuthorization(snapshot, owner, "settings.secret.manage");
+    if (job.initiatorPrincipalId !== owner.principalId) throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "此裝置不屬於 probe 發起者。", 403);
     const digest = crypto.createHash("sha256").update(JSON.stringify({ workerId: input.worker.id,
       referenceId: job.secretReferenceId, attempt: input.leaseAttempt ?? null, ...result })).digest("hex");
     if (["passed","failed","blocked"].includes(job.status)) {
@@ -956,6 +985,7 @@ export async function completeSettingsSecretProbe(input: {
       throw new SettingsSecretLifecycleError("SECRET_PROBE_RESULT_CONFLICT", "已完成結果與本次回報不符。", 409);
     }
     requireProbeLease(job, input.worker, input.leaseAttempt);
+    if (snapshot.kind === "postgres") await requireSettingsSecretProbeJobAuthority(snapshot, job);
     const intent = await repository.getLatestIntent(job.secretReferenceId, true);
     if (input.leaseAttempt === undefined && await repository.getLatestIntent(job.secretReferenceId)) throw new SettingsSecretLifecycleError("PROBE_PROTOCOL_UPGRADE_REQUIRED", "此工作需要支援 fencing 的 worker。", 409);
     const reference = await repository.getReferenceById(job.secretReferenceId, true);
@@ -1005,7 +1035,8 @@ export async function resolveSettingsSecretProbeCredential(probeJobId: string, w
   const job = await repository.getProbeJobById(probeJobId);
   if (!job) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
   if (job.companyId !== worker.companyId) throw new SettingsSecretLifecycleError("WORKLOAD_FORBIDDEN", "Worker 公司範圍不符。", 403);
-  await requireWindowsServiceOwnerAuthorization(client, owner, "settings.secret.manage");
+  await requireFreshSettingsSecretProbeDevice(client, worker, false);
+  if (client.kind === "postgres") await requireSettingsSecretProbeJobAuthority(client, job, false);
   requireProbeLease(job, worker, leaseAttempt);
   if (leaseAttempt === undefined && await repository.getLatestIntent(job.secretReferenceId)) {
     throw new SettingsSecretLifecycleError("PROBE_PROTOCOL_UPGRADE_REQUIRED", "此工作需要新版 worker。", 409);
@@ -1023,7 +1054,8 @@ export async function resolveSettingsSecretProbeCredential(probeJobId: string, w
   const currentJob = await repository.getProbeJobById(probeJobId);
   if (!currentJob) throw new SettingsSecretLifecycleError("SECRET_PROBE_JOB_NOT_FOUND", "找不到 probe job。", 404);
   requireProbeLease(currentJob, worker, leaseAttempt);
-  await requireWindowsServiceOwnerAuthorization(client, owner, "settings.secret.manage");
+  await requireFreshSettingsSecretProbeDevice(client, worker, false);
+  if (client.kind === "postgres") await requireSettingsSecretProbeJobAuthority(client, currentJob, false);
   if (leaseAttempt === undefined && await repository.getLatestIntent(job.secretReferenceId)) {
     throw new SettingsSecretLifecycleError("PROBE_PROTOCOL_UPGRADE_REQUIRED", "此工作需要新版 worker。", 409);
   }

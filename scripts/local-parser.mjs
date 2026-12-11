@@ -12,7 +12,7 @@ const origin = binding.origins.standalone;
 assert.ok(['http://localhost:1021', 'http://127.0.0.1:1021'].includes(origin));
 const dir = await fs.mkdtemp(path.resolve('.tmp/local-parser-'));
 process.env.ProgramData = path.join(dir, 'program-data');
-let stopping = false, cookie = '', deviceId, instanceId, heartbeat;
+let stopping = false, cookie = '', deviceId, instanceId;
 process.once('SIGINT', () => { stopping = true; });
 process.once('SIGTERM', () => { stopping = true; });
 const token = randomBytes(32).toString('base64url');
@@ -52,16 +52,13 @@ try {
   await fs.copyFile('config/solidworks-metadata-field-aliases.json', path.join(dir, 'service/solidworks-metadata-field-aliases.json'));
   await fs.writeFile(path.join(dir, 'owner.json'), JSON.stringify({ purpose: '1021 isolated parser', pid: process.pid,
     origin, deviceId, startedAt: new Date().toISOString(), cleanup: 'SIGINT then revoke device and remove this directory' }));
-  const pulse = () => request('/api/windows-service/heartbeat', { instanceId }, true, true);
-  await pulse();
-  heartbeat = setInterval(() => void pulse().catch(() => { stopping = true; }), 10000);
   console.log(JSON.stringify({ event: 'LOCAL_PARSER_READY', pid: process.pid, origin, deviceId, directory: dir }));
   const { runWindowsWorker } = await import(pathToFileURL(path.join(dir, 'service/worker.mjs')));
   await runWindowsWorker({ credentials: { baseUrl: origin, token }, workerId: `${deviceId}:${instanceId}`,
     isStopping: () => stopping || existsSync(path.join(dir, 'stop')),
     log: (event, detail) => console.log(JSON.stringify({ event, reason: detail?.reason })) });
 } finally {
-  stopping = true; clearInterval(heartbeat);
+  stopping = true;
   if (deviceId) {
     await request('/api/auth/local-host', { id: 'administrator' });
     const own = await request('/api/windows-service/self', undefined, true).catch(async () => {

@@ -101,7 +101,7 @@ describe("DEV-121 principal handoff session issuance", () => {
     expect(mocks.assignments).toHaveBeenCalledWith(expect.objectContaining({ principalId: "principal-one" }));
   });
 
-  it("persists one permission snapshot and expires the token at the upcoming grant boundary", async () => {
+  it("persists one permission snapshot without shortening the source login at a grant boundary", async () => {
     mocks.snapshotsEnabled.mockReturnValueOnce(true);
     const permissions = {
       version: 1, resolutionVersion: 2, sourceVersion: "4", assignmentVersion: 4, assignmentVersionId: "source-4",
@@ -110,12 +110,29 @@ describe("DEV-121 principal handoff session issuance", () => {
     const nextExpiry = nowMs + 60_500;
     mocks.createPermissions.mockResolvedValueOnce({ snapshot: permissions, nextExpiry });
     const result = await issueSessionForPrincipalHandoff(base);
-    expect(result.claims.expiresAt).toBe(Math.floor(nextExpiry / 1000));
+    expect(result.claims.expiresAt).toBe(Math.min(Math.floor(Date.parse(handoff.sourceSessionExpiresAt!) / 1000), Math.floor(nowMs / 1000) + 16 * 60 * 60));
+    expect(result.claims.expiresAt).toBeGreaterThan(Math.floor(nextExpiry / 1000));
     expect(mocks.createPermissions).toHaveBeenCalledExactlyOnceWith(snapshot, expect.objectContaining({
       principalId: handoff.identity.principalId, employeeId: handoff.identity.employeeId
     }), "human_personal", undefined, result.claims.sessionId);
     expect(mocks.assignments).not.toHaveBeenCalled();
     expect(mocks.register).toHaveBeenCalledExactlyOnceWith(result.claims, permissions);
+  });
+
+  it("does not add a role deadline to a newly issued local persistent login", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("PDM_LOCAL_HOST_MODE", "integrated");
+    vi.stubEnv("PDM_PUBLIC_BASE_URL", "http://localhost:12020");
+    try {
+      mocks.snapshotsEnabled.mockReturnValueOnce(true);
+      mocks.createPermissions.mockResolvedValueOnce({ snapshot: { version: 1, resolutionVersion: 2 }, nextExpiry: nowMs + 10_000 });
+      const result = await issueSessionForPrincipalHandoff({ ...base,
+        handoff: { ...handoff, sourceSessionExpiresAt: null },
+        keyRing: { ...keyRing, issuer: "ai-pdm-local-host:integrated:http://localhost:12020" },
+        localPersistence: { mode: "integrated", origin: "http://localhost:12020", source: "google" } });
+      expect(result.claims).toMatchObject({ version: 3, expiresAt: null, authorizationValidUntil: null });
+      expect(mocks.createPermissions).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("passes the authority returned by native first login into the session snapshot", async () => {
@@ -135,6 +152,23 @@ describe("DEV-121 principal handoff session issuance", () => {
       expect.objectContaining({ principalId: handoff.identity.principalId }), "human_personal", authority, result.claims.sessionId);
     expect(mocks.assignments).not.toHaveBeenCalled();
     expect(mocks.register).toHaveBeenCalledExactlyOnceWith(result.claims, permissionSnapshot);
+  });
+
+  it("requests a fresh handoff when publication blocks native issuance", async () => {
+    mocks.snapshotsEnabled.mockReturnValueOnce(true);
+    mocks.createPermissions.mockResolvedValueOnce({ snapshot: { version: 1, resolutionVersion: 2, sourceVersion: "3" } });
+    mocks.register.mockRejectedValueOnce(new Error("AIPDM_PRINCIPAL_SESSION_ISSUANCE_BLOCKED"));
+    await expect(issueSessionForPrincipalHandoff(base)).rejects.toThrow("STALE_HANDOFF");
+    expect(mocks.createPermissions).toHaveBeenCalledTimes(1);
+    expect(mocks.register).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a stale serializable login or return a token after its transaction aborts", async () => {
+    transaction.mockRejectedValueOnce(Object.assign(new Error("could not serialize access"), { code: "40001" }));
+    await expect(issueSessionForPrincipalHandoff(base)).rejects.toThrow("STALE_HANDOFF");
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.register).not.toHaveBeenCalled();
   });
 
   it("rejects mismatched producer identity or epoch before session registration", async () => {

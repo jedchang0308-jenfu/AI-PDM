@@ -117,6 +117,10 @@ try {
     $tsPathLoaderUrl = [System.Uri]::new((Join-Path $projectRoot "scripts\qc-ts-path-loader.mjs")).AbsoluteUri
     & node --experimental-transform-types "--experimental-loader=$tsPathLoaderUrl" (Join-Path $projectRoot "scripts\qc-dev-121-postgres.mjs")
     if ($LASTEXITCODE -ne 0) { throw "DEV-121 PostgreSQL authorization rehearsal failed with exit code $LASTEXITCODE" }
+    # Each file owns its own disposable cluster. Node continues the independent
+    # second file if the first fails and returns a failing aggregate result.
+    & node --test --test-concurrency=1 (Join-Path $projectRoot "scripts\dev121-login-snapshot-postgres.mjs") (Join-Path $projectRoot "scripts\qc-dev121-job-original-login-postgres.mjs")
+    if ($LASTEXITCODE -ne 0) { throw "DEV-121 login/job PostgreSQL regressions failed with exit code $LASTEXITCODE" }
   }
   if ($PartPreviewRepair) {
     $env:PDM_POSTGRES_SHADOW_URL = $env:PDM_POSTGRES_URL

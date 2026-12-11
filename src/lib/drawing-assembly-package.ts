@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { withVerifiedJenfuPrincipalRequest, type VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { principalRequestInput } from "@/lib/jenfu-principal-http";
-import { evaluatePrincipalWorkspacePermissionsInSnapshot, evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
+import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
 import { drawingWorkReadPermissions } from "@/lib/drawing-work-read-permissions";
 import { DrawingRevisionWorkAsyncRepository, type DrawingWorkRow } from "@/lib/repositories/drawing-revision-work-async-repository";
@@ -53,12 +53,9 @@ export async function queueAssemblyAnalysis(client: AsyncDatabaseClient, pkg: As
 export async function requireAssemblyPackageJobAuthority(client: AsyncDatabaseClient, pkg: AssemblyPackageRow) {
   const initiator = parsePrincipalJobInitiator(pkg.initiator_authority_json);
   if (!initiator || initiator.principalId !== pkg.initiator_principal_id || initiator.companyId !== pkg.company_id || initiator.pdmUserId !== pkg.created_by) assemblyError("組立包發起者資料無效", 403);
-  await requireCurrentPrincipalJobAuthority(client, initiator, { linkedEntityType: "drawing_revision", documentCategory: "cad_3d", action: "view_and_download" });
-  const [editDecision] = await evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot(client, {
-    principalId: initiator.principalId, employeeId: initiator.employeeId, identityIssuer: initiator.identityIssuer,
-    identitySubject: initiator.identitySubject, localPrincipalId: initiator.pdmUserId, companyId: initiator.companyId, sessionSchemaVersion: 2
-  }, [{permissionKind:"action",permissionCode:"numbering.workspace.update",resourceGroup:"drawing"}]);
-  if (!editDecision?.allowed) assemblyError("組立包發起者已無編輯權限", 403);
+  await requireCurrentPrincipalJobAuthority(client, initiator,
+    { linkedEntityType: "drawing_revision", documentCategory: "cad_3d", action: "view_and_download" },
+    { additionalPermissions: [{permissionKind:"action",permissionCode:"numbering.workspace.update",resourceGroup:"drawing"}] });
   const work = await new DrawingRevisionWorkAsyncRepository(client).readWork(client, pkg.company_id, pkg.work_id);
   if (!work || work.handling !== "owner" || work.revision_id !== pkg.revision_id || !pkg.active_at || pkg.superseded_at || pkg.status !== "accepted") assemblyError("組立包來源已失效");
   await new DrawingRevisionWorkAsyncRepository(client).assertWorkMutationBasis(client, work);

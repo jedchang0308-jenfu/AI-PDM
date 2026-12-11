@@ -30,6 +30,7 @@ const LOCAL_DATA_REFRESH = [
 // These files select and verify the shared daily controller or the retained
 // loopback-only development profile. They never enter a production image.
 const LOCAL_RUNTIME = [
+  /^scripts\/local-sandbox-client(?:\.test)?\.mjs$/u,
   /^scripts\/(?:install-local-parser-schema|local-parser)\.mjs$/u,
   /^scripts\/dev021-local-data-service\.mjs$/u,
   /^tools\/local-dev\/jenfu-local-data-service-1\.0\.1\.tgz$/u,
@@ -81,6 +82,7 @@ const WORKER = [
 ]
 
 const DATABASE = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
   /^scripts\/dev127-upgrade-role-policy\.mjs$/u,
@@ -97,6 +99,7 @@ const RD_PERMISSION_DATABASE = [
 ]
 
 const AUTHORIZATION = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^contracts\/local-host-handoff\/v1\//u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
@@ -119,6 +122,8 @@ const PREVIEW = [
 ]
 
 const RECOGNITION = [
+  /^config\/drawing-ocr-field-priorities\.json$/u,
+  /^scripts\/qc-dev-105-contract\.mjs$/u,
   /^src\/.*(?:recognition|ocr|tesseract)/u,
   /^scripts\/.*(?:recognition|ocr|tesseract)/u,
   /^scripts\/qc-dev-110-browser-real\.mjs$/u,
@@ -141,6 +146,10 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
+  /^config\/drawing-ocr-field-priorities\.json$/u,
+  /^scripts\/qc-dev-082-browser\.mjs$/u,
+  /^scripts\/qc-dev-105-contract\.mjs$/u,
   /^scripts\/qc-dev129-bom-(?:workspace|native)\.mjs$/u,
   /^scripts\/qc-dev129-reference-native\.mjs$/u,
   /^scripts\/dev129-bom-quantity-fixture\.cs$/u,

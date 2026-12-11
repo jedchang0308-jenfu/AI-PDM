@@ -91,6 +91,8 @@ const identityProtocolRoutes = new Map([
   ["POST /api/auth/logout", "verifyJenfuPrincipalSession"],
   ["GET /api/auth/mode", "getFirebaseWebConfig"],
   ["POST /api/auth/token", "generateToken"],
+  ["POST /api/internal/pdm-session-publication/v2", "handlePdmSessionPublication"],
+  ["POST /api/internal/pdm-session-publication/v2/readback", "handlePdmSessionPublication"],
   ["POST /api/internal/pdm-session-revocation/v1", "handlePdmSessionRevocation"],
   ["POST /api/internal/pdm-session-revocation/v1/readback", "handlePdmSessionRevocation"],
   ["POST /api/internal/pdm-session-revocation/v1/reviewer-bootstrap", "handlePdmReviewerBootstrap"]
@@ -194,11 +196,15 @@ const windowsServiceRoutes = new Map([
   }],
   ["POST /api/windows-service/heartbeat", {
     category: "windows_service_device",
-    markers: ["authenticateWindowsServiceDevice(request)", ".heartbeat({"]
+    markers: ["windowsServiceReport(request, false)"]
+  }],
+  ["POST /api/windows-service/report", {
+    category: "windows_service_device",
+    markers: ["windowsServiceReport(request, true)"]
   }],
   ["GET /api/windows-service/jobs/[kind]/[jobId]", {
     category: "windows_service_device",
-    markers: ["authenticateWindowsServiceDevice(request)", "worker_completion_json", "actor.companyId"]
+    markers: ["authenticateWindowsServiceDevice(request, { deviceOnly: true })", "worker_completion_json", "actor.companyId", "receipt.workerId !== actor.id"]
   }]
 ]);
 const retiredRoutes = new Map([
@@ -427,8 +433,12 @@ function main() {
       const windowsServiceRoute = windowsServiceRoutes.get(key);
       if (windowsServiceRoute) {
         containsAll(graph, windowsServiceRoute.markers, key);
+        if (key === "POST /api/windows-service/report" || key === "POST /api/windows-service/heartbeat") {
+          containsAll(readFileSync(join(appRoot, "src/lib/windows-service-report.ts"), "utf8"),
+            ["authenticateWindowsServiceDevice(request", "if (\"response\" in authentication)", ".heartbeat({", "actor.deviceId", "actor.instanceId"], key);
+        }
         if(relativeFile.startsWith("src/app/api/assembly-analysis-jobs/")) {
-          containsAll(readFileSync(join(appRoot,"src/lib/assembly-job-http.ts"),"utf8"),["authenticateWindowsServiceDevice(request)","readAssemblyLease(request)","8 * 1024 * 1024"],key);
+          containsAll(readFileSync(join(appRoot,"src/lib/assembly-job-http.ts"),"utf8"),["authenticateWindowsServiceDevice(request, { deviceOnly: true })","readAssemblyLease(request)","8 * 1024 * 1024"],key);
           containsAll(readFileSync(join(appRoot,"src/lib/assembly-analysis-jobs.ts"),"utf8"),["requireAssemblyPackageJobAuthority", "lease_owner_id", "lease_token", "selection_version", "archive_sha256"],key);
         }
         if (centralPermissionGuard.test(graph) || sessionGuard.test(graph) || workerCapabilityGuard.test(graph)) {

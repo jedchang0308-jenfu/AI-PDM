@@ -25,7 +25,7 @@ export async function configureAndVerifyLocalWorker({page,origin,out}) {
   await post('/api/windows-service/start',{instanceId,expectedRowVersion:own.rowVersion,serviceVersion:version,protocolVersion:1},headers);
   const workerId=`${deviceId}:${instanceId}`;
   const temp=await fs.mkdtemp(path.resolve('.tmp/a0007-worker-'));
-  let stopping=false,pulse;
+  let stopping=false;
   const originalFetch=globalThis.fetch;
   try {
     if(!process.argv.includes('--resume-native')) {
@@ -50,8 +50,6 @@ export async function configureAndVerifyLocalWorker({page,origin,out}) {
     for(const name of ['worker.mjs','metadata-mapper.mjs','assembly-analysis.mjs'])await fs.copyFile(path.resolve('windows-service/service',name),path.join(temp,'service',name));
     await fs.copyFile('config/solidworks-metadata-field-aliases.json',path.join(temp,'service/solidworks-metadata-field-aliases.json'));
     process.env.ProgramData=path.join(temp,'program-data');
-    const heartbeat=()=>post('/api/windows-service/heartbeat',{instanceId},{...headers,'x-pdm-worker-id':workerId});
-    await heartbeat();pulse=setInterval(()=>void heartbeat().catch(()=>{stopping=true;}),10000);
     const {runWindowsWorker}=await import(pathToFileURL(path.join(temp,'service/worker.mjs')).href);
     const completed=new Set();
     const targetJobs=new Set(['d8e63d60-124b-400c-b6a9-d01df9491f76','5db3bc17-69f2-49d9-ba11-4afe2e846328']);
@@ -93,7 +91,7 @@ export async function configureAndVerifyLocalWorker({page,origin,out}) {
     await page.screenshot({path:path.join(out,'after-worker.png')});
   } finally {
     globalThis.fetch=originalFetch;
-    stopping=true;clearInterval(pulse);
+    stopping=true;
     let revoked=false;
     try {
       const r=await page.request.get(origin+'/api/windows-service/self',{headers,timeout:60000});

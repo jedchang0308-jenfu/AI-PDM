@@ -15,7 +15,7 @@ export type PrincipalLifecycleReceipt = {
 };
 
 export class PrincipalLifecycleError extends Error {
-  constructor(readonly code: "invalid_request" | "permission_not_granted" |
+  constructor(readonly code: "auth_session_invalid" | "invalid_request" | "permission_not_granted" |
     "account_not_found" | "operation_conflict" | "invalid_transition" |
     "source_inactive" | "principal_lifecycle_unavailable", readonly httpStatus: number) {
     super(code);
@@ -43,6 +43,9 @@ function parse(body: unknown) {
 function failure(error: unknown): PrincipalLifecycleError {
   if (error instanceof PrincipalLifecycleError) return error;
   const message = error instanceof Error ? error.message : "";
+  if (message.includes("AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED")) {
+    return new PrincipalLifecycleError("auth_session_invalid", 401);
+  }
   if (message.includes("AIPDM_PROVISION_PERMISSION_DENIED") ||
       message.includes("AIPDM_PROVISION_ACTOR_INVALID") ||
       message.includes("AIPDM_LIFECYCLE_SELF_CHANGE_DENIED")) {

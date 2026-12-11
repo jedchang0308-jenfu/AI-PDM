@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({ authorize: vi.fn(), upsert: vi.fn() }));
 vi.mock("@/lib/windows-service-devices", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/windows-service-devices")>(),
   WindowsServiceDeviceRepository: class {
+    findActiveDevice(hash: string) { return mocks.authorize(hash); }
     findAuthorizedByCredentialHash(hash: string) { return mocks.authorize(hash); }
   }
 }));
@@ -26,6 +27,7 @@ const commands = [
   "/api/windows-service/enroll",
   "/api/windows-service/start",
   "/api/windows-service/heartbeat",
+  "/api/windows-service/report",
   "/api/preview-workers/heartbeat",
   "/api/preview-jobs/claim",
   "/api/preview-jobs/job-one/heartbeat",
