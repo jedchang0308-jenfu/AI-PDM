@@ -24,6 +24,18 @@ function compare(next = result("new", "4")) {
 }
 
 describe("DEV-129 source quantity decision 2B", () => {
+  it("retains an explicit BOM exclusion when the same CAD component is parsed again",()=>{
+    const compared=compareAssemblyBomSources({previous:result("old","2"),next:result("new","2"),previousManifest:manifest,nextManifest:manifest,
+      overrides:{Default:{old:{disposition:"excluded"}}}});
+    expect(compared.overrides.Default.new.disposition).toBe("excluded");
+  });
+  it("retains manual inclusion independently when CAD part mapping changes",()=>{
+    const previous=result("old","2"),next=result("new","2");
+    next.configurations[0].bom.rows[0].cadPartNumber="UPDATED";
+    const compared=compareAssemblyBomSources({previous,next,previousManifest:manifest,nextManifest:manifest,
+      overrides:{Default:{old:{includedInBom:false,disposition:"excluded",partId:"old-part"}}}});
+    expect(compared.overrides.Default.new).toEqual({includedInBom:false});
+  });
   it("retains the confirmed mother when supplementing unchanged root bytes, but resets it for a different root", () => {
     const previousManifest = { ...manifest, entries: manifest.entries.map(entry => ({ ...entry, sha256: entry.entryKey === "root" ? "root-content-A" : "part-content" })) };
     const input = { previous: result("old", "2"), next: result("new", "2"), previousManifest, nextManifest: previousManifest,

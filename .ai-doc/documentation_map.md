@@ -4,9 +4,12 @@
 
 - 登入期間重用權限與工作階段撤銷：[任務入口](dev_task.md#pdm-session-revocation) · [開發契約](specs/DEV-121-target-authorization-boundary.md#pdm-session-revocation)。
 - [DEV-121 一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md) 涵蓋登入後零回查、Windows 工作綁定與登出驗收。
+- [DEV-121 共用 SSO 的 PDM 端到端驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
 - DEV-129 圖檔結構與用料 BOM 草稿：[雙檢視開發契約、RD 交接與驗收案例](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view) · [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection)。
+- DEV-129-01～08 獨立 BOM 子任務：[任務拆分、相依與驗收對照](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#5-開發順序) · [任務現況](dev_task.md#dev-129-assembly-package-cad-bom-draft)。
+- DEV-134 三工作台共用編輯、儲存及返回：[開發文件](specs/DEV-134-shared-workbench-edit-save-return.md) · [共用行為契約](specs/SPEC-PDM-WORKBENCH-CORE-001-shared-read-and-controller-contract.md) · [任務現況](dev_task.md#dev-134-shared-workbench-edit-save-return)。
 - PNG 簡易預覽、選配 PDF 辨識與正式版檔案門檻（DEV-130） [任務入口](dev_task.md#dev-130-png-preview-optional-pdf-formal-file-gate) · [開發契約](specs/DEV-130-png-preview-optional-pdf-formal-file-gate.md)
 - 建圖面與建料件的共用領號流程（DEV-133） [任務入口](dev_task.md#dev-133-contextual-drawing-part-numbering) · [開發契約](specs/DEV-133-contextual-drawing-part-numbering.md)
 - 研發提前領料號與正式圖料同批發布（DEV-132） [任務入口](dev_task.md#dev-132-rd-part-number-batch-formal-release) · [開發契約](specs/DEV-132-rd-part-number-batch-formal-release.md) · [定案 UI](specs/DEV-132-rd-part-number-batch-formal-release.md#approved-ui-baseline)

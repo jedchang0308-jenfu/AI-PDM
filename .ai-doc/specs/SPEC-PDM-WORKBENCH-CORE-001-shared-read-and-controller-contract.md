@@ -9,6 +9,37 @@ Related QA: `.ai-doc/qa/qa-dev-062-unified-part-relation-workbench-validation-pl
 
 本規格只治理跨模組「機制」，不重複定義 Part／Relation 產品行為。料號單頁行為以 `SPEC-PDM-NUMBER-STATE-FLOW-001` 的 DEV-062 amendment 為準；Relation current behavior 以 `SPEC-PDM-INLINE-RELATION-MATRIX-001-direct-formal-edit.md` 為準，舊圖料工作台文件僅作歷史來源。
 
+## 三個工作台的版本顯示（第 40 題補充，待實作驗收）
+
+本次共用機制由 [DEV-134](DEV-134-shared-workbench-edit-save-return.md)獨立交付，包含本節與下節的版本呈現、編輯、儲存、返回及接手。BOM 自有的資料、版本與審核發行由 [DEV-129 子任務](SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#5-開發順序)承接。
+
+**發行**統一採「送審 → 審核 → 核准並發行」。送審時凍結當次內容，最後核准成功後才建立發行紀錄。退回時以原版次或原料號繼續更正，重送時保留前次內容與意見。一般儲存與保留歷史仍屬草稿操作。審核、發行紀錄及清單均歸屬各自的業務對象。
+
+| 對象 | 發行名稱與清單判定 |
+| --- | --- |
+| 圖號、BOM | 審核目的可為研發發行或正式發行。研發核准後發行小數點版號（如 1.1），正式核准後發行整數版號（如 2）。清單依各自已生效的發行紀錄顯示最新版。 |
+| 料號 | 送審並核准後稱為「發行」，沿用原料號，不編版號。清單優先顯示已發行資料，其次是進行中的草稿或變更工作。 |
+
+圖號、料號及 BOM 工作台在同一筆資料內，依「最新正式版 → 最新研發版 → 草稿版」排列可見的現行項目，缺少某類即略過。主要入口依相同順序開啟第一個可見項目；使用者直接點選某一列或帶版次的連結時，開啟指定內容。同一筆工作即使有研發小版號，也只列一次。各模組依既有狀態與權限提供資料；料號僅列實際存在的正式資料或研發、變更工作，不另編料號版號。
+
+各筆資料的「歷史版本」預設收合。展開後可選定舊版並唯讀查閱當時的內容。驗收涵蓋三類齊全、缺正式版、僅草稿及另有歷史的情境；料號使用對應的既有紀錄驗證。確認草稿在最近儲存後，現行項目的優先順序仍相同，且歷史連結仍可開啟指定紀錄。
+
+## 三個工作台的編輯、儲存與接手（2026-12-11 設計定案，待實作驗收）
+
+圖號以該版次的編輯工作、料號以該料號的變更工作、BOM 以該份修訂草稿為單人編輯的範圍。不同入口開啟同一工作時共用同一把鎖。瀏覽關聯資料不占用關聯對象的鎖。料號沿用現有生命週期；以下的儲存版本檢查只用於偵測內容變更。
+
+| 使用情境 | 三個工作台的共同規則 |
+| --- | --- |
+| 查看或開始編輯 | 查看不占鎖。有編輯權者進入編輯時由伺服器核發唯一編輯鎖。其他人看到「〔姓名〕正在編輯，目前為唯讀」。 |
+| 儲存、離開與接手 | 按「儲存」成功後留在編輯頁並持鎖。按「返回」時若沒有未存修改，直接返回。離開編輯時釋放本頁持有的鎖，有編輯權的查看者在原位置看到編輯按鈕，點選且取得鎖後可寫入。 |
+| 有未存修改時按「返回」（38A） | 「儲存並返回」在伺服器確認成功後才離開並釋放鎖。儲存失敗時留在原頁，保留輸入並顯示原因。「放棄修改並返回」捨棄本頁自上次儲存後的修改，返回並釋放鎖。「繼續編輯」關閉提示，保留輸入與現有編輯鎖。 |
+| 斷線後返回 | 鎖到期可由他人接手。原分頁保留未存輸入，點「繼續編輯」重新取鎖。如有人已改同一欄，並列最新已存值與自己的輸入，核對後儲存。 |
+| 儲存或改變工作狀態 | 各模組的寫入端同時核對操作者權限、工作狀態、有效鎖與資料版本。從其他入口修改同一工作也須遵守。送審、取消、進版等動作依該模組原有生命週期執行。 |
+
+實作驗收須逐一覆蓋料號、圖號及 BOM。兩名有權者同時開啟同一工作時僅一人可寫；儲存後另一人仍唯讀，釋放後可接手並讀回最新內容。另驗只有查閱權者、斷線舊頁送出寫入，以及不同工作可同時編輯。BOM 具體情境見[獨立 BOM 規格 B09](SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md)。
+
+38A 驗收時，三個工作台各取一筆已儲存資料，修改一個欄位後按「返回」。分別確認接手者在儲存後讀到新值、放棄後讀到原值，以及選擇繼續後原編輯者仍可編輯。另驗無變更時直接返回、儲存被拒時輸入仍在。從組立圖開啟 BOM 時，兩種返回選項都須回到原圖版與模型組態，原先未存的圖面修改仍在。
+
 > **2026-08-23 DEV-090 supersession（RD Implementation Complete / Local QA-QC Complete / Production Gated）**：DEV-090 已在本機退役Relation list adapter、Relation filter/controller/location、Relation drawer owner與專用workspace/review導航；Drawing／Part list的shared mechanics不變。Drawing／Part drawer的關聯矩陣edit mode是Relation domain-owned typed projection與direct mutation，不得進Core成為cross-domain command bus。Core仍只治理drawer geometry、selection、keyboard、focus、safe return、single overflow與action placement；完整契約見`SPEC-PDM-INLINE-RELATION-MATRIX-001-direct-formal-edit.md`。正式provider parity、zero-loss migration與release仍 gated。
 
 > **2026-08-22 DEV-087 target supersession**：保留shared mechanics、server composition、group pagination、signed cursor與domain adapter邊界；取代DEV-086「最多雙列／production+單一RD lane」與舊status/filter/current-work adapter。Drawing group改為production 0/1＋open branch latest RD 0..3，Part為formal 0/1＋work 0/1；Relation current workbench由DEV-090取代為正式矩陣projection。新決策優先，舊adapter/query/cursor interpretation能拆即拆，不得提供canonical→legacy fallback。

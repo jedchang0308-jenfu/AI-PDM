@@ -34,15 +34,16 @@ it("opens the file structure directly and preserves drawing and BOM inputs acros
     const fileEntry = container.querySelector<HTMLButtonElement>("#dev079-files-section .dev079-assembly-file-row button")!;
     await act(async()=>fileEntry.click());
     const tab=container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
-    expect(tab.textContent).toBe("組立圖關聯");expect(navigation.push).not.toHaveBeenCalled();
-    expect(button("圖檔結構").getAttribute("aria-pressed")).toBe("true");
-    await act(async()=>button("用料 BOM 草稿").click());
+    expect(tab.textContent).toBe("圖檔結構");expect(navigation.push).not.toHaveBeenCalled();
+    expect(button("圖檔結構").getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('[role="group"][aria-label="組立檢視"]')).toBeNull();
+    await act(async()=>button("用料 BOM（草稿）").click());
     await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(item=>item.textContent?.includes("A0030-P01"))!.click());
-    const quantity=container.querySelector<HTMLInputElement>('section[aria-label="組立圖關聯"] fieldset input')!;
+    const quantity=container.querySelector<HTMLInputElement>('section[aria-label="組立圖關聯"] input[aria-label="用量"]')!;
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(quantity,"9");quantity.dispatchEvent(new Event("input",{bubbles:true}));});
     await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="2D 圖面")!.click());
     expect(container.querySelector("textarea")?.value).toBe("切頁保留備註");
-    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="組立圖關聯")!.click());
+    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="用料 BOM（草稿）")!.click());
     expect(quantity.value).toBe("9");expect(calls("PATCH")).toHaveLength(0);
   } finally {window.history.replaceState({},"",href);}
 });
@@ -197,7 +198,7 @@ describe("Drawing owner actions", () => {
     await render();
     expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["儲存", "刪除", "送審"]);
     expect(button("儲存").disabled).toBe(true);
-    const panel = container.querySelector(".dev079-task-panel")!; panel.scrollTop = 240;
+    const panel = container.querySelector(".dev079-workspace-detail > .dev079-unified-task-content")!; panel.scrollTop = 240;
     const previewNode = container.querySelector('[data-testid="preview"]');
     await editNote("保留這筆修改");
     await act(async () => button("儲存").click());

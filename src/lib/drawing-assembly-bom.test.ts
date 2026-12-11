@@ -6,7 +6,43 @@ import type { AssemblyAnalysisResult } from "./assembly-analysis-result";
 vi.mock("@/lib/principal-job-authority",()=>({requirePrincipalJobPermissions:vi.fn(),parsePrincipalJobInitiator:()=>({principalId:"p",employeeId:"e",identityIssuer:"issuer",identitySubject:"subject",pdmUserId:"u",companyId:"c"})}));
 const pkg={id:"pkg",company_id:"c",archive_sha256:"a".repeat(64),main_entry_key:"main",initiator_authority_json:"{}"} as AssemblyPackageRow;
 function result():AssemblyAnalysisResult{return {version:1,parserVersion:"fixture1",status:"complete",mainEntryKey:"main",mainCandidates:["main"],configurationNames:["Default"],configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows:Array.from({length:12},(_,i)=>({occurrenceKey:`root/bolt${i}`,parentKey:"root",entryKey:"bolt",configuration:"Default",cadPartNumber:"P-BOLT",quantity:"1",unit:"EA",disposition:"material"}))}}]};}
+function projectionResult():import("./drawing-assembly-bom").AssemblyAnalysisResult{
+  const source=result();
+  return {...source,configurations:source.configurations.map(config=>({...config,bom:{...config.bom,
+    rows:config.bom.rows.map((row,index)=>({...row,rowKey:`row${index}`}))}}))};
+}
 describe("assembly BOM exact projection",()=>{
+  it.each([
+    ["matched",0,true],["suggested",0,true],["needs_purpose",0,true],
+    ["excluded",0,false],["needs_number",1,false],["matched",-1,null],["needs_purpose",undefined,null]
+  ])("derives BOM inclusion from CAD, separately from %s mapping state",(disposition,excludeFromBom,expected)=>{
+    const source=projectionResult();
+    source.configurations[0].bom.rows=[{...source.configurations[0].bom.rows[0],rowKey:"row",disposition:disposition as string,excludeFromBom}];
+    expect(assemblyBomProjection(source,{},"Default")!.rows[0].includedInBom).toBe(expected);
+  });
+  it("retains explicit manual inclusion over the parsed default without modifying the source",()=>{
+    const source=projectionResult();
+    source.configurations[0].bom.rows=[{...source.configurations[0].bom.rows[0],rowKey:"row",disposition:"excluded",excludeFromBom:1}];
+    expect(assemblyBomProjection(source,{Default:{row:{disposition:"material"}}},"Default")!.rows[0].includedInBom).toBe(true);
+    expect(source.configurations[0].bom.rows[0].disposition).toBe("excluded");
+    source.configurations[0].bom.rows[0].disposition="needs_purpose";
+    source.configurations[0].bom.rows[0].excludeFromBom=0;
+    expect(assemblyBomProjection(source,{Default:{row:{disposition:"excluded"}}},"Default")!.rows[0].includedInBom).toBe(false);
+  });
+  it("keeps a grouped CAD purpose unresolved if any member could not be parsed",()=>{
+    const rows=[0,-1].map((excludeFromBom,index)=>({rowKey:"row"+index,parentKey:null,entryKey:"part",configuration:"Default",
+      quantity:"1",unit:"EA",partId:"part",disposition:"matched",excludeFromBom}));
+    const grouped=aggregateAssemblyBomRows(rows,"same-source");
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].cadIncludedInBom).toBeNull();
+  });
+  it("retains a manual inclusion after quantity or mapping status changes",()=>{
+    const source=projectionResult();
+    source.configurations[0].bom.rows=[{...source.configurations[0].bom.rows[0],rowKey:"row",excludeFromBom:-1}];
+    const edit={includedInBom:true,disposition:"quantity_unknown",quantity:null};
+    expect(assemblyBomProjection(source,{Default:{row:edit}},"Default")!.rows[0]).toMatchObject({includedInBom:true,quantity:null});
+    expect(assemblyBomProjection(source,{Default:{row:{partId:"selected-part",disposition:"matched"}}},"Default")!.rows[0].includedInBom).toBeNull();
+  });
   it("keeps decimals exact and rejects zero, exponents, floats and negative quantities",()=>{
     expect(addAssemblyQuantities("9007199254740993.01","0.09")).toBe("9007199254740993.1");
     expect(normalizeAssemblyQuantity("12.000")).toBe("12");expect(normalizeAssemblyQuantity(null)).toBeNull();

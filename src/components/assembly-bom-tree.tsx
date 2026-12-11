@@ -12,6 +12,7 @@ type Props = {
   mainEntryKey?: string | null;
   mainLabel?: string;
   rootContent?: ReactNode;
+  toolbarExtra?: ReactNode;
   configuration?: string;
   configurations?: string[];
   onConfigurationChange?: (value: string) => void;
@@ -55,7 +56,7 @@ function FileNodeLabel({ name }: { name: string }) {
 }
 
 export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, configuration, configurations=[], onConfigurationChange,
-  selected, onSelect, onToggleSelect, issues=[], kind="bom",attentionAvailable=true,dependencies=[],previewHref }: Props) {
+  selected, onSelect, onToggleSelect, issues=[], kind="bom",attentionAvailable=true,dependencies=[],previewHref,toolbarExtra }: Props) {
   const tree = useMemo(() => buildBomTree(rows, mainEntryKey), [rows, mainEntryKey]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     const ancestors=new Set<string>();
@@ -126,17 +127,18 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
     const nested = tree.children.get(row.rowKey) ?? [];
     const expanded = !collapsed.has(row.rowKey);
     const title = bomRowLabel(row);
+    const excluded = kind === "bom" && (row.includedInBom === false || row.disposition === "excluded");
     const imageHref=row.virtual || row.fileStatus==="embedded"?undefined:previewHref?.(row.entryKey,row.configuration);
     const fileStatus = row.fileStatus && { found: "", missing: "缺檔", embedded: "內嵌", suppressed: "已抑制" }[row.fileStatus];
     return <li key={row.rowKey} data-bom-key={row.rowKey}>
-      <div className={styles.node} data-selected={selected === row.rowKey} data-attention={bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)}>
+      <div className={styles.node} data-excluded={excluded} data-selected={selected === row.rowKey} data-attention={bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)}>
         {nested.length > 0 && <button type="button" className={styles.expand}
           aria-label={`${expanded ? "收合" : "展開"} ${title}`} aria-expanded={expanded} onClick={() => toggle(row.rowKey)}>
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>}
         <button data-select type="button" className={styles.select} aria-pressed={selected === row.rowKey}
-          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}`}
-          title={`${selected === row.rowKey ? "關閉明細" : "開啟明細"}：${title}`} onClick={() => onToggleSelect(row.rowKey)}>
+          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}${excluded ? "（未納入 BOM）" : ""}`}
+          title={`${selected === row.rowKey ? "關閉明細" : "開啟明細"}：${title}${excluded ? "（未納入 BOM）" : ""}`} onClick={() => onToggleSelect(row.rowKey)}>
           {imageHref && <AssemblyModelPreview href={imageHref} name={title}/>}
           <span className={styles.identity}>
           {kind === "files" ? <FileNodeLabel name={title}/> : <span className={styles.label}>{title}</span>}
@@ -185,6 +187,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
         const current = attention.findIndex(row => row.rowKey === selected);
         reveal(attention[(current + 1) % attention.length].rowKey);
       }}>待處理 {attentionCount}</button>}
+      {toolbarExtra}
       <div className={styles.views}>
         <button type="button" className="ghost-button" aria-pressed={!table} onClick={() => setMode("tree")}>結構圖</button>
         <button type="button" className="ghost-button" aria-pressed={table} onClick={() => setMode("table")}>階層表</button>

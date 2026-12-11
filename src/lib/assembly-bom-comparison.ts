@@ -104,6 +104,7 @@ export function compareAssemblyBomSources(input: {
         continue;
       }
       const carried: Partial<AssemblyBomRow> = {};
+      if (Object.hasOwn(patch,"includedInBom")) carried.includedInBom=patch.includedInBom;
       if (old.cadPartNumber === row.cadPartNumber && old.drawingNumber === row.drawingNumber) {
         for (const field of ["partId", "partNumber", "partRecordStatus", "disposition"] as const) {
           if (Object.hasOwn(patch, field)) carried[field] = patch[field] as never;

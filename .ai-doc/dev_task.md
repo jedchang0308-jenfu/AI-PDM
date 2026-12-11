@@ -7,7 +7,9 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
-- 2026-12-11 增量「[一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md)」已完成 AI-PDM 登入快照、普通發布競態防護、Windows 閒置報到及背景工作綁定。114、115 成對列入發布清單。隔離 PostgreSQL 已驗證發布與登入交錯、原登入終止及設定探測。跨系統 v2 採用與正式效能需另行驗收。以下狀態與證據屬既有快照切片。
+- 12/11 健檢：[Platform 單一目標 SSO 驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。用 PDM 入口驗到帳號 API 與原工作台，另列換碼前授權變動與配對速度。待 Platform 候選後驗證。
+
+- 2026-12-11　[一次登入，一份權限：發布證據與後續驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#performance-handoff)。PDM #669、遷移 114／115 及正式閒置報到已交付。後續核對實際工作／登入的耗時，並配合 JENFU/DEV-015、ORGMASTER/DEV-057 驗普通發布 v2；正式設定探測依使用者決定延後。下列紀錄保留既有快照切片歷程。
 - 狀態：`三方隔離整合通過／AI-PDM 正式權限快照已啟用`。
 - 主控：Jenfu-Platform 專案 session（`JENFU/DEV-015#pdm-session-revocation`）。
 - 2026-11-15 正式讀回。OrgMaster `orgmaster-prod-92e871c4a0c8` 與 Platform `jenfu-platform-prod-87adc61bf43a` 先切流，OrgMaster 發布控制開啟至 revision 1，Platform 以原工作負載身分呼叫 PDM 初載回 200。PDM 正式 runtime 的唯讀 execution `aipdm-dev121-reviewer-readback-75b7feecf3b6-2ks8t` 同一交易核對本地及 OrgMaster 的初載來源版本皆為 302，綁 OrgMaster control receipt SHA-256 `75b7feecf3b6ed26c89e22ea3085275868de228cb0b6d21e1931a59ad8437f3c`，診斷 Job 已清理。
@@ -2019,6 +2021,14 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-134-shared-workbench-edit-save-return"></a>
+
+- ◇ DEV-134 [交付點] [規格定案／待開發與驗收] 圖號、料號與 BOM 共用編輯、儲存及返回
+  - 目標：三個工作台共用單人編輯鎖、儲存與未存返回、唯讀接手、斷線復原及版本清單呈現。各模組保有資料、權限及生命週期責任。
+  - 契約：[DEV-134 開發文件](specs/DEV-134-shared-workbench-edit-save-return.md)；行為依[共用工作台規格](specs/SPEC-PDM-WORKBENCH-CORE-001-shared-read-and-controller-contract.md)。
+  - 依賴：共用機制先定義，BOM 接線銜接 DEV-129-01、02。圖號與料號沿既有工作 ID 接入。
+  - 下一步：實作共用編輯鎖與互動，再接三個工作台，完成 C01～C07 的三工作台驗收。現有程式與歷史證據供實作者定位，新增契約尚待產品驗證。
+
 <a id="dev-133-contextual-drawing-part-numbering"></a>
 
 - ◇ DEV-133 [交付點] [Local Implementation Complete／Automated Functional Checks PASS; Human Usability Pending] 建圖面與建料件的共用領號流程
@@ -2062,6 +2072,15 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 <a id="dev-129-assembly-package-cad-bom-draft"></a>
 
 - ◐ DEV-129 [交付點] [雙檢視與固定版本引用 RD 完成／正式發布未執行] 組立包上傳與自動 BOM 草稿
+  - 2026-12-11 後續階段：[獨立 BOM 模組與審核發布](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md)。已拆分 DEV-129-01～08，皆為規格定案、待開發與驗收。三工作台共用編輯與返回機制獨立由 DEV-134 交付。父任務仍涵蓋 B01～B14 及全部補充情境。
+  - **DEV-129-01 [待開發] 獨立資料與遷移**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-01)。承接舊草稿及人工修改，建立獨立 BOM 身分，解除圖號送審相依。下一步盤點來源與遷移對照。
+  - **DEV-129-02 [待開發] 工作台與組立入口**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-02)。依 DEV-129-01 與 DEV-134 接清單、搜尋建單、同頁開啟與返回。
+  - **DEV-129-03 [待開發] 用料編輯與未建模用料**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-03)。依 DEV-129-01、02 實作配號、人工加入、用量單位、排除與缺漏定位。
+  - **DEV-129-04 [待開發] CAD 匯入與用料差異**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-04)。依 DEV-129-01、03 固定來源、匯入候選，逐項採用或保留差異並承接人工更正。
+  - **DEV-129-05 [待開發] 版本與草稿生命週期**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-05)。依 DEV-129-01 與 DEV-134 實作共用草稿、保版、修訂、取消與版號管理。
+  - **DEV-129-06 [待開發] 審核與發行**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-06)。依 DEV-129-03～05 與 DEV-134 接研發／正式審核、退回重送、撤回、核准發行與並行控制。
+  - **DEV-129-07 [待開發] 審核比較與歷史查閱**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-07)。依 DEV-129-05、06 接比較基準、歷史下載及子 BOM 當時版本。
+  - **DEV-129-08 [待驗收] 整合驗收**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-08)。依 DEV-129-01～07 與 DEV-134 完成工作台／組立入口、遷移、授權及 B01～B14 全部情境，沿用仍有效的來源證據。
   - 2026-12-10 [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection) 首版 RD 開發與本機自查完成。唯一有效製造關聯可在樹根一鍵採用，候選附品名。6A 允許人工選有效且有權查看的既有料號。39 個不同聚焦／授權案例、隔離 PostgreSQL／Edge 11 案、型別、lint、DB 邊界及隔離建置通過；6 個原生或專用模式案例本輪未執行，依既有來源證據引用。1021 A0054 樹根建議已唯讀查核。測試環境與建置暫存已清理、容量預留已釋放。成果保留於本機既有未提交工作樹。
   - 2026-12-09 引導決策 3A／4B／5A 已實作：首版 BOM 不人工改掛父件；缺檔可確認採用同公司有權查看／下載的既有確切 CAD 版本，包含未核准研發草稿。固定採用時內容，產生新來源後重驗，不隨後續修改或進版變動。A0054 的原生 Windows worker／隔離 PostgreSQL／Edge／凍結下載完整流程通過，母件與人工用量保留；UJoint 補回子組立仍缺後代時維持 blocked。43 版本分頁及權限／版本衝突拒絕已驗。聚焦 88 案、PostgreSQL／Edge 預設 11 案、型別、lint、DB 邊界與隔離建置通過；詳見[固定版本引用實作與 V6 證據](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#fixed-reference-validation)。保留所有既有未提交修改；未執行正式發布。
   - 2026-12-09 雙檢視 RD 已實作：[圖檔結構與用料 BOM 草稿](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view)。reader v3 保存原始父子與幾何參照，圖號入口預設核檔、BOM 入口預設用料；候選料號需採用，母件指定與人工修改保留在組態草稿。V1–V5 的原生提升／缺檔、11 實例完整上傳／worker／雙檢視、原生 2B 與隔離母件／快照已查核，層級及引用見規格。聚焦 56 案、原生接點 76 案、worker 14 案與 PostgreSQL／Edge 預設 10 案通過；正式發布依既有流程。

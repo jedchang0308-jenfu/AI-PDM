@@ -14,6 +14,7 @@ export type BomTreeRow = {
   partNumber?: string | null;
   partRecordStatus?: string | null;
   disposition: string;
+  includedInBom?: boolean | null;
   fileStatus?: "found" | "missing" | "embedded" | "suppressed";
   referenceKind?: "geometry";
   instanceCount?: number;
@@ -45,7 +46,8 @@ export function bomRowLabel(row: BomTreeRow) {
 }
 
 export function bomNeedsAttention(row: BomTreeRow) {
-  return !["matched", "excluded"].includes(row.disposition) || (row.quantityChange?.reason === "needs_review" && !row.quantityChange.resolved);
+  if(row.includedInBom===false)return false;
+  return row.includedInBom===null || !["matched", "excluded"].includes(row.disposition) || (row.quantityChange?.reason === "needs_review" && !row.quantityChange.resolved);
 }
 
 /** Keep unresolved parents and cycles visible without inventing an assembly edge. */
