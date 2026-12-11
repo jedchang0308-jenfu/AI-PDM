@@ -50,6 +50,7 @@ vi.mock("@/lib/pdm-canonical-command", async (importOriginal) => ({
 }));
 
 import { uploadDrawingRevisionWorkFilePrincipal } from "@/lib/drawing-revision-work-file";
+import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { createAsyncDatabaseClient } from "@/lib/db-async-provider";
 
@@ -57,9 +58,15 @@ const client = {
   kind: "postgres", transactionScope: "postgres",
   queryOne: vi.fn(async () => null)
 } as unknown as AsyncDatabaseClient;
-const verified = {
+const verified: VerifiedPrincipalRequest = {
   profile: { pdmUserId: "profile-one", companyId: "company-one" },
-  session: { principalId: "principal-one", assuranceLevel: "aal1" }
+  session: {
+    contractVersion: "jenfu.ai-pdm-session.v2", appId: "ai-pdm", sessionId: "drawing-work-file-login",
+    identityIssuer: "https://issuer.example.test", identitySubject: "subject-one",
+    principalId: "principal-one", employeeId: "employee-one", authEpoch: 0, profileVersion: 1,
+    accountLifecycleVersion: 1, assuranceLevel: "aal1", authenticatedAt: "2026-12-11T00:00:00.000Z",
+    issuedAt: "2026-12-11T00:00:00.000Z", expiresAt: "2026-12-11T01:00:00.000Z"
+  }
 };
 const payload = Buffer.from("%PDF-1.7 drawing-pdf");
 function input() {
