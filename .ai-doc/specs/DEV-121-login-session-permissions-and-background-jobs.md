@@ -74,3 +74,13 @@ AI-PDM 在登入成功時，把當下可用的頁面、操作、明確拒絕及�
 | 相容與發布事件 | 缺快照的舊登入、缺登入綁定的排隊工作均有可操作的重登入／重送路徑。普通發布正常、取消或重送皆不撤銷既有登入；明確登出重送不復活登入。 |
 
 效能背景來自 2026-12-11 台北時間 08:32–08:58。Platform 核對 AI-PDM 正式身分共呼叫有效帳號函式 682 次、有效授權函式 380 次，同時段共享 1 vCPU 資料庫曾達 100%。該數字涵蓋整個服務身分。切流後的正式觀測見[交付現況與後續驗收](#performance-handoff)；跨服務端到端延遲另按可比樣本衡量。
+
+## 獨立正式 canonical 讀回
+
+跨 App 切流後的正常登入驗收，沿既有受保護 `deploy-ai-pdm-independent-production.yml`，選 `executionMode=canonical_readback` 與現役已發布的 `releaseCapsuleRef`。同一 production environment、service-wide concurrency、verifier 與兩個既有 GitHub smoke Secret，不新增 IAM/Secret 或搬出憑證。原 prepare/build/migrate/candidate/activate/finalize/rollback jobs 在此模式不執行。
+
+入口 `scripts/dev117-canonical-readback.mjs` 只接受已發布 intent 的固定 GCS ref，不接受 target、identity、SQL、command 或 stage override。先驗官方 main、required CI 與 clean source，再驗 active control=FINALIZED/RELEASED、published source 為執行來源祖先、同一 intent/terminal/canonical receipt、現役100% revision與不可變映像。已完成發布的舊 deadline 不授予任何新發布權限，也不阻止這次固定身分的唯讀驗收。
+
+重用 `runAuthenticatedSmoke → runPrincipalEntrySmoke`：既有 Firebase refresh-token 身分 → Portal session → PDM start/authorize/callback → me200 → health-ready與part-workbench-preview200 → 未登入權限401 → PDM logout/me401 → Portal logout。只有 smoke Session lifecycle；不改業務資料、不build、不migration、不改流量或active control。完成後再次核對服務與control，漂移或部分成功不記PASS。
+
+每次獨立產生 `receipts/canonical-readbacks/<run-id>-<attempt>/<hash>.json`（create-only）與Actions artifact `dev121-canonical-readback-<run-id>-<attempt>`。輸出綁發布source/image/revision、執行source、開始／完成時間與各HTTP結果；不包含token/cookie/身分body。既有canonical發布收據不覆寫。切流前的讀回仍只算改前，跨系統主控以確切Platform切流時間判讀改後樣本；這是正式HTTP smoke，不代替真人Google UI驗收。

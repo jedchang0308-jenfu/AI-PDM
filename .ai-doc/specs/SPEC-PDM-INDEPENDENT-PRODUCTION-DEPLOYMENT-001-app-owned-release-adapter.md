@@ -688,6 +688,12 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 
 - 完整發布若因 `CANDIDATE_BASELINE_INVALID` 在建立候選前中止，下一次可用新 capsule 啟動。續接先核對已終止的 owner workflow、無新增遷移的完整原生 migration 收據與 admission 連結、候選及後續收據確實不存在，以及 Cloud Run 無該輪候選 revision。以原已正式發行的 capsule 驗證目前的服務仍由原 revision 承接 100% 流量、入口設定與權限模式一致、候選標籤已清空。新一輪仍執行正常發布驗證及切流。
 
+### 26.11 Published canonical readback（DEV-121，2026-12-11）
+
+同一受保護 owner workflow 新增 `executionMode=canonical_readback`，沿原 production environment、service-wide concurrency、verifier WIF 與既有 smoke Secret。只接受現役已發布 intent 的原 `releaseCapsuleRef`；官方 main／required CI 與 clean source仍必驗。這個模式不進 owner release-stage executor，原 release jobs 全跳過，不取得 builder/deployer，不建立映像、不執行migration、不改traffic/control或業務資料。原full/build/candidate模式與保護契約不變。
+
+讀回先綁 active FINALIZED/RELEASED、published source 為執行source祖先、exact intent/terminal/canonical receipt、現役100% revision與image，再用同一正常 canonical smoke helper建立及登出煙測Session、讀me及料號工作台。執行後重讀service與control，漂移或失敗不可PASS。只新增create-only `receipts/canonical-readbacks/<run-id>-<attempt>/<hash>.json`，不覆寫發布收據；published intent舊deadline不當作新部署授權。此為正式HTTP讀回，非真人瀏覽器驗收；跨App切流前後依實際時間分開。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。

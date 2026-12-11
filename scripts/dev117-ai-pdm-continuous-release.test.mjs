@@ -690,7 +690,7 @@ test('S1B-20 build-only mode retains protected owner path and cannot reach mutat
     source.replace("if: ${{ inputs.executionMode != 'build_only' }}", "if: ${{ always() }}"),
     source.replace("if: ${{ inputs.executionMode == 'full_release' }}", "if: ${{ always() }}"),
     source.replace("always() && inputs.executionMode != 'build_only' &&", 'always() &&'),
-    source.replace('options: [full_release, build_only, candidate_only]', 'options: [full_release, arbitrary_stage]'),
+    source.replace('options: [full_release, build_only, candidate_only, canonical_readback]', 'options: [full_release, arbitrary_stage]'),
     source.replace('case "$EXECUTION_MODE" in full_release|build_only|candidate_only) ;; *) exit 1 ;; esac', 'true'),
   ]) assert.throws(() => assertDev117WorkflowSource(changed), {code:'WORKFLOW_BUILD_ONLY_BOUNDARY_DRIFT'})
 })
