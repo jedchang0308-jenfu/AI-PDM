@@ -9,7 +9,7 @@ const IMAGE = /^asia-east1-docker\.pkg\.dev\/jenfu-platform-prod\/aipdm-release\
 function fail(code) { throw Object.assign(new Error(code), { code }) }
 export function canonicalReadbackBinding(ref) {
   const match = /^gs:\/\/jenfu-platform-prod-aipdm-release\/receipts\/releases\/([A-Z0-9][A-Z0-9-]{5,63})\/release-intent\.json#sha256=([a-f0-9]{64})$/u.exec(ref ?? '')
-  if (!match) fail('CANONICAL_READBACK_REF_INVALID')
+  if (!match || match[0] !== ref) fail('CANONICAL_READBACK_REF_INVALID')
   return { uri: ref.split('#')[0], sha256: match[2], releaseId: match[1] }
 }
 function fixedProfile(profile) {

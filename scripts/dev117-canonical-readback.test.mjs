@@ -69,7 +69,7 @@ test('unprotected context and forbidden workflow/ref fail before provider access
 
 test('rejects foreign or nonexact capsule references and targets before provider access', async () => {
   const ref = fixture().input.capsuleRef
-  for (const value of [ref.replace('jenfu-platform-prod-aipdm-release', 'sibling'), ref.replace('release-intent.json', '../other.json'), ref + '&target=x', ref + '"$(echo injected)']) assert.throws(() => canonicalReadbackBinding(value))
+  for (const value of [ref.replace('jenfu-platform-prod-aipdm-release', 'sibling'), ref.replace('release-intent.json', '../other.json'), ref + '&target=x', ref + '\n', ref + '"$(echo injected)']) assert.throws(() => canonicalReadbackBinding(value))
   const f = fixture(); f.input.profile.target.serviceName = 'sibling'
   await assert.rejects(runCanonicalReadback(f.input)); assert.deepEqual(f.calls, [])
 })
