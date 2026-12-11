@@ -17,7 +17,7 @@ const initiator: PrincipalJobInitiator = {
   kind: "verified_principal", principalId: "principal-one", employeeId: "employee-one",
   pdmUserId: "profile-one", companyId: "company-one", identityIssuer: "issuer-one",
   identitySubject: "subject-one", profileVersion: 3, accountLifecycleVersion: 2,
-  authEpoch: 4, authenticatedAt: "2026-10-21T00:00:00.000Z", sessionIssuedAt: "2026-10-21T00:00:00.000Z"
+  authEpoch: 4, authenticatedAt: "2026-10-21T00:00:00.000Z", sessionIssuedAt: "2026-10-21T00:00:00.000Z", sessionIdHash: "a".repeat(64)
 };
 
 describe("principal preview job provenance", () => {

@@ -19,7 +19,7 @@ async function limitedJson(request:Request, limit:number) {
   } finally { reader.releaseLock(); }
 }
 export async function assemblyJobRequest(request:Request, operation:"claim"|"content"|"heartbeat"|"complete", jobId?:string) {
-  const auth = await authenticateWindowsServiceDevice(request);
+  const auth = await authenticateWindowsServiceDevice(request, { deviceOnly: true });
   if ("response" in auth) return auth.response;
   try {
     if (operation === "claim") {

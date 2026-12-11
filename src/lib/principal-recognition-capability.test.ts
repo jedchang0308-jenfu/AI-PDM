@@ -5,7 +5,7 @@ vi.mock('@/lib/principal-resource-capability', async importOriginal => ({
   isDynamicRolePolicyInSnapshot: mocks.dynamic, authorizeDynamicResourceCapabilityInSnapshot: mocks.authorize
 }))
 vi.mock('@/lib/principal-job-authority', () => ({ parsePrincipalJobInitiator: mocks.parse,
-  requireCurrentPrincipalJobAuthority: mocks.job }))
+  requirePrincipalJobPermissions: mocks.job }))
 import { requireRecognitionImpactCapabilities, requireRecognitionJobAuthority,
   requireRecognitionSourceCapabilities } from '@/lib/principal-recognition-capability'
 const verified = { profile: { companyId: 'company-one' } } as never
@@ -40,13 +40,14 @@ it('rejects legacy missing or mismatched durable initiators without deriving cur
     .rejects.toMatchObject({ code: 'RECOGNITION_INITIATOR_RETRY_REQUIRED', status: 403 })
   expect(mocks.job).not.toHaveBeenCalled()
 })
-it('re-admits the captured initiator with DB canonical drawing/model source before worker use', async () => {
-  const db = { query: vi.fn(async () => [{ linked_entity_type: 'shared_model', source_role: 'cad_3d', document_category: 'other' }]) }
+it('checks drawing and all distinct source groups against one original login read', async () => {
+  const source = { linked_entity_type: 'shared_model', source_role: 'cad_3d', document_category: 'other' }
+  const db = { query: vi.fn(async () => [source, source]) }
   await requireRecognitionJobAuthority(db as never, session)
+  expect(mocks.job).toHaveBeenCalledOnce()
   expect(mocks.job).toHaveBeenCalledWith(db, expect.objectContaining({ principalId: 'principal-one' }),
-    { linkedEntityType: 'shared_model', documentCategory: 'cad_3d', action: 'view_and_download' })
-  expect(mocks.job).toHaveBeenCalledWith(db, expect.objectContaining({ principalId: 'principal-one' }),
-    { linkedEntityType: 'drawing_revision', action: 'view_and_download' })
+    ['pdm.drawing.view','pdm.drawing.download','pdm.model.view','pdm.model.download'].map(permissionCode =>
+      ({permissionKind:'action',permissionCode})), {}, {})
   mocks.job.mockRejectedValue({ status: 403 })
   await expect(requireRecognitionJobAuthority(db as never, session)).rejects.toMatchObject({ status: 403 })
 })

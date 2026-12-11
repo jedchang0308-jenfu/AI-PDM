@@ -26,6 +26,7 @@ export type PrincipalSessionPermissions = {
   employeeName: string | null;
   canManageRolePolicy?: boolean;
   applicationAdministrator?: Candidate;
+  sharedDailyJobReadActions?: string[];
   scopes: Scope[];
   permissions: Record<string, Candidate[]>;
 };
@@ -45,7 +46,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
   if (catalogLocked?.locked !== true) throw new Error("PRINCIPAL_SESSION_CATALOG_UNAVAILABLE");
   const rolePriority = await new AsyncAccessControlRepository(client).getEnforcedRolePriority([]);
   const entitlement = new JenfuEntitlementRepository(client, catalog);
-  const { assignments, sourceVersion, nextBoundary, evaluatedAt } =
+  const { assignments, sourceVersion, evaluatedAt } =
     await entitlement.readAssignments(actor, true, provisionAuthority, sessionHash);
   const decisionAt = new Date(evaluatedAt ?? "");
   if (!sourceVersion || !Number.isFinite(decisionAt.getTime())) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
@@ -80,10 +81,16 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     }
   }
   const sharedDailySystemTestAdmin = await isSharedDailySystemTestAdministrator(client, actor);
+  let sharedDailyJobReadActions: string[] | undefined;
   if (sharedDailySystemTestAdmin) {
     const role = catalog.roles.find(candidate => candidate.stableRoleId === "role-system-admin");
     if (!role) throw new Error("SHARED_DAILY_SYSTEM_TEST_ADMIN_CATALOG_INVALID");
     const operations = requireSharedDailySystemTestAdminOperations(role);
+    sharedDailyJobReadActions = registry.businessActions.filter(action =>
+      /^pdm\.(drawing|part|model|transfer)\.(view|download)$/u.test(action.code) &&
+      action.legacyOperationBindings.length > 0 && action.legacyOperationBindings.every(binding =>
+        operations.some(operation => operation.kind === binding.kind && operation.code === binding.code)))
+      .map(action => action.code);
     let scope = scopes.findIndex(([kind, key]) => kind === "global" && key === null);
     if (scope < 0) scope = scopes.push(["global", null]) - 1;
     for (const { kind, code } of operations) {
@@ -98,10 +105,6 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
       }
     }
   }
-  const nextExpiry = Math.min(
-    nextBoundary === null ? Infinity : Date.parse(nextBoundary),
-    ...assignments.map(assignment => assignment.validUntil === null ? Infinity : Date.parse(assignment.validUntil))
-  );
   const manager = sharedDailySystemTestAdmin || preparedAssignments.some(({ assignment }) =>
     assignment.grantKind === "direct" && assignment.delegationId === null &&
     assignment.subjectKind === "principal" && assignment.targetPrincipalId === actor.principalId &&
@@ -121,12 +124,12 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     version: 1, resolutionVersion: 2, sourceVersion, assignmentVersion: publication.assignmentVersion,
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
-    canManageRolePolicy: manager,
+    canManageRolePolicy: manager, sharedDailyJobReadActions,
     applicationAdministrator: administrator
       ? [administratorScope, true, "application_system_admin", administrator.assignment.assignmentId] : undefined,
     scopes, permissions
   };
-  return { snapshot, nextExpiry };
+  return { snapshot };
 }
 
 export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPermissions,

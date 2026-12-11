@@ -1,6 +1,20 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { requireWindowsServiceOwnerAuthorization,
-  type WindowsServiceOwnerIdentity } from "@/lib/windows-service-owner-authorization";
+import { parsePrincipalJobInitiator, requirePrincipalJobPermissions, PrincipalJobAuthorityError, type PrincipalJobInitiator } from "@/lib/principal-job-authority";
+import { requireFreshSettingsSecretProbeDevice, type ProbeDeviceOwner } from "@/lib/settings-secret-probe-device";
+import type { VerifiedWorkloadActor } from "@/lib/worker-service-auth";
+
+/** A durable probe is bound to one original login and its original permission snapshot. */
+export async function requireSettingsSecretProbeJobAuthority(client: AsyncDatabaseClient,
+  job: SettingsSecretProbeJob, lock = true) {
+  const initiator = parsePrincipalJobInitiator(job.initiatorAuthorityJson);
+  if (!initiator || initiator.principalId !== job.initiatorPrincipalId || initiator.companyId !== job.companyId ||
+      initiator.pdmUserId !== job.createdBy || initiator.profileVersion !== job.initiatorProfileVersion) {
+    throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);
+  }
+  await requirePrincipalJobPermissions(client, initiator,
+    [{ permissionKind: "action", permissionCode: "settings.secret.manage" }], {}, { lock });
+  return initiator;
+}
 
 export type SettingsSecretLifecycleStatus = "draft" | "tested" | "active" | "retired" | "revoked";
 export type SettingsSecretVaultProvider = "local_test_double" | "windows_dpapi" | "google_secret_manager" | "supabase_vault";
@@ -68,6 +82,7 @@ export type SettingsSecretProbeJob = {
   purpose: "settings_secret_probe" | null;
   completionDigest?: string | null;
   completionTestRunId?: string | null;
+  initiatorAuthorityJson?: unknown;
 };
 
 export type SettingsSecretActivationIntent = {
@@ -77,6 +92,7 @@ export type SettingsSecretActivationIntent = {
   authEpoch: number; authenticatedAt: string; sessionIssuedAt: string; requestedAt: string;
   state: "pending" | "activated" | "blocked" | "superseded"; safeResultCode: string | null;
   activatedAt: string | null; activationTestRunId: string | null; updatedAt: string;
+  sessionIdHash?: string | null;
 };
 type IntentRow = Record<string, unknown>;
 function mapIntent(row: IntentRow): SettingsSecretActivationIntent {
@@ -163,6 +179,7 @@ type SettingsSecretProbeJobRow = {
   purpose: "settings_secret_probe" | null;
   completion_digest?: string | null;
   completion_test_run_id?: string | null;
+  initiator_authority_json?: unknown;
 };
 
 type WorkerCapabilityHeartbeatRow = {
@@ -388,7 +405,8 @@ function mapProbeJob(row: SettingsSecretProbeJobRow): SettingsSecretProbeJob {
     initiatorProfileVersion: row.initiator_profile_version == null ? null : Number(row.initiator_profile_version),
     completionDigest: row.completion_digest ?? null,
     completionTestRunId: row.completion_test_run_id ?? null,
-    purpose: row.purpose ?? null
+    purpose: row.purpose ?? null,
+    initiatorAuthorityJson: row.initiator_authority_json ?? null
   };
 }
 
@@ -430,11 +448,12 @@ export class AsyncSettingsSecretRepository {
     return row ? mapIntent(row) : null;
   }
 
-  async getPendingIntentForReconciliation(): Promise<SettingsSecretActivationIntent | null> {
+  async getPendingIntentForReconciliation(owner: ProbeDeviceOwner): Promise<SettingsSecretActivationIntent | null> {
     const row = await this.client.queryOne<IntentRow>(`SELECT intent.* FROM settings_secret_activation_intents intent
       JOIN settings_secret_probe_jobs job ON job.id=intent.probe_job_id
       WHERE intent.state='pending' AND job.status IN ('passed','failed','blocked','expired')
-      ORDER BY intent.requested_at,intent.id LIMIT 1`);
+        AND job.company_id=:companyId AND intent.company_id=:companyId AND job.initiator_principal_id=:principalId
+      ORDER BY intent.requested_at,intent.id LIMIT 1`, owner);
     return row ? mapIntent(row) : null;
   }
 
@@ -442,10 +461,10 @@ export class AsyncSettingsSecretRepository {
     await this.client.execute(`INSERT INTO settings_secret_activation_intents
       (id,secret_reference_id,probe_job_id,kind,company_id,consent_principal_id,consent_employee_id,consent_pdm_user_id,
        identity_issuer,identity_subject,profile_version,account_lifecycle_version,auth_epoch,authenticated_at,
-       session_issued_at,requested_at,state,safe_result_code,activated_at,activation_test_run_id,updated_at)
+       session_issued_at,requested_at,state,safe_result_code,activated_at,activation_test_run_id,updated_at,session_id_hash)
       VALUES (:id,:secretReferenceId,:probeJobId,:kind,:companyId,:consentPrincipalId,:consentEmployeeId,:consentPdmUserId,
         :identityIssuer,:identitySubject,:profileVersion,:accountLifecycleVersion,:authEpoch,:authenticatedAt,
-        :sessionIssuedAt,:requestedAt,:state,:safeResultCode,:activatedAt,:activationTestRunId,:updatedAt)`, intent);
+        :sessionIssuedAt,:requestedAt,:state,:safeResultCode,:activatedAt,:activationTestRunId,:updatedAt,:sessionIdHash)`, intent);
   }
 
   async updateIntent(id: string, state: SettingsSecretActivationIntent["state"], safeResultCode: string | null,
@@ -600,13 +619,13 @@ export class AsyncSettingsSecretRepository {
 
   async enqueueProbeJob(input: { id: string; secretReferenceId: string; kind: string; createdBy: string; createdAt: string; maxAttempts?: number;
     companyId: string; initiatorPrincipalId: string; initiatorProfileVersion: number;
-    purpose: "settings_secret_probe" }): Promise<SettingsSecretProbeJob> {
+    purpose: "settings_secret_probe"; initiator: PrincipalJobInitiator }): Promise<SettingsSecretProbeJob> {
     await this.client.execute(
       `INSERT INTO settings_secret_probe_jobs (id, secret_reference_id, kind, status, attempt_count, max_attempts, created_by, created_at, updated_at,
-          company_id, initiator_principal_id, initiator_profile_version, purpose)
+          company_id, initiator_principal_id, initiator_profile_version, purpose, initiator_authority_json)
        VALUES (:id, :secretReferenceId, :kind, 'pending', 0, :maxAttempts, :createdBy, :createdAt, :createdAt,
-          :companyId, :initiatorPrincipalId, :initiatorProfileVersion, :purpose)`,
-      { ...input, maxAttempts: input.maxAttempts ?? 2 }
+          :companyId, :initiatorPrincipalId, :initiatorProfileVersion, :purpose, :initiatorAuthorityJson)`,
+      { ...input, maxAttempts: input.maxAttempts ?? 2, initiatorAuthorityJson: JSON.stringify(input.initiator) }
     );
     const job = await this.getProbeJobById(input.id);
     if (!job) throw new Error("SETTINGS_SECRET_PROBE_JOB_CREATE_FAILED");
@@ -636,13 +655,19 @@ export class AsyncSettingsSecretRepository {
     return row ? mapProbeJob(row) : null;
   }
 
+  async blockUnboundProbeForRetry(id: string, now: string): Promise<void> {
+    await this.client.execute(`UPDATE settings_secret_probe_jobs SET status='blocked',
+      result_code='probe_original_login_retry_required',completed_at=:now,updated_at=:now
+      WHERE id=:id AND status IN ('pending','running')
+        AND (initiator_authority_json IS NULL OR initiator_authority_json->>'sessionIdHash' IS NULL)`, {id,now});
+  }
+
   async claimProbeJob(workerId: string, companyId: string, now: string, protocolVersion?: 2,
-    owner?: WindowsServiceOwnerIdentity): Promise<SettingsSecretProbeJob | null> {
+    owner?: ProbeDeviceOwner, worker?: VerifiedWorkloadActor): Promise<SettingsSecretProbeJob | null> {
     return this.client.transaction(async (transactionClient) => {
-      if (transactionClient.kind === "postgres") {
-        if (!owner || owner.companyId !== companyId) return null;
-        await requireWindowsServiceOwnerAuthorization(transactionClient, owner, "settings.secret.manage");
-      }
+      if (transactionClient.kind !== "postgres" || !owner || owner.companyId !== companyId || !worker ||
+          worker.id !== workerId || worker.ownerPrincipalId !== owner.principalId || worker.companyId !== companyId) return null;
+      await requireFreshSettingsSecretProbeDevice(transactionClient, worker);
       const staleCutoff = new Date(Date.parse(now) - 60_000).toISOString();
       await transactionClient.execute(
         `UPDATE settings_secret_probe_jobs SET status = 'expired', result_code = 'probe_attempt_limit_exceeded', completed_at = :now, updated_at = :now
@@ -664,6 +689,21 @@ export class AsyncSettingsSecretRepository {
           protocolV2: protocolVersion === 2 ? 1 : 0 }
       );
       if (!candidate) return null;
+      if (!parsePrincipalJobInitiator(candidate.initiator_authority_json)) {
+        await new AsyncSettingsSecretRepository(transactionClient).blockUnboundProbeForRetry(candidate.id, now);
+        return null;
+      }
+      if (transactionClient.kind === "postgres") {
+        try { await requireSettingsSecretProbeJobAuthority(transactionClient, mapProbeJob(candidate)); }
+        catch (error) {
+          if (!(error instanceof PrincipalJobAuthorityError) || error.status!==403) throw error;
+          await transactionClient.execute(`UPDATE settings_secret_probe_jobs SET status='blocked',
+            result_code='probe_original_login_retry_required',completed_at=:now,updated_at=:now
+            WHERE id=:id AND company_id=:companyId AND initiator_principal_id=:principalId
+              AND status IN ('pending','running')`,{id:candidate.id,now,companyId,principalId:owner.principalId});
+          return null;
+        }
+      }
       await transactionClient.execute(
         `UPDATE settings_secret_probe_jobs SET status = 'running', locked_by = :workerId, locked_at = :now,
           heartbeat_at = :now, attempt_count = attempt_count + 1, updated_at = :now, worker_completion_json = NULL
@@ -676,12 +716,12 @@ export class AsyncSettingsSecretRepository {
   }
 
   async heartbeatProbeJob(id: string, workerId: string, companyId: string, now: string,
-    leaseAttempt?: number, owner?: WindowsServiceOwnerIdentity): Promise<boolean> {
-    if (this.client.kind === "postgres") {
-      if (!owner || owner.companyId !== companyId) return false;
-      await requireWindowsServiceOwnerAuthorization(this.client, owner, "settings.secret.manage");
-    }
-    const updated = await this.client.queryOne<{ id: string }>(
+    leaseAttempt?: number, owner?: ProbeDeviceOwner, worker?: VerifiedWorkloadActor): Promise<boolean> {
+    if (this.client.kind !== "postgres" || !owner || owner.companyId !== companyId || !worker ||
+        worker.id !== workerId || worker.ownerPrincipalId !== owner.principalId || worker.companyId !== companyId) return false;
+    return this.client.transaction(async tx => {
+    await requireFreshSettingsSecretProbeDevice(tx, worker);
+    const updated = await tx.queryOne<{ id: string }>(
       `UPDATE settings_secret_probe_jobs SET heartbeat_at = :now, updated_at = :now
        WHERE id = :id AND status = 'running' AND locked_by = :workerId
          AND company_id = :companyId AND initiator_principal_id IS NOT NULL
@@ -695,10 +735,11 @@ export class AsyncSettingsSecretRepository {
         leaseAttempt: leaseAttempt ?? null, staleCutoff: new Date(Date.parse(now) - 60_000).toISOString() }
     );
     return Boolean(updated);
+    });
   }
 
   async completeProbeJob(input: { id: string; workerId: string; companyId: string;
-    owner?: WindowsServiceOwnerIdentity; status: Exclude<SettingsSecretProbeStatus, "pending" | "running" | "expired">;
+    owner?: ProbeDeviceOwner; status: Exclude<SettingsSecretProbeStatus, "pending" | "running" | "expired">;
     resultCode: string | null; readerVersion: string | null; completedAt: string;
     leaseAttempt?: number; workerCompletionJson: string }): Promise<boolean> {
     const updated = await this.client.queryOne<{ id: string }>(

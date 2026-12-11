@@ -432,6 +432,7 @@ describe("principal-first SSO callback routing", () => {
   });
 
   it.each([
+    [new Error("STALE_HANDOFF"), "sso_principal_stale"],
     [new JenfuPrincipalAccountError("principal_account_inactive"), "principal_not_active"],
     [new JenfuPrincipalAccountError("principal_account_conflict"), "sso_principal_stale"],
     [new JenfuPrincipalAccountError(), "sso_dependency_unavailable"],

@@ -23,7 +23,7 @@ const initiator = {
   accountLifecycleVersion: 1,
   authEpoch: 0,
   authenticatedAt: now,
-  sessionIssuedAt: now
+  sessionIssuedAt: now, sessionIdHash: "a".repeat(64)
 };
 
 function job(id: string, metadataJson: unknown) {
@@ -50,7 +50,7 @@ function job(id: string, metadataJson: unknown) {
 }
 
 describe("preview PostgreSQL claim ordering", () => {
-  it("skips a malformed legacy head row and claims the next valid owned job without mutating the skipped row", async () => {
+  it("marks a legacy head row for resubmission and claims the next valid job without replacing its initiator", async () => {
     const legacy = job("job-legacy", JSON.stringify({ initiator: { principalId: initiator.principalId } }));
     const valid = job("job-valid", JSON.stringify({ initiator }));
     const selections: Array<{ sql: string; params: Record<string, unknown> }> = [];
@@ -101,6 +101,6 @@ describe("preview PostgreSQL claim ordering", () => {
     expect(selections[1]).toMatchObject({ params: { excludedJob0: legacy.id } });
     expect(selections[1].sql).toContain("job.id NOT IN (:excludedJob0)");
     expect(authority.require).toHaveBeenCalledOnce();
-    expect(client.execute).not.toHaveBeenCalled();
+    expect(client.execute).toHaveBeenCalledWith(expect.stringContaining("PRINCIPAL_JOB_LOGIN_RETRY_REQUIRED"), {id:legacy.id});
   });
 });

@@ -7,7 +7,7 @@ import type { WindowsServiceDevice } from "@/lib/windows-service-devices";
 const mocks = vi.hoisted(() => ({ authorize: vi.fn(), preview: vi.fn(), recognition: vi.fn(), secret: vi.fn(), configured: vi.fn() }));
 vi.mock("@/lib/windows-service-devices", async original => ({
   ...await original<typeof import("@/lib/windows-service-devices")>(),
-  WindowsServiceDeviceRepository: class { findAuthorizedByCredentialHash(hash: string) { return mocks.authorize(hash); } }
+  WindowsServiceDeviceRepository: class { findActiveDevice(hash: string) { return mocks.authorize(hash); } }
 }));
 vi.mock("@/lib/db-async-provider", () => ({ getAsyncDatabaseClient: () => ({
   kind: "postgres", transaction: async (run: (tx: unknown) => unknown) => run({ kind: "postgres" })

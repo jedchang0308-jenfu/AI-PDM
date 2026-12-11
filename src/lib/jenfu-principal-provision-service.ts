@@ -22,7 +22,7 @@ export type PrincipalProvisionReceipt = {
 };
 
 export class JenfuPrincipalProvisionError extends Error {
-  constructor(readonly code: "invalid_request" | "permission_not_granted" | "source_drift" |
+  constructor(readonly code: "auth_session_invalid" | "invalid_request" | "permission_not_granted" | "source_drift" |
     "operation_conflict" | "principal_already_linked" | "contact_email_conflict" |
     "principal_provision_unavailable", readonly httpStatus: number) {
     super(code);
@@ -33,6 +33,9 @@ function failure(error: unknown): JenfuPrincipalProvisionError {
   if (error instanceof JenfuPrincipalProvisionError) return error;
   if (error instanceof JenfuPrincipalProvisionInputError) return new JenfuPrincipalProvisionError("invalid_request", 400);
   const message = error instanceof Error ? error.message : "";
+  if (message.includes("AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED")) {
+    return new JenfuPrincipalProvisionError("auth_session_invalid", 401);
+  }
   if (message.includes("AIPDM_PROVISION_PERMISSION_DENIED") ||
       message.includes("AIPDM_PROVISION_ACTOR_INVALID")) {
     return new JenfuPrincipalProvisionError("permission_not_granted", 403);

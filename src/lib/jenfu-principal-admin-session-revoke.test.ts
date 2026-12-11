@@ -56,4 +56,10 @@ describe("principal admin session revocation", () => {
     await expect(revokePrincipalAccountSessions({ pdmUserId: "pdm-target", body } as never))
       .rejects.toMatchObject({ code: "principal_session_revoke_unavailable", httpStatus: 503 });
   });
+  it("requests a new login when native management proof is missing", async () => {
+    snapshot.queryOne.mockRejectedValueOnce(new Error("AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED"));
+    await expect(revokePrincipalAccountSessions({ pdmUserId: "pdm-target", body } as never))
+      .rejects.toMatchObject({ code: "auth_session_invalid", httpStatus: 401 });
+  });
+
 });

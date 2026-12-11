@@ -7,6 +7,7 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
+- 2026-12-11 增量「[一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md)」已完成 AI-PDM 登入快照、普通發布競態防護、Windows 閒置報到及背景工作綁定。114、115 成對列入發布清單。隔離 PostgreSQL 已驗證發布與登入交錯、原登入終止及設定探測。跨系統 v2 採用與正式效能需另行驗收。以下狀態與證據屬既有快照切片。
 - 狀態：`三方隔離整合通過／AI-PDM 正式權限快照已啟用`。
 - 主控：Jenfu-Platform 專案 session（`JENFU/DEV-015#pdm-session-revocation`）。
 - 2026-11-15 正式讀回。OrgMaster `orgmaster-prod-92e871c4a0c8` 與 Platform `jenfu-platform-prod-87adc61bf43a` 先切流，OrgMaster 發布控制開啟至 revision 1，Platform 以原工作負載身分呼叫 PDM 初載回 200。PDM 正式 runtime 的唯讀 execution `aipdm-dev121-reviewer-readback-75b7feecf3b6-2ks8t` 同一交易核對本地及 OrgMaster 的初載來源版本皆為 302，綁 OrgMaster control receipt SHA-256 `75b7feecf3b6ed26c89e22ea3085275868de228cb0b6d21e1931a59ad8437f3c`，診斷 Job 已清理。

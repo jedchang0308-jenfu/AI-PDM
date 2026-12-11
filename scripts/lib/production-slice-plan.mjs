@@ -82,6 +82,7 @@ const WORKER = [
 ]
 
 const DATABASE = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
   /^scripts\/dev127-upgrade-role-policy\.mjs$/u,
@@ -98,6 +99,7 @@ const RD_PERMISSION_DATABASE = [
 ]
 
 const AUTHORIZATION = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^contracts\/local-host-handoff\/v1\//u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
@@ -144,6 +146,7 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^config\/drawing-ocr-field-priorities\.json$/u,
   /^scripts\/qc-dev-082-browser\.mjs$/u,
   /^scripts\/qc-dev-105-contract\.mjs$/u,

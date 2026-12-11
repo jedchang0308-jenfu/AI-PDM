@@ -35,6 +35,11 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
   await fixture.upgrade();
   await admin.query(sql('091_dev126_local_principal_sandbox.sql'));
   await admin.query(sql('113_dev121_principal_login_state.sql'));
+  // The native registry now records exact issuer/subject/account type at login.
+  await admin.query(sql('115_dev121_job_original_login.sql'));
+  assert.equal((await admin.query(`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='ai_pdm_core' AND table_name='principal_session_records'
+      AND column_name IN ('identity_issuer','identity_subject','account_type')`)).rowCount,3);
   await admin.query(sql('109_dev129_assembly_packages.sql'));
   const appPort=await freePort(), platformPort=await freePort();
   const origin=`http://127.0.0.1:${appPort}`, generation=randomUUID();

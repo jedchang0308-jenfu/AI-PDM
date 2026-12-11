@@ -28,7 +28,7 @@ async function waitForPrincipalRead() {
   while (Date.now() < deadline) {
     const result = await admin.query(`SELECT pid, query FROM pg_stat_activity
       WHERE application_name='ai-pdm-postgres-runtime' AND state='active'
-        AND query ILIKE '%v_active_principal_accounts_v1%'`);
+        AND query ILIKE '%read_ai_pdm_active_principal_accounts_v1%'`);
     if (result.rowCount === 1) return result.rows[0];
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -66,6 +66,11 @@ async function main() {
         mapping_version, published_at
       FROM orgmaster_contract.qc_dev121_principals;
 
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_active_principal_accounts_v1(target text)
+      RETURNS SETOF orgmaster_contract.v_active_principal_accounts_v1 LANGUAGE sql STABLE AS $fixture$
+        SELECT * FROM orgmaster_contract.v_active_principal_accounts_v1 WHERE principal_id=target
+      $fixture$;
+
     CREATE TABLE orgmaster_contract.qc_dev121_authority (
       singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), contract_version text NOT NULL,
       application_id text NOT NULL, authority_source text NOT NULL, authority_version bigint NOT NULL,
@@ -81,10 +86,13 @@ async function main() {
       principal_id text NOT NULL, employee_id text NOT NULL,
       subject_kind text NOT NULL, target_principal_id text, stable_role_id text NOT NULL, role_code text NOT NULL,
       catalog_version text NOT NULL, scope_kind text NOT NULL, scope_key text, valid_from timestamptz NOT NULL,
-      valid_until timestamptz, published_at timestamptz NOT NULL
+      valid_until timestamptz, published_at timestamptz NOT NULL,
+      source_assignment_id text, source_grant_id text, admin_catalog_sha256 text, role_definition_hash text
     );
-    CREATE VIEW orgmaster_contract.v_ai_pdm_principal_effective_grants_v3 AS
-      SELECT * FROM orgmaster_contract.qc_dev121_grants;
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_principal_effective_grants_v6(target text, employee text)
+      RETURNS SETOF orgmaster_contract.qc_dev121_grants LANGUAGE sql STABLE AS $fixture$
+        SELECT * FROM orgmaster_contract.qc_dev121_grants WHERE principal_id=target AND employee_id=employee
+      $fixture$;
 
     CREATE TABLE public.role_priority_versions (status text NOT NULL, created_at timestamptz NOT NULL, priority_json text NOT NULL);
     CREATE TABLE public.roles (id text PRIMARY KEY, role_code text NOT NULL, title text NOT NULL DEFAULT '', system_defined integer NOT NULL DEFAULT 1, enabled integer NOT NULL DEFAULT 1);
@@ -103,7 +111,7 @@ async function main() {
     INSERT INTO orgmaster_contract.qc_dev121_authority VALUES
       (true,'jenfu.platform-entitlement.v1','ai-pdm','orgmaster_authority',2,'employee-dev121',now(),'before-switch');
     INSERT INTO orgmaster_contract.qc_dev121_grants VALUES
-      ('jenfu.orgmaster.ai-pdm-principal-grants.v3','assignment-version-2',2,'assignment-dev121','direct',NULL,'ai-pdm',
+      ('jenfu.orgmaster.ai-pdm-principal-grants.v6','assignment-version-2',2,'assignment-dev121','direct',NULL,'ai-pdm',
         'principal-dev121','employee-dev121','employee',NULL,'role-rd','rd',
         'ai-pdm.role-catalog.2026-09-03.v3','workspace','current',now()-interval '1 day',NULL,now()-interval '1 day');
   `);
@@ -153,7 +161,7 @@ async function main() {
 
     await assert.rejects(evaluate(), (error) => error?.code === "entitlement_assignment_not_found");
     await admin.query(`INSERT INTO orgmaster_contract.qc_dev121_grants VALUES
-      ('jenfu.orgmaster.ai-pdm-principal-grants.v3','assignment-version-3',3,'assignment-restored','direct',NULL,'ai-pdm',
+      ('jenfu.orgmaster.ai-pdm-principal-grants.v6','assignment-version-3',3,'assignment-restored','direct',NULL,'ai-pdm',
         'principal-dev121','employee-dev121','employee',NULL,'role-rd','rd',
         'ai-pdm.role-catalog.2026-09-03.v3','workspace','current',now()-interval '1 day',NULL,now()-interval '1 day')`);
     await admin.query(`UPDATE orgmaster_contract.qc_dev121_authority

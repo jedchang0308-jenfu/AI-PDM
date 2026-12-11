@@ -46,7 +46,6 @@ beforeEach(() => {
   fixture.queryOne.mockResolvedValue(null);
   fixture.query.mockResolvedValue([]);
   fixture.bytes.mockResolvedValue(null);
-  fixture.evaluateJob.mockResolvedValue([{ allowed: true, roleCode: "new-job-editor" }]);
   fixture.admitJob.mockResolvedValue(undefined);
 });
 
@@ -124,11 +123,14 @@ const pkg = { company_id: "company", initiator_principal_id: "principal", create
   revision_id: "revision", active_at: "2026-11-25", superseded_at: null, status: "accepted" } as AssemblyPackageRow;
 it("continues a custom-role initiator's admitted job on another owner's drawing", async () => {
   await expect(requireAssemblyPackageJobAuthority(client, pkg)).resolves.toMatchObject({ principalId: "principal" });
-  expect(fixture.admitJob).toHaveBeenCalled();
+  expect(fixture.admitJob).toHaveBeenCalledOnce();
+  expect(fixture.admitJob).toHaveBeenCalledWith(client, expect.objectContaining({principalId:"principal"}),
+    {linkedEntityType:"drawing_revision",documentCategory:"cad_3d",action:"view_and_download"},
+    {additionalPermissions:[{permissionKind:"action",permissionCode:"numbering.workspace.update",resourceGroup:"drawing"}]});
   expect(fixture.assertBasis).toHaveBeenCalled();
 });
 it("rejects background processing when the initiator's edit capability is denied", async () => {
-  fixture.evaluateJob.mockResolvedValue([{ allowed: false, roleCode: "new-job-editor" }]);
+  fixture.admitJob.mockRejectedValueOnce(Object.assign(new Error("workspace update denied"), {status:403}));
   await expect(requireAssemblyPackageJobAuthority(client, pkg)).rejects.toMatchObject({ status: 403 });
   expect(fixture.assertBasis).not.toHaveBeenCalled();
 });

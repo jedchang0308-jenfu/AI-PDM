@@ -373,6 +373,8 @@ test('required CI does not couple release control to unrelated product gates', (
   assert.match(runner, /if \(plan\.gates\.releaseCore\) groups\.push/u)
   assert.doesNotMatch(runner, /profile === 'owner' \|\| plan\.gates\.releaseCore/u)
   assert.match(source, /steps\.slice\.outputs\.database == 'true'/u)
+  assert.match(source, /- name: Verify DEV-121 frozen login and original job PostgreSQL authority[\s\S]*?steps\.slice\.outputs\.database == 'true' && steps\.slice\.outputs\.authorization == 'true'[\s\S]*?node --test --test-concurrency=1 scripts\/dev121-login-snapshot-postgres\.mjs scripts\/qc-dev121-job-original-login-postgres\.mjs/u)
+
   assert.match(runner, /const RD_PERMISSION_DATABASE_TESTS = \[[\s\S]*dev122-rd-permission-ledger-readback\.test\.mjs[\s\S]*dev122-applied-migration-continuation\.test\.mjs/u)
   assert.match(runner, /plan\.files\.some\(isRdPermissionDatabasePath\)/u)
 })
@@ -456,4 +458,10 @@ test('retired local sandbox dispatcher and its contract stay local', () => {
     assert.equal(plan.gates.database, false)
     assert.equal(plan.gates.releaseCore, false)
   }
+})
+
+test('DEV-132 signed API fixture selects its login, database and application checks', () => {
+  const plan = createProductionSlicePlan(['scripts/lib/dev132-api-acceptance.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  for (const gate of ['database', 'application', 'authorization']) assert.equal(plan.gates[gate], true)
 })

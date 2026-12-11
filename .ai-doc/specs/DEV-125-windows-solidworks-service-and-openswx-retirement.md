@@ -1,5 +1,7 @@
 # DEV-125：Windows SolidWorks 解析服務與 OpenSWX 退役
 
+2026-12-11 後續開發見 [DEV-121 一次登入，一份權限](DEV-121-login-session-permissions-and-background-jobs.md)。個人裝置的心跳與空領取改以裝置驗身，使用者工作依發起登入的快照執行。下列逐次查 OrgMaster 的契約記錄既有行為，增量待實作。
+
 > **2026-11-27 架構後續。**以下個人裝置的登錄與單一 Principal 契約繼續適用於個人裝置。[DEV-131](DEV-131-shared-windows-cad-parser.md) 是公司指定共用主機模式的目標契約，取代本文件原先排除共用主機的部署選擇。匿名、固定帳號及跨裝置共用憑證的禁止條件同樣適用於共用主機。
 
 狀態：`CLOSED_BY_SCOPE_DECISION / RELEASED_PDF_PREVIEW_PASS / 125-C_OPENSWX_EXIT_COMPLETE`。`.1405` 安裝與 Google 自助連結已由使用者在正式環境完成；外部 Chrome PDF 預覽 corrective 已發布並記錄 PASS。使用者明確決定不再執行三角色、原生三格式、Windows lifecycle／撤權／離線及 redaction 正式驗證，這些維持 `NOT_EXECUTED_NOT_PASS`，不阻擋本任務結案。§3～9 保留資料／API／架構契約，§11.6～11.14 保留歷史收據及首敗，最新結案處置見 §11.15。

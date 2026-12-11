@@ -121,7 +121,7 @@ try {
       principal_id text,session_id_hash text,issued_at timestamptz,expires_at timestamptz,
       revoked_at timestamptz,lifecycle_version bigint,profile_version bigint,
       principal_auth_epoch bigint,authenticated_at timestamptz,assurance_level text,
-      assurance_policy_hash text,revoke_reason text);
+      assurance_policy_hash text,revoke_reason text,permission_snapshot jsonb);
     CREATE TABLE ai_pdm_core.principal_identity_operations (
       operation_id text PRIMARY KEY,operation_kind text,input_hash text,cohort_hash text,
       result_json jsonb,committed_at timestamptz);
@@ -139,6 +139,8 @@ try {
     GRANT SELECT ON ai_pdm_core.principal_accounts,ai_pdm_core.users,ai_pdm_core.principal_session_records
       TO jenfu_ai_pdm_runtime;
     GRANT INSERT ON ai_pdm_core.principal_session_records TO jenfu_ai_pdm_runtime;
+    -- The real runtime can lock a session using its existing revoke privilege (065).
+    GRANT UPDATE (revoked_at) ON ai_pdm_core.principal_session_records TO jenfu_ai_pdm_runtime;
     GRANT USAGE ON SCHEMA platform_contract TO jenfu_ai_pdm_runtime;
     GRANT EXECUTE ON FUNCTION platform_contract.read_principal_auth_state_v3(text) TO jenfu_ai_pdm_runtime;
   `);
@@ -651,6 +653,11 @@ try {
   // the exact DEV-125 probe-column statement instead of the complete 089
   // migration. The full migration remains covered by the migration manifest and
   // isolated database suites.
+  const path115 = 'db/postgres/115_dev121_job_original_login.sql';
+  const source115 = fs.readFileSync(path.join(root, path115), 'utf8');
+  await database.query('ALTER TABLE ai_pdm_core.principal_session_records OWNER TO jenfu_ai_pdm_migrator');
+  await database.query(source115);
+  sourceProof.push({path:path115,sourceSha256:sha(source115),scope:'complete original-login binding on disposable fixture'});
   const path089='db/postgres/089_dev125_windows_service_devices.sql';
   const source089=fs.readFileSync(path.join(root,path089),'utf8').replaceAll('\r\n','\n');
   const probeCompletionDdl=source089.match(/ALTER TABLE ai_pdm_core\.settings_secret_probe_jobs ADD COLUMN IF NOT EXISTS worker_completion_json jsonb\n  CHECK \(worker_completion_json IS NULL OR jsonb_typeof\(worker_completion_json\)='object'\);/u)?.[0];
@@ -721,7 +728,21 @@ try {
     companyId:'company-jenfu',authenticatedAt:managerSeconds-30,assuranceLevel:'aal1',secondFactor:null,
     assurancePolicyHash:principalAssurancePolicyHash(trustPolicy),maxAgeSeconds:600 },keyRing,managerSeconds);
   const managerClaims = verifyJenfuPrincipalSession(managerToken,keyRing,{nowSeconds:managerSeconds});
-  await appTransaction(snapshot => new JenfuPrincipalSessionRegistry(snapshot).register(managerClaims));
+  const { JenfuEntitlementRepository } = await import('../src/lib/repositories/jenfu-entitlement-repository.ts');
+  await appTransaction(async snapshot => {
+    const decision = await new JenfuEntitlementRepository(snapshot, catalog).evaluatePermission({
+      actor:{ ...actor, companyId:'company-jenfu',localPrincipalId:actorProfile }, workspaceCode:'company-jenfu',
+      permissionKind:'action', permissionCode:'settings.secret.manage', rolePriority:catalog.roles.map(role=>role.roleCode)
+    });
+    assert.equal(decision.decisionCode, 'allowed');
+    const {assignment,publication,role}=decision;
+    await new JenfuPrincipalSessionRegistry(snapshot).register(managerClaims,{
+      version:1,resolutionVersion:2,sourceVersion:String(publication.assignmentVersion),
+      assignmentVersion:publication.assignmentVersion,assignmentVersionId:publication.assignmentVersionId,
+      catalogVersion:catalog.catalogVersion,employeeName:null,scopes:[[assignment.scopeKind,assignment.scopeKey]],
+      permissions:{'action:settings.secret.manage':[[0,true,role.roleCode,assignment.assignmentId]]}
+    });
+  });
   const metadata = (action,operation) => ({ actor:{ principalId:actor.principalId,pdmUserId:actorProfile,
     organizationId:'company-jenfu',platformOrganizationId:null,roles:['pdm_admin'],scopes:['settings.secret.manage'],
     authProvider:'current_pdm_session',correlationId:operation,requestId:operation,
@@ -796,12 +817,20 @@ try {
     (id,secret_reference_id,kind,status,created_by,company_id,initiator_principal_id,initiator_profile_version,purpose)
     VALUES ('typed-duplicate',$1,'solidworks_document_manager','pending',$2,'company-jenfu',$3,1,'settings_secret_probe')`,
   ['secret-legacy',actorProfile,actor.principalId]),error => error.code==='23505');
-  const workerOwner = {...actor,pdmUserId:actorProfile,companyId:'company-jenfu'};
-  const replacementWorker = {kind:'windows_service_device',id:'settings-synthetic-worker',companyId:'company-jenfu',
-    instanceId:'00000000-0000-4000-8000-000000000125',ownerPrincipalId:actor.principalId,
-    purposes:['settings_secret_probe'],capabilities:['solidworks_document_manager'],owner:workerOwner};
-  assert.equal((await repository.claimProbeJob(replacementWorker.id,replacementWorker.companyId,new Date().toISOString(),undefined,workerOwner)).id,replacement.id);
-  await completeSettingsSecretProbe({probeJobId:replacement.id,worker:replacementWorker,status:'failed',resultCode:'synthetic_legacy_replacement',readerVersion:'synthetic'});
+  const deviceId = '00000000-0000-4000-8000-000000000124';
+  const instanceId = '00000000-0000-4000-8000-000000000125';
+  const workerOwner = {principalId:actor.principalId,companyId:'company-jenfu'};
+  const worker = {kind:'windows_service_device', id:deviceId+':'+instanceId, deviceId, instanceId,
+    companyId:'company-jenfu', ownerPrincipalId:actor.principalId, credentialHash:sha('isolated-probe-worker'),
+    purposes:['settings_secret_probe'],capabilities:['solidworks_document_manager'],owner:null};
+  await database.query(`CREATE TABLE ai_pdm_core.windows_service_devices (
+    id uuid PRIMARY KEY,instance_id uuid,company_id text,owner_principal_id text,credential_hash text,
+    status text,revoked_at timestamptz,protocol_version int,is_company_parser boolean);
+    GRANT SELECT, UPDATE(status) ON ai_pdm_core.windows_service_devices TO jenfu_ai_pdm_runtime`);
+  await database.query(`INSERT INTO ai_pdm_core.windows_service_devices
+    VALUES ($1,$2,$3,$4,$5,'active',NULL,1,false)`,[deviceId,instanceId,worker.companyId,actor.principalId,worker.credentialHash]);
+  assert.equal((await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker)).id,replacement.id);
+  await completeSettingsSecretProbe({probeJobId:replacement.id,worker,status:'failed',resultCode:'synthetic_legacy_replacement',readerVersion:'synthetic'});
   assert.deepEqual((await database.query("SELECT to_jsonb(job) AS value FROM ai_pdm_core.settings_secret_probe_jobs job WHERE id='probe-legacy'")).rows[0].value,legacyBefore);
   checks.push('actual078 rejects old-writer INSERT, preserves legacy non-actor UPDATE, holds NULL row without reserving typed slot; normal same-reference typed enqueue/claim and typed uniqueness hold');
   // A draft creator and queue tester are different synthetic existing profiles.
@@ -832,16 +861,17 @@ try {
       VALUES ($1,$2,'solidworks_document_manager','failed',$3,'company-jenfu',$4,$5,$6)`,
     ['untyped-'+crypto.randomUUID(),draft.id,actorProfile,principalId,version,purpose]),error => error.code==='23514');
   }
-  const worker = {kind:'windows_service_device',id:'settings-synthetic-worker',companyId:'company-jenfu',
-    instanceId:'00000000-0000-4000-8000-000000000125',ownerPrincipalId:actor.principalId,
-    purposes:['settings_secret_probe'],capabilities:['solidworks_document_manager'],owner:workerOwner};
-  const claimed = await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner);
+  const claimed = await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker);
   assert.equal(claimed.id,queued.id);assert.equal(claimed.initiatorPrincipalId,actor.principalId);
-  assert.equal(await repository.heartbeatProbeJob(queued.id,'another-worker',worker.companyId,new Date().toISOString(),undefined,workerOwner),false);
-  assert.equal(await repository.heartbeatProbeJob(queued.id,worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner),true);
+  assert.equal(await repository.heartbeatProbeJob(queued.id,'another-worker',worker.companyId,new Date().toISOString(),undefined,workerOwner,worker),false);
+  assert.equal(await repository.heartbeatProbeJob(queued.id,worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker),true);
   const beforeWorker = await effects();
+  const otherDeviceId = '00000000-0000-4000-8000-000000000126';
+  const otherWorker = {...worker, deviceId:otherDeviceId, id:otherDeviceId+':'+instanceId, credentialHash:sha('other-probe-worker')};
+  await database.query(`INSERT INTO ai_pdm_core.windows_service_devices
+    VALUES ($1,$2,$3,$4,$5,'active',NULL,1,false)`,[otherDeviceId,instanceId,worker.companyId,actor.principalId,otherWorker.credentialHash]);
   const completeInput = {probeJobId:queued.id,worker,status:'failed',resultCode:'synthetic_probe_failure',readerVersion:'synthetic-reader'};
-  await assert.rejects(completeSettingsSecretProbe({...completeInput,worker:{...worker,id:'another-worker'}}),error => error.code === 'SECRET_PROBE_JOB_LOCKED');
+  await assert.rejects(completeSettingsSecretProbe({...completeInput,worker:otherWorker}),error => error.code === 'SECRET_PROBE_JOB_LOCKED');
   await assert.rejects(completeSettingsSecretProbe({...completeInput,worker:{...worker,purposes:['preview_jobs']}}),error => error.code === 'WORKLOAD_FORBIDDEN');
   assert.deepEqual(await effects(),beforeWorker);
   const failedRun = await completeSettingsSecretProbe(completeInput);
@@ -851,7 +881,7 @@ try {
   assert.equal((await repository.getReferenceById('secret-other-creator')).lifecycleStatus,'draft');
   checks.push('actual enqueue/replay preserves tester separate from draft creator; native078 freezes full provenance tuple and rejects crosscompany/profile FK; actual claim/heartbeat/failed completion retain technical executor plus human initiator');
   const ownProbe = await enqueueSettingsSecretProbe({secretReferenceId:draft.id},metadata('test','settings-queue-activate'));
-  assert.equal((await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner)).id,ownProbe.id);
+  assert.equal((await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker)).id,ownProbe.id);
   await completeSettingsSecretProbe({...completeInput,probeJobId:ownProbe.id,status:'passed',resultCode:null});
   const activatedSecret = await activateSettingsSecretReference({secretReferenceId:draft.id},metadata('activate','settings-activate'));
   assert.equal(activatedSecret.lifecycleStatus,'active');
@@ -879,18 +909,18 @@ try {
   await assert.rejects(activateSettingsSecretReference({secretReferenceId:'secret-legacy-passed'},metadata('activate','legacy-activate')),
     error => error.code==='SECRET_PROBE_PRINCIPAL_PROVENANCE_REQUIRED');
   await database.query("UPDATE ai_pdm_core.settings_secret_probe_jobs SET status='running',locked_by=$1,attempt_count=2,updated_at=clock_timestamp()-interval '2 minutes' WHERE id='probe-legacy'",[worker.id]);
-  assert.equal(await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner),null);
+  assert.equal(await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker),null);
   assert.equal((await repository.getProbeJobById('probe-legacy')).status,'running');
-  assert.equal(await repository.heartbeatProbeJob('probe-legacy',worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner),false);
+  assert.equal(await repository.heartbeatProbeJob('probe-legacy',worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker),false);
   await assert.rejects(completeSettingsSecretProbe({...completeInput,probeJobId:'probe-legacy'}),error => error.code==='WORKLOAD_FORBIDDEN');
   await assert.rejects(resolveSettingsSecretProbeCredential('probe-legacy',worker),error => error.code==='WORKLOAD_FORBIDDEN');
   assert.deepEqual(await effects(),deniedBefore);
   checks.push('actual command rejects forged Principal/profile/company and out-of-company published grant with zero effects; pre078 NULL job cannot claim/heartbeat/complete/credential/activate or be repaired from creator');
   const staleProbe = await enqueueSettingsSecretProbe({secretReferenceId:'secret-other-creator'},metadata('test','settings-stale-probe'));
-  await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner);
+  await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker);
   await database.query('UPDATE ai_pdm_core.settings_secret_probe_jobs SET updated_at=clock_timestamp()-interval \'2 minutes\' WHERE id=$1',[staleProbe.id]);
   const staleBefore = await effects();
-  assert.equal(await repository.heartbeatProbeJob(staleProbe.id,worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner),false);
+  assert.equal(await repository.heartbeatProbeJob(staleProbe.id,worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker),false);
   await assert.rejects(completeSettingsSecretProbe({...completeInput,probeJobId:staleProbe.id}),error => error.code==='SECRET_PROBE_JOB_LOCKED');
   assert.deepEqual(await effects(),staleBefore);
   await database.query('UPDATE ai_pdm_core.settings_secret_probe_jobs SET updated_at=clock_timestamp() WHERE id=$1',[staleProbe.id]);
@@ -922,7 +952,7 @@ try {
     assert.deepEqual(await effects(),queueRollbackBefore);
   } finally { await database.query('DROP TRIGGER settings_test_audit_failure ON ai_pdm_core.audit_logs'); }
   const rollbackJob = await enqueueSettingsSecretProbe({secretReferenceId:rollbackReference.id},metadata('test','settings-queue-for-worker-rollback'));
-  assert.equal((await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner)).id,rollbackJob.id);
+  assert.equal((await repository.claimProbeJob(worker.id,worker.companyId,new Date().toISOString(),undefined,workerOwner,worker)).id,rollbackJob.id);
   await database.query(`CREATE TRIGGER settings_test_audit_failure BEFORE INSERT ON ai_pdm_core.audit_logs
     FOR EACH ROW EXECUTE FUNCTION ai_pdm_core.settings_test_audit_failure();`);
   const workerRollbackBefore = await effects();

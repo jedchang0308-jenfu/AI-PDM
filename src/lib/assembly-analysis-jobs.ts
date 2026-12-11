@@ -87,7 +87,7 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
       catch (error) {
         if (![403,404,409].includes(Number((error as {status?:number}).status))) throw error;
         await tx.execute("UPDATE drawing_assembly_analysis SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=:id", {id:candidate.id});
-        await tx.execute("UPDATE drawing_assembly_packages SET diagnostic='工作授權或來源已失效，請確認權限與本版內容後重新解析。' WHERE id=:id", {id:pkg.id});
+        await tx.execute("UPDATE drawing_assembly_packages SET diagnostic='工作原登入或來源已失效，請重新登入後重新解析本版內容。' WHERE id=:id", {id:pkg.id});
         continue;
       }
       if (available.attempts >= 4) {
@@ -123,10 +123,8 @@ export async function pulseAssembly(actor: Actor, id: string, lease: AssemblyLea
 }
 export async function assemblyJobContent(actor: Actor, id: string, lease: AssemblyLease) {
   const response = await assemblyDownloadResponse(await verifyAssemblyLease(actor,id,lease));
-  if (actor.companyParser) {
-    try { await verifyAssemblyLease(actor,id,lease); }
-    catch (error) { await response.body?.cancel(); throw error; }
-  }
+  try { await verifyAssemblyLease(actor,id,lease); }
+  catch (error) { await response.body?.cancel(); throw error; }
   return response;
 }
 export async function assemblyJobReceipt(actor: Actor,id: string) {
@@ -154,7 +152,7 @@ export async function finishAssembly(actor: Actor, id: string, lease: AssemblyLe
   });
   if (result.mainEntryKey) await bindAssemblyPackageMain({client,companyId:actor.companyId,packageId:lease.packageId,
     selectionVersion:lease.selectionVersion,mainEntryKey:result.mainEntryKey,
-    requireCurrentLease: actor.companyParser ? async tx => { await checked(tx,actor,id,lease,true); } : undefined});
+    requireCurrentLease: async tx => { await checked(tx,actor,id,lease,true); }});
   return client.transaction(async tx => {
     const pkg = await checked(tx,actor,id,lease,true);
     const projected = await projectAssemblyAnalysisResult(tx,pkg,result);

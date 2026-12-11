@@ -572,6 +572,16 @@
         "order": 53,
         "path": "db/postgres/113_dev121_principal_login_state.sql",
         "sha256": "e85409e58bc26ab008263dd3b2c17bcbb14b2b972a339fb80ba493f683d0650d"
+      },
+      {
+        "order": 54,
+        "path": "db/postgres/114_dev121_login_snapshot_lifetime.sql",
+        "sha256": "436ce068755e30ad54462e990094ca5ca603ebc818f4264fbaf6f06a779ab27d"
+      },
+      {
+        "order": 55,
+        "path": "db/postgres/115_dev121_job_original_login.sql",
+        "sha256": "5d85d7c2f9d2b0ae30deaf6e5770bb1a1e80a0112ba538d6eba9a4d7964d5343"
       }
     ]
   },

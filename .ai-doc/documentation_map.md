@@ -3,6 +3,7 @@
 - JENFU/DEV-021 本 App 原生 solo／joint、BAT 與 owner stop／status：[README](../README.md)。預設 solo；舊控制器僅保留工程／遷移相依，主控另驗現行 daily runtime 切換。
 
 - 登入期間重用權限與工作階段撤銷：[任務入口](dev_task.md#pdm-session-revocation) · [開發契約](specs/DEV-121-target-authorization-boundary.md#pdm-session-revocation)。
+- [DEV-121 一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md) 涵蓋登入後零回查、Windows 工作綁定與登出驗收。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
 - DEV-129 圖檔結構與用料 BOM 草稿：[雙檢視開發契約、RD 交接與驗收案例](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view) · [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection)。
