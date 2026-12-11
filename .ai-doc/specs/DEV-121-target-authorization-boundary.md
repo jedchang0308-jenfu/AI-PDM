@@ -4,6 +4,8 @@
 
 ## 登入期間重用權限與工作階段撤銷
 
+2026-12-11 後續開發依[一次登入，一份權限](DEV-121-login-session-permissions-and-background-jobs.md)。該增量調整下述普通授權發布撤銷舊登入、角色到期截短快照及背景服務逐次驗權的行為。以下為已交付基線；新語意待實作及三方契約對接。
+
 主控為 Jenfu-Platform 專案的 session，跨系統流程與整合驗收以 `JENFU/DEV-015#pdm-session-revocation` 為準。OrgMaster 授權發布由 `ORGMASTER/DEV-057#pdm-session-revocation` 負責。[跨系統契約](../../../Jenfu-Platform/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#pdm-session-revocation)
 
 - 沿用 PDM SSO 登入與 session registry。在登入交易中計算一次有效能力、拒絕及公司／專案範圍，與 Principal、來源版本和有效期同交易保存。有效期取來源 session、PDM 現有上限及會影響快照的下一個時間邊界的最早值（含預定生效與到期）；到期重登。前端讀同一份投影。

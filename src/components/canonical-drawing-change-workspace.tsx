@@ -757,28 +757,22 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const assemblyFile = currentFiles.find(file => /\.sldasm$/i.test(file.file_name || file.display_name || ""));
 
   return <div ref={workspaceElement} className={`dev079-workspace${embedded ? " is-embedded" : contained ? " is-contained" : " is-fullscreen"}`} data-dev="DEV-087" data-workspace-kind={reviewRequestId ? "reviewer" : "drawing-revision-work"} data-workspace-view={workspaceView}>
-    {embedded ? null : <header className="dev079-workspace-header dev079-drawing-workspace-header">
+    {localDraft.feedback}
+    {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
+    {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
+    <div className={`dev079-workspace-grid${embedded ? "" : " is-unified-detail"}`}>
+    {embedded ? null :
       <div className="dev079-workspace-mode-group">
         <button className="icon-button" type="button" onClick={leave} aria-label={returnLabel}><ArrowLeft size={18} /></button>
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
           {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
-          {assemblyBase && !snapshotMode ? <button type="button" role="tab" aria-selected={workspaceView === "assembly"} className={workspaceView === "assembly" ? "is-active" : ""} onClick={()=>selectWorkspaceView("assembly")}><span>組立圖關聯</span></button> : null}
+          {assemblyBase && !snapshotMode ? ([{view:"files",label:"圖檔結構"},{view:"bom",label:"用料 BOM（草稿）"}] as const).map(item=><button key={item.view} type="button" role="tab"
+            aria-selected={workspaceView === "assembly" && assemblyView === item.view} className={workspaceView === "assembly" && assemblyView === item.view ? "is-active" : ""}
+            onClick={()=>{setAssemblyView(item.view);selectWorkspaceView("assembly");}}><span>{item.label}</span></button>) : null}
         </div>
       </div>
-      <div className="dev079-workspace-heading-copy dev079-drawing-workspace-heading-copy">
-        {data.identity?.name ? <span className="dev079-drawing-workspace-name" title={data.identity.name}>
-          <span>{data.identity.name}</span>
-        </span> : null}
-        <span className={`canonical-layer ${isFormal ? "is-production" : "is-rd"}`}>{isFormal ? "正式版" : "研發版"} {data.revision ?? text(payload.revision)}</span>
-        <h1>{title}</h1>
-      </div>
-      {headerActions ? <div className="dev079-workspace-header-actions">{headerActions}</div> : null}
-    </header>}
-    {localDraft.feedback}
-    {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
-    {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
-    <div className="dev079-workspace-grid">
+    }
       {assemblyVisited && assemblyBase && <section ref={setAssemblyTarget} hidden={workspaceView !== "assembly"}
         className={bomStyles.inlineWorkspace} aria-label="組立圖關聯" />}
       {workspaceView === "assembly" ? null : workspaceView === "relations" && relationView ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{relationView}</section> : workspaceView === "relations" && data.relationMatrix ? <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">
@@ -813,7 +807,16 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           className="dev079-workspace-relation-matrix"
         />
       </section> : <section className="dev079-workspace-visual" aria-label="圖面主視覺">{visualKind === "two-d" && !selectedEvidence && twoDSelection.requiresChoice ? <label className="dev122-pdf-source-choice"><span>PDF 圖面</span><select aria-label="本版次 PDF 圖面" value={twoDSelection.file?.id ?? ""} onChange={(event) => setPdfSelection({ contextKey: pdfContextKey, bindingId: event.target.value })}><option value="">請選擇</option>{twoDSelection.pdfs.map((file) => <option key={file.id} value={file.id}>{file.display_name || file.file_name || file.id}</option>)}</select></label> : null}<div className="dev079-visual-panel"><DrawingDetailPreview cards={previewCards} title={null} showHeader={false} showTabs={embedded} showTabFileNames showCardHeader={false} showFileName={false} layout="tabs" activeKind={visualKind} onActiveKindChange={selectVisualKind} /></div></section>}
-      <aside className="dev079-workspace-detail" aria-label="版次、檔案與智慧辨識"><div className="dev079-task-panel"><div className="dev079-unified-task-content" inert={busy}>
+      <aside className="dev079-workspace-detail" aria-label="版次、檔案與智慧辨識">
+        {!embedded && <header className="dev079-detail-heading">
+          <div className="dev079-workspace-heading-copy dev079-drawing-workspace-heading-copy">
+            <h1>{title}</h1>
+            <span className={`canonical-layer ${isFormal ? "is-production" : "is-rd"}`}>{isFormal ? "正式版" : "研發版"} {data.revision ?? text(payload.revision)}</span>
+            {data.identity?.name ? <span className="dev079-drawing-workspace-name" title={data.identity.name}><span>{data.identity.name}</span></span> : null}
+          </div>
+          {headerActions ? <div className="dev079-workspace-header-actions">{headerActions}</div> : null}
+        </header>}
+        <div className="dev079-unified-task-content" inert={busy}>
         <>
         <section id="dev079-files-section" className="dev079-unified-task-section dev079-workspace-editor dev079-workspace-file-editor" aria-label="本版檔案">
           {assemblyBase ? <DrawingAssemblyPackagePanel key={assemblyBase} base={assemblyBase} frozen={Boolean(reviewRequestId)}
@@ -821,7 +824,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
               renderFileDownload={archive => assemblyFile && <WorkspaceFileDownload
                 fileName={assemblyFile.display_name || assemblyFile.file_name || "組立檔"}
                 originalHref={fileDownloadHref(assemblyFile)} archive={archive} />}
-              view={assemblyView} onViewChange={setAssemblyView}
+              view={assemblyView} onViewChange={setAssemblyView} showViewSwitch={embedded || snapshotMode}
               uploadControl={context => <DrawingWorkspaceUpload base={assemblyBase}
                 code={data.identity?.code ?? title} compact={files.length > 0 || Boolean(context.downloadHref)} inputId={uploadInputId} disabled={busy || !context.ready}
                 activePackageId={context.activePackageId} downloadHref={context.downloadHref} archiveName={context.archiveName}
@@ -888,7 +891,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
             : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!canMutateContent && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
         </section>
       </div>
-      </div>{suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
+      {suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
         {recognitionDirty ? <span className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請先儲存智慧辨識欄位修改</span> : null}
         {saveNotice ? <span role="status">{saveNotice}</span> : null}
         {reviewRequestId ? <>

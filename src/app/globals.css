@@ -16366,7 +16366,8 @@ select.dropdown-select:focus-visible,
   padding-inline: 0;
 }
 
-.dev079-task-panel > .dev079-unified-task-content {
+.dev079-task-panel > .dev079-unified-task-content,
+.dev079-workspace-detail > .dev079-unified-task-content {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -16397,7 +16398,8 @@ select.dropdown-select:focus-visible,
 }
 
 @media (max-width: 900px) {
-  .dev079-task-panel > .dev079-unified-task-content {
+  .dev079-task-panel > .dev079-unified-task-content,
+  .dev079-workspace-detail > .dev079-unified-task-content {
     overflow: visible;
     padding-right: 0;
     scrollbar-gutter: auto;
@@ -16729,6 +16731,17 @@ body:has(.dev079-workspace-state.is-fullscreen) {
   justify-content: space-between;
 }
 
+.dev079-workspace-grid.is-unified-detail { grid-template-rows: auto minmax(0, 1fr); }
+.is-unified-detail > .dev079-workspace-mode-group { grid-column: 1; grid-row: 1; flex: none; padding: 0 12px 6px; }
+.is-unified-detail > section { grid-column: 1; grid-row: 2; }
+.is-unified-detail > .dev079-workspace-detail { grid-column: 2; grid-row: 1 / 3; }
+.dev079-detail-heading { flex: none; display: grid; gap: 6px; min-width: 0; padding: 2px 12px 10px 0; }
+.dev079-detail-heading .dev079-drawing-workspace-heading-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; width: 100%; margin: 0; gap: 5px 12px; }
+.dev079-detail-heading h1 { grid-column: 1; grid-row: 1; font-size: 18px; line-height: 1.3; letter-spacing: 0; }
+.dev079-detail-heading .canonical-layer { grid-column: 2; grid-row: 1; }
+.dev079-detail-heading .dev079-drawing-workspace-name { grid-column: 1 / -1; grid-row: 2; max-width: 100%; color: #52677d; }
+.dev079-detail-heading .dev079-drawing-workspace-name > span { font-size: 13px; line-height: 1.4; font-weight: 400; letter-spacing: 0; }
+
 .dev079-drawing-workspace-heading-copy {
   flex: 0 1 auto;
   justify-content: flex-end;
@@ -16799,6 +16812,8 @@ body:has(.dev079-workspace-state.is-fullscreen) {
 }
 
 @media (max-width: 900px) {
+  .dev079-workspace-grid.is-unified-detail { grid-template-rows: auto auto auto; }
+  .is-unified-detail > .dev079-workspace-detail { grid-column: 1; grid-row: 3; }
   .dev079-workspace.is-fullscreen {
     height: 100dvh;
     min-height: 0;

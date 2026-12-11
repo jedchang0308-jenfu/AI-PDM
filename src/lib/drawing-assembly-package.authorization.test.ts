@@ -160,3 +160,26 @@ it.each([true,false])("refreshes work BOM publication status only with Part view
   const summary=await new DrawingAssemblyPackageService(client).get("fixture",request,"work","package");
   expect(summary.data?.result?.configurations[0].bom.exceptionCount).toBe(allowed?0:null);
 });
+it("saves inclusion separately from mapping and preserves it through quantity edits",async()=>{
+  const rows=[{rowKey:"row",parentKey:null,configuration:"Default",cadPartNumber:"A0033-P01",partId:"part",
+    partNumber:"A0033-P01",quantity:"2",unit:"EA",disposition:"matched",excludeFromBom:0}];
+  const analysis={id:"analysis",status:"complete",draft_version:1,overrides_json:"{}",comparison_json:null,
+    result_json:JSON.stringify({configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows}}]})};
+  fixture.queryOne.mockImplementation(async(sql:string,params:Record<string,unknown>)=>{
+    if(sql.startsWith("UPDATE drawing_assembly_analysis")){
+      expect(params.version).toBe(analysis.draft_version);
+      analysis.overrides_json=String(params.overrides);
+      return {draft_version:++analysis.draft_version};
+    }
+    return sql.includes("drawing_assembly_analysis")?analysis:{id:"package",work_id:"work",revision_id:"revision",
+      company_id:"company",active_at:"now",selection_version:1,configurations_json:'["Default"]'};
+  });
+  const service=new DrawingAssemblyPackageService(client);
+  const edit=(patch:Record<string,unknown>)=>service.bom("fixture",request,"work","package","Default",
+    {rowKey:"row",selectionVersion:1,draftVersion:analysis.draft_version,...patch});
+  expect((await edit({includedInBom:false})).data.rows[0]).toMatchObject({includedInBom:false,disposition:"excluded",partId:"part",quantity:"2"});
+  expect(JSON.parse(analysis.overrides_json).Default.row).toEqual({includedInBom:false});
+  expect((await edit({quantity:null})).data.rows[0].includedInBom).toBe(false);
+  expect((await edit({includedInBom:true})).data.rows[0]).toMatchObject({includedInBom:true,partId:"part",quantity:null,disposition:"quantity_unknown"});
+  expect(rows[0]).toMatchObject({quantity:"2",disposition:"matched"});
+});

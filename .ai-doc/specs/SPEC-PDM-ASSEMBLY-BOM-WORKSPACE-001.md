@@ -1,5 +1,7 @@
 # DEV-129 組立工作圖：圖檔結構與用料 BOM 草稿
 
+2026-12-11 後續方向以[獨立 BOM 工作台、審核與發布](SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md)為準。組立畫面只提供編輯捷徑，BOM 自行儲存、送審與發布。下文記錄既有組立包草稿和 CAD 引用行為；獨立模組待開發。
+
 <a id="bom-mother-selection"></a>
 
 ## 2026-12-10 BOM 母件建議與採用

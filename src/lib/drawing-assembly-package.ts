@@ -22,6 +22,7 @@ import { captureAssemblyBomSource, type BomComparison } from "@/lib/assembly-bom
 import { assemblyReferenceTarget, appendAssemblyReference, type ReferenceManifest, type AssemblyReferenceImport } from "@/lib/assembly-reference";
 import { assemblyReferenceCandidates, referenceCandidateSummary, type ReferenceCandidateSource } from "@/lib/drawing-assembly-reference";
 import { assemblyPreviewDescriptors, assemblyModelPreviewResponse } from "@/lib/assembly-model-previews";
+import { bomNeedsAttention } from "@/lib/assembly-bom-tree";
 
 export { assemblyJson, readAssemblyPackage, readAssemblyAnalysis, type AssemblyPackageRow, type AssemblyAnalysisRow };
 
@@ -111,8 +112,7 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
     primaryBindingId: pkg.primary_binding_id, diagnostic: pkg.diagnostic,
     result: result ? { ...result, previews: undefined, configurations: result.configurations.map(config => {
       const rows = assemblyBomProjection(result,overrides,config.name,comparison,true)!.rows;
-      const exceptionCount = rows.filter(row => !["matched", "excluded"].includes(row.disposition) ||
-        (row.quantityChange?.reason==="needs_review" && !row.quantityChange.resolved)).length +
+      const exceptionCount = rows.filter(bomNeedsAttention).length +
         (Array.isArray(config.bom.issues) ? config.bom.issues.length : 0);
       const issues = config.references.issues.map(issue => ({ ...issue, parentPath: entriesByKey.get(issue.parentKey) }));
       return { ...config, references: { ...config.references, issues }, bom: { rowCount: rows.length, exceptionCount:canReadParts?exceptionCount:null } };
@@ -164,7 +164,7 @@ export class DrawingAssemblyPackageService {
             code: pkg.code, name: pkg.name, revision: pkg.revision, configuration,
             parentPartNumber:canReadParts ? bom?.parentPart?.partNumber ?? null : null,
             rowCount: bom?.rows.length ?? null,
-            exceptionCount: bom && canReadParts ? bom.rows.filter(row => !["matched","excluded"].includes(row.disposition) || (row.quantityChange?.reason==="needs_review" && !row.quantityChange.resolved)).length + (Array.isArray(bom.issues)?bom.issues.length:0) : null,
+            exceptionCount: bom && canReadParts ? bom.rows.filter(bomNeedsAttention).length + (Array.isArray(bom.issues)?bom.issues.length:0) : null,
             status: analysis?.status ?? "queued", editable: pkg.handling === "owner" });
         }
       }
@@ -469,6 +469,10 @@ export class DrawingAssemblyPackageService {
           if (candidates.length!==1 || candidates[0].partId!==input.partId) assemblyError("母件建議已更新，請重新讀取");
         } else if (input.rowKey==="$mother" && input.action!==undefined) assemblyError("母件操作無效",422);
         const patch:Partial<AssemblyBomRow>={};
+        if("includedInBom" in input){
+          if(typeof input.includedInBom!=="boolean")assemblyError("請選擇是否納入用料 BOM",422);
+          patch.includedInBom=input.includedInBom;
+        }
         if (input.action==="restore_previous_quantity") {
           const change=comparison?.changes[configuration]?.[input.rowKey];
           const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
@@ -479,6 +483,10 @@ export class DrawingAssemblyPackageService {
         if ("quantity" in input) {try {patch.quantity=normalizeAssemblyQuantity(input.quantity);} catch {assemblyError("用量需為正十進位字串或未知值",422);}}
         if ("unit" in input) {if(input.unit!==null && (typeof input.unit!=="string" || !input.unit.trim() || input.unit.length>40)) assemblyError("單位無效",422);patch.unit=typeof input.unit==='string'?input.unit.trim():null;}
         if ("disposition" in input) {if(typeof input.disposition!=="string" || !["matched","excluded","needs_record","needs_number","needs_purpose","needs_mapping","quantity_unknown","conflict","material"].includes(input.disposition)) assemblyError("用途分類無效",422);patch.disposition=input.disposition;
+          if(!("includedInBom" in input)){
+            if(input.disposition==="excluded")patch.includedInBom=false;
+            else if(["material","needs_number"].includes(input.disposition))patch.includedInBom=true;
+          }
           const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
           if(input.disposition==="material" && !row.partId && !row.cadPartNumber && !row.drawingNumber)patch.disposition="needs_number";
         }

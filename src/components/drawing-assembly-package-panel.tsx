@@ -52,9 +52,10 @@ type Props={base:string; frozen?:boolean; editable?:boolean; onChange?:(blocked:
   fileBindingId?: string;
   view?: "files" | "bom";
   onViewChange?: (view: "files" | "bom") => void;
+  showViewSwitch?: boolean;
   uploadControl?:(context:{activePackageId:string|null;downloadHref:string|null;archiveName?:string;ready:boolean;setBusy:(value:boolean)=>void})=>ReactNode};
 
-export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange}:Props) {
+export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange,showViewSwitch=true}:Props) {
   const [collection,setCollection]=useState<Collection>({data:null});
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -154,7 +155,7 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
       {configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion}
         url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation}
         mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph initialView="files"
-        view={view} onViewChange={onViewChange}
+        view={view} onViewChange={onViewChange} showViewSwitch={showViewSwitch}
         onSaved={()=>setDraftRevision(value=>value+1)}/>}
       {choices.length>0 && editable ? <section className="dev129-delivery-configurations" aria-label="要交付的 SOLIDWORKS 組態"><p><strong>要交付的 SOLIDWORKS 組態</strong></p>
         {choices.map(name=><label key={name}><input type="checkbox" disabled={busy || (pkg.deliveryConfigurations.length===1 && pkg.deliveryConfigurations[0]===name)}

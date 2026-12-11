@@ -16,6 +16,7 @@ export type AssemblyBomRow = {
   quantity: string | null; unit: string | null; disposition: string; partId?: string | null;
   partNumber?: string | null; partRecordStatus?: string | null; evidence?: unknown; [key: string]: unknown;
   suggestedPartId?: string | null; suggestedPartNumber?: string | null;
+  includedInBom?: boolean | null;
 };
 export type AssemblyConfigurationResult = Omit<NativeAssemblyAnalysisResult["configurations"][number], "bom"> & {
   bom: { rows: AssemblyBomRow[]; issues?: NativeAssemblyAnalysisResult["configurations"][number]["bom"]["issues"]; [key: string]: unknown }
@@ -41,6 +42,12 @@ export function addAssemblyQuantities(left: string, right: string): string {
 const stableHash = (value: unknown) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export function assemblyBomRowKey(pkg: Pick<AssemblyPackageRow, "archive_sha256" | "main_entry_key">, configuration: string, row: Pick<AssemblyBomRow,"parentKey"|"entryKey"|"configuration"|"occurrencePath"|"occurrenceKey">) {
   return stableHash(["assembly-bom-row-v1", pkg.archive_sha256, pkg.main_entry_key, configuration, row.parentKey, row.entryKey, row.configuration, row.occurrencePath??row.occurrenceKey]);
+}
+function cadBomInclusion(row:AssemblyBomRow):boolean|null {
+  if (typeof row.cadIncludedInBom==="boolean" || row.cadIncludedInBom===null) return row.cadIncludedInBom;
+  if (row.disposition==="excluded") return false;
+  if (row.excludeFromBom!==undefined) return row.excludeFromBom===0?true:row.excludeFromBom===1?false:null;
+  return row.disposition==="needs_purpose"?null:true;
 }
 export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:unknown):AssemblyBomRow[] {
   const byKey=new Map(rows.map(row=>[row.rowKey,row])),children=new Map<string,AssemblyBomRow[]>();
@@ -71,6 +78,7 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
       const representative=group[0];for(const row of group)visited.add(row.rowKey);
       const rowKey=group.length>1?stableHash(["assembly-bom-group-v1",sourceIdentity,parent,key]):representative.rowKey;
       output.push(group.length===1?{...representative,parentKey:parent}:{...representative,parentKey:parent,rowKey,
+        cadIncludedInBom:group.every(row=>cadBomInclusion(row)===true)?true:group.every(row=>cadBomInclusion(row)===false)?false:null,
         quantity:group.map(value=>value.quantity!).reduce(addAssemblyQuantities),
         occurrences:group.map(value=>({occurrenceKey:value.occurrenceKey,quantity:value.quantity,evidence:value.evidence})),
         sourceEvidence:{...(representative.sourceEvidence as Record<string,unknown>),occurrencePaths:group.map(value=>value.occurrenceKey)}});
@@ -197,7 +205,16 @@ export function assemblyBomProjection(result: AssemblyAnalysisResult | null, ove
       disposition:row.disposition === "matched" ? "suggested" : row.disposition } : row;
     const adopted={...base,...edit};
     if(adopted.disposition==="matched" && !adopted.partId) adopted.disposition=adopted.suggestedPartId?"suggested":"needs_mapping";
+    const includedInBom=edit.includedInBom!==undefined?edit.includedInBom:edit.disposition==="excluded"?false:edit.disposition==="needs_purpose"?null:
+      (["material","needs_number"].includes(edit.disposition??"") || edit.disposition==="matched" && !edit.partId)?true:cadBomInclusion(row);
+    if(includedInBom===false)adopted.disposition="excluded";
+    else if(includedInBom===true){
+      if(adopted.quantity===null)adopted.disposition="quantity_unknown";
+      else if(["excluded","needs_purpose"].includes(adopted.disposition))adopted.disposition=base.disposition==="conflict"?"conflict":
+        adopted.partId?"matched":adopted.suggestedPartId?"suggested":adopted.cadPartNumber||adopted.drawingNumber?"needs_record":"needs_number";
+    }
     return { ...adopted,
+      includedInBom,
       cadQuantity:row.quantity,cadUnit:row.unit,quantityChange:changes && Object.hasOwn(changes,row.rowKey)?changes[row.rowKey]:null };
     })
     .sort((a, b) => Number(["matched","excluded"].includes(a.disposition)) - Number(["matched","excluded"].includes(b.disposition))) } : null;

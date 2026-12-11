@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { assemblyRequest, AssemblyHttpError } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomTree } from "@/components/assembly-bom-tree";
 import { LoadingIndicator } from "@/components/loading-indicator";
@@ -15,7 +15,7 @@ import type { AssemblyModelPreviewDescriptor } from "@/lib/assembly-model-previe
 
 type Row={rowKey:string;parentKey:string|null;entryKey:string|null;configuration:string;occurrenceKey?:string;reference?:string;componentName?:string;occurrences?:unknown[];virtual?:boolean;
   cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;partRecordStatus?:string|null;disposition:string;
-  suggestedPartId?:string|null;suggestedPartNumber?:string|null;
+  suggestedPartId?:string|null;suggestedPartNumber?:string|null;includedInBom?:boolean|null;
   cadQuantity?:string|null;cadUnit?:string|null;quantityChange?:{previousQuantity:string|null;previousUnit:string|null;reason:string;resolved?:boolean}|null};
 type Draft={rows:Row[];draftVersion:number;selectionVersion:number;configuration:string;
   previews?:AssemblyModelPreviewDescriptor[];previewCaptureAvailable?:boolean;
@@ -25,7 +25,7 @@ type Draft={rows:Row[];draftVersion:number;selectionVersion:number;configuration
   structure?:AssemblyStructure|null;parentPart?:{partId?:string|null;partNumber?:string|null;partRecordStatus?:string|null;partName?:string}|null;
   issues?:{parentKey:string;reference:string;code:string}[];
   references?:{status?:string;issues:{parentKey:string;reference:string;code:string}[]}|null};
-const statuses:Record<string,string>={matched:"實際用料（已配對）",excluded:"輔助繪圖（排除 BOM，保留檔案）",needs_record:"實際用料（待建檔）",needs_number:"實際用料（待編號）",
+const statuses:Record<string,string>={matched:"實際用料（已配對）",excluded:"不納入用料 BOM（圖檔保留）",needs_record:"實際用料（待建檔）",needs_number:"實際用料（待編號）",
   quantity_unknown:"用量待確認",conflict:"配對衝突",needs_purpose:"用途待確認",needs_mapping:"待配對",material:"實際用料",suggested:"建議料號（待確認）"};
 function rowLabel(row:Row) {
   const instanceName = row.occurrences?.length ? null : row.componentName;
@@ -34,28 +34,32 @@ function rowLabel(row:Row) {
   const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
   return row.partNumber || (placeholder ? fileName : cadNumber) || row.drawingNumber || instanceName || row.reference || row.occurrenceKey || row.entryKey || "內嵌件";
 }
-type Save=(rowKey:string,patch:Record<string,string|null>)=>Promise<void>;
+type Save=(rowKey:string,patch:Record<string,string|boolean|null>)=>Promise<void>;
 type Part={entityId:string;displayCode:string;displayName:string};
 
 function BomPurpose({row,save}:{row:Row;save:Save}) {
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState("");
-  async function choose(disposition:string) {
+  async function choose(includedInBom:boolean) {
     setSaving(true);setError("");
-    try {await save(row.rowKey,{disposition});}
+    try {await save(row.rowKey,{includedInBom});}
     catch(reason){setError(reason instanceof Error?reason.message:"用途儲存失敗，請重新選擇");}
     finally{setSaving(false);}
   }
-  const material=row.partNumber?"matched":"material";
-  const options=[material,"needs_number","excluded"];
-  return <><label>BOM 用途 <select aria-label={`${rowLabel(row)} 的 BOM 用途`} value={row.disposition} disabled={saving}
-    onChange={event=>void choose(event.target.value)}>
-    {!options.includes(row.disposition) && <option value={row.disposition}>{statuses[row.disposition]??row.disposition}</option>}
-    {options.map(value=><option key={value} value={value}>{statuses[value]}</option>)}
-  </select></label>{saving && <LoadingIndicator>儲存中…</LoadingIndicator>}{error && <p role="alert">{error}</p>}</>;
+  const included=row.includedInBom!==undefined?row.includedInBom:row.disposition==="excluded"?false:row.disposition==="needs_purpose"?null:true;
+  return <><fieldset className={styles.bomInclusion} disabled={saving} aria-label={`${rowLabel(row)} 的 BOM 用途`}>
+    <legend>納入用料 BOM？{included===null && <small className={styles.missingValue}>待確認</small>}</legend>
+    <div>
+      <label><input type="radio" name={`bom-inclusion-${row.rowKey}`} checked={included===true}
+        onChange={()=>void choose(true)}/>納入</label>
+      <label><input type="radio" name={`bom-inclusion-${row.rowKey}`} checked={included===false}
+        onChange={()=>void choose(false)}/>不納入（圖檔保留）</label>
+    </div>
+  </fieldset>{saving && <LoadingIndicator>儲存中…</LoadingIndicator>}{error && <p role="alert">{error}</p>}</>;
 }
 
-function PartLookup({onChoose}:{onChoose:(part:Part)=>void}) {
+function PartLookup({onChoose,missing=false}:{onChoose:(part:Part)=>void;missing?:boolean}) {
+  const noticeId=useId();
   const [query,setQuery]=useState("");
   const [matches,setMatches]=useState<Part[]>([]);
   const [error,setError]=useState("");
@@ -69,12 +73,13 @@ function PartLookup({onChoose}:{onChoose:(part:Part)=>void}) {
     },200);
     return ()=>{clearTimeout(timer);abort.abort();};
   },[query]);
-  return <><label>查找料號<input value={query} onChange={e=>{setQuery(e.target.value);setMatches([]);setError("");}}/></label>
+  return <><label><span className={styles.fieldHeading}>查找料號{missing && <small id={noticeId} className={styles.missingValue}>尚未指定料號</small>}</span>
+    <input aria-label="查找料號" aria-describedby={missing?noticeId:undefined} value={query} onChange={e=>{setQuery(e.target.value);setMatches([]);setError("");}}/></label>
     {matches.map(part=><button type="button" key={part.entityId} onClick={()=>onChoose(part)}>{part.displayCode} {part.displayName}</button>)}
     {error && <p role="alert">{error}</p>}</>;
 }
 
-function EditRow({row,save}:{row:Row;save:Save}) {
+function EditRow({row,save,partAccess=true}:{row:Row;save:Save;partAccess?:boolean}) {
   const [quantity,setQuantity]=useState(row.quantity??"");
   const [unit,setUnit]=useState(bomUnitLabel(row.unit));
   const [error,setError]=useState("");
@@ -92,19 +97,25 @@ function EditRow({row,save}:{row:Row;save:Save}) {
   }
   const changed=quantity!==(row.quantity??"") || bomUnitEditValue(unit,row.unit)!==row.unit;
   const needsReview=row.quantityChange?.reason==="needs_review" && !row.quantityChange.resolved;
-  return <fieldset disabled={saving}>
-    <legend>更正 {rowLabel(row)}</legend>
-    <label>用量<input inputMode="decimal" value={quantity} onChange={e=>setQuantity(e.target.value)} /></label>
-    <label>單位<input value={unit} onChange={e=>setUnit(e.target.value)} /></label>
-    <button type="button" className="secondary-button" disabled={!changed && !needsReview}
-      onClick={()=>void persist({quantity:quantity||null,unit:unit||null})}>{needsReview && !changed?"確認用量":"儲存用量"}</button>
+  const lookup=<PartLookup missing={partAccess && !row.partNumber && !row.suggestedPartId} onChoose={part=>void persist({partId:part.entityId,disposition:"matched"})}/>;
+  return <fieldset className={styles.quantityEditor} disabled={saving} aria-label="BOM 用量與料號">
+    <div className={styles.quantityFields}>
+      <label><span className={styles.fieldHeading}>用量{!quantity.trim() && <small className={styles.missingValue}>待填寫</small>}</span>
+        <input aria-label="用量" aria-invalid={!quantity.trim() || undefined} inputMode="decimal" value={quantity} onChange={e=>setQuantity(e.target.value)} /></label>
+      <label><span className={styles.fieldHeading}>單位{!unit.trim() && <small className={styles.missingValue}>待填寫</small>}</span>
+        <input aria-label="單位" aria-invalid={!unit.trim() || undefined} value={unit} onChange={e=>setUnit(e.target.value)} /></label>
+    </div>
+    {(changed || needsReview) && <button type="button" className="secondary-button"
+      onClick={()=>void persist({quantity:quantity||null,unit:unit||null})}>{needsReview && !changed?"確認用量":"儲存用量"}</button>}
     {saving && <LoadingIndicator>儲存中…</LoadingIndicator>}
-    <PartLookup onChoose={part=>void persist({partId:part.entityId,disposition:"matched"})}/>
+    {row.partNumber || row.suggestedPartId ? <details className={styles.partPicker}>
+      <summary>{row.partNumber?"改選料號":"查找其他料號"}</summary>{lookup}
+    </details> : <div className={styles.partPicker}>{lookup}</div>}
     {error && <p role="alert">{error} <button type="button" onClick={()=>void persist({quantity:quantity||null,unit:unit||null})}>重試用量與單位</button></p>}
   </fieldset>;
 }
 
-export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,createdPart,createdPartCode,canCreate=false,initialView="bom",view:controlledView,onViewChange}:{
+export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,createdPart,createdPartCode,canCreate=false,initialView="bom",view:controlledView,onViewChange,showViewSwitch=true}:{
   url:string;configurations:string[];editable:boolean;mainEntryKey?:string|null;mainLabel?:string;onSaved?:()=>void;
   graph?:boolean;initialConfiguration?:string;focusAttention?:boolean;
   initialSelected?:string;createdPart?:string;createdPartCode?:string;
@@ -113,11 +124,13 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
   initialView?:"files"|"bom";
   view?: "files" | "bom";
   onViewChange?: (view: "files" | "bom") => void;
+  showViewSwitch?: boolean;
 }) {
   const [localView, setLocalView] = useState(initialView);
   const view = controlledView ?? localView;
   const setView = onViewChange ?? setLocalView;
   const [motherOpen,setMotherOpen]=useState(false);
+  const [showExcluded,setShowExcluded]=useState(false);
   const [motherSaving,setMotherSaving]=useState(false);
   const [reparsing,setReparsing]=useState(false);
   const [name,setName]=useState(configurations.includes(initialConfiguration??"")?initialConfiguration!:configurations[0]);
@@ -153,7 +166,8 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
   const exceptions=(draft?.rows.filter(bomNeedsAttention).length??0)+(draft?.issues?.length??0);
   const parents=new Map(draft?.rows.map(row=>[row.rowKey,rowLabel(row)])??[]);
   if (mainEntryKey && mainLabel) parents.set(mainEntryKey,mainLabel);
-  const selected=draft?.rows.find(row=>row.rowKey===editing);
+  const bomRows=draft?.rows.filter(row=>showExcluded || (row.includedInBom!==false && row.disposition!=="excluded"))??[];
+  const selected=bomRows.find(row=>row.rowKey===editing);
   const fileRows=draft?.structure && mainEntryKey?assemblyFileRows(draft.structure,mainEntryKey):[];
   const fileView=assemblyFileView(fileRows,mainEntryKey??"");
   const selectedFile:BomTreeRow|undefined=editing && editing===mainEntryKey
@@ -199,38 +213,57 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
     const referenceName=row.reference?.split(/[\\/]/u).at(-1);
     const occurrences=(row.occurrences as {occurrenceKey?:string}[]|undefined)?.map(value=>value.occurrenceKey).filter((value):value is string=>Boolean(value))??[];
     const sourceKeys=occurrences.length?occurrences:row.occurrenceKey?[row.occurrenceKey]:[];
+    const preview=!row.virtual?previewHref(row.entryKey,row.configuration):undefined;
+    const cadQuantityDiffers=row.cadQuantity!==undefined &&
+      (row.cadQuantity!==row.quantity || bomUnitLabel(row.cadUnit)!==bomUnitLabel(row.unit));
     return <>
-      <strong>{label}</strong>
-      {!row.virtual && previewHref(row.entryKey,row.configuration) && <AssemblyModelPreview href={previewHref(row.entryKey,row.configuration)!} name={label} large/>}
-      {referenceName && referenceName!==label && <p>{referenceName}</p>}
-      <p>{row.quantity??"用量待確認"} {bomUnitLabel(row.unit)} · {row.configuration}</p>
-      {row.cadQuantity!==undefined && <p>CAD 用量 {row.cadQuantity??"待確認"} {bomUnitLabel(row.cadUnit)}</p>}
+      <header className={styles.componentHeader}>
+        <div><strong>{label}</strong><small>模型組態：{row.configuration}</small></div>
+        {preview && <AssemblyModelPreview href={preview} name={label}/>}
+      </header>
+      {editable && <BomPurpose row={row} save={save}/>}
+      {row.disposition!=="excluded" && row.includedInBom!==false && <>
+      {!editable && <p>用量 {row.quantity??"待確認"} {bomUnitLabel(row.unit)}</p>}
+      {cadQuantityDiffers && <p className={styles.quantityNotice}>CAD 用量 {row.cadQuantity??"待確認"} {bomUnitLabel(row.cadUnit)}</p>}
       {row.quantityChange && row.quantityChange.previousQuantity!==row.quantity && <p>
         前次人工用量 {row.quantityChange.previousQuantity??"待確認"} {bomUnitLabel(row.quantityChange.previousUnit)}
         {editable && row.quantityChange.previousQuantity!==null && row.quantityChange.previousUnit===row.unit &&
           <button type="button" className="secondary-button" onClick={()=>void save(row.rowKey,{action:"restore_previous_quantity"}).then(()=>setEditorEpoch(value=>value+1)).catch(reason=>setError(reason instanceof Error?reason.message:"還原失敗"))}>改回前次用量</button>}
       </p>}
       {row.quantityChange?.reason==="needs_review" && !row.quantityChange.resolved && <p role="status">來源用量或單位有變，請核對。</p>}
+      {(row.disposition==="conflict" || row.disposition==="quantity_unknown" && (!editable || row.quantity!==null)) && <p role="status" className={styles.quantityNotice}>{statuses[row.disposition]}</p>}
       {row.partNumber && row.disposition!=="excluded" && ["Draft","NeedInfo"].includes(row.partRecordStatus??"") &&
         <span className="status-badge warning">料號尚未正式發布</span>}
-      {row.suggestedPartId && !row.partNumber && <p>建議料號 {row.suggestedPartNumber}
-        {editable && <button type="button" className="secondary-button" onClick={()=>void save(row.rowKey,{partId:row.suggestedPartId!,disposition:"matched"}).catch(reason=>setError(reason instanceof Error?reason.message:"配對失敗"))}>確認採用</button>}</p>}
-      {draft?.structure && sourceKeys.map(key=><button key={key} type="button" className="ghost-button" onClick={()=>{
-        setView("files");setEditing(key);
-      }}>{sourceKeys.length>1?`CAD 來源 ${draft.structure?.rows.find(source=>source.occurrenceKey===key)?.componentName||"組件"}`:"查看 CAD 來源"}</button>)}
-      {editable ? <><BomPurpose row={row} save={save}/><EditRow key={row.rowKey+":"+editorEpoch} row={row} save={save}/></> :
+      {row.suggestedPartId && !row.partNumber && <div className={styles.partSuggestion}>
+        <div><small>建議料號</small><strong>{row.suggestedPartNumber}</strong></div>
+        {editable && <button type="button" className="primary-button" onClick={()=>void save(row.rowKey,{partId:row.suggestedPartId!,disposition:"matched"}).catch(reason=>setError(reason instanceof Error?reason.message:"配對失敗"))}>確認採用</button>}
+      </div>}
+      {editable ? <EditRow key={row.rowKey+":"+editorEpoch} row={row} save={save} partAccess={draft?.partAccess}/> :
         <p>{statuses[row.disposition]??row.disposition}</p>}
       {editable && canCreate && graph && !row.partNumber && <a className="secondary-button" href={createPartHref(row)}>新增新料號</a>}
       {editable && createdPart && row.rowKey===initialSelected && row.partNumber!==createdPartCode &&
         <button type="button" className="secondary-button" onClick={()=>void save(row.rowKey,{partId:createdPart,disposition:"matched"}).catch(reason=>setError(reason instanceof Error?reason.message:"料號配對失敗"))}>
           使用 {createdPartCode||"新料號"}</button>}
+      </>}
+      {!editable && (row.disposition==="excluded" || row.includedInBom===false) && <p>不納入用料 BOM（圖檔保留）</p>}
+      {(preview || referenceName || row.cadQuantity!==undefined || sourceKeys.length>0) && <details className={styles.cadDetails}>
+        <summary>CAD 資料</summary>
+        {preview && <AssemblyModelPreview href={preview} name={label} large/>}
+        {referenceName && referenceName!==label && <p>{referenceName}</p>}
+        {row.cadQuantity!==undefined && <p>CAD 用量 {row.cadQuantity??"待確認"} {bomUnitLabel(row.cadUnit)}</p>}
+        {draft?.structure && <div className={styles.cadSources}>{sourceKeys.map(key=><button key={key} type="button" className="ghost-button" onClick={()=>{
+          setView("files");setEditing(key);
+        }}>{sourceKeys.length>1?`CAD 來源 ${draft.structure?.rows.find(source=>source.occurrenceKey===key)?.componentName||"組件"}`:"查看 CAD 來源"}</button>)}</div>}
+      </details>}
     </>;
   }
+  const excludedVisibility=<label className={styles.excludedVisibility}><input type="checkbox" checked={showExcluded}
+    onChange={event=>setShowExcluded(event.target.checked)}/>顯示未納入項目</label>;
   return <div className={graph?styles.editor:"dev129-bom"}>
-    {graph && <div className={styles.viewSwitch} role="group" aria-label="組立檢視">
+    {graph && showViewSwitch && <div className={styles.viewSwitch} role="group" aria-label="組立檢視">
       <button type="button" className="ghost-button" aria-pressed={view==="files"} onClick={()=>{setView("files");setEditing(null);}}>圖檔結構</button>
       <button type="button" className="ghost-button" aria-pressed={view==="bom"} onClick={()=>{setView("bom");setEditing(null);}}>
-        用料 BOM 草稿{draft?.partAccess !== false && exceptions > 0 ? `（${exceptions} 項待處理）` : ""}
+        用料 BOM（草稿）
       </button>
     </div>}
     {(!graph || !draft) && <label>目前編輯的 SOLIDWORKS 組態 <select value={name} onChange={e=>{
@@ -245,8 +278,9 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
     {graph && draft && editable && draft.previewCaptureAvailable===false && <button type="button" className="ghost-button"
       disabled={reparsing} onClick={()=>void reparse()}>{reparsing?<LoadingIndicator>取得 3D 預覽中…</LoadingIndicator>:"取得 3D 預覽"}</button>}
     {graph && draft && (view==="bom" || draft.structure) && <div className={styles.body}>
-      <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:draft.rows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={editing}
+      <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={editing}
         previewHref={previewHref}
+        toolbarExtra={view==="bom"?excludedVisibility:undefined}
         rootContent={view==="bom" && draft.partAccess!==false ? <div className={styles.mother}>
           <div className={styles.motherIdentity}>
             <div className={styles.motherHeading}>
@@ -264,9 +298,9 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
           </div>}
           {motherSaving && <LoadingIndicator>儲存中</LoadingIndicator>}
           {editable && motherOpen && <fieldset disabled={motherSaving}>
-            {draft.motherCandidates?.map(part=><button type="button" className="ghost-button" key={part.partId}
-              onClick={()=>void chooseMother({entityId:part.partId,displayCode:part.partNumber,displayName:part.partName??""})}>{part.partNumber} {part.partName}</button>)}
             <PartLookup onChoose={part=>void chooseMother(part)}/>
+            {draft.motherCandidates?.filter(part=>motherInvalid || part.partId!==draft.parentPart?.partId).map(part=><button type="button" className="ghost-button" key={part.partId}
+              onClick={()=>void chooseMother({entityId:part.partId,displayCode:part.partNumber,displayName:part.partName??""})}>{part.partNumber} {part.partName}</button>)}
           </fieldset>}
         </div> : undefined}
         attentionAvailable={view==="files" || draft.partAccess!==false}
@@ -280,17 +314,10 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
         <strong>{selectedFile.reference||selectedFile.componentName}</strong>
         {selectedFile.fileStatus!=="embedded" && previewHref(selectedFile.entryKey,selectedFile.configuration) && <AssemblyModelPreview
           href={previewHref(selectedFile.entryKey,selectedFile.configuration)!} name={selectedFile.reference||selectedFile.componentName||"組件"} large/>}
-        <p>SOLIDWORKS 組態 {selectedFile.configuration||"待確認"}</p>
+        <p>模型組態：{selectedFile.configuration||"待確認"}</p>
         {selectedFile.drawingNumber && <p>CAD 圖號 {selectedFile.drawingNumber}</p>}
         <p>{selectedFile.referenceKind==="geometry"?"幾何外部參照":"組立元件參照"}</p>
         <p>{{found:"檔案已找到",missing:"缺檔，後代尚無法檢查",embedded:"內嵌於父件",suppressed:"本組態已抑制"}[selectedFile.fileStatus!]}</p>
-        {(selectedFile.instanceKeys?.length??0)>1 && <details>
-          <summary>組立實例（{selectedFile.instanceKeys!.length}）</summary>
-          <ul>{selectedFile.instanceKeys!.map(key=>{
-            const instance=fileRows.find(row=>row.rowKey===key);
-            return <li key={key}>{instance?.componentName||instance?.reference||key}</li>;
-          })}</ul>
-        </details>}
         {fileDependencies.length>0 && <details open={fileDependencies.some(bomNeedsAttention)}>
           <summary>依賴檔案（{fileDependencies.length}）</summary>
           <ul className={styles.dependencies}>{fileDependencies.map(row=><li key={row.rowKey}>
@@ -311,12 +338,12 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
         {details(selected)}
       </aside>}
     </div>}
-    {!graph && draft && <><p>{draft.rows.length} 列 · {exceptions} 列待處理</p><ul className="canonical-record-list">
-      {draft.rows.map(row=><li key={row.rowKey}><strong>{rowLabel(row)}</strong> <span>{row.quantity??"用量待確認"} {bomUnitLabel(row.unit)}{!editable && ` · ${statuses[row.disposition]??row.disposition}`}</span>
+    {!graph && draft && <>{excludedVisibility}<p>{bomRows.length} 列 · {exceptions} 列待處理</p><ul className="canonical-record-list">
+      {bomRows.map(row=><li key={row.rowKey}><strong>{rowLabel(row)}</strong> <span>{row.quantity??"用量待確認"} {bomUnitLabel(row.unit)}{!editable && ` · ${statuses[row.disposition]??row.disposition}`}</span>
         {row.partNumber && row.disposition!=="excluded" && ["Draft","NeedInfo"].includes(row.partRecordStatus??"") && <span className="status-badge warning" title="可供研發、試製及領料使用；正式用途請先核對發布狀態。">料號尚未正式發布</span>}
-        <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}組態 {row.configuration}</small>
+        <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}模型組態：{row.configuration}</small>
         {editable && <BomPurpose row={row} save={save}/>}
-        {editable && <button className="ghost-button" type="button" onClick={()=>setEditing(editing===row.rowKey?null:row.rowKey)}>更正</button>}
-        {editable && editing===row.rowKey && <EditRow row={row} save={save}/>}</li>)}</ul></>}
+        {editable && row.disposition!=="excluded" && row.includedInBom!==false && <button className="ghost-button" type="button" onClick={()=>setEditing(editing===row.rowKey?null:row.rowKey)}>更正</button>}
+        {editable && row.disposition!=="excluded" && row.includedInBom!==false && editing===row.rowKey && <EditRow row={row} save={save} partAccess={draft.partAccess}/>}</li>)}</ul></>}
   </div>;
 }
