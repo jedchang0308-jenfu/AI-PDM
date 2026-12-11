@@ -25,6 +25,7 @@ const CORE_TESTS = [
   'scripts/lib/dev127-role-policy-release-gate.test.mjs',
   'scripts/dev123-role-policy-release-contract.test.mjs',
   'scripts/dev117-ai-pdm-continuous-release.test.mjs',
+  'scripts/dev117-canonical-readback.test.mjs',
   'scripts/dev012-owner-release-runtime.test.mjs',
   'scripts/dev121-principal-candidate-smoke.test.mjs',
   'scripts/dev012-owner-stage-executor.test.mjs',

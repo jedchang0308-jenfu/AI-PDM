@@ -12,7 +12,7 @@ on:
         required: true
         type: choice
         default: full_release
-        options: [full_release, build_only, candidate_only]
+        options: [full_release, build_only, candidate_only, canonical_readback]
 
 concurrency:
   group: production-release-ai-pdm-prod
@@ -29,6 +29,7 @@ env:
 
 jobs:
   preflight:
+    if: ${{ inputs.executionMode != 'canonical_readback' }}
     name: preflight
     runs-on: ubuntu-latest
     environment: production
@@ -328,6 +329,43 @@ jobs:
           GOOGLE_OAUTH_ACCESS_TOKEN: "${{ steps.deployer_auth.outputs.access_token }}"
           AIPDM_OWNER_PROOF_BUILDER_READ_TOKEN: "${{ steps.proof_builder_read_auth.outputs.access_token }}"
         run: node scripts/dev117-ai-pdm-continuous-release.mjs --stage finalize --capsule-ref "${{ needs.preflight.outputs.capsule_uri }}" --capsule-sha256 "${{ needs.preflight.outputs.capsule_sha256 }}"
+
+  canonical-readback:
+    if: ${{ inputs.executionMode == 'canonical_readback' }}
+    name: canonical-readback
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    permissions: { contents: read, pull-requests: read, checks: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "24.11.0", cache: npm }
+      - run: npm ci
+      - name: Verify exact merged source and required CI results
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: node scripts/dev012-verify-official-source.mjs
+      - id: verifier_auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: aipdm-prod-verifier@jenfu-platform-prod.iam.gserviceaccount.com
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read the current published canonical workbench
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: "${{ steps.verifier_auth.outputs.access_token }}"
+          DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: "${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}"
+          DEV012_AIPDM_FIREBASE_API_KEY: "${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}"
+        run: node scripts/dev117-canonical-readback.mjs --release-capsule-ref "${{ inputs.releaseCapsuleRef }}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: dev121-canonical-readback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/qa/dev121-canonical-readback/result.json
+          if-no-files-found: warn
 
   failure:
     if: ${{ always() && inputs.executionMode != 'build_only' && needs.preflight.result == 'success' && contains(needs.*.result, 'failure') }}

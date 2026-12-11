@@ -207,7 +207,7 @@ export function assertDev117WorkflowSource(source) {
   const inputBlock = source.match(/workflow_dispatch:[^\S\r\n]*\r?\n\s*inputs:[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\s*concurrency:/)?.[1] || ''
   const keys = [...inputBlock.matchAll(/^\s{6}([A-Za-z0-9_-]+):/gm)].map((match) => match[1])
   if (JSON.stringify(keys) !== JSON.stringify(['releaseCapsuleRef', 'executionMode'])) fail('WORKFLOW_INPUT_DRIFT', 'Workflow accepts one capsule and a bounded execution mode')
-  if (!source.includes('default: full_release') || !source.includes('options: [full_release, build_only, candidate_only]')
+  if (!source.includes('default: full_release') || !source.includes('options: [full_release, build_only, candidate_only, canonical_readback]')
     || !source.includes('case "$EXECUTION_MODE" in full_release|build_only|candidate_only) ;; *) exit 1 ;; esac')
     || !source.includes("  migrate:\n    name: migrate-if-needed\n    if: ${{ inputs.executionMode != 'build_only' }}\n    needs: [preflight, build]")
     || !source.includes('  candidate-smoke:\n    name: candidate-smoke\n    needs: [preflight, migrate]')
@@ -216,12 +216,29 @@ export function assertDev117WorkflowSource(source) {
   if (!source.includes('PDM_ENFORCE_DAILY_MODE_BOUNDARY: "true"')) fail('WORKFLOW_RELEASE_MODE_BOUNDARY_MISSING', 'Daily full release must reject special recovery modes')
   for (const forbidden of ['product_owner_decision:', 'artifact_receipt_ref:', 'candidate_receipt_ref:', 'level4_receipt_ref:', 'stage:']) if (source.includes(forbidden)) fail('HISTORICAL_INPUT_ACTIVE', `Forbidden v1 workflow input ${forbidden}`)
   if (!source.includes('group: production-release-ai-pdm-prod')) fail('WORKFLOW_CONCURRENCY_DRIFT', 'Concurrency must be service-wide')
-  const expectedJobs = ['preflight', 'installer', 'build', 'migrate', 'candidate-smoke', 'activate-readback', 'failure']
+  const expectedJobs = ['preflight', 'installer', 'build', 'migrate', 'candidate-smoke', 'activate-readback', 'canonical-readback', 'failure']
   const observedJobs = [...source.matchAll(/^  ([a-z][a-z-]+):$/gmu)].map((match) => match[1])
   if (JSON.stringify(observedJobs) !== JSON.stringify(expectedJobs)) fail('WORKFLOW_JOB_MISSING', 'Owner workflow must expose five logical stages plus failure recovery')
   if (!/\n  failure:[\s\S]*?needs:\s*\[preflight, installer, build, migrate, candidate-smoke, activate-readback\]/u.test(source)) fail('FINALIZE_FAILURE_WIRING_MISSING')
   if (/CAPSULE_PROVIDER_FETCH_REQUIRED|run:\s*echo\s/iu.test(source)) fail('PROVIDER_PLACEHOLDER_ACTIVE', 'Workflow contains a provider placeholder')
-  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 6 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 2 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 2 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
+  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 7 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 3 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 3 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
+  const readback = jobBlocks['canonical-readback'] ?? ''
+  const readbackRuns = [...readback.matchAll(/^\s+(?:- )?run: (.+)$/gmu)].map(match => match[1])
+  if (!jobBlocks.preflight.includes("if: ${{ inputs.executionMode != 'canonical_readback' }}") ||
+      !readback.includes("if: ${{ inputs.executionMode == 'canonical_readback' }}") ||
+      !readback.includes('environment: production') || !readback.includes('timeout-minutes: 15') ||
+      !readback.includes('permissions: { contents: read, pull-requests: read, checks: read, id-token: write }') ||
+      (readback.match(/google-github-actions\/auth@v3/gu) ?? []).length !== 1 ||
+      !readback.includes('service_account: aipdm-prod-verifier@jenfu-platform-prod.iam.gserviceaccount.com') ||
+      !readback.includes('workload_identity_provider: ${{ env.WIF_PROVIDER }}') ||
+      !readback.includes('create_credentials_file: false') || !readback.includes('export_environment_variables: false') ||
+      !readback.includes('GOOGLE_OAUTH_ACCESS_TOKEN: "${{ steps.verifier_auth.outputs.access_token }}"') ||
+      !readback.includes('DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: "${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}"') ||
+      !readback.includes('DEV012_AIPDM_FIREBASE_API_KEY: "${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}"') ||
+      JSON.stringify(readbackRuns) !== JSON.stringify(['npm ci', 'node scripts/dev012-verify-official-source.mjs',
+        'node scripts/dev117-canonical-readback.mjs --release-capsule-ref "${{ inputs.releaseCapsuleRef }}"'])) {
+    fail('WORKFLOW_CANONICAL_READBACK_BOUNDARY_DRIFT', 'Readback must reuse verifier and protected smoke identity without release stages')
+  }
   const migrationBinding = 'AIPDM_MIGRATION_EXECUTION_READ_TOKEN: "${{ steps.migration_execution_read_auth.outputs.access_token }}"'
   const preflightBlock = jobBlocks.preflight ?? ''
   const installerBlock = jobBlocks.installer ?? ''
