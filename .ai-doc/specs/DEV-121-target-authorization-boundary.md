@@ -504,3 +504,14 @@ The stage executor may classify repair state only by invoking the existing authe
 A descriptor classified non-repair may skip only the separate repair-stage-basis branch; the ordinary owner prepare and all of its native history, source, depth, clock, hash/cycle, current provider and release checks remain unchanged. A descriptor classified repair must execute the original full resolver inside the repair observation, then prove the resolved descriptor is still a paused repair and its canonical ref is identical to the classification ref before any repair evidence or lifecycle action. Classification disagreement fails closed. Repair history, migration bundle, current deployment, service, Job/Scheduler, IAM, Secret, inventory, database, traffic and recovery checks are unchanged.
 
 Acceptance requires a synthetic ordinary v4 DAILY descriptor with a history basis to classify non-repair after exactly one authenticated descriptor read and without traversing history, plus a v2 paused repair descriptor to classify repair. Existing repair positive/refusal suites, complete continuous/native QC, abort, database boundary, typecheck and isolated build remain mandatory. Local PASS does not authorize Production; required protected source CI and a fresh source-bound release attempt are separate.
+
+
+## DEV-024 staging first-login role priority prerequisite - 2026-12-11
+
+ERP pilot 共用測試站的 Jed 原生 PDM 管理任命已發布。真實 SSO 的 Platform authorize／token 通過後，先因 runtime 缺少快照開關而走舊 v4 首次登入；補齊既有 receiver → native reviewer bootstrap → snapshot 流程後，再於 session catalog lock 遭拒。第一個快照候選的 readiness503、原生 bootstrap Job 最低記憶體驗證失敗及後續修正均保留於既有任務收據；未改 readiness、未偽造登入、未新增授權。
+
+Owner READ ONLY execution `erp-pdm-catalog-owner-read-1211-ec2b-q5fpx` 確認 active catalog 為 v7／九角色，role_priority_versions 完全空白。runtime 讀 owner publication 表的42501保留為正常隔離，沒有擴權。新增 `scripts/lib/dev024-staging-role-priority-owner.mjs`，只接受 jenfu_stg、PG17.10、指定環境 marker、實際 staging AI-PDM migrator SESSION_USER 與 exact v7 catalog/hash。只在空表新增一筆測試基線，不新增或修改 users、任命、roles、permissions、catalog 或既有 priority；遇任何其他 active／retired policy 均拒絕。沿用既有預設順序，把已退役 document_admin 的位置對齊目前 published production_planning；九角色集合精確等於 v7。這是本次共享測試基線，不呼叫或放寬 DEV-126 local-only bootstrap。
+
+Plan 使用 READ ONLY；apply 使用 serializable、advisory lock、exact-source guards 與 readback，unknown 結果先獨立讀回。同筆 exact replay為PRESENT且inserted0。這是既有表的owner設定初始化，沒有DDL、migration重寫、runtime owner權限或正式操作。Operator source 與既有3c7db41應用映像分開記錄，不因這個工具宣稱應用已重建。
+
+10項來源守門通過；隔離原生 PG17.10 execution `erp-pdm-priority-qc-1211-ec2b-mjllv` 11/11 PASS，operator SHA `13f2722a53d5cebc0273e517aa99800431be89fc1fcfaa1334b95c5871cf7b86`。測試先重現實際session catalog lock false，驗證唯讀無寫入、錯誤DB／marker／runtime身分、catalog漂移、既有歷史政策拒絕、owner建立、重播、獨立讀回、原lock轉true與無關fixture保留；無VPC／Secret、不連持久DB。持久套用及真人SSO另行驗收，不由來源／隔離PASS推論完成。
