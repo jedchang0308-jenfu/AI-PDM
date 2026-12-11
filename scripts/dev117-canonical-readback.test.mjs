@@ -111,11 +111,14 @@ test('drift during the readback yields an immutable FAIL receipt', async () => {
 test('readback workflow uses only the existing verifier and secrets, and cannot enter the release chain', () => {
   const source = fs.readFileSync(new URL('../.github/workflows/deploy-ai-pdm-independent-production.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
   assert.equal(assertDev117WorkflowSource(source), true)
-  for (const change of [source.replace("if: ${{ inputs.executionMode != 'canonical_readback' }}", "if: ${{ always() }}"),
-    source.replace("if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}", "if: ${{ inputs.executionMode == 'canonical_readback' }}"),
-    source.replace('--release-capsule-ref "$RELEASE_CAPSULE_REF"', '--release-capsule-ref "${{ inputs.releaseCapsuleRef }}"'),
-    source.replace('RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"', 'OTHER_REF: "${{ inputs.releaseCapsuleRef }}"'),
-    source.replace('node scripts/dev117-canonical-readback.mjs --release-capsule-ref', 'node scripts/dev117-ai-pdm-continuous-release.mjs --stage activate --capsule-ref')]) assert.throws(() => assertDev117WorkflowSource(change))
+  const block = source.match(/\n  canonical-readback:\n[\s\S]*?(?=\n  [a-z][a-z-]+:\n|$)/u)[0]
+  const change = (from, to) => source.replace(block, block.replace(from, to))
+  const mutations = [source.replace("if: ${{ inputs.executionMode != 'canonical_readback' }}", "if: ${{ always() }}"),
+    change("if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}", "if: ${{ inputs.executionMode == 'canonical_readback' }}"),
+    change('--release-capsule-ref "$RELEASE_CAPSULE_REF"', '--release-capsule-ref "${{ inputs.releaseCapsuleRef }}"'),
+    change('RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"', 'OTHER_REF: "${{ inputs.releaseCapsuleRef }}"'),
+    change('node scripts/dev117-canonical-readback.mjs --release-capsule-ref', 'node scripts/dev117-ai-pdm-continuous-release.mjs --stage activate --capsule-ref')]
+  for (const changed of mutations) { assert.notEqual(changed, source); assert.throws(() => assertDev117WorkflowSource(changed)) }
 })
 
 test('canonical readback mode is never admitted by the normal release-stage authority', () => {
