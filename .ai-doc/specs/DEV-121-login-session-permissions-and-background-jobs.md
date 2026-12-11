@@ -12,6 +12,8 @@
 - **授權變動。** 每案用新登入與新 code；分別在發碼後撤回 PDM、停用資格、跨過到期時間、變更 PDM 有效授權版本，換碼均應拒絕且不成立新 PDM session。原已無資格者在發碼即拒絕。只改另一 App 的獨立授權，原 PDM code 仍可換碼並讀回工作台。測試對象是這次新登入，普通發布對既有 session 的行為沿原切片。
 - **查詢與速度。** 留 PDM 與 Platform 候選版本，按本 client 核對 Platform 發碼 1 次目標資格、換碼 1 次同目標版本、全 App 清單查詢 0 次。改前後以同入口、帳號類型及相近負載，分既有 Portal session／經 Google；逐筆配對登入起點、authorize、token、PDM callback、帳號 API 及工作台可用。列各組樣本數、失敗率、p50／p95；樣本少列逐筆，端到端按實際起訖計時。16.24 秒用作單次基線，正式加速待改版後樣本。
 
+**實際結果（2026-12-11 台北 23:58）**：[切流後正式 HTTP 10/10 收據](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/48819399843/artifacts/16541040040)（[GCS 同一收據](https://storage.cloud.google.com/jenfu-platform-prod-aipdm-release/receipts/canonical-readbacks/48819399843-1/74a4e27c114e75b396d759d0a718734e1e178073527d6a950727a942beeebc1b.json) · [執行紀錄](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/48819399843)）驗證 Platform `4ecfd0ff`／`jenfu-platform-prod-c155ce318d17` → PDM #670 `8f081267`／`ai-pdm-prod-b6543ba0fdc9`：正常 SSO、`/api/auth/me` 200、原料號工作台與預覽投影 200、登出後 401；PDM 未重發映像。隔離同庫配對分既有 Portal／合成重新登入各 3 筆，舊版 Platform `ab115aef` 為 0/3＋0/3（逾時計入分母），候選 `3206cf82` 為 3/3＋3/3，並保留 RAM 負載分組；1/1/0 是隔離查詢計數。正式改前後可比的是同 PDM 映像、相同 smoke helper／profile 與未更新身分來源的 HTTP 整鏈，沒有真人 Google UI 或同負載線上延遲分布證據，不宣稱真人登入加速或正式 p50／p95 改善。
+
 <a id="performance-handoff"></a>
 
 ## 交付現況與後續驗收

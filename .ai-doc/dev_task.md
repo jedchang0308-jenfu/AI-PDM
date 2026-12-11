@@ -7,7 +7,7 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
-- 12/11 健檢：[Platform 單一目標 SSO 驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。用 PDM 入口驗到帳號 API 與原工作台，另列換碼前授權變動與配對速度。待 Platform 候選後驗證。
+- 12/11 健檢：[Platform 單一目標 SSO 驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。用 PDM 入口驗到帳號 API 與原工作台，另列換碼前授權變動與配對速度。切流後正式 HTTP 10/10 與隔離 3＋3 改前後配對已封存；真人 Google UI／線上延遲分布未驗。
 
 - 2026-12-11　[一次登入，一份權限：發布證據與後續驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#performance-handoff)。PDM #669、遷移 114／115 及正式閒置報到已交付。後續核對實際工作／登入的耗時，並配合 JENFU/DEV-015、ORGMASTER/DEV-057 驗普通發布 v2；正式設定探測依使用者決定延後。下列紀錄保留既有快照切片歷程。
 - 狀態：`三方隔離整合通過／AI-PDM 正式權限快照已啟用`。
