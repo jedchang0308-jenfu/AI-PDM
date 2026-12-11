@@ -35,7 +35,7 @@ function denied(code: string, status: number) {
 }
 
 export async function authenticateWindowsServiceDevice(
-  request: Request, input: { bootstrap?: boolean } = {}
+  request: Request, input: { bootstrap?: boolean; deviceOnly?: boolean } = {}
 ): Promise<Authentication> {
   const authorization = request.headers.get("authorization");
   const token = authorization?.match(/^[Bb][Ee][Aa][Rr][Ee][Rr] +([A-Za-z0-9_-]{43})$/u)?.[1];
@@ -43,7 +43,9 @@ export async function authenticateWindowsServiceDevice(
   const credentialHash = windowsServiceCredentialHash(token);
   let found;
   try {
-    found = await new WindowsServiceDeviceRepository(getAsyncDatabaseClient()).findAuthorizedByCredentialHash(credentialHash);
+    const repository = new WindowsServiceDeviceRepository(getAsyncDatabaseClient());
+    found = input.deviceOnly ? await repository.findActiveDevice(credentialHash)
+      : await repository.findAuthorizedByCredentialHash(credentialHash);
   } catch (error) {
     if ((error instanceof JenfuPrincipalAccountError && ["principal_account_missing", "principal_account_inactive"].includes(error.code)) ||
         (error instanceof JenfuEntitlementRepositoryError && error.code === "permission_not_granted")) {
@@ -63,7 +65,7 @@ export async function authenticateWindowsServiceDevice(
   const actor: VerifiedWindowsServiceDevice = Object.freeze({
     kind: "windows_service_device", id: input.bootstrap ? device.id : instanceLabel!,
     deviceId: device.id, companyId: device.companyId, instanceId: device.instanceId,
-    ownerPrincipalId: found.owner?.principalId,
+    ownerPrincipalId: device.isCompanyParser ? undefined : device.ownerPrincipalId,
     owner: found.owner ? Object.freeze(found.owner) : null,
     ...(device.isCompanyParser && device.instanceId ? { companyParser: Object.freeze({
       deviceId: device.id, instanceId: device.instanceId, credentialHash, companyId: device.companyId

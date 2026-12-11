@@ -1,5 +1,7 @@
 # DEV-126：AI-PDM 地端 SSO、單一前端權限來源與無感換頁
 
+2026-12-11 權限快照增量見 [DEV-121 一次登入，一份權限](DEV-121-login-session-permissions-and-background-jobs.md)。本機續期沿用原快照，普通角色變更於新登入生效，人物停用與明確登出終止工作階段。下述原有候選與驗證紀錄適用其受測版本。
+
 ## DEV-126 本機持續登入增量（2026-12-10，候選）
 
 沿 `JENFU/DEV-021#local-persistent-login`，AI-PDM owner native task 為 `AIPDM/DEV-126#local-principal-quick-login`。正常入口改由 `npm run dev:local` 管理：預設 `solo`，明確 `joint`；launcher 轉交原生 `scripts/local-host.mjs` 的 standalone/integrated 模式。僅在 owner 驗證 development、loopback origin、模式、keyring 與本機 `jenfu_local_*` PostgreSQL target 成功時簽發 Principal session v3：`expiresAt:null`、`persistence:local-unbounded`、`policyVersion:jenfu.local-session-policy.v1`。有效 `/api/auth/me` 回應續存有界 400 天 cookie；伺服器 session 無固定時間期限。正式 Google／其他 v2 session 仍使用原有限期限，central handoff v1 也只核發有限 session。

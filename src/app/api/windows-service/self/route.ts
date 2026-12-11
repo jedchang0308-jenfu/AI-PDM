@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 const headers = { "cache-control": "private, no-store" };
 
 export async function GET(request: Request) {
-  const authentication = await authenticateWindowsServiceDevice(request, { bootstrap: true });
+  const authentication = await authenticateWindowsServiceDevice(request, { bootstrap: true, deviceOnly: true });
   if ("response" in authentication) return authentication.response;
   const { actor } = authentication;
   const activeJob = actor.instanceId

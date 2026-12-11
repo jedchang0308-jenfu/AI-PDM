@@ -14,7 +14,7 @@ const tables = {
 } as const;
 
 export async function GET(request: Request, context: { params: Promise<{ kind: string; jobId: string }> }) {
-  const authentication = await authenticateWindowsServiceDevice(request);
+  const authentication = await authenticateWindowsServiceDevice(request, { deviceOnly: true });
   if ("response" in authentication) return authentication.response;
   const { actor } = authentication;
   const { kind, jobId } = await context.params;
@@ -50,5 +50,6 @@ export async function GET(request: Request, context: { params: Promise<{ kind: s
   if ((receipt && receipt.workerId !== actor.id) || (!receipt && row.locked_by !== actor.id)) {
     return NextResponse.json({ error: "WINDOWS_SERVICE_JOB_NOT_FOUND" }, { status: 404, headers });
   }
-  return NextResponse.json({ kind, jobId, status: row.status, completion: receipt ?? null }, { headers });
+  return NextResponse.json({ kind, jobId, status: row.status, completion: receipt && { workerId: receipt.workerId, resultDigest: receipt.resultDigest,
+    leaseBasis: receipt.leaseBasis, terminalStatus: receipt.terminalStatus, committedAt: receipt.committedAt } }, { headers });
 }

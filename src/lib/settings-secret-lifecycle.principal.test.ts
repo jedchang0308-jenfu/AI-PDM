@@ -6,23 +6,26 @@ const mocks = vi.hoisted(() => ({ command: vi.fn(), audit: vi.fn(),
   authority: vi.fn(), transaction: vi.fn(), provider: vi.fn(), readProvider: vi.fn(), readDpapi: vi.fn(), preflight: vi.fn(), replay: vi.fn(), permissions: vi.fn(),
   providerConfig: vi.fn(), readEnabled: vi.fn(), writeEnabled: vi.fn(),
   repository: { getReferenceById: vi.fn(), getLatestProbeJob: vi.fn(), enqueueProbeJob: vi.fn(),
-    getActiveTypedProbeJob: vi.fn(),
+    getActiveTypedProbeJob: vi.fn(), blockUnboundProbeForRetry: vi.fn(),
     getProbeJobById: vi.fn(), completeProbeJob: vi.fn(), insertTestRun: vi.fn(),
     markReferenceTested: vi.fn(), insertActivationEvent: vi.fn(), retireActiveReferences: vi.fn(),
     listReferencesByKind: vi.fn(), getLatestWorkerCapabilityHeartbeat: vi.fn(),
-    lockKind:vi.fn(), databaseNow:vi.fn(), getLatestIntent:vi.fn(), insertIntent:vi.fn(), updateIntent:vi.fn(), newestConsentedVersion:vi.fn(), supersedePending:vi.fn(),
+    lockKind:vi.fn(), databaseNow:vi.fn(), getLatestIntent:vi.fn(), getPendingIntentForReconciliation:vi.fn(), insertIntent:vi.fn(), updateIntent:vi.fn(), newestConsentedVersion:vi.fn(), supersedePending:vi.fn(),
     getLatestTestRun:vi.fn(), getTestRunById:vi.fn(), saveCompletionReceipt:vi.fn(), getMatchingDocumentManagerHeartbeat:vi.fn(), activateReference: vi.fn(), revokeReference: vi.fn(), insertReference: vi.fn(), getNextVersion: vi.fn() } }));
 vi.mock("@/lib/settings-secret-activation-authority", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/settings-secret-activation-authority")>(),
   requireCurrentSettingsSecretActivationAuthority: mocks.authority
 }));
-vi.mock("@/lib/db-async-provider", () => ({ getAsyncDatabaseClient: () => ({ kind: "postgres", transaction: mocks.transaction }) }));
+vi.mock("@/lib/db-async-provider", () => ({ getAsyncDatabaseClient: () => ({ ...snapshot, transaction: mocks.transaction }) }));
 vi.mock("@/lib/platform-command-service", () => ({ executePdmCommandWithOutbox: mocks.command }));
 vi.mock("@/lib/jenfu-principal-request-guard", () => ({ withVerifiedJenfuPrincipalRequest: mocks.preflight }));
 vi.mock("@/lib/jenfu-principal-permission-service", () => ({ evaluatePrincipalWorkspacePermissionsInSnapshot: mocks.permissions }));
 vi.mock("@/lib/repositories/platform-outbox-async-repository", () => ({ PlatformOutboxAsyncRepository: class { findCompletedCommand = mocks.replay; } }));
 vi.mock("@/lib/audit-async", () => ({ createAuditLogAsync: mocks.audit }));
-vi.mock("@/lib/repositories/settings-secret-async-repository", () => ({ AsyncSettingsSecretRepository: class { constructor() { return mocks.repository; } } }));
+vi.mock("@/lib/repositories/settings-secret-async-repository", async original => ({
+  ...await original<typeof import("@/lib/repositories/settings-secret-async-repository")>(),
+  AsyncSettingsSecretRepository: class { constructor() { return mocks.repository; } }
+}));
 vi.mock("@/lib/google-secret-manager", () => ({ GoogleSecretManagerProvider: class { addVersion = mocks.provider; accessVersion = mocks.readProvider; },
   GoogleSecretManagerError: class extends Error {}, getGoogleSecretManagerConfig: mocks.providerConfig,
   isGoogleSecretManagerReadEnabled: mocks.readEnabled, isGoogleSecretManagerWriteEnabled: mocks.writeEnabled }));
@@ -36,13 +39,13 @@ vi.mock("@/lib/windows-service-owner-authorization", () => ({
 
 import { activateSettingsSecretReference, completeSettingsSecretProbe, createSettingsSecretDraft,
   enqueueSettingsSecretProbe, isActiveSolidWorksDocumentManagerKeyConfigured, resolveSettingsSecretProbeCredential,
-  revokeSettingsSecretReference, listSettingsSecretStatuses } from "@/lib/settings-secret-lifecycle";
-const snapshot = { kind: "postgres" };
+  revokeSettingsSecretReference, listSettingsSecretStatuses, reconcilePendingSettingsSecretActivation } from "@/lib/settings-secret-lifecycle";
+const snapshot = { kind: "postgres", queryOne: vi.fn() };
 const verified = { profile: { pdmUserId: "profile-tester", companyId: "company-one" },
-  session: { principalId:"principal-tester",profileVersion:7,employeeId:"employee",identityIssuer:"issuer",identitySubject:"subject",
+  session: { sessionId:"original-probe-login-001",principalId:"principal-tester",profileVersion:7,employeeId:"employee",identityIssuer:"issuer",identitySubject:"subject",
     authEpoch:1,accountLifecycleVersion:2,authenticatedAt:"2026-10-05T00:00:00.000Z",issuedAt:"2026-10-05T00:00:01.000Z" } };
 const worker: VerifiedWorkloadActor = {
-  kind: "windows_service_device", id: "worker-one", deviceId: "device-one", companyId: "company-one",
+  kind: "windows_service_device", id: "device-one:instance-one", deviceId: "device-one", companyId: "company-one",
   instanceId: "instance-one", credentialHash: "a".repeat(64),
   ownerPrincipalId: "principal-tester",
   owner: { principalId: "principal-tester", employeeId: "employee", pdmUserId: "profile-tester",
@@ -59,7 +62,14 @@ const reference = { id: "reference-one", kind: "solidworks_document_manager", pr
 function job(extra = {}) { return { id: "probe-one", secretReferenceId: reference.id, kind: reference.kind,
   status: "running", attemptCount:1, lockedBy: worker.id, updatedAt: new Date().toISOString(), createdBy: "profile-tester",
   companyId: "company-one", initiatorPrincipalId: "principal-tester", initiatorProfileVersion: 7,
-  purpose: "settings_secret_probe", ...extra }; }
+  purpose: "settings_secret_probe", initiatorAuthorityJson: {
+    kind: "verified_principal", principalId: verified.session.principalId,
+    employeeId: verified.session.employeeId, pdmUserId: verified.profile.pdmUserId,
+    companyId: verified.profile.companyId, identityIssuer: verified.session.identityIssuer,
+    identitySubject: verified.session.identitySubject, profileVersion: verified.session.profileVersion,
+    accountLifecycleVersion: verified.session.accountLifecycleVersion, authEpoch: verified.session.authEpoch,
+    authenticatedAt: verified.session.authenticatedAt, sessionIssuedAt: verified.session.issuedAt,
+    sessionIdHash: "a".repeat(64) }, ...extra }; }
 function metadata(): PdmCommandMetadata { return { actor: { principalId: "principal-tester", pdmUserId: "profile-tester",
   organizationId: "company-one", platformOrganizationId: null, roles: ["pdm_admin"], scopes: ["settings.secret.manage"],
   authProvider: "current_pdm_session", correlationId: "correlation-one", requestId: "request-one",
@@ -72,6 +82,9 @@ function metadata(): PdmCommandMetadata { return { actor: { principalId: "princi
 describe("DEV121 settings commands and worker Principal provenance", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    snapshot.queryOne.mockImplementation(async (sql:string) => sql.includes("windows_service_devices")
+      ? {id:"device-one"} : { permission_snapshot: { version: 1, resolutionVersion: 2,
+      scopes: [["global", null]], permissions: { "action:settings.secret.manage": [[0, true, "role", "assignment"]] } } });
     vi.stubEnv("PDM_SETTINGS_SECRET_PROVIDER", "google_secret_manager");
     mocks.providerConfig.mockReturnValue({ projectId: "synthetic-project", secretId: "synthetic-secret" });
     mocks.readEnabled.mockReturnValue(false);
@@ -191,13 +204,20 @@ describe("DEV121 settings commands and worker Principal provenance", () => {
     expect(mocks.repository.enqueueProbeJob).toHaveBeenCalledOnce();
     expect(mocks.repository.completeProbeJob).not.toHaveBeenCalled();
   });
+  it("preserves a typed unbound legacy job and creates a new original-login probe on resubmission",async()=>{
+    mocks.repository.getActiveTypedProbeJob.mockResolvedValue(job({status:"pending",initiatorAuthorityJson:null}));
+    await enqueueSettingsSecretProbe({secretReferenceId:reference.id},metadata());
+    expect(mocks.repository.blockUnboundProbeForRetry).toHaveBeenCalledWith("probe-one",expect.any(String));
+    expect(mocks.repository.enqueueProbeJob).toHaveBeenCalledWith(expect.objectContaining({
+      initiator:expect.objectContaining({sessionIdHash:expect.stringMatching(/^[a-f0-9]{64}$/u)})}));
+  });
 
   it("completes with verified technical executor and original queue initiator in the same transaction", async () => {
     const result = await completeSettingsSecretProbe({ probeJobId: "probe-one", worker, status: "failed", resultCode: "synthetic_failure", readerVersion: "synthetic" });
     expect(result.testedBy).toBe("profile-tester");
     expect(JSON.parse(result.metadataJson)).toMatchObject({ companyId: "company-one",
       initiator: { kind: "human", principalId: "principal-tester", profileVersion: 7 },
-      securityActor: { kind: "workload", id: "worker-one", purpose: "settings_secret_probe" } });
+      securityActor: { kind: "workload", id: worker.id, purpose: "settings_secret_probe" } });
     expect(mocks.repository.getProbeJobById).toHaveBeenCalledWith("probe-one", true);
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "SettingsSecretProbeCompleted", actorId: "profile-tester" }), snapshot);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "serializable", readOnly: false });
@@ -234,6 +254,47 @@ describe("DEV121 settings commands and worker Principal provenance", () => {
     await expect(resolveSettingsSecretProbeCredential("probe-one", worker)).rejects.toMatchObject({ code: "SECRET_PROBE_JOB_LOCKED" });
     expect(mocks.readProvider).toHaveBeenCalledOnce();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("original login termination blocks credentials before provider access", async () => {
+    snapshot.queryOne.mockResolvedValue(null);
+    await expect(resolveSettingsSecretProbeCredential("probe-one", worker, 1)).rejects.toMatchObject({status:403});
+    expect(mocks.readProvider).not.toHaveBeenCalled();
+  });
+  it("requires a new login before submitting a probe with insufficient session proof",async()=>{
+    snapshot.queryOne.mockResolvedValue(null);
+    await expect(enqueueSettingsSecretProbe({secretReferenceId:reference.id},metadata())).rejects.toMatchObject({code:"SECRET_PROBE_ORIGINAL_LOGIN_RETRY_REQUIRED",status:403});
+    expect(mocks.repository.enqueueProbeJob).not.toHaveBeenCalled();
+  });
+
+  it("termination during provider I/O prevents delivery of protected bytes", async () => {
+    mocks.readProvider.mockImplementation(async () => {
+      snapshot.queryOne.mockImplementation(async (sql:string)=>sql.includes("windows_service_devices")?{id:"device-one"}:null);
+      return "synthetic-provider-key-never-production";
+    });
+    await expect(resolveSettingsSecretProbeCredential("probe-one", worker, 1)).rejects.toMatchObject({status:403});
+    expect(mocks.readProvider).toHaveBeenCalledOnce();
+    expect(snapshot.queryOne.mock.calls.filter(([sql])=>sql.includes("principal_session_records"))).toHaveLength(2);
+  });
+
+  it("a terminated or unbound job cannot submit a completion", async () => {
+    snapshot.queryOne.mockResolvedValue(null);
+    await expect(completeSettingsSecretProbe({probeJobId:"probe-one",worker,leaseAttempt:1,
+      status:"passed",resultCode:null,readerVersion:"reader.v1"})).rejects.toMatchObject({status:403});
+    expect(mocks.repository.completeProbeJob).not.toHaveBeenCalled();
+    expect(mocks.repository.insertTestRun).not.toHaveBeenCalled();
+  });
+
+  it("wrong owner and wrong lease cannot read a credential or submit", async () => {
+    const other={...worker,ownerPrincipalId:"other-principal"};
+    for (const actor of [other,worker]) {
+      const attempt=actor===worker ? 2 : 1;
+      await expect(resolveSettingsSecretProbeCredential("probe-one",actor,attempt)).rejects.toMatchObject({status:actor===worker ? 409 : 403});
+      await expect(completeSettingsSecretProbe({probeJobId:"probe-one",worker:actor,leaseAttempt:attempt,
+        status:"passed",resultCode:null,readerVersion:"reader.v1"})).rejects.toBeInstanceOf(Error);
+    }
+    expect(mocks.readProvider).not.toHaveBeenCalled();
+    expect(mocks.repository.completeProbeJob).not.toHaveBeenCalled();
   });
 
   it("activation refuses a historical passed probe that has no canonical initiator", async () => {
@@ -352,9 +413,23 @@ describe("DEV121 settings commands and worker Principal provenance", () => {
     mocks.repository.getTestRunById.mockResolvedValue({id:"test-one"});
     expect(await completeSettingsSecretProbe({probeJobId:"probe-one",worker,leaseAttempt:1,status:"passed",resultCode:null,readerVersion:"reader.v1"})).toMatchObject({id:"test-one",workflow:expect.objectContaining({referenceId:reference.id})});
     expect(mocks.repository.completeProbeJob).not.toHaveBeenCalled();expect(mocks.repository.insertTestRun).not.toHaveBeenCalled();expect(mocks.audit).not.toHaveBeenCalled();
+    expect(snapshot.queryOne.mock.calls.every(([sql])=>sql.includes("windows_service_devices"))).toBe(true);
   });
 
   function automaticIntent(extra={}) {return {id:"intent-one",state:"pending",secretReferenceId:reference.id,probeJobId:"probe-one",kind:reference.kind,companyId:"company-one",consentPrincipalId:"principal-tester",consentPdmUserId:"profile-tester",...extra};}
+  it("empty terminal reconciliation reads only device and an owner-scoped queue",async()=>{
+    mocks.repository.getPendingIntentForReconciliation.mockResolvedValue(null);
+    await reconcilePendingSettingsSecretActivation({...worker,owner:null});
+    expect(mocks.repository.getPendingIntentForReconciliation).toHaveBeenCalledWith({principalId:worker.ownerPrincipalId,companyId:worker.companyId});
+    expect(snapshot.queryOne.mock.calls.every(([sql])=>sql.includes("windows_service_devices"))).toBe(true);
+    expect(mocks.authority).not.toHaveBeenCalled();
+  });
+  it("terminal reconciliation rejects an out-of-scope job before consent authority or activation",async()=>{
+    mocks.repository.getPendingIntentForReconciliation.mockResolvedValue(automaticIntent());
+    mocks.repository.getProbeJobById.mockResolvedValue(job({status:"passed",initiatorPrincipalId:"other-owner"}));
+    await expect(reconcilePendingSettingsSecretActivation(worker)).rejects.toMatchObject({code:"WORKLOAD_FORBIDDEN"});
+    expect(mocks.authority).not.toHaveBeenCalled();expect(mocks.repository.activateReference).not.toHaveBeenCalled();
+  });
   function completedProof() {
     mocks.repository.getLatestProbeJob.mockResolvedValue(job({status:"passed"}));
     mocks.repository.getTestRunById.mockImplementation(async ()=>mocks.repository.insertTestRun.mock.calls.at(-1)?.[0]);

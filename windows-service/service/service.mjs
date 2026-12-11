@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { runCompanyParserCheck, runWindowsWorker } from "./worker.mjs";
+import { runWindowsWorker } from "./worker.mjs";
 
 const baseDir = path.resolve(import.meta.dirname, "..");
 const product = JSON.parse(fs.readFileSync(path.join(baseDir, "product.json"), "utf8"));
@@ -107,31 +107,6 @@ async function startInstance(credentials) {
   return { instanceId, workerId: `${credentials.deviceId}:${instanceId}` };
 }
 
-async function heartbeatLoop(credentials, instance, isActive) {
-  let checkRunning = false;
-  let companyCheck;
-  while (!stopping && isActive()) {
-    const result = await requestJson(credentials, "/api/windows-service/heartbeat", {
-      method: "POST",
-      workerId: instance.workerId,
-      body: JSON.stringify({ instanceId: instance.instanceId, companyCheck })
-    });
-    if (result.response.status === 401 || result.response.status === 403 || result.response.status === 426) {
-      throw new Error(`DEVICE_AUTH_REJECTED:${result.response.status}`);
-    }
-    if (!result.response.ok) throw new Error(`HEARTBEAT_FAILED:${result.response.status}`);
-    const checkId = result.body?.companyCheckId;
-    if (companyCheck && companyCheck.id !== checkId) companyCheck = undefined;
-    if (!checkRunning && !companyCheck && typeof checkId === "string" && /^[0-9a-f-]{36}$/u.test(checkId)) {
-      checkRunning = true;
-      void runCompanyParserCheck(credentials, instance.workerId, checkId).then(checkResult => {
-        companyCheck = { id: checkId, result: checkResult.result, evidence: checkResult.evidence };
-      }).catch(() => log("company_parser_check_retry")).finally(() => { checkRunning = false; });
-    }
-    await delay(10_000);
-  }
-}
-
 async function main() {
   await acquireSingleton();
   log("service_started", { version: product.version, protocolVersion });
@@ -148,14 +123,7 @@ async function main() {
       const instance = await startInstance(credentials);
       log("instance_started", { deviceId: credentials.deviceId, instanceId: instance.instanceId });
       retry = 0;
-      let active = true;
-      try {
-        await Promise.all([
-          heartbeatLoop(credentials, instance, () => active),
-          runWindowsWorker({ credentials, workerId: instance.workerId,
-            isStopping: () => stopping || !active, log })
-        ]);
-      } finally { active = false; }
+      await runWindowsWorker({ credentials, workerId: instance.workerId, isStopping: () => stopping, log });
     } catch (error) {
       credentials = null;
       const message = error instanceof Error ? error.message : String(error);

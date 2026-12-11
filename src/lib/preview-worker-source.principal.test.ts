@@ -23,7 +23,7 @@ const digest = createHash("sha256").update(bytes).digest("hex");
 const initiator: PrincipalJobInitiator = { kind:'verified_principal', principalId:'principal-one',
  employeeId:'employee-one', pdmUserId:'profile-one', companyId:'company-one', identityIssuer:'issuer',
  identitySubject:'subject', profileVersion:1, accountLifecycleVersion:1, authEpoch:1,
- authenticatedAt:'2026-10-23T00:00:00.000Z', sessionIssuedAt:'2026-10-23T00:00:00.000Z' };
+ authenticatedAt:'2026-10-23T00:00:00.000Z', sessionIssuedAt:'2026-10-23T00:00:00.000Z', sessionIdHash:'a'.repeat(64) };
 let job: Record<string,unknown>; let source: Record<string,unknown>; let companyValid:boolean; let holderValid:boolean;
 const queryOne = vi.fn(async (sql:string,params:Record<string,unknown>)=> {
   if(sql.includes("FROM preview_jobs job")) {
@@ -52,7 +52,7 @@ describe("claimed preview source boundary",()=> {
   expect(await hasClaimedPreviewSourceAccessAsync(client,input)).toBe(true);
   expect(mocks.read).not.toHaveBeenCalled();
   expect(mocks.putObject).not.toHaveBeenCalled();
-  expect(mocks.authority).toHaveBeenCalledWith(snapshot, initiator, expect.objectContaining({action:"view_and_download"}));
+  expect(mocks.authority).toHaveBeenCalledWith(snapshot, initiator, expect.objectContaining({action:"view_and_download"}), {lock:false});
  });
  it("denies credential lease access after the current resource permission is revoked",async()=>{
   mocks.authority.mockRejectedValueOnce(new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED",403));
@@ -112,7 +112,8 @@ describe("claimed preview source boundary",()=> {
    expect(await completePreviewJobAsync(client,{...input,status:"failed",errorCode:"reader_failed",errorSummary:"Reader failed"}))
     .toEqual({accepted:false,derivativeIds:[]});
   }
-  expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}));
+  if(operation==="claim") expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}));
+  else expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}), {lock:operation==="heartbeat"});
   expect(mocks.read).not.toHaveBeenCalled();expect(mocks.putObject).not.toHaveBeenCalled();
   expect(queryOne.mock.calls.some(([sql])=>/^\s*(UPDATE|INSERT|DELETE)/u.test(sql))).toBe(false);
   expect(job.attempt_count).toBe(1);

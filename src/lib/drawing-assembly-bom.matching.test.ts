@@ -2,13 +2,18 @@ import {beforeEach,describe,it,expect,vi} from "vitest";
 import type {AsyncDatabaseClient} from "./db-async-provider";
 import type {AssemblyPackageRow} from "./drawing-assembly-package";
 import type {AssemblyAnalysisResult} from "./assembly-analysis-result";
-const state=vi.hoisted(()=>({allowed:true,localAdmin:false}));
-vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluateAdmittedPrincipalWorkspacePermissionsInSnapshot:async()=>[{allowed:state.allowed}]}));
-vi.mock("@/lib/shared-daily-system-test-admin",async original=>({...await original<typeof import("./shared-daily-system-test-admin")>(),isSharedDailySystemTestAdministrator:async()=>state.localAdmin}));
-vi.mock("@/lib/jenfu-principal-role-catalog",async()=>({requirePublishedPrincipalCatalog:async()=>(await import("../../config/access-control/jenfu-role-catalog.v7.json")).default}));
-vi.mock("@/lib/principal-job-authority",()=>({parsePrincipalJobInitiator:()=>({principalId:"actor",companyId:"company"})}));
+const state=vi.hoisted(()=>({allowed:true, revoked:false}));
+vi.mock("@/lib/principal-job-authority",async original=>{
+ const authority=await original<typeof import("./principal-job-authority")>();
+ return {...authority,parsePrincipalJobInitiator:()=>({principalId:"actor",companyId:"company"}),
+  requirePrincipalJobPermissions:async(_client:unknown,_initiator:unknown,operations:unknown)=>{
+   expect(operations).toEqual([{permissionKind:"action",permissionCode:"pdm.part.view"}]);
+   if(state.revoked)throw new authority.PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED",403);
+   if(!state.allowed)throw new authority.PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED",403);
+  }};
+});
 import {projectAssemblyAnalysisResult,assemblyBomProjection} from "./drawing-assembly-bom";
-beforeEach(()=>{state.allowed=true;state.localAdmin=false;});
+beforeEach(()=>{state.allowed=true;state.revoked=false;});
 describe("assembly filename matching",()=>{
  const candidate={id:"part",part_number:"A0033-P01",drawing_number:null,root_code:"A0033",record_status:"Draft"};
  const pkg={id:"pkg",company_id:"company",archive_sha256:"a".repeat(64),main_entry_key:"main",manifest_json:JSON.stringify({entries:[{entryKey:"part-file",relativePath:"Parts/A0033.SLDPRT"}]})} as AssemblyPackageRow;
@@ -41,9 +46,9 @@ describe("assembly filename matching",()=>{
   state.allowed=false;const db=client();const result=await projectAssemblyAnalysisResult(db,pkg,raw([row]));
   expect(db.query).not.toHaveBeenCalled();expect(result.configurations[0].bom.rows[0].partId).toBeNull();expect(result.configurations[0].bom.rows[0].partRecordStatus).toBeNull();
  });
- it("uses the explicitly enabled shared-daily administrator's published legacy operations",async()=>{
-  state.allowed=false;state.localAdmin=true;
-  const result=await projectAssemblyAnalysisResult(client(),pkg,raw([row]));
-  expect(result.configurations[0].bom.rows[0]).toMatchObject({partNumber:null,suggestedPartNumber:"A0033-P01",disposition:"suggested"});
+ it("stops projection when the original login has ended",async()=>{
+  state.revoked=true;const db=client();
+  await expect(projectAssemblyAnalysisResult(db,pkg,raw([row]))).rejects.toMatchObject({code:"PRINCIPAL_JOB_INITIATOR_REVOKED"});
+  expect(db.query).not.toHaveBeenCalled();
  });
 });

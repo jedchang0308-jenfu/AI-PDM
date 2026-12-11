@@ -52,8 +52,7 @@ function createClaimPoll(request, now) {
       try {
         job = await request();
       } catch (error) {
-        // A claim can reject one capability. The independent device heartbeat
-        // still terminates the service if the device or account loses access.
+        // A claim can reject a single job. Device revocation is handled by the next report.
         if (Number(error?.status) !== 403) throw error;
         dueAt = now() + forbiddenDelay;
         forbiddenDelay = Math.min(forbiddenDelay * 2, 120_000);
@@ -155,9 +154,7 @@ async function documentManagerCredential(credentials, workerId, job, isStopping,
       if ([401, 403, 409, 426].includes(Number(error?.status))) throw error;
       // A missing/temporarily unavailable provider must not complete or reclaim
       // this job. Its existing pulse keeps the same lease and attempt alive.
-      await sendCapabilityHeartbeats(credentials, workerId, null, "document_manager_credential_waiting").catch(error => {
-        if ([401, 403, 426].includes(Number(error?.status))) throw error;
-      });
+      recordCapability(credentials, null, "document_manager_credential_waiting");
       // No business CAD has been downloaded or executed yet. Keep its pulse
       // alive while giving an authorized management probe a serial recovery
       // turn, so this computer can repair the key it is waiting for.
@@ -173,15 +170,9 @@ async function documentManagerCredential(credentials, workerId, job, isStopping,
   throw new Error("WORKER_STOPPING");
 }
 
-async function sendCapabilityHeartbeats(credentials, workerId, credential, issueCode = null) {
-  const shared = { workerId, status: credential ? "ready" : "blocked", readerVersion: "solidworks-document-manager.v1",
-    appliedSecretKind: credential ? "solidworks_document_manager" : null, appliedSecretVersion: credential?.version ?? null,
-    appliedSecretFingerprint: credential?.fingerprint ?? null, issueCode, lastAppliedAt: credential ? new Date().toISOString() : null };
-  await Promise.all([
-    api(credentials, workerId, "/api/preview-workers/heartbeat", { method: "POST", body: { ...shared, capability: "solidworks_2d_preview_png" } }),
-    api(credentials, workerId, "/api/preview-workers/heartbeat", { method: "POST", body: { ...shared, capability: "solidworks_3d_preview_png" } }),
-    api(credentials, workerId, "/api/recognition-workers/heartbeat", { method: "POST", body: { ...shared, capability: "solidworks_document_manager" } })
-  ]);
+function recordCapability(credentials, credential, issueCode = null) {
+  credentials.recordCapability({ status: credential ? "ready" : "blocked",
+    version: credential?.version ?? null, fingerprint: credential?.fingerprint ?? null, issueCode });
 }
 
 async function readbackCompletion(credentials, workerId, kind, jobId, expectation) {
@@ -215,7 +206,7 @@ async function processPreview(credentials, workerId, job, isStopping, probe, sle
   try {
     credential = await documentManagerCredential(credentials, workerId,
       { kind: "preview", id: job.jobId, leaseBasis: job.leaseBasis }, isStopping, probe, sleep);
-    await sendCapabilityHeartbeats(credentials, workerId, credential);
+    recordCapability(credentials, credential);
     const bytes = await content(credentials, workerId, `/api/preview-jobs/${encodeURIComponent(job.jobId)}/content`,
       { "x-pdm-preview-lease": leaseHeader(2, job.leaseBasis) }, { hash: job.sourceContentHash });
     staged = await stage("preview", job.jobId, job.sourceExtension, bytes);
@@ -276,7 +267,7 @@ async function processRecognition(credentials, workerId, job, isStopping, probe,
     if (nativeSource) {
       credential = await documentManagerCredential(credentials, workerId,
         { kind: "recognition", id: job.sessionId, sourceId: nativeSource.id, leaseBasis: job.leaseBasis }, isStopping, probe, sleep);
-      await sendCapabilityHeartbeats(credentials, workerId, credential);
+      recordCapability(credentials, credential);
     }
     for (const source of job.sources) {
       results.push(filenameResult(source));
@@ -313,7 +304,7 @@ async function processProbe(credentials, workerId, job) {
     const credential = await api(credentials, workerId,
       `/api/settings-secret-probe-jobs/${encodeURIComponent(job.id)}/credential?leaseAttempt=${job.leaseAttempt}`);
     const result = await runJson(path.join(extractors, "SolidWorksDocumentManagerCredentialProbe.exe"), [], credential.value);
-    await sendCapabilityHeartbeats(credentials, workerId, result.code === 0 ? credential : null,
+    recordCapability(credentials, result.code === 0 ? credential : null,
       result.code === 0 ? null : "document_manager_probe_failed");
     const completion = { workerId, leaseAttempt: job.leaseAttempt, status: result.code === 0 ? "passed" : "failed",
       resultCode: result.code === 0 ? null : "native_metadata_credential_probe_failed",
@@ -560,7 +551,11 @@ async function processAssembly(credentials, workerId, job, isStopping, probe, sl
 }
 
 export async function runWindowsWorker({ credentials, workerId, isStopping, log, now = () => performance.now(), sleep = delay }) {
+  // One installation owns one device connection. Capability observations travel on its next report.
+  let capability = null;
+  credentials = { ...credentials, recordCapability: report => { capability = report; } };
   await cleanupStaleJobs();
+  const supportsAssembly = await fs.access(path.join(extractors, "AipdmAssemblyAnalyzer.exe")).then(() => true, () => false);
   const claim = (endpoint, body) => api(credentials, workerId, endpoint, { method: "POST", body });
   const probe = createClaimPoll(() => claim("/api/settings-secret-probe-jobs/claim", { workerId, protocolVersion: 2 }), now);
   const preview = createClaimPoll(async () => (await claim("/api/preview-jobs/claim", {
@@ -570,43 +565,81 @@ export async function runWindowsWorker({ credentials, workerId, isStopping, log,
   const recognition = createClaimPoll(() => claim("/api/recognition-jobs/claim", {
     workerId, maxAttempts: 2, allowNativeSources: true
   }), now);
-  const supportsAssembly = await fs.access(path.join(extractors,"AipdmAssemblyAnalyzer.exe")).then(()=>true,()=>false);
-  const assembly = createClaimPoll(async () => (await claim("/api/assembly-analysis-jobs/claim",{
-    workerId,protocolVersion:1,parserVersion:"solidworks-document-manager.assembly.v3"
-  }))?.job,now);
-  const work = {
-    preview: async () => processPreview(credentials, workerId, await preview.take(), isStopping, probe, sleep),
-    recognition: async () => processRecognition(credentials, workerId, await recognition.take(), isStopping, probe, sleep),
-    assembly: async () => processAssembly(credentials,workerId,await assembly.take(),isStopping,probe,sleep)
+  const assembly = createClaimPoll(async () => (await claim("/api/assembly-analysis-jobs/claim", {
+    workerId, protocolVersion: 1, parserVersion: "solidworks-document-manager.assembly.v3"
+  }))?.job, now);
+  let companyCheck = null;
+  let checking = null;
+  let reportFailure = null;
+  const stopped = () => isStopping() || Boolean(reportFailure);
+  const report = async busy => {
+    const sentCapability = capability;
+    const sentCheck = companyCheck;
+    const response = await api(credentials, workerId, "/api/windows-service/report", {
+      method: "POST", body: { busy, supportsAssembly, companyCheck: sentCheck, capability: sentCapability }
+    });
+    if (capability === sentCapability) capability = null;
+    if (companyCheck === sentCheck) companyCheck = null;
+    const id = response?.companyCheckId;
+    if (typeof id === "string" && /^[0-9a-f-]{36}$/u.test(id) && !checking) {
+      checking = runCompanyParserCheck(credentials, workerId, id)
+        .then(result => { companyCheck = { id, ...result }; })
+        .catch(() => log("company_parser_check_retry"))
+        .finally(() => { checking = null; });
+    }
+    return response?.kinds ?? [];
   };
-  const kinds = supportsAssembly ? ["preview","recognition","assembly"] : ["preview","recognition"];
-  const nextDue = () => Math.min(preview.dueAt, recognition.dueAt, supportsAssembly ? assembly.dueAt : Infinity);
+  const work = {
+    preview: async () => processPreview(credentials, workerId, await preview.take(), stopped, probe, sleep),
+    recognition: async () => processRecognition(credentials, workerId, await recognition.take(), stopped, probe, sleep),
+    assembly: async () => processAssembly(credentials, workerId, await assembly.take(), stopped, probe, sleep)
+  };
+  const kinds = supportsAssembly ? ["preview", "recognition", "assembly"] : ["preview", "recognition"];
   let first = 0;
-  while (!isStopping()) {
-    try {
-      if (await processProbe(credentials, workerId, await probe.take())) continue;
-      if (isStopping()) break;
-      if (nextDue() <= now()) {
-        const readiness = await api(credentials, workerId, "/api/preview-workers/solidworks-document-manager-key?readiness=1");
-        if (readiness?.available !== true) {
-          await sendCapabilityHeartbeats(credentials, workerId, null, "document_manager_credential_waiting");
-          await sleep(5_000);
-          continue;
-        }
-        if (isStopping()) break;
-        for (let offset=0; offset<kinds.length && !isStopping(); offset++) {
-          const index = (first+offset)%kinds.length;
-          if (await work[kinds[index]]()) { first = (index+1)%kinds.length; break; }
-        }
+  async function takeOffered(offered) {
+    if (offered.includes("probe") && await processProbe(credentials, workerId, await probe.take())) return true;
+    if (stopped() || !kinds.some(kind => offered.includes(kind))) return false;
+    const readiness = await api(credentials, workerId, "/api/preview-workers/solidworks-document-manager-key?readiness=1");
+    if (readiness?.available !== true) {
+      recordCapability(credentials, null, "document_manager_credential_waiting");
+      return false;
+    }
+    for (let offset = 0; offset < kinds.length && !stopped(); offset++) {
+      const index = (first + offset) % kinds.length;
+      if (offered.includes(kinds[index]) && await work[kinds[index]]()) {
+        first = (index + 1) % kinds.length;
+        return true;
       }
-      const wait = Math.min(probe.dueAt, nextDue()) - now();
-      // Check the stop flag during long backoffs within WinSW's stop timeout.
-      if (!isStopping() && wait > 0) await sleep(Math.min(wait, 5_000));
+    }
+    return false;
+  }
+  while (!stopped()) {
+    let completed = false;
+    let timer;
+    let pending = null;
+    try {
+      const offered = await report(false);
+      if (offered.length && !stopped()) {
+        // Slow CAD work must still update device presence. Never overlap reports.
+        timer = setInterval(() => {
+          if (!pending && !stopped()) pending = report(true).catch(error => {
+            if ([401, 403, 426].includes(error.status)) reportFailure = error;
+            else log("device_report_retry", { reason: String(error.message).slice(0, 180) });
+          }).finally(() => { pending = null; });
+        }, 10_000);
+        completed = await takeOffered(offered);
+      }
     } catch (error) {
       if ([401, 403, 426].includes(Number(error?.status))) throw error;
       log("worker_cycle_retry", { reason: String(error?.message ?? error).slice(0, 180) });
-      await sendCapabilityHeartbeats(credentials, workerId, null, "document_manager_worker_degraded").catch(() => undefined);
-      await sleep(5_000);
+    } finally {
+      clearInterval(timer);
+      if (pending) await pending;
+    }
+    if (!completed) {
+      for (let part = 0; part < 2 && !stopped(); part++) await sleep(5_000);
     }
   }
+  if (checking) await checking;
+  if (reportFailure) throw reportFailure;
 }

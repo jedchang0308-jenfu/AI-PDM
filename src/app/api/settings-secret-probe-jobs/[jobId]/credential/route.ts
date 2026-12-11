@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { resolveSettingsSecretProbeCredential, SettingsSecretLifecycleError } from "@/lib/settings-secret-lifecycle";
 import { authenticateWorkerService, rejectWorkerLabel, rejectWorkerCapability } from "@/lib/worker-service-auth";
+import { PrincipalJobAuthorityError } from "@/lib/principal-job-authority";
+import { SettingsSecretProbeDeviceError } from "@/lib/settings-secret-probe-device";
 
 export const runtime = "nodejs";
 
@@ -19,6 +21,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ jobI
     const credential = await resolveSettingsSecretProbeCredential((await params).jobId,actor,rawAttempt === null ? undefined : Number(rawAttempt));
     return NextResponse.json(credential, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
+    if (error instanceof PrincipalJobAuthorityError || error instanceof SettingsSecretProbeDeviceError) return NextResponse.json({error:error.code},{status:error.status});
     if (error instanceof SettingsSecretLifecycleError) return NextResponse.json({ error: error.code, message: error.message }, { status: error.status });
     return NextResponse.json({error:"SECRET_CREDENTIAL_READ_FAILED",retryable:true},{status:503,headers:{"cache-control":"private, no-store"}});
   }

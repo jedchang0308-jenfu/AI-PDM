@@ -22,7 +22,7 @@ export async function handlePdmReviewerBootstrap(request: Request) {
     return Response.json({ code: "pdm_reviewer_bootstrap_disabled" }, { status: 503, headers });
   }
   try {
-    await authenticate(request);
+    await authenticatePdmSessionEvent(request);
     await initializeReviewerAuthority(getAsyncDatabaseClient(), true);
     return Response.json({ status: "ready" }, { headers });
   } catch (error) {
@@ -33,7 +33,7 @@ export async function handlePdmReviewerBootstrap(request: Request) {
   }
 }
 
-async function authenticate(request: Request) {
+export async function authenticatePdmSessionEvent(request: Request) {
   if (localHostMode() === "integrated") {
     try {
       verifyRelay(request, { sourceApp: "platform", targetApp: "ai-pdm",
@@ -139,7 +139,7 @@ export async function handlePdmSessionRevocation(request: Request, readback: boo
     return Response.json({ code: "pdm_revocation_disabled" }, { status: 503, headers });
   }
   try {
-    await authenticate(request);
+    await authenticatePdmSessionEvent(request);
     const command = parsePdmRevocationCommand(await readPdmRevocationJson(request, pdmRevocationBodyLimit));
     const database = getAsyncDatabaseClient();
     if (!readback && command.sourceApp === "orgmaster" && command.phase === "prepare" &&

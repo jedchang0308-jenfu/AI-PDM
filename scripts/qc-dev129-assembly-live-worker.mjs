@@ -36,7 +36,8 @@ export async function verifyAssemblyLiveWorker({archivePath,extractorPath,dispat
       assert.equal(request.headers.get("x-pdm-worker-id"),workerId);
       if(request.signal.aborted)throw new DOMException("Aborted","AbortError");
       let response;
-      if(url.pathname==="/api/settings-secret-probe-jobs/claim" || url.pathname==="/api/recognition-jobs/claim")response=new Response(null,{status:204});
+      if(url.pathname==="/api/windows-service/report")response=Response.json({kinds:["assembly"]});
+      else if(url.pathname==="/api/settings-secret-probe-jobs/claim" || url.pathname==="/api/recognition-jobs/claim")response=new Response(null,{status:204});
       else if(url.pathname==="/api/preview-jobs/claim")response=Response.json({job:null});
       else if(url.pathname==="/api/preview-workers/solidworks-document-manager-key") {
         if(url.searchParams.get("readiness")==="1")response=Response.json({available:true});

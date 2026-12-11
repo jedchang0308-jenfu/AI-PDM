@@ -22,17 +22,14 @@ export function isWorkerPurposeConfigured(purpose: WorkloadPurpose): boolean {
   return WINDOWS_SERVICE_PURPOSES.includes(purpose);
 }
 
-/**
- * Authenticate one user-owned DEV-125 Windows device. There is no anonymous,
- * shared-key or environment-credential fallback: token hash, device status,
- * owner account, current Principal grant and instance are re-read for every request.
- */
+/** Authenticate the registered personal or company device and its current instance. */
 export async function authenticateWorkerService(
   request: Request,
   purpose: WorkloadPurpose
 ): Promise<Authentication<VerifiedWorkloadActor>> {
   if (!WINDOWS_SERVICE_PURPOSES.includes(purpose)) return { response: denied("WORKLOAD_FORBIDDEN", 403) };
-  const authentication = await authenticateWindowsServiceDevice(request);
+  // Every user job, including secret probes, binds human authority to its original login.
+  const authentication = await authenticateWindowsServiceDevice(request, { deviceOnly: true });
   if ("response" in authentication) return authentication;
   const actor = authentication.actor;
   if (!actor.purposes.includes(purpose)) return { response: denied("WORKLOAD_FORBIDDEN", 403) };

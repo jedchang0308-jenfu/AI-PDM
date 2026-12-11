@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import catalogV7 from "../../config/access-control/jenfu-role-catalog.v7.json";
 
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -27,9 +28,9 @@ vi.mock("@/lib/repositories/jenfu-entitlement-repository", () => ({
 vi.mock("@/lib/principal-employee-display-name-repository", () => ({
   readPrincipalChineseEmployeeName: mocks.employeeName
 }));
-vi.mock("@/lib/shared-daily-system-test-admin", () => ({
-  isSharedDailySystemTestAdministrator: mocks.sharedAdmin,
-  requireSharedDailySystemTestAdminOperations: vi.fn()
+vi.mock("@/lib/shared-daily-system-test-admin", async original => ({
+  ...await original<typeof import("./shared-daily-system-test-admin")>(),
+  isSharedDailySystemTestAdministrator: mocks.sharedAdmin
 }));
 
 import type { AsyncDatabaseClient } from "./db-async-provider";
@@ -116,9 +117,9 @@ it("keeps v2 administrator capability within the validated global company scope"
     preparedAssignments: [{ assignment: administrator, role: adminRole }],
     evaluatedRoles: ["application_system_admin"]
   });
-  const { snapshot, nextExpiry } = await createPrincipalSessionPermissions(
+  const { snapshot } = await createPrincipalSessionPermissions(
     client, actor, "human_personal", undefined, "session-hash");
-  expect(nextExpiry).toBe(Date.parse("2026-12-02T00:00:00Z"));
+  expect(snapshot).not.toHaveProperty("nextExpiry");
   const requested = [{ permissionKind: "action" as const, permissionCode: "future.application.action" }];
   expect(resolvePrincipalSessionPermissions(snapshot, actor, requested, {})
     [0]).toMatchObject({ allowed: true, assignmentId: "admin-grant" });
@@ -156,4 +157,13 @@ it("does not turn an existing v1 administrator session into v2 full access", asy
   const [decision] = resolvePrincipalSessionPermissions(snapshot, actor,
     [{ permissionKind: "action", permissionCode: "future.application.action" }], {});
   expect(decision).toMatchObject({ allowed: false, decisionCode: "permission_not_granted" });
+});
+
+it("freezes the verified shared-daily administrator's canonical job read actions at login", async () => {
+  mocks.catalog.mockResolvedValueOnce(catalogV7);
+  mocks.sharedAdmin.mockResolvedValueOnce(true);
+  const client = {kind:"postgres",queryOne:vi.fn().mockResolvedValue({locked:true})} as unknown as AsyncDatabaseClient;
+  const {snapshot} = await createPrincipalSessionPermissions(client, actor, "human_personal", undefined, "session-hash");
+  expect(snapshot.sharedDailyJobReadActions).toContain("pdm.part.view");
+  expect(snapshot.sharedDailyJobReadActions).not.toContain("pdm.part.edit");
 });

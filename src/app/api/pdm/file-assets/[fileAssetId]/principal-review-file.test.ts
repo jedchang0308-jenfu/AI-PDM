@@ -1,3 +1,4 @@
+import type { VerifiedJenfuPrincipalAppSession } from "@/lib/jenfu-principal-request-guard";
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -89,6 +90,15 @@ function previewRequest(context = "drawing_attachment") {
   return new Request(url, { headers: request(context).headers });
 }
 const params = { params: Promise.resolve({ fileAssetId: "asset-one" }) };
+const session: VerifiedJenfuPrincipalAppSession = {
+  contractVersion: "jenfu.ai-pdm-session.v2", appId: "ai-pdm", sessionId: "review-file-login",
+  identityIssuer: "https://issuer.example.test", identitySubject: "subject-one",
+  principalId: "principal-one", employeeId: "employee-one", authEpoch: 0,
+  profileVersion: 1, accountLifecycleVersion: 1, assuranceLevel: "aal1",
+  authenticatedAt: "2026-12-11T00:00:00.000Z", issuedAt: "2026-12-11T00:00:00.000Z",
+  expiresAt: "2026-12-11T01:00:00.000Z"
+};
+
 const source = { id: "asset-one", company_id: "company-one",
   linked_entity_id: "drawing-one", linked_entity_type: 'drawing_revision', content_hash: createHash("sha256").update("review-file").digest("hex"),
   storage_provider: "test", storage_key: "object-one",
@@ -108,7 +118,7 @@ beforeEach(() => {
     authorizationHeaderRequired:true, auditRequired:true });
   mocks.withVerified.mockImplementation(async (_input, evaluate) => evaluate(tx, {
     profile: { pdmUserId: "profile-one", companyId: "company-one" },
-    session: { principalId: "principal-one", assuranceLevel: "aal1" }
+    session
   }));
   mocks.evaluate.mockResolvedValue([{ allowed: true }, { allowed: true }]);
   mocks.getReview.mockResolvedValue({ requestKind: "drawing_revision",
@@ -300,7 +310,7 @@ describe("principal review package file read", () => {
       snapshotOpen = true;
       const result = await evaluate(tx, {
         profile: { pdmUserId: "profile-one", companyId: "company-one" },
-        session: { principalId: "principal-one", assuranceLevel: "aal1" }
+        session
       });
       snapshotOpen = false;
       return result;
@@ -549,7 +559,7 @@ it("preserves a typed dependency failure from the fresh preview authorization", 
   mocks.withVerified
     .mockImplementationOnce(async (_input, evaluate) => evaluate(tx, {
       profile: { pdmUserId: "profile-one", companyId: "company-one" },
-      session: { principalId: "principal-one", assuranceLevel: "aal1" }
+      session
     }))
     .mockRejectedValueOnce(new JenfuPrincipalRequestError("principal_dependency_unavailable"));
   const response = await GET(previewRequest("drawing_revision"), params);

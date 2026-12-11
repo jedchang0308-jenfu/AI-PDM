@@ -40,13 +40,16 @@ export class JenfuPrincipalSessionRegistry {
       INSERT INTO ai_pdm_core.principal_session_records
         (principal_id,session_id_hash,principal_auth_epoch,lifecycle_version,
          profile_version,authenticated_at,issued_at,expires_at${claims.version === 3 ? ',session_persistence,authorization_valid_until' : ''},assurance_level,assurance_policy_hash
-         ${permissions ? ",permission_snapshot" : ""})
+         ${permissions ? ",identity_issuer,identity_subject,account_type,permission_snapshot" : ""})
       VALUES
         (:principalId,:sessionIdHash,:authEpoch,:lifecycleVersion,
          :profileVersion,:authenticatedAt,:issuedAt,:expiresAt${claims.version === 3 ? ',:sessionPersistence,:authorizationValidUntil' : ''},:assuranceLevel,:assurancePolicyHash
-         ${permissions ? ",:permissionSnapshot" : ""})
+         ${permissions ? `,:identityIssuer,:identitySubject,(SELECT account_type FROM ai_pdm_core.principal_accounts
+           WHERE principal_id=:principalId AND employee_id=:employeeId AND company_id=:companyId),:permissionSnapshot` : ""})
     `, {
       principalId: claims.principalId,
+      identityIssuer: claims.identityIssuer, identitySubject: claims.identitySubject,
+      employeeId: claims.employeeId, companyId: claims.companyId,
       sessionIdHash: hashJenfuPrincipalSessionId(claims.sessionId),
       authEpoch: claims.authEpoch,
       lifecycleVersion: claims.accountLifecycleVersion,
@@ -87,7 +90,6 @@ export class JenfuPrincipalSessionRegistry {
         ${claims.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
           SELECT 1 FROM ai_pdm_core.local_host_test_people person
           WHERE person.id=:localHostPersonId AND person.active
-            AND person.version=session.principal_auth_epoch
         )` : ""}
         AND session.permission_snapshot->>'version'='1'
         AND session.permission_snapshot->>'resolutionVersion'='2'

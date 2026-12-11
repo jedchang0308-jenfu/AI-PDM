@@ -257,9 +257,19 @@ jobs:
           npm exec vitest run src/app/api/auth/me/principal-me.test.ts src/app/api/auth/logout/principal-logout.test.ts src/app/api/account/sessions/principal-sessions.test.ts 'src/app/api/account/sessions/[sessionId]/revoke/principal-revoke.test.ts' 'src/app/api/pdm/file-assets/[fileAssetId]/principal-review-file.test.ts'
           npm exec vitest run src/lib/settings-secret-lifecycle.principal.test.ts src/app/api/settings/principal-secret-commands.test.ts src/lib/worker-service-auth.test.ts src/app/api/preview-jobs/claim/route.workload.test.ts 'src/app/api/preview-jobs/[jobId]/content/route.principal.test.ts' src/lib/preview-worker-source.principal.test.ts src/lib/drawing-revision-work-file.principal.test.ts src/lib/preview-derivatives.principal-provenance.test.ts 'src/app/api/parts/[partNumber]/attachments/principal-read.test.ts' src/lib/drawing-preview-asset.principal.test.ts src/lib/file-response.security.test.ts src/lib/google-cloud-file-storage.test.ts src/lib/master-attachment-principal-command.test.ts src/lib/master-attachment-response.principal.test.ts src/lib/repositories/master-attachment-company-read.test.ts
           npm exec vitest run src/lib/production-slice.principal-workbench.test.ts src/lib/jenfu-principal-provision-service.test.ts src/lib/jenfu-principal-provision-contract.test.ts src/lib/jenfu-principal-candidate-repository.test.ts src/lib/jenfu-principal-account-repository.test.ts src/lib/jenfu-principal-request-guard.test.ts src/lib/jenfu-sso-principal-callback.test.ts src/lib/jenfu-principal-handoff-session-service.test.ts
-          npm exec vitest run src/lib/pdm-session-revocation.test.ts
+          npm exec vitest run src/lib/pdm-session-revocation.test.ts src/lib/pdm-session-publication.test.ts src/lib/jenfu-principal-session-registry.test.ts src/lib/jenfu-principal-lifecycle-service.test.ts src/lib/jenfu-principal-admin-session-revoke.test.ts
           npm run qc:pdm-principal-account-boundary
           npm run qc:pdm-production-slice-numbering-draft
+
+      - name: Verify DEV-121 frozen login and original job PostgreSQL authority
+        if: always() && !cancelled() && steps.dependencies.outcome == 'success' && steps.slice.outputs.database == 'true' && steps.slice.outputs.authorization == 'true'
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not $env:PGBIN -or -not (Test-Path -LiteralPath (Join-Path $env:PGBIN "initdb.exe"))) { throw "DEV121_NATIVE_POSTGRES_UNAVAILABLE" }
+          $env:PDM_POSTGRES_BIN = $env:PGBIN
+          node --test --test-concurrency=1 scripts/dev121-login-snapshot-postgres.mjs scripts/qc-dev121-job-original-login-postgres.mjs
 
       - name: Verify DEV-129 BOM workspace and isolated transactions
         if: steps.slice.outputs.application == 'true' && steps.slice.outputs.database == 'true'

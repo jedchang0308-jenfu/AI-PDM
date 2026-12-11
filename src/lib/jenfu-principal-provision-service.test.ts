@@ -96,6 +96,7 @@ describe("principal-only account owner service", () => {
   });
 
   it.each([
+    ["AIPDM_ACCOUNT_SESSION_RELOGIN_REQUIRED", "auth_session_invalid", 401],
     ["AIPDM_PROVISION_PERMISSION_DENIED", "permission_not_granted", 403],
     ["AIPDM_PROVISION_ACTOR_INVALID", "permission_not_granted", 403],
     ["AIPDM_PROVISION_OPERATION_CONFLICT", "operation_conflict", 409]

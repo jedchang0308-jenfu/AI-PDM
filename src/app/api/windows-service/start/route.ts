@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 const headers = { "cache-control": "private, no-store" };
 
 export async function POST(request: Request) {
-  const authentication = await authenticateWindowsServiceDevice(request, { bootstrap: true });
+  const authentication = await authenticateWindowsServiceDevice(request, { bootstrap: true, deviceOnly: true });
   if ("response" in authentication) return authentication.response;
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body || Array.isArray(body) || Object.keys(body).length !== 4 ||

@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import type { PdmPublicationCommand } from "@/lib/pdm-session-publication-contract";
 import type { PdmRevocationCommand } from "@/lib/pdm-session-revocation-contract";
 
 const contractVersion = "orgmaster.ai-pdm-reviewer-authority.v1";
@@ -158,7 +159,7 @@ export async function lockReviewerProjection(tx: AsyncDatabaseClient) {
   await tx.execute("SELECT pg_advisory_xact_lock(hashtext('ai-pdm.reviewer-authority.initial'))");
 }
 
-export async function updateReviewerAuthority(tx: AsyncDatabaseClient, command: PdmRevocationCommand) {
+export async function updateReviewerAuthority(tx: AsyncDatabaseClient, command: PdmRevocationCommand | PdmPublicationCommand) {
   if (command.phase === "cancelled") {
     await tx.execute(`UPDATE ai_pdm_core.reviewer_authority SET pending_operation_id=NULL
       WHERE pending_operation_id=CAST(:operationId AS uuid) AND principal_id=ANY(CAST(:principalIds AS text[]))`, command);

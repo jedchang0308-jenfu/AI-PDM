@@ -34,7 +34,7 @@ vi.mock("@/lib/windows-service-owner-authorization", async (importOriginal) => (
 
 import { POST as claim } from "./route";
 import { POST as complete } from "../[jobId]/complete/route";
-import { WindowsServiceOwnerAuthorizationError } from "@/lib/windows-service-owner-authorization";
+import { PrincipalJobAuthorityError } from "@/lib/principal-job-authority";
 
 const owner = {
   principalId: "principal-one", employeeId: "employee-one", pdmUserId: "profile-one",
@@ -58,39 +58,39 @@ describe("purpose-scoped probe protocol dispatch", () => {
     mocks.complete.mockResolvedValue({ id: "test-run" });
   });
 
-  it("legacy claim skips automatic reconciliation after current owner authorization", async () => {
+  it("legacy empty claim uses device owner scope without human authorization or reconciliation", async () => {
     expect((await claim(request({ workerId: worker.id }))).status).toBe(204);
-    expect(mocks.ownerAuthorization).toHaveBeenCalledWith(mocks.database, owner, "settings.secret.manage");
+    expect(mocks.ownerAuthorization).not.toHaveBeenCalled();
     expect(mocks.reconcile).not.toHaveBeenCalled();
-    expect(mocks.claim).toHaveBeenCalledWith(worker.id, worker.companyId, expect.any(String), undefined, owner);
+    expect(mocks.claim).toHaveBeenCalledWith(worker.id, worker.companyId, expect.any(String), undefined,
+      {principalId:owner.principalId,companyId:owner.companyId},worker);
   });
 
-  it("protocol 2 authorizes before reconciling and selecting the queue", async () => {
+  it("protocol 2 scopes queue selection and terminal reconciliation to the server-derived worker", async () => {
     expect((await claim(request({ workerId: worker.id, protocolVersion: 2 }))).status).toBe(204);
-    expect(mocks.ownerAuthorization).toHaveBeenCalledWith(mocks.database, owner, "settings.secret.manage");
-    expect(mocks.reconcile).toHaveBeenCalledOnce();
-    expect(mocks.claim).toHaveBeenCalledWith(worker.id, worker.companyId, expect.any(String), 2, owner);
-    expect(mocks.ownerAuthorization.mock.invocationCallOrder[0]).toBeLessThan(mocks.reconcile.mock.invocationCallOrder[0]);
-    expect(mocks.reconcile.mock.invocationCallOrder[0]).toBeLessThan(mocks.claim.mock.invocationCallOrder[0]);
+    expect(mocks.ownerAuthorization).not.toHaveBeenCalled();
+    expect(mocks.reconcile).toHaveBeenCalledWith(worker);
+    expect(mocks.claim).toHaveBeenCalledWith(worker.id, worker.companyId, expect.any(String), 2,
+      {principalId:owner.principalId,companyId:owner.companyId},worker);
   });
 
-  it("returns an empty queue for a current owner without probe permission", async () => {
-    mocks.ownerAuthorization.mockRejectedValue(
-      new WindowsServiceOwnerAuthorizationError("WORKER_DEVICE_UNAUTHORIZED", 403)
+  it("returns an empty queue when the original job login no longer permits a claim", async () => {
+    mocks.claim.mockRejectedValue(
+      new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403)
     );
 
     const response = await claim(request({ workerId: worker.id, protocolVersion: 2 }));
 
     expect(response.status).toBe(204);
     expect(await response.text()).toBe("");
-    expect(mocks.ownerAuthorization).toHaveBeenCalledWith(mocks.database, owner, "settings.secret.manage");
+    expect(mocks.ownerAuthorization).not.toHaveBeenCalled();
     expect(mocks.reconcile).not.toHaveBeenCalled();
-    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.claim).toHaveBeenCalledOnce();
   });
 
-  it("keeps owner-authority dependency failure retryable as 503", async () => {
-    mocks.ownerAuthorization.mockRejectedValue(
-      new WindowsServiceOwnerAuthorizationError("WORKER_DEVICE_AUTH_UNAVAILABLE", 503)
+  it("keeps original-login dependency failure retryable as 503", async () => {
+    mocks.claim.mockRejectedValue(
+      new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE", 503)
     );
 
     const response = await claim(request({ workerId: worker.id, protocolVersion: 2 }));
@@ -98,7 +98,7 @@ describe("purpose-scoped probe protocol dispatch", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "SECRET_PROBE_DEPENDENCY_UNAVAILABLE", retryable: true });
     expect(mocks.reconcile).not.toHaveBeenCalled();
-    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.claim).toHaveBeenCalledOnce();
   });
 
   it.each(["2", 1, null])("rejects noncanonical protocol %s before authority checks or writes", async protocolVersion => {

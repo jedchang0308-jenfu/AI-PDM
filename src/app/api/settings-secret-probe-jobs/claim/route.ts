@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { AsyncSettingsSecretRepository } from "@/lib/repositories/settings-secret-async-repository";
 import { authenticateWorkerService, rejectWorkerLabel, rejectWorkerCapability } from "@/lib/worker-service-auth";
-import { requireWindowsServiceOwnerAuthorization, WindowsServiceOwnerAuthorizationError } from "@/lib/windows-service-owner-authorization";
+import { PrincipalJobAuthorityError } from "@/lib/principal-job-authority";
+import { SettingsSecretProbeDeviceError } from "@/lib/settings-secret-probe-device";
 
 export const runtime = "nodejs";
 
@@ -20,14 +21,13 @@ export async function POST(request: Request) {
   const workerId = actor.id;
   if (!workerId) return NextResponse.json({ error: "WORKER_ID_REQUIRED" }, { status: 400 });
   if (body.protocolVersion !== undefined && body.protocolVersion !== 2) return NextResponse.json({error:"INVALID_PROBE_PROTOCOL"},{status:400});
-  if (!actor.owner) return new NextResponse(null, { status: 204 });
+  if (!actor.ownerPrincipalId || actor.companyParser) return new NextResponse(null, { status: 204 });
   try {
     const client = getAsyncDatabaseClient();
-    await requireWindowsServiceOwnerAuthorization(client, actor.owner, "settings.secret.manage");
-    if (body.protocolVersion === 2) await reconcilePendingSettingsSecretActivation();
     const repository = new AsyncSettingsSecretRepository(client);
     const job = await repository.claimProbeJob(workerId, actor.companyId, new Date().toISOString(),
-      body.protocolVersion, actor.owner);
+      body.protocolVersion, {principalId:actor.ownerPrincipalId,companyId:actor.companyId}, actor);
+    if (body.protocolVersion === 2) await reconcilePendingSettingsSecretActivation(actor);
     if (!job) return new NextResponse(null,{status:204});
     const reference = await repository.getReferenceById(job.secretReferenceId);
     if (!reference) return NextResponse.json({error:"SECRET_REFERENCE_NOT_FOUND"},{status:409});
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       protocolVersion:body.protocolVersion ?? 1,vaultProvider:reference.vaultProvider,
       version:reference.version,fingerprint:reference.fingerprint},{headers:{"cache-control":"private, no-store"}});
   } catch (error) {
-    if (error instanceof WindowsServiceOwnerAuthorizationError && error.code === "WORKER_DEVICE_UNAUTHORIZED" && error.status === 403) {
+    if ((error instanceof PrincipalJobAuthorityError || error instanceof SettingsSecretProbeDeviceError) && error.status === 403) {
       return new NextResponse(null, { status: 204 });
     }
     return NextResponse.json({error:"SECRET_PROBE_DEPENDENCY_UNAVAILABLE",retryable:true},
