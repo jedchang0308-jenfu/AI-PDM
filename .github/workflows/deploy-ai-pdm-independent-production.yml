@@ -331,7 +331,7 @@ jobs:
         run: node scripts/dev117-ai-pdm-continuous-release.mjs --stage finalize --capsule-ref "${{ needs.preflight.outputs.capsule_uri }}" --capsule-sha256 "${{ needs.preflight.outputs.capsule_sha256 }}"
 
   canonical-readback:
-    if: ${{ inputs.executionMode == 'canonical_readback' }}
+    if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}
     name: canonical-readback
     runs-on: ubuntu-latest
     environment: production
@@ -356,10 +356,11 @@ jobs:
           export_environment_variables: false
       - name: Read the current published canonical workbench
         env:
+          RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"
           GOOGLE_OAUTH_ACCESS_TOKEN: "${{ steps.verifier_auth.outputs.access_token }}"
           DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: "${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}"
           DEV012_AIPDM_FIREBASE_API_KEY: "${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}"
-        run: node scripts/dev117-canonical-readback.mjs --release-capsule-ref "${{ inputs.releaseCapsuleRef }}"
+        run: node scripts/dev117-canonical-readback.mjs --release-capsule-ref "$RELEASE_CAPSULE_REF"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

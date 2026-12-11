@@ -69,7 +69,7 @@ test('unprotected context and forbidden workflow/ref fail before provider access
 
 test('rejects foreign or nonexact capsule references and targets before provider access', async () => {
   const ref = fixture().input.capsuleRef
-  for (const value of [ref.replace('jenfu-platform-prod-aipdm-release', 'sibling'), ref.replace('release-intent.json', '../other.json'), ref + '&target=x']) assert.throws(() => canonicalReadbackBinding(value))
+  for (const value of [ref.replace('jenfu-platform-prod-aipdm-release', 'sibling'), ref.replace('release-intent.json', '../other.json'), ref + '&target=x', ref + '"$(echo injected)']) assert.throws(() => canonicalReadbackBinding(value))
   const f = fixture(); f.input.profile.target.serviceName = 'sibling'
   await assert.rejects(runCanonicalReadback(f.input)); assert.deepEqual(f.calls, [])
 })
@@ -112,7 +112,9 @@ test('readback workflow uses only the existing verifier and secrets, and cannot 
   const source = fs.readFileSync(new URL('../.github/workflows/deploy-ai-pdm-independent-production.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
   assert.equal(assertDev117WorkflowSource(source), true)
   for (const change of [source.replace("if: ${{ inputs.executionMode != 'canonical_readback' }}", "if: ${{ always() }}"),
-    source.replace("if: ${{ inputs.executionMode == 'canonical_readback' }}", "if: ${{ always() }}"),
+    source.replace("if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}", "if: ${{ inputs.executionMode == 'canonical_readback' }}"),
+    source.replace('--release-capsule-ref "$RELEASE_CAPSULE_REF"', '--release-capsule-ref "${{ inputs.releaseCapsuleRef }}"'),
+    source.replace('RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"', 'OTHER_REF: "${{ inputs.releaseCapsuleRef }}"'),
     source.replace('node scripts/dev117-canonical-readback.mjs --release-capsule-ref', 'node scripts/dev117-ai-pdm-continuous-release.mjs --stage activate --capsule-ref')]) assert.throws(() => assertDev117WorkflowSource(change))
 })
 

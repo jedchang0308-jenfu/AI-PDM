@@ -225,7 +225,8 @@ export function assertDev117WorkflowSource(source) {
   const readback = jobBlocks['canonical-readback'] ?? ''
   const readbackRuns = [...readback.matchAll(/^\s+(?:- )?run: (.+)$/gmu)].map(match => match[1])
   if (!jobBlocks.preflight.includes("if: ${{ inputs.executionMode != 'canonical_readback' }}") ||
-      !readback.includes("if: ${{ inputs.executionMode == 'canonical_readback' }}") ||
+      !readback.includes("if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}") ||
+      !readback.includes('RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"') ||
       !readback.includes('environment: production') || !readback.includes('timeout-minutes: 15') ||
       !readback.includes('permissions: { contents: read, pull-requests: read, checks: read, id-token: write }') ||
       (readback.match(/google-github-actions\/auth@v3/gu) ?? []).length !== 1 ||
@@ -236,7 +237,7 @@ export function assertDev117WorkflowSource(source) {
       !readback.includes('DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: "${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}"') ||
       !readback.includes('DEV012_AIPDM_FIREBASE_API_KEY: "${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}"') ||
       JSON.stringify(readbackRuns) !== JSON.stringify(['npm ci', 'node scripts/dev012-verify-official-source.mjs',
-        'node scripts/dev117-canonical-readback.mjs --release-capsule-ref "${{ inputs.releaseCapsuleRef }}"'])) {
+        'node scripts/dev117-canonical-readback.mjs --release-capsule-ref "$RELEASE_CAPSULE_REF"'])) {
     fail('WORKFLOW_CANONICAL_READBACK_BOUNDARY_DRIFT', 'Readback must reuse verifier and protected smoke identity without release stages')
   }
   const migrationBinding = 'AIPDM_MIGRATION_EXECUTION_READ_TOKEN: "${{ steps.migration_execution_read_auth.outputs.access_token }}"'
