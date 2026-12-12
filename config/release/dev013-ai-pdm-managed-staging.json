@@ -1,20 +1,20 @@
 {
   "schemaVersion": "jenfu.dev013.ai-pdm-managed-staging-release.v2",
   "profileVersion": "OWNER_NATIVE_SHARED_STAGING_V2",
-  "contractSha256": "b8f0585258c3342c646d3ca9bc2720fce006ae6fb9294a78699da006d990ec01",
   "application": {
     "id": "ai-pdm",
     "repository": "jedchang0308-jenfu/AI-PDM",
     "allowedBranches": [
       "codex/dev-013-ai-pdm",
-      "main"
+      "main",
+      "codex/erp-hcm-nonprod-20261209"
     ]
   },
   "authorities": {
     "platformManifestPath": "../Jenfu-Platform/config/dev-013/l3-managed-staging.json",
     "platformManifestSha256": "bc51a29b28a34a6316f41e3a2cfb0bc399c07befc8fc61334014f24627bae30d",
-    "handoffContractLockPath": "contracts/jenfu-sso-handoff/v1/contract-lock.json",
-    "handoffContractSha256": "e6307a6a1ab9ddfc15f918992d640b625fcd70a688c52e8ce712489d9ff86483"
+    "handoffContractLockPath": "contracts/jenfu-sso-handoff/v2/contract-lock.json",
+    "handoffContractSha256": "816cf07ac0b29d6f340289fc5e38ff765f40d323a62c6fd4d1b3f7402227cf6e"
   },
   "target": {
     "environment": "staging",
@@ -216,5 +216,6 @@
       "ai-pdm-prod",
       "dev007-rd-portal"
     ]
-  }
+  },
+  "contractSha256": "43590ee13f19c2c87eaa8b02e9a352c434322f1d57ca5d2d0699eba0d6e9dca6"
 }
