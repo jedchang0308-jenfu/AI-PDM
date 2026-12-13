@@ -2,6 +2,74 @@
 
 2026-12-11 定案。適用 AI-PDM 的互動操作與使用者發起的 Windows 背景工作。PR #669 已交付 PDM 正式端；跨系統普通改權、效能量測與正式設定探測各依下列證據追蹤。
 
+<a id="workbench-and-worker-health"></a>
+
+## DEV-121 · 工作台首次操作與背景工作（2026-12-13）
+
+**P1 · AIPDM/DEV-121**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+
+**已有成果。** 沿用下方[正式發布與領件紀錄](#performance-handoff)。12/11 改版後十分鐘的帳號／授權查詢 0／0 次只證明該窗口。16.24 秒的原始個案止於帳號 API，無法代表工作台就緒。Platform 已交付單一目標 SSO。下一步從目前版本量測完整工作台與非空工作，將登入和 Windows 流量分開歸因。
+
+### 修改範圍
+
+1. 從 `ai-pdm` 入口及有權的工作台深連結經 SSO 返回。以 [權限快照](../../src/lib/principal-session-permission-snapshot.ts) 在同一交易寫入 Session、身分、權限、來源版本。[/me 與頁面共用的權限投影](../../src/components/pdm-permission-provider.tsx)沿用原登入，切換頁面及續期不重算。身分確認後並行載入目前工作台必要資料，未開啟的預覽與其他模組延後。切換帳號、撤銷及登出清除舊畫面投影，後端仍逐次檢查實際公司、專案、資源與動作。
+2. 將裝置報到、空領取、非空領取、取檔、提交分段計數。個人及公司裝置報到、空領取只查登錄、裝置狀態及有效執行個體，人的帳號／授權重查為 0。閒置時合併重複請求，保留必要心跳與租約。非空工作只沿工作綁定的發起者 Session 和快照，裝置擁有者不能取代發起者。比較降頻前後的入列到領取及完工時間，避免延長派工等待。
+3. 普通改權沿本文件既有 v2 例外。先核實 OrgMaster 發送、Platform 轉送／讀回、PDM 接收三方版本。三方通過後驗登入 A 保留原權、登入 B 取得新權。v1 仍是撤銷。明確終止、停用、登出及 Session 到期後，舊工作再取檔及提交均拒絕。連線暫時失敗保留登入並提示重試，不能在權限未確認時交付檔案。
+4. 本輪不改共用派工、v3 金鑰或重啟延後的正式設定探測。既有 114／115 成對與缺件拒絕須保留。發布工具精簡沿 DEV-117，保留 `db/postgres` 原路徑、配對核對與相容復原。舊發送端及恢復版本仍依賴 v1 時保留必要相容性，真正的 v1 撤銷不可移除。
+
+### 可重現驗收
+
+- 從 `src/lib/principal-session-permission-snapshot.test.ts`、`src/components/pdm-permission-provider.test.tsx` 與 `npm run qc:dev-121:first-login-postgres` 開始。再以隔離原生三站候選、兩個範圍不同的帳號及已登錄裝置跑[換碼拒絕矩陣](#shared-target-sso)。從登入至 `/api/auth/me` 200 再至工作台能開啟有權資料，查無權專案須拒絕。分測重開、跨站、Google、切頁、短暫斷線及換人。
+- 預覽、辨識、組立各驗空領取及真實隔離工作。併發分頁與裝置閒置時無重複重算。解除裝置連結、工作逾期、撤銷與提交競態不能越權或重複完成。逐工作記匿名關聯、候領、完工、失敗與 SQL 數量。正式流量無工作時列缺樣，禁止把空領取的 API 耗時當成完工時間。
+- 以主控 p50／p95 目標驗重開 1／2 秒、跨站 1.5／3 秒、切頁 300／800 ms。另交同窗裝置數、非空工作量、查詢與 503，供 Platform 對照 CPU。正式接收器、三方普通發布及效能三項獨立判定。
+
+### 2026-12-13 本站候選與證據
+
+[草稿 PR #673](https://github.com/jedchang0308-jenfu/AI-PDM/pull/673) 以 `10b691f2a` 為基底。初版 `c255a777c`，修正個人工作權限、側欄與量測入口後為 `34a645ecb`，耐久監測修正為 `381dbe512`。見[逐筆與分組數據](../qa/DEV-121-workbench-worker-health-2026-12-13.json)。只使用本站獨立合成資料，未操作正式設定探測、部署、流量、IAM、共用資料或雲端 migration。
+
+**成效與限制。** 快照讀取和報到查詢下降。工作台開明細的三種旅程都還有超標樣本。無法據此判定全程達標或推算正式共用資料庫 CPU。時長用毫秒，以成功樣本排序取最接近的上順位，少於 20 筆列原值。Windows、PostgreSQL 18.4、Edge 158 無視窗、Next dev webpack，六站同機負載會變動。使用 DEV-121 同庫合成備份 `5bd98447…ff9e`，1 個 PDM 帳號與 1 個有權料號。現有 Platform 合成登入經原生 SSO，未走真人 Google。
+
+| 各段獨立量測 | 基底 | 候選 |
+|---|---|---|
+| PG 登入簽發，兩邊各 24 次 | p50／p95 2322.131／2958.047 | 1515.610／2011.729 |
+| PG 快照，兩邊各 100 次 | 3.490／4.106 | 2.197／2.590 |
+| 個人裝置空報到，各 20 次 | 10.297／12.164，每次 7 SQL | 7.382／9.509，每次 3 SQL |
+| 公司裝置空報到，各 20 次 | 9.055／12.529，每次 7 SQL | 6.235／7.860，每次 3 SQL |
+| SSO 按鈕至明細可用 | 100142，另 15007、15013 逾時，失敗 2/3 | 17416、8476、6907，失敗 0/3 |
+| 有效登入重開至明細 | 24273，前一步失敗 2 筆未執行 | 4353、2946、3241，失敗 0/3 |
+| 編號搜尋切回料號並開明細 | 3951，前一步失敗 2 筆未執行 | 1858、525、593，失敗 0/3 |
+
+- 前四列無失敗。基底首次冷啟另有一次登入方式載入逾時。基底包含登入按鈕準備時間且暖樣本上限 15 秒，候選先等按鈕顯示、暖樣本上限 60 秒。兩者都混有首次路由編譯，不計全程改善百分比。候選 9 段無 503，重開及切頁未查上游授權。切頁畫面出現為 366、290、320，實際點擊並讀回主明細才是表中終點。候選未另發初始權限或系列選單請求，補充明細另計。最後一輪斷線、恢復及跨分頁登出成功，3 秒無新 API，期間完成先前的 1 件讀取。
+- 入口經 `/login?returnTo=%2Fparts`，通過 `/api/auth/me` 的登入與權限確認後才掛載受保護區域。點擊 A0121-P01 至附件區出現。列表保留 30 秒顯示快取，授權與工作命令每次仍由後端核對。舊端無 shell 時保留權限 API，相同來源分頁只傳登入摘要。背景讀取或網路錯誤不會重送寫入。
+- 成長測試使用同一使用者和同一份有效權限。PDM Session 歷史 80→800 和本地帳號 1→5 分開還原，逐次在可序列化交易的儲存點內以 runtime 角色簽發並讀回比對後回滾。三組各 20/20。基準 p50／p95 1101.350／2205.997，歷史 800.380／1213.228，帳號 1507.857／2068.060。先前同機另有測試時，69→690 的 p95 為 1965.750→2199.557（+11.9%），未穩定達標。另一次帳號組與本站 A/B 寫入重疊，8 成功、12 筆序列化衝突，已加入獨占前檢與首敗回滾。以上只驗 PDM 表與簽發，跨站歷史版本、真實使用者規模與 10 人同時登入仍需主控協調。
+- 兩類裝置各測三種空領取，每種各 2 次。報到、空領取與本輪非空預覽／辨識未觀察到直接上游人員授權 SQL。SQL 含交易控制。個人裝置的合成原檔 8192 bytes，預覽候領／完成 41.926／193.652，辨識 2147.559／2249.650（含 2050 等待）。兩筆成功且原檔相符。原登入登出後另兩筆都拒絕領件，撤銷裝置後兩站報到均拒絕。個別資源拒絕維持 403，暫時故障保持可重試。基底預覽 61.320／245.173，辨識基底在預定時間前詢問而失敗，不能比較。使用實際佇列、租約及檔案流程，回傳合成 PNG 和檔名讀取器結果。未改服務報到間隔，未量實機輪詢相位或原生 CAD。
+- 組立以既有 DEV-129 可拋 PG、合成 ZIP 與模擬帳號及裝置准入跑兩位發起者。共用站正常候領／完成 9.196／41.561，暫停、拒絕舊租約並重領為 8.418／65.951，起點在 finalize 回傳，含個人裝置拒絕。組立授權模擬不能外推為原生身分驗收。
+- 原 #669 的三站換碼拒絕矩陣沿用下節相同條件的結果。PDM 端 v2 預備、發布、取消、重放與 v1 真撤銷分開。本站可拋本機管理員改權 A 保留原權、B 取得新權。獨立合成 A 登出後帳號與權限各 401、工作 403，B 三項均 200。三方普通改權以主控同庫聯測為準，舊版 v1 相容與真正撤銷保留。未重做正式探測。
+- 擴大測試首輪工作台失敗 32 項，恢復先前延後載入、過期清單與分批預覽行為後，22 檔 234 項通過。組立 11 通過、6 個需要額外素材或情境未跑。修正兩個舊 BOM 畫面定位。首輪 CI 在個人裝置資源拒絕 3 項失敗，縮小結案條件後相關 45 項通過。DB boundary、114／115 成對與缺件拒絕 3 項、DEV-021 本機身份 9 項、首次登入 10 項、快照 11 項與原登入工作 17 項各有隔離證據。首輪跨分頁測試把登出連結當按鈕導致逾時，修正後已驗帳號失效及資料列消失。
+- 本機變更切片 120/120、`npm run typecheck:app`、單工 `npm run build:isolated` 146/146，產物、主資料庫不變與清理檢查通過。程式版 `34a645ecb` 的 [DEV-012 與 Production Slice QC](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/49120257247) 皆成功。後續提交以草稿 PR 對應版本的檢查為準。
+
+**重現與耐久。** 從本站獨立樹執行，Node 24、PostgreSQL 18、無視窗 Edge。環境變數 `DEV121_SYNTHETIC_FIXTURE` 指向持有同一雜湊的既有合成 `output/qa/dev121-shared-target`，不得指向正式資料。主控匯入 [consumer](../../scripts/qc-dev121-session-consumer.mjs) 的 `openPdmConsumer({port,database,pgdir,identity})`，在專用進程使用自有 loopback PG。交入實際換碼 handoff，依序執行 `login(handoff)`、`snapshot()`、`api()`、`evaluate(ops)`、`job(ops)`，結束呼叫 `close()`。命令均以工作樹根為 cwd。
+
+```powershell
+node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-session-loader.mjs $env:DEV121_CONSUMER_ENTRY
+node scripts/qc-dev121-session-soak.mjs --smoke
+```
+
+上方兩行為獨立入口。`DEV121_CONSUMER_ENTRY` 是主控本機測試模組絕對路徑。本站 72 小時測試使用同一短測程式並固定原始碼，不與下方手動測試同時啟動。短測從 Git 固定副本建立可拋 PG、broker 和 Next，各 1 個。首輪缺 Node 計量，修正後 `381dbe512` 完成 76.155 秒，3 段操作、斷線恢復、跨分頁登出與埠釋放成功。真實耐久入口 `node scripts/qc-dev121-session-soak.mjs --72h`，每兩分鐘最多一輪，含 60 秒閒置，按 PID 每 15 秒留 RSS、heap、CPU 累計與池使用、等待。監控記錄於 `output/health121/72h-<commit前12碼>/status.jsonl`，`owner.json` 標示逐筆紀錄和到期時間。到期停止專用進程，或在該收據目錄建立 `stop` 檔要求停止。實際運行時依監測時序比對相同負載和暖機後回落，不能用短測推估。本站啟動申請因先前暫緩指示被自動核准審查拒絕，尚未啟動 72 小時。
+
+手動分段量測需全新工作樹的 `.tmp/dev121-shared-target` 尚不存在，`PDM_DATA_DIR` 與 `PDM_REPOSITORY_DIR` 指到該工作樹的專用暫存目錄。先執行 `node scripts/qc-dev121-session-fixture.mjs init`，再由獨立終端執行 `node scripts/qc-dev121-session-fixture.mjs broker`。核對 `broker/binding.json` 就緒後關閉 broker 再逐一執行以下量測。禁止對非本站建立的資料庫執行。原生簽發使用合成換碼輸入，成長與工作使用相同入口的獨立選項。
+
+```powershell
+$driver = @('--experimental-transform-types','--experimental-loader','./scripts/qc-dev121-session-loader.mjs','scripts/qc-dev121-session-postgres.mjs')
+node @driver
+node @driver --growth --login
+node @driver --jobs
+$env:DEV121_MEASURE_ASSEMBLY = '1'
+node scripts/qc-dev129-assembly-postgres.mjs
+```
+
+手動 broker 的停止路徑為本站 21322 的 `/__fixture/stop`，PG 停止前核對 `owner.json` 的 root、pgdir、port 和實際 PID。所有分段紀錄置於 `output/health121`，只保留匿名指標。原測試不變的 #669 歷史證據仍只涵蓋原窗口。
+
 <a id="shared-target-sso"></a>
 
 ## DEV-121 · Platform 單一目標 SSO 的 AI-PDM 驗收（2026-12-11）

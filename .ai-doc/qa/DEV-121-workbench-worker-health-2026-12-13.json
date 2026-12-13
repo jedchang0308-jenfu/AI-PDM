@@ -1,0 +1,1129 @@
+{
+  "date": "2026-12-13",
+  "environment": "Windows, PostgreSQL 18.4, Next dev webpack, headless Edge 158, synthetic existing broker login, one part, no Google round trip",
+  "fixtureSha256": "5bd98447afa7fea7f68fa380cf85fb702c8091e676c6a0fe1773b1f6b7d8ff9e",
+  "base": "10b691f2a1207771265a8bbe642b84bfe1a1dee9",
+  "firstCandidate": "c255a777c4bca565481b4ba76dc246eb91047f11",
+  "application": "34a645ecbf490f767e9037b1273bc28d7368b0cf",
+  "monitor": "381dbe512bf456d3e40f24f623f171551592b3ea",
+  "units": "ms; nearest rank among successes, p95 if n>=20; SQL counts include transaction control, upstream counts direct upstream queries only",
+  "pg": {
+    "before": [
+      {
+        "name": "snapshot",
+        "start": 1797169073346,
+        "count": 100,
+        "failed": 0,
+        "p50": 3.49,
+        "p95": 4.106
+      },
+      {
+        "name": "issue",
+        "start": 1797169073707,
+        "count": 24,
+        "failed": 0,
+        "p50": 2322.131,
+        "p95": 2958.047
+      }
+    ],
+    "after": [
+      {
+        "name": "snapshot",
+        "start": 1797169877411,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.197,
+        "p95": 2.59
+      },
+      {
+        "name": "issue",
+        "start": 1797169877627,
+        "count": 24,
+        "failed": 0,
+        "p50": 1515.61,
+        "p95": 2011.729
+      }
+    ],
+    "growthWithOtherTests": [
+      {
+        "name": "base",
+        "sessions": 69,
+        "accounts": 1
+      },
+      {
+        "name": "base",
+        "start": 1797170515306,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.972,
+        "p95": 3.369
+      },
+      {
+        "name": "issue-base",
+        "start": 1797170515609,
+        "count": 20,
+        "failed": 0,
+        "p50": 1788.423,
+        "p95": 1965.75
+      },
+      {
+        "name": "history-x10",
+        "sessions": 690,
+        "accounts": 1
+      },
+      {
+        "name": "history-x10",
+        "start": 1797170551749,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.666,
+        "p95": 3.372
+      },
+      {
+        "name": "issue-history-x10",
+        "start": 1797170552024,
+        "count": 20,
+        "failed": 0,
+        "p50": 1831.126,
+        "p95": 2199.557
+      },
+      {
+        "name": "accounts-x5",
+        "sessions": 69,
+        "accounts": 5
+      },
+      {
+        "name": "accounts-x5",
+        "start": 1797170589114,
+        "count": 100,
+        "failed": 0,
+        "p50": 1.888,
+        "p95": 2.44
+      },
+      {
+        "name": "issue-accounts-x5",
+        "start": 1797170589308,
+        "count": 20,
+        "failed": 0,
+        "p50": 1388.921,
+        "p95": 1870.218
+      }
+    ],
+    "invalidatedBySimultaneousWriter": [
+      {
+        "name": "base",
+        "sessions": 76,
+        "accounts": 1
+      },
+      {
+        "name": "base",
+        "start": 1797170973310,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.708,
+        "p95": 3.144
+      },
+      {
+        "name": "issue-base",
+        "start": 1797170973583,
+        "count": 20,
+        "failed": 0,
+        "p50": 1881.443,
+        "p95": 2197.26
+      },
+      {
+        "name": "history-x10",
+        "sessions": 760,
+        "accounts": 1
+      },
+      {
+        "name": "history-x10",
+        "start": 1797171011077,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.578,
+        "p95": 2.754
+      },
+      {
+        "name": "issue-history-x10",
+        "start": 1797171011340,
+        "count": 20,
+        "failed": 0,
+        "p50": 1525.42,
+        "p95": 1798.304
+      },
+      {
+        "name": "accounts-x5",
+        "sessions": 76,
+        "accounts": 5
+      },
+      {
+        "name": "accounts-x5",
+        "start": 1797171043021,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.155,
+        "p95": 2.555
+      },
+      {
+        "name": "issue-accounts-x5",
+        "start": 1797171043233,
+        "count": 20,
+        "failed": 12,
+        "p50": 1481.342,
+        "p95": null
+      }
+    ],
+    "exclusive": [
+      {
+        "name": "base",
+        "sessions": 80,
+        "accounts": 1
+      },
+      {
+        "name": "base",
+        "start": 1797171227068,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.762,
+        "p95": 4.043
+      },
+      {
+        "name": "issue-base",
+        "start": 1797171227355,
+        "count": 20,
+        "failed": 0,
+        "p50": 1101.35,
+        "p95": 2205.997
+      },
+      {
+        "name": "history-x10",
+        "sessions": 800,
+        "accounts": 1
+      },
+      {
+        "name": "history-x10",
+        "start": 1797171253847,
+        "count": 100,
+        "failed": 0,
+        "p50": 1.277,
+        "p95": 2.103
+      },
+      {
+        "name": "issue-history-x10",
+        "start": 1797171253986,
+        "count": 20,
+        "failed": 0,
+        "p50": 800.38,
+        "p95": 1213.228
+      },
+      {
+        "name": "accounts-x5",
+        "sessions": 80,
+        "accounts": 5
+      },
+      {
+        "name": "accounts-x5",
+        "start": 1797171271118,
+        "count": 100,
+        "failed": 0,
+        "p50": 2.061,
+        "p95": 2.469
+      },
+      {
+        "name": "issue-accounts-x5",
+        "start": 1797171271325,
+        "count": 20,
+        "failed": 0,
+        "p50": 1507.857,
+        "p95": 2068.06
+      }
+    ]
+  },
+  "worker": {
+    "sample": "[ms, SQL]",
+    "stages": [
+      "enqueue",
+      "report",
+      "claim",
+      "heartbeat",
+      "read",
+      "complete"
+    ],
+    "before": [
+      {
+        "kind": "report",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [221.392,7],
+          [10.451,7],
+          [11.063,7],
+          [10.408,7],
+          [10.219,7],
+          [10.658,7],
+          [11.369,7],
+          [12.164,7],
+          [10.297,7],
+          [10.203,7],
+          [9.263,7],
+          [11.116,7],
+          [9.145,7],
+          [8.673,7],
+          [11.122,7],
+          [9.225,7],
+          [10.021,7],
+          [8.78,7],
+          [9.942,7],
+          [10.394,7]
+        ],
+        "upstream": 0,
+        "p50": 10.297,
+        "p95": 12.164
+      },
+      {
+        "kind": "preview",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [138.247,7],
+          [14.689,6]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "recognition",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [9.645,4],
+          [4.437,4]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "assembly",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [18.296,4],
+          [3.988,4]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "report",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [10.228,7],
+          [7.872,7],
+          [9.104,7],
+          [9.008,7],
+          [11.035,7],
+          [8.143,7],
+          [8.412,7],
+          [9.055,7],
+          [8.763,7],
+          [8.548,7],
+          [8.306,7],
+          [8.745,7],
+          [10.119,7],
+          [11.071,7],
+          [9.024,7],
+          [10.612,7],
+          [12.529,7],
+          [10.685,7],
+          [14.372,7],
+          [10.939,7]
+        ],
+        "upstream": 0,
+        "p50": 9.055,
+        "p95": 12.529
+      },
+      {
+        "kind": "preview",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [23.625,7],
+          [13.222,7]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "recognition",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [7.596,5],
+          [5.906,5]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "assembly",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [8.145,5],
+          [7.161,5]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "preview",
+        "id": "8e5a0dc9",
+        "picked": 61.32,
+        "completed": 245.173,
+        "upstream": 0,
+        "stages": [
+          [117.897,7],
+          [12.797,7],
+          [48.493,11],
+          [36.458,12],
+          [34.248,14],
+          [112.994,29]
+        ]
+      }
+    ],
+    "after": [
+      {
+        "kind": "report",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [143.894,3],
+          [6.772,3],
+          [6.28,3],
+          [7.52,3],
+          [7.798,3],
+          [7.235,3],
+          [7.671,3],
+          [6.534,3],
+          [7.878,3],
+          [9.509,3],
+          [7.453,3],
+          [8.137,3],
+          [8.191,3],
+          [6.81,3],
+          [7.238,3],
+          [7.497,3],
+          [6.923,3],
+          [6.501,3],
+          [6.159,3],
+          [7.382,3]
+        ],
+        "upstream": 0,
+        "p50": 7.382,
+        "p95": 9.509
+      },
+      {
+        "kind": "preview",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [98.002,7],
+          [8.198,6]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "recognition",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [5.378,4],
+          [3.681,4]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "assembly",
+        "shared": false,
+        "empty": true,
+        "samples": [
+          [18.045,4],
+          [4.335,4]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "report",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [7.86,3],
+          [5.347,3],
+          [5.818,3],
+          [6.235,3],
+          [6.289,3],
+          [6.326,3],
+          [5.494,3],
+          [6.816,3],
+          [6.031,3],
+          [5.902,3],
+          [5.452,3],
+          [6.179,3],
+          [6.239,3],
+          [5.949,3],
+          [5.948,3],
+          [6.683,3],
+          [7.395,3],
+          [8.281,3],
+          [6.861,3],
+          [6.425,3]
+        ],
+        "upstream": 0,
+        "p50": 6.235,
+        "p95": 7.86
+      },
+      {
+        "kind": "preview",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [13.902,7],
+          [13.02,7]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "recognition",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [7.041,5],
+          [6.126,5]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "assembly",
+        "shared": true,
+        "empty": true,
+        "samples": [
+          [5.862,5],
+          [5.2,5]
+        ],
+        "upstream": 0
+      },
+      {
+        "kind": "preview",
+        "id": "4eef5788",
+        "picked": 41.926,
+        "completed": 193.652,
+        "upstream": 0,
+        "stages": [
+          [42.994,7],
+          [7.61,3],
+          [34.283,11],
+          [21.331,12],
+          [25.624,14],
+          [104.641,29]
+        ]
+      },
+      {
+        "kind": "recognition",
+        "id": "4064b72d",
+        "picked": 2147.559,
+        "completed": 2249.65,
+        "upstream": 0,
+        "stages": [
+          [74.254,11],
+          [47.645,3],
+          [47.277,11],
+          [8.207,6],
+          [27.674,14],
+          [66.069,26]
+        ]
+      },
+      {
+        "kind": "preview",
+        "revoked": true,
+        "ms": 19.255,
+        "sql": 11,
+        "status": "failed",
+        "error_code": "PRINCIPAL_JOB_INITIATOR_REVOKED"
+      },
+      {
+        "kind": "recognition",
+        "revoked": true,
+        "ms": 8.641,
+        "sql": 7,
+        "status": "extraction_failed",
+        "error_code": "RECOGNITION_INITIATOR_RETRY_REQUIRED"
+      }
+    ],
+    "assemblyNote": "PG fixture with stubbed admission and device. Claim interval includes personal denial. Final stage includes pause/lease recovery for paused=true.",
+    "assembly": [
+      {
+        "kind": "assembly",
+        "paused": true,
+        "picked": 12.732,
+        "received": 25.847,
+        "completed": 69.256,
+        "sql": [14,12,63]
+      },
+      {
+        "kind": "assembly",
+        "paused": false,
+        "picked": 9.74,
+        "received": 22.068,
+        "completed": 49.735,
+        "sql": [14,12,39]
+      },
+      {
+        "kind": "assembly",
+        "paused": true,
+        "picked": 8.418,
+        "received": 20.971,
+        "completed": 65.951,
+        "sql": [14,12,63]
+      },
+      {
+        "kind": "assembly",
+        "paused": false,
+        "picked": 9.196,
+        "received": 18.24,
+        "completed": 41.561,
+        "sql": [14,12,39]
+      }
+    ]
+  },
+  "ui": {
+    "response": "[step,HTTP status,ms since navigation/action start]",
+    "baseline": [
+      {
+        "at": "2026-12-13T13:41:30.673Z",
+        "index": 0,
+        "journey": "sso",
+        "responses": [
+          ["other",200,13552],
+          ["start",303,17490],
+          ["authorize",303,19910],
+          ["callback",303,27062],
+          ["me",200,53022],
+          ["other",200,68018],
+          ["series",200,68469],
+          ["other",200,68704],
+          ["permissions",200,69006],
+          ["list",200,69174],
+          ["other",200,83810],
+          ["detail",200,99804]
+        ],
+        "visible": 69524,
+        "action": 100142,
+        "ok": true
+      },
+      {
+        "at": "2026-12-13T13:41:54.948Z",
+        "index": 0,
+        "journey": "reopen",
+        "responses": [
+          ["other",200,18894],
+          ["me",200,22797],
+          ["permissions",200,22798],
+          ["other",200,23341],
+          ["series",200,23449],
+          ["list",200,23704],
+          ["other",200,23775],
+          ["detail",200,24222]
+        ],
+        "visible": 23775,
+        "action": 24273,
+        "ok": true
+      },
+      {
+        "at": "2026-12-13T13:42:02.439Z",
+        "index": 0,
+        "journey": "switch",
+        "responses": [
+          ["list",200,2596],
+          ["detail",200,3696]
+        ],
+        "visible": 1079,
+        "action": 3951,
+        "ok": true
+      },
+      {
+        "at": "2026-12-13T13:42:20.076Z",
+        "index": 1,
+        "journey": "sso",
+        "responses": [
+          ["other",200,13797]
+        ],
+        "ok": false,
+        "failure": "TimeoutError",
+        "elapsed": 15007
+      },
+      {
+        "at": "2026-12-13T13:42:41.749Z",
+        "index": 2,
+        "journey": "sso",
+        "responses": [
+          ["other",200,6384],
+          ["start",303,7481],
+          ["authorize",303,9000]
+        ],
+        "ok": false,
+        "failure": "TimeoutError",
+        "elapsed": 15013
+      }
+    ],
+    "first": [
+      {
+        "at": "2026-12-13T14:05:46.424Z",
+        "index": 0,
+        "journey": "sso",
+        "responses": [
+          ["start",303,2450],
+          ["authorize",303,3607],
+          ["callback",303,8246],
+          ["me",200,13731],
+          ["other",200,17493],
+          ["other",200,17889],
+          ["other",200,17943],
+          ["list",200,18041],
+          ["detail",200,23789]
+        ],
+        "visible": 18296,
+        "action": 23893,
+        "ok": true,
+        "sql": 49,
+        "upstream": 3,
+        "registry": 5
+      },
+      {
+        "at": "2026-12-13T14:05:49.644Z",
+        "index": 0,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,2160],
+          ["other",200,2327],
+          ["other",200,2554],
+          ["other",200,2690],
+          ["list",200,2744],
+          ["detail",200,3155]
+        ],
+        "visible": 2968,
+        "action": 3216,
+        "ok": true,
+        "sql": 53,
+        "upstream": 0,
+        "registry": 6
+      },
+      {
+        "at": "2026-12-13T14:05:53.408Z",
+        "index": 0,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,1196]
+        ],
+        "visible": 302,
+        "action": 1274,
+        "ok": true,
+        "sql": 17,
+        "upstream": 0,
+        "registry": 2
+      },
+      {
+        "at": "2026-12-13T14:06:02.729Z",
+        "index": 1,
+        "journey": "sso",
+        "responses": [
+          ["start",303,166],
+          ["authorize",303,1133],
+          ["callback",303,3568],
+          ["me",200,4960],
+          ["other",200,5108],
+          ["other",200,5164],
+          ["other",200,5185],
+          ["list",200,5414],
+          ["detail",200,6101],
+          ["detail",200,6217]
+        ],
+        "visible": 5840,
+        "action": 6288,
+        "ok": true,
+        "sql": 75,
+        "upstream": 3,
+        "registry": 7
+      },
+      {
+        "at": "2026-12-13T14:06:06.024Z",
+        "index": 1,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,2239],
+          ["other",200,2401],
+          ["other",200,2478],
+          ["other",200,2504],
+          ["list",200,2607],
+          ["detail",200,3260]
+        ],
+        "visible": 3065,
+        "action": 3290,
+        "ok": true,
+        "sql": 33,
+        "upstream": 0,
+        "registry": 4
+      },
+      {
+        "at": "2026-12-13T14:06:06.940Z",
+        "index": 1,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,455]
+        ],
+        "visible": 274,
+        "action": 482,
+        "ok": true,
+        "sql": 10,
+        "upstream": 0,
+        "registry": 1
+      },
+      {
+        "at": "2026-12-13T14:06:18.054Z",
+        "index": 2,
+        "journey": "sso",
+        "responses": [
+          ["start",303,91],
+          ["authorize",303,1159],
+          ["callback",303,4121],
+          ["me",200,6103],
+          ["other",200,6271],
+          ["other",200,6486],
+          ["other",200,6498],
+          ["list",200,6643],
+          ["detail",200,7161],
+          ["detail",200,7419]
+        ],
+        "visible": 6966,
+        "action": 7939,
+        "ok": true,
+        "sql": 65,
+        "upstream": 3,
+        "registry": 6
+      },
+      {
+        "at": "2026-12-13T14:06:23.919Z",
+        "index": 2,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,4612],
+          ["other",200,4763],
+          ["other",200,4900],
+          ["other",200,5077],
+          ["list",200,5152],
+          ["detail",200,5713]
+        ],
+        "visible": 5467,
+        "action": 5859,
+        "ok": true,
+        "sql": 46,
+        "upstream": 0,
+        "registry": 5
+      },
+      {
+        "at": "2026-12-13T14:06:25.478Z",
+        "index": 2,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,531]
+        ],
+        "visible": 279,
+        "action": 621,
+        "ok": true,
+        "sql": 14,
+        "upstream": 0,
+        "registry": 2
+      },
+      {
+        "at": "2026-12-13T14:06:28.489Z",
+        "index": 2,
+        "idleRequests": 1,
+        "sql": 12,
+        "upstream": 0,
+        "registry": 0
+      },
+      {
+        "at": "2026-12-13T14:06:28.586Z",
+        "index": 2,
+        "recovered": true
+      }
+    ],
+    "candidate": [
+      {
+        "at": "2026-12-13T14:08:04.410Z",
+        "index": 0,
+        "journey": "sso",
+        "responses": [
+          ["start",303,1502],
+          ["authorize",303,2384],
+          ["callback",303,5952],
+          ["me",200,9984],
+          ["other",200,14532],
+          ["other",200,14579],
+          ["list",200,14594],
+          ["detail",200,17021],
+          ["detail",200,17242]
+        ],
+        "visible": 14887,
+        "action": 17416,
+        "ok": true,
+        "sql": 65,
+        "upstream": 3,
+        "registry": 6
+      },
+      {
+        "at": "2026-12-13T14:08:08.769Z",
+        "index": 0,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,2807],
+          ["other",200,3341],
+          ["other",200,3611],
+          ["list",200,3670],
+          ["detail",200,4321]
+        ],
+        "visible": 4125,
+        "action": 4353,
+        "ok": true,
+        "sql": 33,
+        "upstream": 0,
+        "registry": 4
+      },
+      {
+        "at": "2026-12-13T14:08:13.108Z",
+        "index": 0,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,1377],
+          ["detail",200,1510]
+        ],
+        "visible": 366,
+        "action": 1858,
+        "ok": true,
+        "sql": 26,
+        "upstream": 0,
+        "registry": 2
+      },
+      {
+        "at": "2026-12-13T14:08:24.790Z",
+        "index": 1,
+        "journey": "sso",
+        "responses": [
+          ["start",303,148],
+          ["authorize",303,1150],
+          ["callback",303,4644],
+          ["me",200,6711],
+          ["other",200,7055],
+          ["other",200,7443],
+          ["list",200,7518],
+          ["detail",200,8208],
+          ["detail",200,8370]
+        ],
+        "visible": 8009,
+        "action": 8476,
+        "ok": true,
+        "sql": 65,
+        "upstream": 3,
+        "registry": 6
+      },
+      {
+        "at": "2026-12-13T14:08:27.740Z",
+        "index": 1,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,2258],
+          ["other",200,2415],
+          ["other",200,2484],
+          ["list",200,2559],
+          ["detail",200,2867]
+        ],
+        "visible": 2664,
+        "action": 2946,
+        "ok": true,
+        "sql": 39,
+        "upstream": 0,
+        "registry": 5
+      },
+      {
+        "at": "2026-12-13T14:08:28.601Z",
+        "index": 1,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,448]
+        ],
+        "visible": 290,
+        "action": 525,
+        "ok": true,
+        "sql": 23,
+        "upstream": 0,
+        "registry": 2
+      },
+      {
+        "at": "2026-12-13T14:08:38.361Z",
+        "index": 2,
+        "journey": "sso",
+        "responses": [
+          ["start",303,122],
+          ["authorize",303,1138],
+          ["callback",303,4071],
+          ["me",200,5636],
+          ["other",200,5818],
+          ["other",200,5857],
+          ["list",200,6039],
+          ["detail",200,6726],
+          ["detail",200,6838]
+        ],
+        "visible": 6462,
+        "action": 6907,
+        "ok": true,
+        "sql": 75,
+        "upstream": 3,
+        "registry": 7
+      },
+      {
+        "at": "2026-12-13T14:08:41.605Z",
+        "index": 2,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,2645],
+          ["other",200,2818],
+          ["other",200,2879],
+          ["list",200,2956],
+          ["detail",200,3187]
+        ],
+        "visible": 2999,
+        "action": 3241,
+        "ok": true,
+        "sql": 34,
+        "upstream": 0,
+        "registry": 4
+      },
+      {
+        "at": "2026-12-13T14:08:42.683Z",
+        "index": 2,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,552]
+        ],
+        "visible": 320,
+        "action": 593,
+        "ok": true,
+        "sql": 10,
+        "upstream": 0,
+        "registry": 1
+      },
+      {
+        "at": "2026-12-13T14:08:45.696Z",
+        "index": 2,
+        "idleRequests": 0,
+        "completedWhileIdle": 1,
+        "sql": 16,
+        "upstream": 0,
+        "registry": 1
+      },
+      {
+        "at": "2026-12-13T14:08:45.809Z",
+        "index": 2,
+        "recovered": true
+      },
+      {
+        "at": "2026-12-13T14:08:52.970Z",
+        "index": 2,
+        "tabLogout": true
+      }
+    ],
+    "tokenInsideCallbackMs": [855,1217,769],
+    "supervisedSmoke": [
+      {
+        "at": "2026-12-13T14:19:41.582Z",
+        "index": 0,
+        "journey": "sso",
+        "responses": [
+          ["start",303,1292],
+          ["authorize",303,3110],
+          ["callback",303,9943],
+          ["me",200,15839],
+          ["other",200,18841],
+          ["other",200,19154],
+          ["list",200,19214],
+          ["detail",200,24334]
+        ],
+        "visible": 19329,
+        "action": 24381,
+        "ok": true,
+        "sql": 49,
+        "upstream": 3,
+        "registry": 5
+      },
+      {
+        "at": "2026-12-13T14:19:44.384Z",
+        "index": 0,
+        "journey": "reopen",
+        "responses": [
+          ["me",200,1773],
+          ["other",200,1993],
+          ["other",200,2139],
+          ["list",200,2189],
+          ["detail",200,2753]
+        ],
+        "visible": 2600,
+        "action": 2797,
+        "ok": true,
+        "sql": 49,
+        "upstream": 0,
+        "registry": 5
+      },
+      {
+        "at": "2026-12-13T14:19:47.567Z",
+        "index": 0,
+        "journey": "switch",
+        "responses": [
+          ["detail",200,991],
+          ["detail",200,1088]
+        ],
+        "visible": 266,
+        "action": 1190,
+        "ok": true,
+        "sql": 26,
+        "upstream": 0,
+        "registry": 2
+      },
+      {
+        "at": "2026-12-13T14:19:50.573Z",
+        "index": 0,
+        "idleRequests": 0,
+        "completedWhileIdle": 0,
+        "sql": 0,
+        "upstream": 0,
+        "registry": 0
+      },
+      {
+        "at": "2026-12-13T14:19:50.678Z",
+        "index": 0,
+        "recovered": true
+      },
+      {
+        "at": "2026-12-13T14:19:55.861Z",
+        "index": 0,
+        "tabLogout": true
+      },
+      {
+        "at": "2026-12-13T14:19:56.336Z",
+        "finished": true,
+        "elapsedMs": 76155,
+        "failed": 0
+      }
+    ],
+    "initialFailures": [
+      "Baseline first cold dev auth-mode timed out. Timed baseline includes Dev compilation, 15 s deadline on subsequent rows.",
+      "First candidate tab logout step used button instead of link. Fixed in candidate. Prior idle count counted response completions.",
+      "Before recognition report missed 2s not_before delay. Before job script double-closed pool after individual timings.",
+      "Growth read-only snapshot trial omitted issue. First issue trial lacked serializable transaction and was rejected by PG. Overlap run conflicted with separate A/B smoke."
+    ]
+  }
+}
