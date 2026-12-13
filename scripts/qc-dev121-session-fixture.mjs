@@ -179,10 +179,9 @@ for (const name of ["isolated-identity.mjs", "start-pdm.mjs"])
       .replaceAll("14890", broker)
       .replaceAll("18210", app)
       // Avoid writing callback query strings to development logs.
-      .replace("fs.openSync(path.join(directory,'next.log'),'a')", "'ignore'")
       .replace(
-        "const log=fs.openSync",
-        "env.NODE_OPTIONS+=' --import='+pathToFileURL(path.resolve('scripts/qc-dev121-session-monitor.mjs')).href\nconst log=fs.openSync",
+        "const log=fs.openSync(path.join(directory,'next.log'),'a')",
+        "env.NODE_OPTIONS+=' --import='+pathToFileURL(path.resolve('scripts/qc-dev121-session-monitor.mjs')).href\nconst log='ignore'",
       ),
   );
 fs.mkdirSync(path.join(task, "business"), { recursive: true });

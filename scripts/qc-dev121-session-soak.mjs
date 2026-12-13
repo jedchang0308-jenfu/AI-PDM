@@ -157,6 +157,8 @@ try {
     120000,
   );
   const runtime = read("business/runtime.json");
+  const processes = path.join(task, "processes.jsonl");
+  assert.ok(fs.existsSync(processes), "Missing Next process telemetry");
   stage = "browser";
   driver = launch("scripts/qc-dev121-session-workbench.mjs", "1", smoke ? "0" : "72");
   const declaration = {
@@ -180,17 +182,38 @@ try {
   );
   stage = "sampling";
   const deadline = smoke ? Date.now() + 12 * 60000 : Date.parse(read("period.json").deadline) + 15 * 60000;
+  let scanAt = 0,
+    used = 0;
   while (alive(driver)) {
     if (fs.existsSync(path.join(receipts, "stop"))) throw new Error("STOP_REQUESTED");
     assert.ok(Date.now() < deadline && alive(app) && alive(broker));
-    const used = sizes(directory),
-      free = space();
+    if (Date.now() >= scanAt) {
+      used = sizes(directory);
+      scanAt = Date.now() + 300000;
+    }
+    const free = space();
     const metrics = (
       await db.query(
         "select count(*)::int as connections, count(*) filter(where wait_event_type='Lock')::int as waiting,pg_database_size(current_database())::text as db_bytes from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid()",
       )
     ).rows[0];
-    audit({ stage, used, free, ...metrics });
+    const stat = fs.statSync(processes);
+    const tail = Buffer.alloc(Math.min(32768, stat.size));
+    const fd = fs.openSync(processes, "r");
+    try {
+      fs.readSync(fd, tail, 0, tail.length, stat.size - tail.length);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const recent = new Map();
+    for (const line of tail
+      .toString()
+      .split("\n")
+      .slice(stat.size > tail.length ? 1 : 0, -1)) {
+      const row = JSON.parse(line);
+      if (row.at >= Date.now() - 30000) recent.set(row.pid, row);
+    }
+    audit({ stage, used, free, ...metrics, processes: [...recent.values()] });
     assert.ok(used < limitBytes && free > minFree);
     for (let i = 0; i < 30 && alive(driver); i++) await sleep(1000);
   }
