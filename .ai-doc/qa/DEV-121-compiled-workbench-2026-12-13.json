@@ -1,0 +1,898 @@
+{
+  "date": "2026-12-13",
+  "environment": "PG18, Windows, Next production webpack, single worker, isolated loopback TLS, synthetic broker service identity, Edge headless, synthetic original checkpoint, dedicated disposable PG per build",
+  "units": "ms, 1 first round separate + 20 warm, nearest rank among successes. timings=[index,journey,success,meStart,meResponse,visible,actionOrFailure,SQL]. 30s per step. SQL via client events, top-level server stats overlap with response timing.",
+  "before": {
+    "receipt": "pair-10b691f2a120-1797173324996",
+    "build": {
+      "commit": "10b691f2a1207771265a8bbe642b84bfe1a1dee9",
+      "inputs": "f3b334d1fc1afa6e61bb2326ecb89f240fe9d100cda8227aaa8cf79649c73734",
+      "config": "816ab1fad3f866f90e7b327ec79d347b1a91e9286b8d1b2066b4f91743ad11a5",
+      "id": "NblI1h481mEJncjHc00OK",
+      "workers": 1
+    },
+    "probes": {
+      "qc-next-app-runner.mjs": "2e8551b8e3fb4fcc8014f85e65292974c3a16b227c7dbe0d63563493d0cf95e1",
+      "qc-process-warning-guard.mjs": "9f093f34da22c9104fb9312d3043b6270a37f944bfc279b4d1c94aefac2f55d7",
+      "qc-dev121-session-fixture.mjs": "fc12a69ec464dcff418e30246938637fbe1ebce56f09480c32e1f377d3b56733",
+      "qc-dev121-session-workbench.mjs": "42260af1c1e52cb70fa129660200a3be4991856c6946427cce2a627b5c76dccb",
+      "qc-dev121-session-built-probe.mjs": "ce6095fff7ca5e8330688b7a1759a65001c4f6d5bfba3c9e59aafee074f70cd5"
+    },
+    "started": "2026-12-13T14:49:10.503Z",
+    "finished": "2026-12-13T14:50:57.272Z",
+    "failed": 0,
+    "logouts": 21,
+    "driverHash": "9c99d30abecddf1e879464ac46303f843b6a6773f36b4ad23e3d39e1e93f1945",
+    "runHash": "265045cf53be2da6bdcedabb6c3522f422d20d233e44f11bd526d18411a141e7",
+    "cold": [
+      [
+        "sso",
+        5555,
+        true
+      ],
+      [
+        "reopen",
+        387,
+        true
+      ],
+      [
+        "switch",
+        145,
+        true
+      ]
+    ],
+    "groups": {
+      "sso": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 3530,
+          "p95": 5045
+        },
+        "visible": {
+          "n": 20,
+          "p50": 3409,
+          "p95": 4909
+        },
+        "sql": {
+          "n": 20,
+          "p50": 70,
+          "p95": 70
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 3,
+          "p95": 3
+        },
+        "http503": 0,
+        "beforeMe": {
+          "n": 20,
+          "p50": 3223,
+          "p95": 4706
+        },
+        "me": {
+          "n": 20,
+          "p50": 44,
+          "p95": 63
+        },
+        "afterMe": {
+          "n": 20,
+          "p50": 255,
+          "p95": 316
+        },
+        "authorizeAt": {
+          "n": 20,
+          "p50": 873,
+          "p95": 1225
+        },
+        "callbackAt": {
+          "n": 20,
+          "p50": 3114,
+          "p95": 4565
+        },
+        "callbackAfterAuthorize": {
+          "n": 20,
+          "p50": 2229,
+          "p95": 3390
+        },
+        "tokenWithinCallback": {
+          "n": 20,
+          "p50": 797,
+          "p95": 1360
+        }
+      },
+      "reopen": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 294,
+          "p95": 426
+        },
+        "visible": {
+          "n": 20,
+          "p50": 162,
+          "p95": 288
+        },
+        "sql": {
+          "n": 20,
+          "p50": 54,
+          "p95": 54
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 0,
+          "p95": 0
+        },
+        "http503": 0,
+        "beforeMe": {
+          "n": 20,
+          "p50": 54,
+          "p95": 80
+        },
+        "me": {
+          "n": 20,
+          "p50": 45,
+          "p95": 63
+        },
+        "afterMe": {
+          "n": 20,
+          "p50": 189,
+          "p95": 284
+        }
+      },
+      "switch": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 154,
+          "p95": 196
+        },
+        "visible": {
+          "n": 20,
+          "p50": 63,
+          "p95": 77
+        },
+        "sql": {
+          "n": 20,
+          "p50": 29,
+          "p95": 29
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 0,
+          "p95": 0
+        },
+        "http503": 0
+      }
+    },
+    "sql": [
+      {
+        "category": "identity",
+        "calls": 21,
+        "totalMs": 13947.13,
+        "shared_blks_hit": "1205268",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "employee",
+        "calls": 21,
+        "totalMs": 13376.2,
+        "shared_blks_hit": "1159224",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "authority",
+        "calls": 21,
+        "totalMs": 5721.1,
+        "shared_blks_hit": "599096",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "registry",
+        "calls": 294,
+        "totalMs": 239.07,
+        "shared_blks_hit": "4723",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "registry",
+        "calls": 21,
+        "totalMs": 37.71,
+        "shared_blks_hit": "779",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      }
+    ],
+    "timings": [
+      [0,"sso",true,4499,4782,5322,5555,70],
+      [0,"reopen",true,49,104,242,387,54],
+      [0,"switch",true,null,null,45,145,29],
+      [1,"sso",true,3321,3365,3517,3643,70],
+      [1,"reopen",true,53,100,249,513,54],
+      [1,"switch",true,null,null,58,196,29],
+      [2,"sso",true,4679,4745,4876,4998,70],
+      [2,"reopen",true,81,142,288,426,54],
+      [2,"switch",true,null,null,51,168,29],
+      [3,"sso",true,3563,3607,3764,3890,70],
+      [3,"reopen",true,47,85,140,230,54],
+      [3,"switch",true,null,null,70,145,29],
+      [4,"sso",true,3014,3054,3222,3362,70],
+      [4,"reopen",true,56,101,151,234,54],
+      [4,"switch",true,null,null,63,157,29],
+      [5,"sso",true,3326,3362,3511,3586,70],
+      [5,"reopen",true,52,92,144,247,54],
+      [5,"switch",true,null,null,78,158,29],
+      [6,"sso",true,3200,3255,3402,3528,70],
+      [6,"reopen",true,62,107,162,262,54],
+      [6,"switch",true,null,null,46,139,29],
+      [7,"sso",true,3175,3222,3377,3515,70],
+      [7,"reopen",true,54,102,261,338,54],
+      [7,"switch",true,null,null,48,146,29],
+      [8,"sso",true,3771,3820,3975,4137,70],
+      [8,"reopen",true,71,122,262,342,54],
+      [8,"switch",true,null,null,67,147,29],
+      [9,"sso",true,3297,3345,3409,3583,70],
+      [9,"reopen",true,54,105,148,294,54],
+      [9,"switch",true,null,null,60,137,29],
+      [10,"sso",true,3025,3069,3127,3239,70],
+      [10,"reopen",true,51,98,243,321,54],
+      [10,"switch",true,null,null,77,167,29],
+      [11,"sso",true,3223,3275,3425,3530,70],
+      [11,"reopen",true,55,94,154,249,54],
+      [11,"switch",true,null,null,62,154,29],
+      [12,"sso",true,3066,3104,3268,3394,70],
+      [12,"reopen",true,45,84,135,235,54],
+      [12,"switch",true,null,null,57,132,29],
+      [13,"sso",true,3561,3611,3670,3826,70],
+      [13,"reopen",true,75,121,277,378,54],
+      [13,"switch",true,null,null,60,236,29],
+      [14,"sso",true,4706,4765,4909,5045,70],
+      [14,"reopen",true,80,149,295,386,54],
+      [14,"switch",true,null,null,67,158,29],
+      [15,"sso",true,6137,6177,6342,6493,70],
+      [15,"reopen",true,61,124,264,342,54],
+      [15,"switch",true,null,null,64,173,29],
+      [16,"sso",true,3547,3596,3755,3840,70],
+      [16,"reopen",true,49,81,134,225,54],
+      [16,"switch",true,null,null,66,141,29],
+      [17,"sso",true,3123,3162,3225,3377,70],
+      [17,"reopen",true,49,88,141,250,54],
+      [17,"switch",true,null,null,75,154,29],
+      [18,"sso",true,2965,3005,3165,3251,70],
+      [18,"reopen",true,54,99,254,333,54],
+      [18,"switch",true,null,null,63,157,29],
+      [19,"sso",true,2941,2977,3044,3142,70],
+      [19,"reopen",true,47,89,140,232,54],
+      [19,"switch",true,null,null,59,134,29],
+      [20,"sso",true,2626,2689,2828,2969,70],
+      [20,"reopen",true,69,127,264,357,54],
+      [20,"switch",true,null,null,68,144,29]
+    ],
+    "failures": []
+  },
+  "after": {
+    "receipt": "pair-093f9df072c5-1797173926971",
+    "build": {
+      "commit": "093f9df072c514b9f537b88580c5778e0d68e79e",
+      "inputs": "5fe5f8b331820ee63407d418a6cc91532bcf192318bcd367ee66afab7db244fc",
+      "config": "816ab1fad3f866f90e7b327ec79d347b1a91e9286b8d1b2066b4f91743ad11a5",
+      "id": "lO8OxfUJRcA5SKpHki2ha",
+      "workers": 1
+    },
+    "probes": {
+      "qc-next-app-runner.mjs": "2e8551b8e3fb4fcc8014f85e65292974c3a16b227c7dbe0d63563493d0cf95e1",
+      "qc-process-warning-guard.mjs": "9f093f34da22c9104fb9312d3043b6270a37f944bfc279b4d1c94aefac2f55d7",
+      "qc-dev121-session-fixture.mjs": "fc12a69ec464dcff418e30246938637fbe1ebce56f09480c32e1f377d3b56733",
+      "qc-dev121-session-workbench.mjs": "510b846c6ffe12362ce9716e486b5a9c8dff8113acfaea03430d6a1868d0c778",
+      "qc-dev121-session-built-probe.mjs": "83c2aec1a639ff26bd4614e688590b7d86da5e4d777a468fc70b96c657c820b5",
+      "qc-dev121-session-monitor.mjs": "040af06c17fa04690d28adb79c2baa24317233c239658dc608fa2f6bcd105d8e"
+    },
+    "started": "2026-12-13T14:59:26.129Z",
+    "finished": "2026-12-13T15:01:42.659Z",
+    "failed": 0,
+    "logouts": 21,
+    "driverHash": "d49a6dfc32a7857593e805548d06ef66be426fb7eba5cc4b17aa0fd5ac69d207",
+    "runHash": "8f93b8afe486b7c778588edb2a1894e471dccd2c5da3dc8ecb57b348ebc134c1",
+    "cold": [
+      [
+        "sso",
+        12476,
+        true
+      ],
+      [
+        "reopen",
+        1135,
+        true
+      ],
+      [
+        "switch",
+        232,
+        true
+      ]
+    ],
+    "groups": {
+      "sso": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 4373,
+          "p95": 6594
+        },
+        "visible": {
+          "n": 20,
+          "p50": 4259,
+          "p95": 6464
+        },
+        "sql": {
+          "n": 20,
+          "p50": 75,
+          "p95": 75
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 3,
+          "p95": 3
+        },
+        "http503": 0,
+        "beforeMe": {
+          "n": 20,
+          "p50": 4006,
+          "p95": 6212
+        },
+        "me": {
+          "n": 20,
+          "p50": 20,
+          "p95": 30
+        },
+        "afterMe": {
+          "n": 20,
+          "p50": 376,
+          "p95": 568
+        },
+        "authorizeAt": {
+          "n": 20,
+          "p50": 1253,
+          "p95": 1854
+        },
+        "callbackAt": {
+          "n": 20,
+          "p50": 3952,
+          "p95": 6153
+        },
+        "callbackAfterAuthorize": {
+          "n": 20,
+          "p50": 2699,
+          "p95": 4429
+        },
+        "tokenWithinCallback": {
+          "n": 20,
+          "p50": 1014,
+          "p95": 1816
+        }
+      },
+      "reopen": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 385,
+          "p95": 730
+        },
+        "visible": {
+          "n": 20,
+          "p50": 278,
+          "p95": 372
+        },
+        "sql": {
+          "n": 20,
+          "p50": 58,
+          "p95": 60
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 0,
+          "p95": 0
+        },
+        "http503": 0,
+        "beforeMe": {
+          "n": 20,
+          "p50": 61,
+          "p95": 77
+        },
+        "me": {
+          "n": 20,
+          "p50": 16,
+          "p95": 27
+        },
+        "afterMe": {
+          "n": 20,
+          "p50": 306,
+          "p95": 628
+        }
+      },
+      "switch": {
+        "attempted": 20,
+        "failed": 0,
+        "blocked": 0,
+        "action": {
+          "n": 20,
+          "p50": 157,
+          "p95": 207
+        },
+        "visible": {
+          "n": 20,
+          "p50": 56,
+          "p95": 80
+        },
+        "sql": {
+          "n": 20,
+          "p50": 25,
+          "p95": 26
+        },
+        "upstream": {
+          "n": 20,
+          "p50": 0,
+          "p95": 0
+        },
+        "http503": 0
+      }
+    },
+    "sql": [
+      {
+        "category": "employee",
+        "calls": 21,
+        "totalMs": 14928.34,
+        "shared_blks_hit": "788827",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "identity",
+        "calls": 21,
+        "totalMs": 14592.16,
+        "shared_blks_hit": "835215",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "authority",
+        "calls": 21,
+        "totalMs": 7689.87,
+        "shared_blks_hit": "600798",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "registry",
+        "calls": 294,
+        "totalMs": 115.52,
+        "shared_blks_hit": "3057",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      },
+      {
+        "category": "registry",
+        "calls": 21,
+        "totalMs": 41.58,
+        "shared_blks_hit": "678",
+        "temp_blks_read": "0",
+        "temp_blks_written": "0"
+      }
+    ],
+    "timings": [
+      [0,"sso",true,10613,10685,12142,12476,71],
+      [0,"reopen",true,80,108,1004,1135,51],
+      [0,"switch",true,null,null,96,232,22],
+      [1,"sso",true,5203,5233,5469,5623,71],
+      [1,"reopen",true,64,83,442,600,59],
+      [1,"switch",true,null,null,83,228,25],
+      [2,"sso",true,6212,6232,6464,6594,73],
+      [2,"reopen",true,71,88,285,388,46],
+      [2,"switch",true,null,null,56,146,23],
+      [3,"sso",true,4006,4024,4259,4373,71],
+      [3,"reopen",true,56,71,263,385,59],
+      [3,"switch",true,null,null,52,157,25],
+      [4,"sso",true,4776,4802,5053,5229,73],
+      [4,"reopen",true,88,110,372,755,44],
+      [4,"switch",true,null,null,74,197,23],
+      [5,"sso",true,7298,7326,7628,7950,66],
+      [5,"reopen",true,77,102,327,730,64],
+      [5,"switch",true,null,null,68,207,24],
+      [6,"sso",true,4972,4992,5244,5360,73],
+      [6,"reopen",true,64,79,278,375,58],
+      [6,"switch",true,null,null,54,150,16],
+      [7,"sso",true,4956,4976,5219,5388,75],
+      [7,"reopen",true,61,77,276,392,52],
+      [7,"switch",true,null,null,67,175,23],
+      [8,"sso",true,5896,5918,6175,6294,73],
+      [8,"reopen",true,59,75,276,360,57],
+      [8,"switch",true,null,null,51,146,25],
+      [9,"sso",true,5263,5288,5548,5728,75],
+      [9,"reopen",true,47,61,254,345,56],
+      [9,"switch",true,null,null,51,165,26],
+      [10,"sso",true,5589,5619,5903,6056,75],
+      [10,"reopen",true,73,93,319,484,58],
+      [10,"switch",true,null,null,66,173,23],
+      [11,"sso",true,1998,2020,2254,2372,74],
+      [11,"reopen",true,54,67,266,373,60],
+      [11,"switch",true,null,null,67,185,23],
+      [12,"sso",true,2715,2732,2969,3121,75],
+      [12,"reopen",true,61,79,284,391,56],
+      [12,"switch",true,null,null,56,151,26],
+      [13,"sso",true,1834,1850,2079,2223,75],
+      [13,"reopen",true,43,57,241,333,59],
+      [13,"switch",true,null,null,45,118,25],
+      [14,"sso",true,1795,1811,1929,2103,75],
+      [14,"reopen",true,63,82,286,371,45],
+      [14,"switch",true,null,null,46,129,25],
+      [15,"sso",true,1607,1623,1737,1875,75],
+      [15,"reopen",true,40,54,241,318,58],
+      [15,"switch",true,null,null,47,136,26],
+      [16,"sso",true,1770,1787,1925,2126,75],
+      [16,"reopen",true,43,55,150,258,54],
+      [16,"switch",true,null,null,42,129,26],
+      [17,"sso",true,2378,2408,2658,2748,72],
+      [17,"reopen",true,64,82,299,433,60],
+      [17,"switch",true,null,null,60,162,26],
+      [18,"sso",true,3452,3471,3728,3883,75],
+      [18,"reopen",true,53,69,264,350,59],
+      [18,"switch",true,null,null,48,132,26],
+      [19,"sso",true,2328,2353,2649,2921,75],
+      [19,"reopen",true,73,100,343,503,59],
+      [19,"switch",true,null,null,80,204,25],
+      [20,"sso",true,5411,5438,5704,5906,75],
+      [20,"reopen",true,77,109,332,460,57],
+      [20,"switch",true,null,null,62,168,25]
+    ],
+    "failures": []
+  },
+  "concurrent": {
+    "kind": "standalone-v3",
+    "elapsedMs": 597,
+    "results": [
+      {
+        "status": 200,
+        "ms": 384
+      },
+      {
+        "status": 200,
+        "ms": 469
+      },
+      {
+        "status": 200,
+        "ms": 552
+      },
+      {
+        "status": 200,
+        "ms": 521
+      },
+      {
+        "status": 200,
+        "ms": 549
+      },
+      {
+        "status": 200,
+        "ms": 554
+      },
+      {
+        "status": 200,
+        "ms": 558
+      },
+      {
+        "status": 200,
+        "ms": 563
+      },
+      {
+        "status": 200,
+        "ms": 354
+      },
+      {
+        "status": 200,
+        "ms": 375
+      }
+    ]
+  },
+  "sources": {
+    "pdm-trio-34": {
+      "sha": "f7bbf3de601b37f228038c4dd669c044b42e5395da7e808ffa2f07362f93f9be",
+      "platform": "203e934631c86627c7cf014e95a427533cd2afcf",
+      "org": "ebfc2970e484ad15e133cb07e7c1e9bdf199baae",
+      "pdm": "e13bbb12d0821678cc6d841365a78feb5135d02e",
+      "checks": 13,
+      "clean": true,
+      "orgHelper": "96b265e0f4c387921aa4f144477b6c318ffbd9442c27aaa90ab7f580461954c5",
+      "app": {
+        "a": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "aAtBarrier": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "aAfterAbort": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "retry": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "retryEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        },
+        "stillA": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "aInRealPublication": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "aAfterPublication": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "b": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": true,
+          "reportPage": true,
+          "jobReview": 200
+        },
+        "aEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        },
+        "bStill": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": true,
+          "reportPage": true,
+          "jobReview": 200
+        },
+        "bEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        }
+      }
+    },
+    "pdm-reauth-42": {
+      "sha": "b927d25c72d4a56173c922c6fb1b9e66f486c40a6a1cb45b779f814106d12e92",
+      "platform": "57e17176c3e0b0e6558a90cd3176e907a38d3bb7",
+      "org": "240cde412b3534901b0ac82e9b54313756987826",
+      "pdm": "e13bbb12d0821678cc6d841365a78feb5135d02e",
+      "checks": 6,
+      "clean": true,
+      "app": {
+        "c": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": false,
+          "reportPage": false,
+          "jobReview": 403
+        },
+        "d": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": true,
+          "reportPage": true,
+          "jobReview": 200
+        },
+        "e": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": true,
+          "reportPage": true,
+          "jobReview": 200
+        },
+        "dEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        },
+        "cEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        },
+        "eEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        },
+        "f": {
+          "me": 200,
+          "permissions": 200,
+          "job": 200,
+          "review": true,
+          "reportPage": true,
+          "jobReview": 200
+        },
+        "fEnd": {
+          "me": 401,
+          "permissions": 401,
+          "job": 403
+        }
+      },
+      "first": {
+        "msAfterCutoff": 58,
+        "sameSecond": true,
+        "epochEqual": true
+      },
+      "fresh": {
+        "msAfterCutoff": 1392,
+        "sameSecond": false,
+        "epochEqual": true
+      }
+    },
+    "pdm-pg114-40": {
+      "sha": "187f8586c98d504c1848ea984476c1aa7b20211dc6fdad79f0ddc3e1c4afae6f",
+      "platform": "57e17176c3e0b0e6558a90cd3176e907a38d3bb7",
+      "org": "286fe7ff80dde53a985383f3358d053c27721ec1",
+      "pdm": "e13bbb12d0821678cc6d841365a78feb5135d02e",
+      "clean": true
+    },
+    "pdm-pg115-41": {
+      "sha": "ab079878f82124495853f87741db299247afdb0e793f617c629932a5d0bf3576",
+      "platform": "57e17176c3e0b0e6558a90cd3176e907a38d3bb7",
+      "org": "286fe7ff80dde53a985383f3358d053c27721ec1",
+      "pdm": "e13bbb12d0821678cc6d841365a78feb5135d02e",
+      "clean": true
+    }
+  },
+  "cross": [
+    {
+      "tag": "pdm-pg114-40",
+      "version": [
+        "57e17176c3e0b0e6558a90cd3176e907a38d3bb7",
+        "286fe7ff80dde53a985383f3358d053c27721ec1",
+        "e13bbb12d0821678cc6d841365a78feb5135d02e"
+      ],
+      "receipt": "187f8586c98d504c1848ea984476c1aa7b20211dc6fdad79f0ddc3e1c4afae6f",
+      "started": "2026-12-13T14:50:59.466Z",
+      "finished": "2026-12-13T14:51:49.796Z",
+      "scope": "PG18. Same isolated full-platform synthetic principal. Real Platform authorize/token, then PDM issue and verify initiator, me+permissions incl redundant API as a check, job check. No browser. Login is synthetic. One warmup outside sample. No current or previous user data.",
+      "window": [
+        1505,
+        2130
+      ],
+      "n": 20,
+      "failures": 0,
+      "metrics": {
+        "authorize": [
+          283.37,
+          376.3
+        ],
+        "token": [
+          275.64,
+          357.23
+        ],
+        "both": [
+          564.77,
+          740
+        ],
+        "issueAndVerify": [
+          460.95,
+          619.61
+        ],
+        "readMeAndProjection": [
+          6.02,
+          8.7
+        ],
+        "jobCheck": [
+          1.76,
+          2.59
+        ],
+        "total": [
+          1021.88,
+          1370.89
+        ]
+      },
+      "temporaryBytes": 16322457
+    },
+    {
+      "tag": "pdm-pg115-41",
+      "version": [
+        "57e17176c3e0b0e6558a90cd3176e907a38d3bb7",
+        "286fe7ff80dde53a985383f3358d053c27721ec1",
+        "e13bbb12d0821678cc6d841365a78feb5135d02e"
+      ],
+      "receipt": "ab079878f82124495853f87741db299247afdb0e793f617c629932a5d0bf3576",
+      "started": "2026-12-13T14:52:17.506Z",
+      "finished": "2026-12-13T14:52:53.066Z",
+      "scope": "PG18. Same isolated full-platform synthetic principal. Real Platform authorize/token, then PDM issue and verify initiator, me+permissions incl redundant API as a check, job check. No browser. Login is synthetic. One warmup outside sample. No current or previous user data.",
+      "window": [
+        1518,
+        1946
+      ],
+      "n": 20,
+      "failures": 0,
+      "metrics": {
+        "authorize": [
+          108.57,
+          166.9
+        ],
+        "token": [
+          107.18,
+          157.15
+        ],
+        "both": [
+          221.28,
+          306.18
+        ],
+        "issueAndVerify": [
+          178.53,
+          255.31
+        ],
+        "readMeAndProjection": [
+          5.71,
+          9.64
+        ],
+        "jobCheck": [
+          1.63,
+          2.77
+        ],
+        "total": [
+          424.65,
+          563.39
+        ]
+      },
+      "temporaryBytes": 7497025
+    }
+  ],
+  "initialFailures": [
+    "Compiled baseline first setup lacked canonical authority binding. List 503, timeout after 34808 ms. Both groups use same isolated fixture authority and generated signing material.",
+    "After 21 baseline logins completed and statistics were saved, proxy shutdown hit ERR_HTTP_HEADERS_SENT. Original receipts retained. Verified dedicated cluster PID and stopped it. Guarded closed sockets in the subsequent runner. Candidate also records pool snapshots."
+  ]
+}

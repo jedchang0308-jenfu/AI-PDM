@@ -7,7 +7,7 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
-- **2026-12-13 · P1**　[工作台首個操作、裝置空轉與實際工作驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。沿用 #669 與單一目標 SSO 成果。已量工作台明細、空報到與非空工作，見草稿 #673。工作台仍有超標樣本，三方普通改權與耐久另驗。正式設定探測維持延後。
+- **2026-12-13 · P1**　[工作台首個操作、裝置空轉與實際工作驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。沿用 #669 與單一目標 SSO 成果。已量工作台明細、空報到與非空工作，見草稿 #673。建置版重開與切頁符合門檻，舊庫 SSO 超標。三方改權與指定終止已隔離驗證，6 小時耐久已啟動，待主控讀回。正式設定探測維持延後。
 - 12/11 健檢：[Platform 單一目標 SSO 驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。用 PDM 入口驗到帳號 API 與原工作台，另列換碼前授權變動與配對速度。切流後正式 HTTP 10/10 與隔離 3＋3 改前後配對已封存；真人 Google UI／線上延遲分布未驗。
 
 - 2026-12-11　[一次登入，一份權限：發布證據與後續驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#performance-handoff)。PDM #669、遷移 114／115 及正式閒置報到已交付。後續核對實際工作／登入的耗時，並配合 JENFU/DEV-015、ORGMASTER/DEV-057 驗普通發布 v2；正式設定探測依使用者決定延後。下列紀錄保留既有快照切片歷程。
