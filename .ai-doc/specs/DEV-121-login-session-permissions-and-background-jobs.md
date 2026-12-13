@@ -8,7 +8,7 @@
 
 **P1 · AIPDM/DEV-121**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
 
-**已有成果。** 沿用下方[正式發布與領件紀錄](#performance-handoff)。12/11 改版後十分鐘的帳號／授權查詢 0／0 次只證明該窗口。16.24 秒的原始個案止於帳號 API，無法代表工作台就緒。Platform 已交付單一目標 SSO。下一步從目前版本量測完整工作台與非空工作，將登入和 Windows 流量分開歸因。
+**已有成果。** 沿用下方[正式發布與領件紀錄](#performance-handoff)。12/11 改版後十分鐘的帳號／授權查詢 0／0 次只證明該窗口。16.24 秒的原始個案止於帳號 API，無法代表工作台就緒。Platform 已交付單一目標 SSO。本輪分開量測工作台與 Windows 工作，另見[6 小時耐久與三站 v2 聯測結果](#workbench-health-results)。
 
 ### 修改範圍
 
@@ -87,15 +87,55 @@ node scripts/qc-dev129-assembly-postgres.mjs
 
 **三站隔離聯測**　主控 `pdm-trio-34` 共 13 組，Platform `203e9346`、OrgMaster `ebfc2970` 加未提交的隔離發送器 `96b265e0…`、PDM `e13bbb12`。持有 Platform root 的合成身分先移除 PDM 管理員，以本機模擬 RD 加上 QA 的來源寫入，跑真實兩階段交易、轉送、接收與簽發。準備期間拒絕插入新登入，遺失回應讀回未重派，取消可重登。保留 v1 相容和不符拒絕。原登入 A 仍無 QA 報表與審核權，審核工作 403。新登入 B 報表、後端、審核工作皆允許。登出 A 只終止 A，後續 B 也可單獨登出。第 33 次測具查錯前端代碼，改查後端及工作，前端只核對報表。
 
-主控 `pdm-reauth-42` 另核對 `/api/account/sessions/[sessionId]/revoke`，本人 409、另一登入 200。全域登出驗 Portal 和 PDM 兩份登入，帳號和權限 401、工作 403。第 38 次有清理代號錯誤，42 已修正。v2/v3 簽章的認證時間只接受整秒，工作和登入紀錄須精確相符。新 epoch 在撤銷後 58 ms 仍同秒，回 `HANDOFF_REAUTH_REQUIRED`，由登入頁保留目的地並由使用者按重新驗證取得新證明，不重送舊 code。1392 ms 後新證明成功，舊登入維持失效。未改 migration 114、115、簽章或時間。主控收據內 PDM 來源逐檔核對相符，實際產品已提交至 `093f9df07`。
+主控 `pdm-reauth-42` 核對 `/api/account/sessions/[sessionId]/revoke`，C 終止自己回 HTTP 409，C 終止 D 回 200，C 與 E 仍有效。全域登出後 Portal 回 401，PDM 兩份登入的帳號和權限都回 401，原工作回 403。第 38 次首次發現撤銷後 77 ms 的新交接仍被判為 `STALE_HANDOFF`，測具末尾另有清理代號錯誤。第 42 次修正後，v2/v3 簽章仍只接受整秒，工作和登入紀錄須精確相符。新 epoch 在撤銷後 58 ms 仍同秒，簽發服務拒絕並回傳錯誤代碼 `HANDOFF_REAUTH_REQUIRED`。HTTP 409 僅指前述自行終止測項。登入頁保留目的地，由使用者重新驗證取得新證明，不重送舊 code。1392 ms 後新證明成功，舊登入維持失效。未改 migration 114、115、簽章或時間。Luna 核對收據中的 PDM 來源雜湊 15/15 相符，實際產品已提交至 `093f9df07`。
 
 主控 `pdm-pg114-40`、`pdm-pg115-41` 同為 Platform `57e17176`、OrgMaster `286fe7ff`、PDM `e13bbb12` 加收據中的已核對變更。只切換 OrgMaster 合成 PG 114→115，暖機後各 20/20。授權及換碼 564.77／740→221.28／306.18 ms，簽發與發起者驗證 460.95／619.61→178.53／255.31 ms，連同帳號、權限、工作驗證合計 1021.88／1370.89→424.65／563.39 ms。這是後端量測。本站建置版配對沿用 57bd 舊版 broker 與原始備份，6 小時環境另按相同雜湊套用 OrgMaster 097–101、103–104、108–115 共 15 份已確認的合成測試輸入，仍使用原有合成 broker。這些是 OrgMaster 測試輸入，與 PDM 114／115 成對契約分開。未切換正式發送端、接收器或部署設定。
 
-**一次 6 小時驗收**　依 2026-12-13 使用者更新，取代原 72 小時。先前 72 小時申請遭自動核准審查拒絕，未啟動，原開發版 76.155 秒短測保留。新工具限制僅支援短測或 6 小時。編譯版 115 預檢一輪 2068／359／148 ms，確認離線、恢復、跨分頁登出與清理成功。計時中的結果由主控到期後核對，不外推 72 小時或正式環境。
+<a id="workbench-health-results"></a>
 
-- 台北時間 2026-12-13 23:04:29.114 至 12-14 05:04:29.114，產品 `093f9df072c514b9f537b88580c5778e0d68e79e`，建置輸入 SHA-256 `5fe5f8b331820ee63407d418a6cc91532bcf192318bcd367ee66afab7db244fc`，工具 `c3ab548ce3571bf0ecd299dc10b9449abbd7f762`。主管 PID 38360，TLS 21321、21322。Next PID 41432，21323，broker 啟動器 15692，內部 21324。Edge 驅動 41596，PG PID 41736，52768。首輪三段 1815／288／132 ms，尚無全程結論。
-- 本站獨立樹下 `output/health121/6h-093f9df072c5/` 內的 `owner.json` 記錄精確起迄及當下逐筆檔案，`run.jsonl` 記錄固定來源、資料、API 分段與清理，`status.jsonl` 為 PG 連線及鎖等待、磁碟與可用記憶體。應用程式的 `processes.jsonl` 含各 PID 累計 CPU、RSS、heap 及連線池使用／等待。逐輪資料於 `.tmp/6h-093f9df072c5/output/health121/browser-1797174268633.jsonl`。每兩分鐘最多一輪，含 60 秒閒置、重開、斷線恢復、跨分頁登出。以相同 PID、暖機後同負載階段比對回落。每 15 秒由程式取樣，不另開 AI 監控或排程。專用空間上限 3 GiB，剩餘空間保留 5 GiB，結束後在收據目錄保留逐輪、程序及 SQL 計數，清理該輪 PG、程序、連接埠與臨時目錄。緊急停止僅以該收據目錄下 `stop` 檔要求收尾。
-- 本輪已啟動，勿重送。以下為獨立驗證重現入口，必須於這輪釋放上述埠後使用。沿用已存在的 `.tmp/dev121-built-<commit前12碼>/built.json` 與目標建置。全新獨立環境才需要執行 `node scripts/qc-dev121-session-build.mjs <完整產品 SHA>`。在根目錄設定 `DEV121_SYNTHETIC_FIXTURE`，以及唯讀的 `DEV121_ORG_115_REPO`（含 OrgMaster `286fe7ff` 的 checkout）。不設後者為舊版 PG 配對。此次實際耐久命令為 `node scripts/qc-dev121-session-pair.mjs 093f9df072c514b9f537b88580c5778e0d68e79e --6h`。
+### 2026-12-14 三站普通改權與 6 小時耐久讀回
+
+**三站普通改權**　主控 `pdm-owner-116-43` 使用 Platform `b7316a92`、OrgMaster `97581c5` 和 AI-PDM `96b257f6`。Luna 複核 14/14 項通過，退出碼 0，來源未變，收據內 14 份 PDM 檔案的雜湊均相符。各端已關閉，專用 PG、連接埠和暫存目錄已清理。
+
+- OrgMaster 116 已套用至拋棄式 PG，核對執行身分可寫入。產品發送端預設仍用 v1，僅在本機明確選用 v2。授權寫入由合成測具模擬，實際執行意圖建立、兩階段交易與傳輸。OrgMaster client 透過同程序的回環 fetch 轉接器呼叫 Platform handler，再經回環 HTTP 轉送至 PDM。此組只涵蓋隔離後端，未經瀏覽器、真人身分或正式網路。
+- 準備及終態失去回應時由讀回確認，準備階段未重派。待決期間拒絕新登入，既有 A 保留研發快照。取消後可重新登入。加入 QA 後新登入 B 取得報表與審核權，A 仍無權。終止 A 不影響 B。另驗呼叫者和版本不符、缺少讀回或提交來源時拒絕，以及舊發送端 v1 相容。
+- 主控證據根目錄為 Jenfu-Platform 的 `output/dev-015/six-health/`。下列 SHA-256 對應各子目錄的 `result.json`。先前第 33、38 次失敗和舊庫配對數值均保留。
+
+| 收據 | SHA-256 |
+|---|---|
+| `pdm-owner-116-43` | `756fc6d39cb2374b0e8aedb3de673e805bb03a7913e79d1d593bc143a183e61b` |
+| `pdm-reauth-42` | `b927d25c72d4a56173c922c6fb1b9e66f486c40a6a1cb45b779f814106d12e92` |
+
+**一次 6 小時驗收**　依 2026-12-13 使用者決定，連續 6 小時取代原 72 小時。先前 72 小時申請遭自動核准審查拒絕，未啟動。原開發版 76.155 秒短測保留。工具只支援短測或 6 小時。建置版搭配 OrgMaster 115 預檢一輪 2068／359／148 ms，確認離線、恢復、跨分頁登出與清理成功。
+
+- 台北時間 2026-12-13 23:04:29.114 開始，原訂 12-14 05:04:29.114 截止，05:04:29.412 實際完成，經過 21,600,298 ms。產品 `093f9df072c514b9f537b88580c5778e0d68e79e`，建置輸入 SHA-256 `5fe5f8b331820ee63407d418a6cc91532bcf192318bcd367ee66afab7db244fc`，工具 `c3ab548ce3571bf0ecd299dc10b9449abbd7f762`。主管 PID 38360，TLS 21321、21322。Next PID 41432，21323，broker 啟動器 15692，內部 21324。Edge 驅動 41596，PG PID 41736，52768。退出碼 0，05:04:34.230 記錄收尾完成。Luna 已確認程序、埠與本輪暫存目錄清理。
+- 沿用上方建置版與同一合成身分、料號、broker，套用 OrgMaster 至 115。每兩分鐘一輪，同一 Next 程序，每輪新開無視窗 Edge context 後關閉。180 輪、540 段操作均成功，操作紀錄中 2,967 筆 API 回應無 5xx。按登入、重開或切回工作台開始計時，至指定料號列出現記為可見，點開後等附件區塊出現記為明細可操作。首輪獨列，暖樣本採最近上順位，單位為 ms。
+
+| 旅程 | 首輪明細 | 暖樣本成功／嘗試 | 可見 p50／p95 | 明細 p50／p95 | 明細目標 p50／p95 |
+|---|---:|---:|---:|---:|---:|
+| 合成 SSO | 1815 | 179／179 | 624／805 | 750／929 | 1500／3000 |
+| 已登入重開 | 288 | 179／179 | 152／259 | 254／343 | 1000／2000 |
+| 切回工作台 | 132 | 179／179 | 59／73 | 126／149 | 300／800 |
+
+三段暖樣本均符合本站目標。舊庫配對的候選 SSO 4373／6594 ms 仍超標。兩次測試的資料庫契約、採樣期間和同機負載不同，無法歸因於 PDM 程式改動。此結果僅支持單一合成資料的本機觀察，未涵蓋真人登入、正式 CPU 或六站同時負載。
+
+**閒置與資源**　每輪明細後閒置 60 秒。180 段閒置期間此分頁新發 API 共 0 次，已有 54 筆回應在閒置期間完成。按取樣窗口計 75 次 SQL，其中 3 次涉及 Session 登錄，直接上游契約查詢 0 次。模擬瀏覽器離線、復線後讀回同一身分，以及另一分頁登出後清空工作台並回 401，各 180/180 成功。
+
+- 每 15 秒取樣 Next，單一 PID 共 1,440 筆。首末 CPU 累計差 196.296 秒。依位元組除以 1,048,576 換算，RSS 60.4→127.9 MiB，峰值 166.2 MiB。已用 heap 8.5→74.2 MiB，峰值 84.6 MiB。程序觀察到最多一個連線池、3 條連線、等待 0，另有 1,370 筆 PG 取樣，連線峰值 4、鎖等待 0。
+- 每輪取閒置結束前最近一次取樣，間隔均在 15 秒內。排除首輪後按每 30 輪分組，第 1 小時 29 筆，其餘每小時各 30 筆。六組 heap 中位數依序為 80.1、80.2、78.6、79.9、78.7、80.0 MiB，RSS 為 161.8、141.8、144.2、145.3、129.5、130.4 MiB。相同階段未見持續上升。
+- [伺服器連線](../../src/lib/db-async-provider.ts)依固定資料庫設定重用，未依每次登入新增索引。[工作台清單](../../src/lib/pdm-workbench-cache.ts)上限 12 筆，[圖片](../../src/lib/pdm-preview-image-cache.ts)與 [PDF](../../src/lib/pdm-protected-pdf-cache.ts)預設分別為 32 與 128 MiB。[分頁端的權限與預覽資料](../../src/components/pdm-permission-provider.tsx)登出或卸載時清除，未計入 Next 的 heap。現有取樣沒有可歸因於應用層無界快取的證據。未做保留物件分析，也未測同一分頁長時間累積不同料號。
+
+**紀錄與重現**　本站獨立樹下 `output/health121/6h-093f9df072c5/` 保留 `owner.json` 和下列原始紀錄。逐輪檔已從 `.tmp/6h-093f9df072c5/output/health121/` 移至收據目錄。原執行限制為專用空間 3 GiB、剩餘保留 5 GiB。
+
+| 檔案 | SHA-256 |
+|---|---|
+| `browser-1797174268633.jsonl` | `e363196005e6978dc071d669c911415fd2712dc2e622bec6cc6a963187bf1609` |
+| `run.jsonl` | `f0d01de03a245ee5f08208605b3f9b16b5e0f5cdd5a995791c588f824f8d28bb` |
+| `processes.jsonl` | `4f0849dcd97c8e2685f0d188c8caffe00571c2a175d31ffc24d2137352a9b061` |
+| `status.jsonl` | `f727786382285fec34eec6e23b395b2f5e162aa8c543c69fc1a96555cb1ac50c` |
+| `pdm-query-events.jsonl` | `b263c610cc294d4a849843f8fe09cd76e526270ba6ffed48aadf1761bea8012c` |
+
+本輪已完成，勿重送。以下保留獨立短測入口。沿用已存在的 `.tmp/dev121-built-<commit前12碼>/built.json` 與目標建置。全新獨立環境才需要執行 `node scripts/qc-dev121-session-build.mjs <完整產品 SHA>`。在根目錄設定 `DEV121_SYNTHETIC_FIXTURE`，以及唯讀的 `DEV121_ORG_115_REPO`（含 OrgMaster `286fe7ff` 的 checkout）。不設後者為舊版 PG 配對。此次實際耐久命令為 `node scripts/qc-dev121-session-pair.mjs 093f9df072c514b9f537b88580c5778e0d68e79e --6h`。
 
 ```powershell
 node scripts/qc-dev121-session-pair.mjs 093f9df072c514b9f537b88580c5778e0d68e79e --smoke

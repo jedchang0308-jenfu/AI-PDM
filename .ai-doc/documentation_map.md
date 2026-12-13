@@ -4,7 +4,7 @@
 
 - 登入期間重用權限與工作階段撤銷：[任務入口](dev_task.md#pdm-session-revocation) · [開發契約](specs/DEV-121-target-authorization-boundary.md#pdm-session-revocation)。
 - [DEV-121 一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md) 涵蓋登入後零回查、Windows 工作綁定與登出驗收。
-- [DEV-121 六站重構中的工作台、權限快照與 Windows 服務驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。
+- [DEV-121 工作台、權限快照與 Windows 服務驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health) · [6 小時耐久與三站 v2 聯測結果](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-health-results)。
 - [DEV-121 共用 SSO 的 PDM 端到端驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
