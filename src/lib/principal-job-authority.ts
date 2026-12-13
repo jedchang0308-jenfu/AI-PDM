@@ -125,9 +125,11 @@ export async function requirePrincipalJobPermissions(client: AsyncDatabaseClient
     JOIN ai_pdm_core.users profile ON profile.id=account.pdm_user_id AND profile.company_id=account.company_id
     WHERE session.principal_id=:principalId AND session.session_id_hash=:sessionIdHash
       AND session.revoked_at IS NULL
-      AND (session.expires_at IS NULL OR session.expires_at>clock_timestamp())
-      AND ((to_jsonb(session)->>'authorization_valid_until') IS NULL OR
-        (to_jsonb(session)->>'authorization_valid_until')::timestamptz>clock_timestamp())
+      -- Only local unbounded sessions can have a separate authorization deadline.
+      -- CASE avoids converting the entire bounded permission snapshot to JSON.
+      AND CASE WHEN session.expires_at IS NOT NULL THEN session.expires_at>clock_timestamp()
+        ELSE COALESCE((to_jsonb(session)->>'authorization_valid_until')::timestamptz>clock_timestamp(),true)
+      END
       AND session.issued_at=:sessionIssuedAt AND session.authenticated_at=:authenticatedAt
       AND session.principal_auth_epoch=:authEpoch AND session.lifecycle_version=:accountLifecycleVersion
       AND session.profile_version=:profileVersion

@@ -101,7 +101,8 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
       await page.locator("[data-select]").first().click();
       await page.getByRole("textbox",{name:"用量",exact:true}).fill("7");
       await page.getByRole("button",{name:"儲存用量",exact:true}).click();
-      await page.getByRole("button",{name:"儲存用量",exact:true}).waitFor({state:"visible"});
+      // A successful save clears the dirty state and removes this action.
+      await page.getByRole("button",{name:"儲存用量",exact:true}).waitFor({state:"hidden"});
       await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
       await page.reload();
       await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
@@ -112,7 +113,7 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
         const detail=page.getByRole("complementary",{name:"圖檔明細"});
         await detail.waitFor();
         assert.equal(await detail.locator("input,select").count(),0);
-        await page.getByRole("button",{name:/^用料 BOM 草稿/}).click();
+        await page.getByRole("button",{name:"用料 BOM（草稿）",exact:true}).click();
         await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
         assert.equal(calls.length,before,"switching projections never queues parsing or reloads data");
       }

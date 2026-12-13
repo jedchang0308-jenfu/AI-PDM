@@ -614,7 +614,9 @@ export async function claimPreviewJobAsync(
             capabilityRole: previewSourceCapabilityRole(source)
           });
         } catch (error) {
-          if (!input.companyParser || !(error instanceof PrincipalJobAuthorityError) || error.status !== 403) throw error;
+          // A terminated login is a terminal job failure, not a revoked device.
+          // Leave transient failures queued and continue past denied jobs.
+          if (!(error instanceof PrincipalJobAuthorityError) || error.status !== 403) throw error;
           await transactionClient.execute(`UPDATE preview_jobs SET status='failed', error_code=:errorCode,
             error_summary='此工作已無原檔讀取權限。', completed_at=CURRENT_TIMESTAMP WHERE id=:id`,
           { id: selected.id, errorCode: error.code });

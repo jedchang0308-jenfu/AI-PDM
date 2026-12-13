@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { usePdmLoginHref } from "./use-pdm-login-href";
-import { clearCurrentPdmUser, clearPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
-import { createPdmPermissionStore, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
+import { clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
+import { createPdmPermissionStore, invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
 import { createPdmWorkbenchCache } from "@/lib/pdm-workbench-cache";
 import { createPdmPreviewImageCache, createPdmPreviewImageDenials } from "@/lib/pdm-preview-image-cache";
 import { PdmPreviewImageCacheContext } from "./pdm-preview-image-cache-context";
@@ -25,18 +25,22 @@ function usePermissionValue(store: ReturnType<typeof createPdmPermissionStore>, 
     workbenchCache,
     allowsPage: (code: NumberingPagePermissionCode) => state.kind === "ready" && state.projection.pages[code] === true,
     allowsAction: (code: NumberingActionPermissionCode) => state.kind === "ready" && state.projection.actions[code] === true,
-    invalidate: (reason: PdmPermissionInvalidationReason) => { workbenchCache.clear(); if (reason !== "forbidden") deniedHrefs.clear(); previewImageCache.clear(); store.invalidate(reason); },
-    retry: () => { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); void store.retry(); },
+    invalidate: (reason: PdmPermissionInvalidationReason) => invalidatePdmPermissions(reason),
+    retry: () => { clearCurrentPdmUser(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); void store.retry(); },
     cancel: () => store.cancel()
   }), [state, store, workbenchCache, previewImageCache, deniedHrefs]);
 }
 
-export function PdmPermissionProvider({ children, localReadWait = false }: { children: ReactNode; localReadWait?: boolean }) {
+export function PdmPermissionProvider({ children, localReadWait = false, combineSession = false }: {
+  children: ReactNode; localReadWait?: boolean; combineSession?: boolean
+}) {
   const pathname = usePathname() ?? "/";
   const loginHref = usePdmLoginHref(pathname);
   const publicPage = pathname === "/login" || /^\/(?:invite|account-recovery|account-invitation|public)(?:\/|$)/u.test(pathname);
-  const store = useMemo(() => localReadWait
-    ? createPdmPermissionStore(undefined, 180000, 10000) : createPdmPermissionStore(), [localReadWait]);
+  const [accountGeneration, setAccountGeneration] = useState(0);
+  const store = useMemo(() => createPdmPermissionStore(undefined, localReadWait ? 180000 : 10000,
+    localReadWait ? 10000 : undefined, combineSession ? fetchPdmShellPermissions : undefined), [localReadWait, combineSession]);
+  useEffect(() => { if (combineSession) return watchPdmLogin(); }, [combineSession]);
   const workbenchCache = useMemo(() => createPdmWorkbenchCache(), []);
   const previewImageCache = useMemo(() => createPdmPreviewImageCache(), []);
   const pdfCache = useMemo(() => createPdmProtectedPdfCache(pdmPermissionFetch), []);
@@ -47,7 +51,14 @@ export function PdmPermissionProvider({ children, localReadWait = false }: { chi
     if (publicPage) { clearCurrentPdmUser(); clearPendingPdmApprovalCount(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate("logout"); }
     else if (store.getSnapshot().kind === "unauthenticated") store.invalidate("account-changed");
     else void store.ensure();
-    const unsubscribe = subscribePdmPermissionInvalidation(reason => { workbenchCache.clear(); if (reason !== "forbidden") deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate(reason); });
+    const unsubscribe = subscribePdmPermissionInvalidation(reason => {
+      workbenchCache.clear();
+      if (reason !== "forbidden") deniedHrefs.clear();
+      previewImageCache.clear();
+      pdfCache.clear();
+      if (reason === "account-changed") setAccountGeneration(value => value + 1);
+      store.invalidate(reason);
+    });
     // PDF reuse always reauthorizes its binding/hash. Unrelated writes such as
     // OCR-result submission must not force a second download of the same bytes.
     const unsubscribeMutation = subscribePdmMutationInvalidation(() => { workbenchCache.clear(false); deniedHrefs.clear(); previewImageCache.clear(); });
@@ -72,7 +83,11 @@ export function PdmPermissionProvider({ children, localReadWait = false }: { chi
         ? "載入逾時，請重新載入。" : "目前無法確認操作權限，請稍後重試。"}
       <button type="button" onClick={value.retry}>{localReadWait ? "重新載入" : "重試權限"}</button>
     </div> : null}
-    {children}
+    {/* Start protected reads only after the account and its projection agree.
+        A resource denial or a temporary outage must not unmount an open draft. */}
+    {publicPage || !combineSession || store.hasVerifiedSession()
+      ? <Fragment key={accountGeneration}>{children}</Fragment>
+      : value.state.kind === "loading" && !value.state.slow ? <div role="status">正在確認登入與權限…</div> : null}
     </PdmPreviewImageCacheContext.Provider>
   </Context.Provider>;
 }

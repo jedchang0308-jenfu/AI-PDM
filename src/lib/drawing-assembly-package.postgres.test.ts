@@ -1,3 +1,4 @@
+import pg from "pg";
 import {beforeAll,beforeEach,afterAll,describe,it,expect,vi} from "vitest";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
@@ -406,6 +407,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       service_version,protocol_version,registered_by,is_company_parser) VALUES
       (:deviceId,:companyId,'Fixture',:credentialHash,'active',:instanceId,'fixture',1,'station-admin',true)`, companyParser);
     await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
+    const trace = process.env.DEV121_MEASURE_ASSEMBLY === "1" ? vi.spyOn(pg.Client.prototype, "query") : null;
     try {
       for (const token of ["fixture", "reviewer"]) {
         const current = await service().get(token, request(), "work");
@@ -415,13 +417,16 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         const id = started.data!.packageId;
         await service().content(token, request(), "work", id, `bytes 0-${bytes.length-1}/${bytes.length}`, bytes);
         await service().finalize(token, request(), "work", id);
+        const queuedAt = performance.now(), queuedCalls = trace?.mock.calls.length ?? 0;
         const submitter = token === "reviewer" ? "reviewer-principal" : "principal";
         expect((await readAssemblyPackage(state.client, companyId, id))?.initiator_principal_id).toBe(submitter);
         expect(await claimAssemblyAnalysis({ id: "personal:fixture", companyId, ownerPrincipalId: submitter }, version)).toBeNull();
         let claim = (await claimAssemblyAnalysis(station, version))!;
+        const claimedAt = performance.now(), claimedCalls = trace?.mock.calls.length ?? 0;
         expect(claim.packageId).toBe(id);
         let lease = { ...claim.leaseBasis, archiveSha256: claim.archiveSha256! };
         expectSameArchive(Buffer.from(await (await assemblyJobContent(station, claim.jobId, lease)).arrayBuffer()), bytes);
+        const receivedAt = performance.now(), receivedCalls = trace?.mock.calls.length ?? 0;
         const main = claim.mainEntryKey!;
         const result = { version: 1, parserVersion: version, status: "complete", mainEntryKey: main, mainCandidates: [main],
           configurationNames: ["Default"], configurations: [{ name: "Default", references: { status: "passed", issues: [] }, bom: { rows: [] } }] };
@@ -438,9 +443,19 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           lease = { ...claim.leaseBasis, archiveSha256: claim.archiveSha256! };
         }
         const completed = await finishAssembly(station, claim.jobId, lease, result);
+        if (trace) {
+          const elapsed = (time: number) => +(time - queuedAt).toFixed(3);
+          const directory = path.resolve("output/health121");
+          await fs.mkdir(directory, { recursive: true });
+          await fs.appendFile(path.join(directory, "assembly-" + process.pid + ".jsonl"), JSON.stringify({kind: "assembly", paused: token === "fixture",
+            picked: elapsed(claimedAt), received: elapsed(receivedAt), completed: elapsed(performance.now()),
+            sql: [claimedCalls - queuedCalls, receivedCalls - claimedCalls, trace.mock.calls.length - receivedCalls]}) + "\n");
+          trace.mockClear();
+        }
         expect((await assemblyJobReceipt(station, claim.jobId)).completion?.resultDigest).toBe(completed.resultDigest);
       }
     } finally {
+      trace?.mockRestore();
       await state.client.execute("DELETE FROM windows_service_company_dispatch WHERE company_id=:companyId AND device_id=:deviceId", {companyId,deviceId});
       await state.client.execute("DELETE FROM windows_service_devices WHERE company_id=:companyId AND id=:deviceId", {companyId,deviceId});
     }
