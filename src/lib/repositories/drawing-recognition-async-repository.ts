@@ -1046,8 +1046,7 @@ export class DrawingRecognitionAsyncRepository {
           if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
         } catch (error) {
           if (!(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status) ||
-              (!input.companyParser && error.code !== "RECOGNITION_INITIATOR_RETRY_REQUIRED" &&
-                (browserBaseline || error.code !== "RECOGNITION_INITIATOR_AUTHORITY_DENIED"))) throw error;
+              (!input.companyParser && error.code !== "RECOGNITION_INITIATOR_RETRY_REQUIRED")) throw error;
           await client.execute(`UPDATE drawing_recognition_sessions SET status='extraction_failed', error_code=:code,
             error_summary=:summary, locked_by=NULL, locked_at=NULL, heartbeat_at=NULL, updated_at=:timestamp,
             row_version=row_version+1 WHERE id=:id AND company_id=:companyId`,

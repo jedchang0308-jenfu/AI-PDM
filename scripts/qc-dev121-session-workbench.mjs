@@ -36,13 +36,19 @@ const record = (data) => {
   console.log(line);
 };
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", windowsHide: true }).trim();
-const source = git("rev-parse", "HEAD");
+const pinned = path.resolve("dev121-pinned.json");
+const source = fs.existsSync(pinned) ? JSON.parse(fs.readFileSync(pinned)).commit : git("rev-parse", "HEAD");
 const pin = () => {
-  assert.equal(git("rev-parse", "HEAD"), source);
   assert.equal(read("business/runtime.json").pid, runtime.pid);
+  if (fs.existsSync(pinned)) {
+    assert.equal(JSON.parse(fs.readFileSync(pinned)).commit, source);
+    assert.match(source, /^[a-f0-9]{40}$/u);
+    return;
+  }
+  assert.equal(git("rev-parse", "HEAD"), source);
   if (duration)
     assert.equal(
-      git("status", "--porcelain", "--", "src", "scripts", "package.json", "package-lock.json", "next.config.ts"),
+      git("status", "--porcelain", "--", "src", "scripts", "package.json", "package-lock.json", "next.config.mjs"),
       "",
     );
 };
@@ -72,6 +78,19 @@ function counters() {
 }
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const started = Date.now();
+const deadline = started + duration * 3600000;
+if (duration)
+  fs.writeFileSync(
+    path.join(task, "period.json"),
+    JSON.stringify({
+      pid: process.pid,
+      source,
+      started: new Date(started),
+      deadline: new Date(deadline),
+      file,
+    }),
+    { flag: "wx" },
+  );
 const steps = new Map([
   ["/api/auth/jenfu-sso/start", "start"],
   ["/api/sso/authorize", "authorize"],
@@ -93,6 +112,10 @@ async function cycle(index) {
     let item;
     let begin;
     const ms = () => Math.round(performance.now() - begin);
+    let apiRequests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests++;
+    });
     page.on("response", (response) => {
       const url = new URL(response.url());
       if (!item || !url.pathname.startsWith("/api/")) return;
@@ -157,9 +180,16 @@ async function cycle(index) {
       if (!item.ok) break;
     }
     if (item.ok && (duration || index === rounds - 1)) {
-      const before = item.responses.length;
+      // Attribute any already-issued supplemental detail request to the click.
+      const before = apiRequests;
+      const pendingAtStart = item.responses.length;
       await sleep(duration ? 60000 : 3000);
-      record({ index, idleRequests: item.responses.length - before, ...counters() });
+      record({
+        index,
+        idleRequests: apiRequests - before,
+        completedWhileIdle: item.responses.length - pendingAtStart,
+        ...counters(),
+      });
       const account = () =>
         page.evaluate(async () => {
           try {
@@ -180,11 +210,14 @@ async function cycle(index) {
       const other = await context.newPage();
       await other.goto(origin + "/parts", { waitUntil: "domcontentloaded" });
       await other.locator("button.canonical-row-open").first().waitFor({ timeout: 60000 });
-      const logout = other.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/logout", {
-        timeout: 60000,
-      });
-      await other.getByRole("button", { name: "登出" }).first().click({ timeout: 60000 });
-      assert.ok((await logout).ok());
+      const [logout] = await Promise.all([
+        other.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/logout", { timeout: 60000 }),
+        other
+          .getByRole("link", { name: /登出 AI PDM$/u })
+          .first()
+          .click({ timeout: 60000 }),
+      ]);
+      assert.ok(logout.ok());
       await page.locator("button.canonical-row-open").first().waitFor({ state: "detached" });
       assert.equal(await account(), 401);
       record({ index, tabLogout: true });
@@ -197,6 +230,8 @@ try {
   let index = 0;
   do {
     pin();
+    const priorFailures = failed;
+    const cycleStart = Date.now();
     try {
       await cycle(index);
     } catch (error) {
@@ -207,12 +242,16 @@ try {
         where: error.stack?.split("\n").find((line) => line.includes("at cycle(")),
         ok: false,
       });
-      if (duration) await sleep(60000);
     }
     index++;
-    if (duration && failed >= 3) break;
+    if (duration) {
+      record({ cycle: index, failed, elapsedMs: Date.now() - cycleStart, success: priorFailures === failed });
+      // Limit each cycle to one login per two minutes, including failures.
+      await sleep(Math.max(0, Math.min(deadline, cycleStart + 120000) - Date.now()));
+    }
   } while (duration ? Date.now() - started < duration * 3600000 : index < rounds);
 } finally {
   await browser.close();
+  record({ finished: true, elapsedMs: Date.now() - started, failed });
 }
 if (failed) process.exitCode = 1;

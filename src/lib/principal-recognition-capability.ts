@@ -33,6 +33,9 @@ export async function requireRecognitionJobAuthority(snapshot: AsyncDatabaseClie
     })))
     await requirePrincipalJobPermissions(snapshot, initiator, operations, {}, options)
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'PRINCIPAL_JOB_INITIATOR_REVOKED') {
+      throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '原登入已失效，請重新登入後重送辨識。', 403)
+    }
     const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 503
     throw new DrawingRecognitionError('RECOGNITION_INITIATOR_AUTHORITY_DENIED', '辨識發起者的授權已失效，請重新確認角色後再試。', status === 403 ? 403 : 503)
   }

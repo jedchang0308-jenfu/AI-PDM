@@ -56,6 +56,16 @@ async function measure(name, count, run) {
       if (failed === 1)
         record({ name, firstFailure: error.code ?? error.name, where: error.stack?.split("\n")[1] });
       process.exitCode = 1;
+      if (process.argv.includes("--growth")) {
+        record({
+          name,
+          completed: ms.length,
+          failed,
+          blocked: count - ms.length - failed,
+          code: error.cause?.code,
+        });
+        throw new Error("Growth sample invalidated. Roll back the complete serializable fixture.");
+      }
       continue;
     }
     ms.push(+(performance.now() - t).toFixed(3));
@@ -111,6 +121,10 @@ try {
             );
           const baseline = await inspect();
           assert.equal(baseline.accounts, 1);
+          const others = await tx.queryOne(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend' AND state<>'idle'",
+          );
+          assert.equal(others.n, 0, "Stop other users of this disposable database before serial growth sampling.");
           assert.ok(baseline.sessions > 0 && baseline.sessions < 5000);
           const reference = await registry.readPermissions(claims, false);
           assert.ok(reference?.permissions);

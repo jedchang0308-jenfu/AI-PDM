@@ -56,7 +56,7 @@ if (process.argv[2] === "init") {
       "-o",
       "-h 127.0.0.1 -p " +
         port +
-        " -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_functions=all -c track_io_timing=on",
+        " -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_functions=all -c track_io_timing=on -c log_min_error_statement=panic -c log_parameter_max_length_on_error=0",
       "-w",
       "start",
     ],
@@ -178,6 +178,8 @@ for (const name of ["isolated-identity.mjs", "start-pdm.mjs"])
     read(name)
       .replaceAll("14890", broker)
       .replaceAll("18210", app)
+      // Avoid writing callback query strings to development logs.
+      .replace("fs.openSync(path.join(directory,'next.log'),'a')", "'ignore'")
       .replace(
         "const log=fs.openSync",
         "env.NODE_OPTIONS+=' --import='+pathToFileURL(path.resolve('scripts/qc-dev121-session-monitor.mjs')).href\nconst log=fs.openSync",
