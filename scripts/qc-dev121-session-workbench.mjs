@@ -20,14 +20,18 @@ assert.equal(broker.database.host, "127.0.0.1");
 assert.equal(broker.database.port, owner.port);
 assert.equal(broker.database.databaseName, owner.database);
 assert.match(owner.database, /^dev014_[a-f0-9]{20}$/u);
-for (const port of [owner.app, owner.broker]) assert.ok(Number.isInteger(port) && port >= 21300 && port < 21400);
-const origin = "http://127.0.0.1:" + owner.app;
-assert.equal(broker.origin, "http://127.0.0.1:" + owner.broker);
+for (const port of [owner.app, owner.broker])
+  assert.ok(Number.isInteger(port) && port >= 21300 && port < 21400);
+const compiled = process.env.DEV121_COMPILED_PAIR === "1";
+const loopback = compiled ? "https://127.0.0.1:" : "http://127.0.0.1:";
+const origin = loopback + owner.app;
+assert.equal(broker.origin, loopback + owner.broker);
 assert.equal(broker.callbacks["ai-pdm"], origin + "/api/auth/jenfu-sso/callback");
 const rounds = Number(process.argv[2] ?? 3);
 const duration = Number(process.argv[3] ?? 0);
+if (compiled) assert.ok(rounds <= 21);
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 100);
-assert.ok(duration === 0 || (duration > 0 && duration <= 72));
+assert.ok(duration === 0 || (compiled && rounds === 1 && duration === 6));
 const file = path.resolve("output/health121", "browser-" + Date.now() + ".jsonl");
 fs.mkdirSync(path.dirname(file), { recursive: true });
 const record = (data) => {
@@ -48,7 +52,16 @@ const pin = () => {
   assert.equal(git("rev-parse", "HEAD"), source);
   if (duration)
     assert.equal(
-      git("status", "--porcelain", "--", "src", "scripts", "package.json", "package-lock.json", "next.config.mjs"),
+      git(
+        "status",
+        "--porcelain",
+        "--",
+        "src",
+        "scripts",
+        "package.json",
+        "package-lock.json",
+        "next.config.mjs",
+      ),
       "",
     );
 };
@@ -76,7 +89,13 @@ function counters() {
     registry: events.filter((e) => e.registry).length,
   };
 }
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await chromium.launch({
+  channel: "msedge",
+  headless: true,
+  ...(compiled
+    ? { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--no-proxy-server"] }
+    : {}),
+});
 const started = Date.now();
 const deadline = started + duration * 3600000;
 if (duration)
@@ -103,18 +122,20 @@ const steps = new Map([
 record({ source, browser: browser.version(), app: runtime.pid, rounds, duration, file });
 let failed = 0;
 async function cycle(index) {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ ignoreHTTPSErrors: compiled });
   try {
     const login = await context.request.get(broker.origin + "/__fixture/login", { maxRedirects: 0 });
     assert.equal(login.status(), 303);
     const page = await context.newPage();
-    page.setDefaultTimeout(index === 0 ? 240000 : 60000);
+    page.setDefaultTimeout(compiled ? 30000 : index === 0 ? 240000 : 60000);
     let item;
     let begin;
     const ms = () => Math.round(performance.now() - begin);
     let apiRequests = 0;
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests++;
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith("/api/")) apiRequests++;
+      if (item && pathname === "/api/auth/me") item.meStart ??= ms();
     });
     page.on("response", (response) => {
       const url = new URL(response.url());
@@ -131,7 +152,8 @@ async function cycle(index) {
         await page.locator('nav a[href="/numbering/search"]').first().click();
         await page.getByRole("heading", { name: "編號搜尋", exact: true }).waitFor();
       }
-      if (journey === "sso") await page.getByRole("button", { name: "使用 Google 登入", exact: true }).waitFor();
+      if (journey === "sso")
+        await page.getByRole("button", { name: "使用 Google 登入", exact: true }).waitFor();
       if (fs.existsSync(queries)) counters();
       item = { index, journey, responses: [] };
       begin = performance.now();
@@ -146,7 +168,8 @@ async function cycle(index) {
                     response.ok() && (await response.json()).session.principalId === broker.principalId,
                 )
                 .catch(() => false);
-        if (journey === "sso") await page.getByRole("button", { name: "使用 Google 登入", exact: true }).click();
+        if (journey === "sso")
+          await page.getByRole("button", { name: "使用 Google 登入", exact: true }).click();
         if (journey === "reopen") await page.goto(origin + "/parts", { waitUntil: "domcontentloaded" });
         if (journey === "switch") await page.locator('nav a[href="/parts"]').first().click();
         const row = page.locator("button.canonical-row-open").filter({ hasText: "A0121-P01" }).first();
@@ -179,7 +202,15 @@ async function cycle(index) {
       record({ ...item, ...(fs.existsSync(queries) ? counters() : {}) });
       if (!item.ok) break;
     }
-    if (item.ok && (duration || index === rounds - 1)) {
+    if (compiled && !duration && item.ok && process.env.DEV121_CHECK_RECOVERY !== "1") {
+      const [logout] = await Promise.all([
+        page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/logout"),
+        page.getByRole("link", { name: "登出 AI PDM" }).first().click(),
+      ]);
+      assert.ok(logout.ok());
+      assert.equal((await context.request.get(origin + "/api/auth/me")).status(), 401);
+      record({ index, logout: true });
+    } else if (item.ok && (duration || index === rounds - 1)) {
       // Attribute any already-issued supplemental detail request to the click.
       const before = apiRequests;
       const pendingAtStart = item.responses.length;

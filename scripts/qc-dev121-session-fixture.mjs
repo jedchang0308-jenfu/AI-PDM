@@ -154,11 +154,13 @@ save(
     )
     .replace(/file:\/\/\/[^'"]+?\/candidate-source\//gu, pathToFileURL(source + "/candidate-source/").href),
 );
+const compiled = process.env.DEV121_COMPILED_PAIR === "1";
+const protocol = compiled ? "https:" : "http:";
 save("broker-settings.json", {
   output: path.join(task, "broker"),
-  port: broker,
-  logicalOrigin: "http://127.0.0.1:" + broker,
-  callbacks: { "ai-pdm": "http://127.0.0.1:" + app + "/api/auth/jenfu-sso/callback" },
+  port: compiled ? 21324 : broker,
+  logicalOrigin: protocol + "//127.0.0.1:" + broker,
+  callbacks: { "ai-pdm": protocol + "//127.0.0.1:" + app + "/api/auth/jenfu-sso/callback" },
 });
 save(
   "candidate.vitest.config.mjs",

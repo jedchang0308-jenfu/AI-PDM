@@ -16,8 +16,8 @@ const root = process.cwd();
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).trim();
 assert.match(commit, /^[a-f0-9]{40}$/u);
 const smoke = process.argv[2] === "--smoke";
-assert.ok(smoke || process.argv[2] === "--72h");
-const label = smoke ? "smoke" : "72h";
+assert.ok(smoke, "For the six-hour test use qc-dev121-session-pair.mjs with a compiled commit and --6h");
+const label = "smoke";
 const directory = path.join(root, ".tmp", "health121-" + label + "-" + commit.slice(0, 12));
 const receipts = path.join(root, "output", "health121", label + "-" + commit.slice(0, 12));
 const task = path.join(directory, ".tmp/dev121-shared-target");
@@ -160,7 +160,7 @@ try {
   const processes = path.join(task, "processes.jsonl");
   assert.ok(fs.existsSync(processes), "Missing Next process telemetry");
   stage = "browser";
-  driver = launch("scripts/qc-dev121-session-workbench.mjs", "1", smoke ? "0" : "72");
+  driver = launch("scripts/qc-dev121-session-workbench.mjs", "1", "0");
   const declaration = {
     commit,
     runner,
@@ -174,14 +174,13 @@ try {
     directory,
     receipts,
   };
-  if (!smoke) await until(() => fs.existsSync(path.join(task, "period.json")), 60000);
-  audit({ ...declaration, ...(smoke ? {} : read("period.json")), stage });
+  audit({ ...declaration, stage });
   fs.writeFileSync(
     path.join(receipts, "owner.json"),
-    JSON.stringify({ ...declaration, ...(smoke ? {} : read("period.json")) }, null, 2),
+    JSON.stringify(declaration, null, 2),
   );
   stage = "sampling";
-  const deadline = smoke ? Date.now() + 12 * 60000 : Date.parse(read("period.json").deadline) + 15 * 60000;
+  const deadline = Date.now() + 12 * 60000;
   let scanAt = 0,
     used = 0;
   while (alive(driver)) {
@@ -218,7 +217,6 @@ try {
     for (let i = 0; i < 30 && alive(driver); i++) await sleep(1000);
   }
   assert.equal(driver.exitCode, 0);
-  if (!smoke) assert.ok(Date.now() >= Date.parse(read("period.json").deadline));
   audit({ stage: "finished" });
 } catch (e) {
   fail = true;
