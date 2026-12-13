@@ -9,7 +9,7 @@ import { getGoogleWorkspaceMfaTrustPolicy } from "@/lib/auth-config";
 import { getPlatformSessionKeyRing } from "@/lib/platform-session-key-ring";
 import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
 import { issueSessionForPrincipalHandoff } from "@/lib/jenfu-principal-handoff-session-service";
-import { JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
+import { hashJenfuPrincipalSessionId, JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import { withVerifiedJenfuPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import {
   principalJobInitiatorFromVerifiedRequest,
@@ -18,6 +18,7 @@ import {
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { GET as me } from "@/app/api/auth/me/route";
 import { GET as permissions } from "@/app/api/numbering/permissions/route";
+import { POST as revoke } from "@/app/api/account/sessions/[sessionId]/revoke/route";
 
 export async function openPdmConsumer({ port, database, pgdir, identity, user = "dev122_runtime" }) {
   assert.ok(!process.env.K_SERVICE && !process.env.K_REVISION && !process.env.FUNCTION_TARGET);
@@ -33,7 +34,10 @@ export async function openPdmConsumer({ port, database, pgdir, identity, user = 
   } finally {
     await probe.end();
   }
+  const origin = "http://127.0.0.1";
+  const sessions = new WeakMap();
   Object.assign(process.env, {
+    PDM_PUBLIC_BASE_URL: origin,
     PDM_AUTH_MODE: "firebase_bff",
     PDM_JENFU_PLATFORM_AUTH_MODE: "on",
     PDM_JENFU_ENTITLEMENT_MODE: "enforce",
@@ -95,7 +99,17 @@ export async function openPdmConsumer({ port, database, pgdir, identity, user = 
     const initiator = await verify(token, async (_tx, verified) =>
       principalJobInitiatorFromVerifiedRequest(verified),
     );
-    return {
+    const handle = {
+      async revokeOther(otherLogin) {
+        const sessionId = sessions.get(otherLogin);
+        assert.ok(sessionId, "Expected a login from this disposable consumer");
+        const request = new Request(origin + "/api/account/sessions/" + sessionId + "/revoke", {
+          method: "POST",
+          headers: { origin, cookie: "__session=" + token, "content-type": "application/json" },
+          body: JSON.stringify({ reason: "DEV-121 isolated session termination" }),
+        });
+        return (await revoke(request, { params: Promise.resolve({ sessionId }) })).status;
+      },
       async snapshot() {
         const snapshot = (await registry.readPermissions(claims, false))?.permissions;
         return snapshot
@@ -136,6 +150,8 @@ export async function openPdmConsumer({ port, database, pgdir, identity, user = 
       },
       logout: () => registry.revoke(claims, "logout"),
     };
+    sessions.set(handle, hashJenfuPrincipalSessionId(claims.sessionId));
+    return handle;
   }
   return { login, close: closeAsyncDatabaseClient };
 }

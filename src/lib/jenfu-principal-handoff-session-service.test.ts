@@ -171,6 +171,33 @@ describe("DEV-121 principal handoff session issuance", () => {
     expect(mocks.register).not.toHaveBeenCalled();
   });
 
+  it.each(["producer", "canonical"] as const)("requires fresh authentication for a same-second %s cutoff", async source => {
+    const second = Date.parse(handoff.authentication.authenticatedAt);
+    const cutoff = new Date(second + 500).toISOString();
+    const proof = (offset: number) => ({ ...handoff,
+      authentication: { ...handoff.authentication, authenticatedAt: new Date(second + offset).toISOString() },
+      authState: { ...handoff.authState, revokedBefore: source === "producer" ? cutoff : null } });
+    if (source === "canonical") mocks.state.mockResolvedValue({ authEpoch: 0, revokedBefore: cutoff });
+    for (const offset of [0, 499, 500]) {
+      await expect(issueSessionForPrincipalHandoff({ ...base, handoff: proof(offset) })).rejects.toThrow("STALE_HANDOFF");
+    }
+    for (const offset of [501, 577, 999]) {
+      await expect(issueSessionForPrincipalHandoff({ ...base, handoff: proof(offset) })).rejects.toThrow("HANDOFF_REAUTH_REQUIRED");
+    }
+    expect(mocks.account).not.toHaveBeenCalled();
+    expect(mocks.register).not.toHaveBeenCalled();
+    const fresh = await issueSessionForPrincipalHandoff({ ...base, handoff: proof(1000) });
+    expect(fresh.claims.authenticatedAt * 1000).toBe(second + 1000);
+    expect(mocks.register).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an unknown revocation cutoff before provisioning", async () => {
+    mocks.state.mockResolvedValueOnce({ authEpoch: 0, revokedBefore: "invalid" });
+    await expect(issueSessionForPrincipalHandoff(base)).rejects.toThrow("STALE_HANDOFF");
+    expect(mocks.account).not.toHaveBeenCalled();
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
   it("rejects mismatched producer identity or epoch before session registration", async () => {
     mocks.typed.mockResolvedValueOnce({ principalId: "principal-other", employeeId: "employee-one", accountType: "human_personal" });
     await expect(issueSessionForPrincipalHandoff(base)).rejects.toThrow("STALE_HANDOFF");
