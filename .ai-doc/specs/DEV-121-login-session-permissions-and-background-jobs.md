@@ -177,6 +177,42 @@ node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-se
 | `luna-hierarchy/receipt.json` | `72070ae8acb8854845df1d1b3c4bea65000284675603bb4e562d28d7af9b7c12` |
 | `luna-browser/received.zip` 與原 UJoint ZIP | `d67ad291d1572204db650af83ac5009799f2c653da68bf8369ea549dd510b892` |
 
+<a id="seven-site-pool"></a>
+
+### 2026-12-14 · 七站共用 PostgreSQL，AI-PDM 配額 6
+
+[候選程式 8cabac3c7](https://github.com/jedchang0308-jenfu/AI-PDM/commit/8cabac3c7b0e6617fc26d53b9569a051ffb17623) · [去識別讀回、逐筆登入與負載結果](../qa/DEV-121-seven-site-pool-2026-12-14.json) · [發布限制](SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md#dev121-serving-capacity)。依 Jenfu-Platform #304 `a5faa931` 的 DEV-012 及 `scripts/lib/dev038-six-system-capacity-admission.mjs` 七站分配。本站限一個可連線版本、一個 instance，所有應用程序合計最多 6。不得挪用維運或他站配額。
+
+**正式尚未生效。** 台北 11:01:16 唯讀盤點 `ai-pdm-prod`，generation／observedGeneration 533，152 份修訂中僅 `ai-pdm-prod-b6543ba0fdc9` 活躍，最新且承接 100%，無標籤。服務模板及修訂均為 `cloud_sql_postgres`、池 8，單實例、並行 20，代理上限 24。兩個映像完整 digest 見收據。這些是設定，未讀正式 PG 連線、CPU 或延遲。未變更服務、執行 Job、呼叫正式業務或發布。
+
+**候選連線來源。** V3 固定環境 `PDM_CLOUD_SQL_POOL_MAX=6`，模板、程式預設和代理 `--max-connections=6` 同步。單一 standalone Node 的路由、工作發起人驗證和領件服務共用程序內的 pg.Pool。正式服務遇到新設定或舊池尚在關閉時拒絕開第二池。Windows 端經 HTTP 領件，無獨立 PG client。代理限制同一實例對外的連線，不能限制另一修訂。歷史 V1／V2 及獨立測具不作本次部署輸入。維運 migration runner 為單任務、並行 1，平時一個 Client，負向驗證可短暫另開一個，須另計維運額度。讀回 326 筆執行中無在跑者。此盤點僅含本站可見來源與服務，未核實站外未登錄 client。
+
+**本機開發自查。** 先測 `4382bec49` 再測 `8cabac3c7`，各用新 PG18 和同一量測腳本。5 個測試管理員、5 個工程師同時從空池進原生登入 handler。接著兩種並行度各 5 批，同交易驗登入快照、圖號操作和工作權限。以下為每次操作的 p50／p95／p99 毫秒，取排序上順位。10 筆的 p95 和 p99 都等於最大值。
+
+| 本機項目 | 每版樣本 | 原池 8 | 候選池 6 |
+| --- | ---: | ---: | ---: |
+| 冷池登入 | 10 | 511／582／582 | 466／620／620 |
+| 10 路驗權 | 50 | 30.84／46.48／51.80 | 22.12／66.48／66.61 |
+| 20 路驗權 | 100 | 42.17／64.35／91.70 | 40.24／62.66／66.95 |
+
+- 應用池事件峰值與各批末 PG runtime 身分連線觀測最大值同為 8→6。兩版最大排隊 19 筆，每批結束等待 0、全部歸還。各 20 筆刻意除零均回滾，後續 20 筆查詢全過，關池後 PG 剩 0。測試叢集目錄已移除，62767、62042 已釋放。
+- 各 10 筆登入全為 200，503 為 0。驗權及復原批次無非預期失敗，未見逾時、死鎖或持續占用。Node 含測具 CPU 合計 1124→968 ms，未含資料庫。單輪短測有快有慢，無法外推長期洩漏、整站 CPU 或正式流量。先前 6 小時結果維持原版本。
+- V3 樣板與發布驗證 28 過，變更檔 ESLint 通過。首輪 Vitest 13 檔 152 過、3 敗，含 SSO、權限、圖料號、BOM、工作台導覽與上傳元件。3 例均屬 [DEV-129 統一入口](DEV-129-assembly-package-cad-bom-draft.md) 的資料夾選擇器。現行元件從 `c89896b40` 起移除該欄位，測試要求選資料夾、保留路徑、拒絕無效路徑。元件和測試與 main 相同，保留三項失敗，尚待 DEV-129 釐清。過往 ZIP 驗證不涵蓋此路徑。
+- 首次直接用 Node 執行舊 N1C 套件缺 Next loader，換用專案 loader 後因舊套件仍引用已在 `274d7ea27` 移除的 `isValidSmokeCommandAuthority` 而未執行。現役連線池檔補驗 N1C 限 2、拒絕 6，該檔另跑 10/10。未恢復舊權限入口。首敗分見本樹 `.tmp/7site-{vitest,node,n1}/check.log`，量測見 `.tmp/7site-{original8,candidate6}/probe.log`。
+- 未做新配額下的多人實際瀏覽器、代理、正式身分、實機 CAD、跨站穩態與尖峰或修訂回復。主控另排獨立驗證。冷池指首次使用應用池，非 Cloud Run 冷開機。
+
+**獨立複驗。** 固定產品 `8cabac3c7b0e6617fc26d53b9569a051ffb17623`，Node 24、本機 PG18、空白測試環境，不帶既有 PG 或 PDM 連線設定。先在自有樹設專用 `TEMP`、`TMP`、`PDM_DATA_DIR` 和 `PDM_REPOSITORY_DIR`。依序執行，僅最後兩行需要既有合成素材和建置資源。
+
+```powershell
+node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-session-loader.mjs scripts/dev021-local-host-postgres.mjs --dev121-concurrent --capacity
+node --test --test-concurrency=1 scripts/dev117-ai-pdm-continuous-release.test.mjs
+node node_modules/vitest/vitest.mjs run --pool=threads --maxWorkers=1 --no-cache src/lib/db-async-runtime.test.ts
+node scripts/qc-dev121-session-build.mjs 8cabac3c7b0e6617fc26d53b9569a051ffb17623
+node scripts/qc-dev121-session-pair.mjs 8cabac3c7b0e6617fc26d53b9569a051ffb17623 --smoke
+```
+
+比對 `capacity.max/peak/pgPeak` 均為 6、`rollbacks=20`、`capacity-drained.remaining=0`。瀏覽器短測沿用上節 `DEV121_SYNTHETIC_FIXTURE` 和 `DEV121_ORG_115_REPO` 雜湊鎖定的合成來源及 21321–21324，限無視窗。已有同版有效建置時略過建置。此入口覆蓋單一合成 SSO、圖面工作台與恢復，另由前述十人入口施加並行負載。
+
 <a id="shared-target-sso"></a>
 
 ## DEV-121 · Platform 單一目標 SSO 的 AI-PDM 驗收（2026-12-11）
