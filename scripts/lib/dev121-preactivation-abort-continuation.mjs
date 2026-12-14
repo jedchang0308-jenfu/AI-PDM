@@ -151,7 +151,7 @@ export async function readPreActivationAbortContinuation({ profile, transport, b
   const appliedRollback = terminalFacts.result === 'ROLLED_BACK'
     && appliedMigrationContinuation && terminalFacts.databaseDisposition === 'HISTORICAL_EVIDENCE_REUSED'
   if (terminalFacts.result === 'ROLLED_BACK' && !appliedRollback) {
-    if (intent.principalOnlyRecovery || intent.appliedMigrationContinuation) return null
+    if (profile.application.id !== 'ai-pdm' || intent.principalOnlyRecovery || intent.appliedMigrationContinuation) return null
     if (intent.programOnlyBaseline || intent.principalOnlyFenceRef || principalOnlyFenceRef || principalOnlyRecovery || appliedMigrationContinuation) fail()
     return readDrainRollback({ profile, transport, baselineIntentRef, intent, paths, terminal, terminalFacts,
       control: control ?? JSON.parse((await transport.readBytes(paths.control, { prefixes: ['control'] })).bytes),
