@@ -26,6 +26,9 @@ import {
 } from './dev122-rd-permission-state-readback.mjs'
 import { assertAppliedMigrationContinuation, readAppliedMigrationReadbackEvidence } from './dev122-applied-migration-continuation.mjs'
 
+import { readSplitRuns } from './dev121-preactivation-abort-continuation-split.mjs'
+import { normalizeReleaseEvidence } from './dev117-release-control-policy.mjs'
+
 const same = (a, b) => canonicalize(a) === canonicalize(b)
 const H40 = /^[a-f0-9]{40}$/u
 const fail = () => { throw new Error('DEV121_PREACTIVATION_CONTINUATION_INVALID') }
@@ -69,7 +72,7 @@ export function assertReleasedAnchorSmoke({ row, isCandidate, profile, intent, e
 
 // A finalized abort is not a successful release or a maintenance rollback.
 // Certify the cleaned, still-stopped original traffic before preparing a retry.
-export async function readPreActivationAbortContinuation({ profile, transport, baselineIntentRef, service = null, control = null, verifyProvider = false, postAbortLedgerReadbackRef = null, principalOnlyFenceRef = null, principalOnlyRecovery = null, appliedMigrationContinuation = null }) {
+export async function readPreActivationAbortContinuation({ profile, transport, baselineIntentRef, nextIntent = null, service = null, control = null, verifyProvider = false, postAbortLedgerReadbackRef = null, principalOnlyFenceRef = null, principalOnlyRecovery = null, appliedMigrationContinuation = null }) {
   const bucket = profile.artifact.releaseBucket
   const readContinuation = async () => {
   const baseline = await transport.readJson(baselineIntentRef, bucket, ['receipts'])
@@ -191,8 +194,32 @@ export async function readPreActivationAbortContinuation({ profile, transport, b
   return runAiPdmEvidenceContext(root, async () => {
     assertImmutableRef(baselineIntentRef, bucket, ['receipts'])
     const failedContext = descendAiPdmEvidenceContext(root, baselineIntentRef, true)
-    return runAiPdmEvidenceContext(failedContext, readContinuation)
+    const result = await runAiPdmEvidenceContext(failedContext, readContinuation)
+    await assertSplitAuthority({ transport, profile, baselineIntentRef, nextIntent, result, verifyProvider })
+    return result
   })
+}
+
+export async function assertSplitAuthority({ transport, profile, baselineIntentRef, nextIntent, result, verifyProvider }) {
+  const split = result?.authorityBasis?.sealedBuild?.split
+  if (!split) return
+  // No log-read grant on the workflow. Reconstruct the producer binding and
+  // compare both independently sealed receipts from the NEW source.
+  if (!verifyProvider) {
+    if (!nextIntent || !same(nextIntent.baselineIntentRef, baselineIntentRef)
+      || nextIntent.previousRevision !== result.currentActiveRevision || nextIntent.releaseId === split.releaseId) fail()
+    for (const [ref, kind] of [[nextIntent.authorizationPolicyRef, 'authorization'], [nextIntent.readinessReceiptRef, 'readiness']]) {
+      const { value } = await transport.readJson(ref, profile.artifact.releaseBucket)
+      if (value.schemaVersion !== 'jenfu.dev012.routine-owner-' + kind + '.v1' || value.releaseId !== nextIntent.releaseId
+        || value.sourceRevision !== nextIntent.sourceRevision || !same(value.baselineIntentRef, baselineIntentRef)
+        || value.previousRevision !== result.currentActiveRevision || !same(value.preActivationAbortBasis, result.authorityBasis)) fail()
+    }
+  }
+  const live = await transport.getService(profile)
+  transport.assertServiceSettled(live, 'DEV121_PREACTIVATION_CONTINUATION_INVALID')
+  if (live.uid !== result.authorityBasis.serviceUid || String(live.generation) !== split.serviceGeneration
+    || live.generation !== live.observedGeneration || !traffic(live.traffic, result.currentActiveRevision)
+    || !traffic(live.trafficStatuses, result.currentActiveRevision)) fail()
 }
 
 // Once the RD catalog migration is sealed as applied, a later release attempt
@@ -1269,7 +1296,7 @@ async function readPrebuildAbort({ profile, transport, baselineIntentRef, intent
       appliedMigrationContinuation })
     : (await assertMissing(read, migrationSubmissionIntentUri(profile, paths.migrate)), null)
   const completed = build ? await readSealedUnsubmittedBuild({ profile, transport, baselineIntentRef, intent, paths, prepare, prepareFacts,
-    build, provenance, deployment, read, seal, run, verifyMigrationAbsence: !reconciled }) : null
+    build, provenance, deployment, read, seal, run, verifyMigrationAbsence: !reconciled, rollback, terminal, verifyProvider, service }) : null
   const partial = !build && provenance ? await readUnpublishedBuild({ profile, transport, baselineIntentRef, intent, paths, provenance, read, run }) : null
   let preparedBuild = null
   if (!completed && !partial) {
@@ -1950,7 +1977,7 @@ async function readPreparedUnsealedProviderBuild({ profile, transport, baselineI
 }
 
 async function readSealedUnsubmittedBuild({ profile, transport, baselineIntentRef, intent, paths, prepare, prepareFacts,
-  build, provenance, deployment, read, seal, run, verifyMigrationAbsence = true }) {
+  build, provenance, deployment, read, seal, run, rollback, terminal, verifyProvider, service, verifyMigrationAbsence = true }) {
   const facts = seal(build, 'build')
   const evidence = await readUnpublishedBuildEvidence({ profile, transport, baselineIntentRef, intent, paths, provenance, read })
   const value = deployment.value
@@ -1973,9 +2000,48 @@ async function readSealedUnsubmittedBuild({ profile, transport, baselineIntentRe
       && !/^[a-f0-9]{40}$/u.test(value.migrationRunnerSourceRevision))) fail()
   assertImmutableRef(value.migrationBundleRef, profile.artifact.releaseBucket, [profile.artifact.migrationBundlePrefix])
   const window = closedOwnerWindow(run), finished = Date.parse(provenance.value.cloudBuild.finishTime)
-  if (!Number.isFinite(finished) || finished < window.start || finished > window.end) fail()
-  if (verifyMigrationAbsence) await assertNoMigrationExecution(profile, transport, intent, paths, run)
-  return { ...evidence, evidenceScope: 'QUIESCENT_SEALED_BUILD_NOT_REUSED', buildRef: build.ref,
+  let split = null
+  if (prepareFacts.releaseEvidence?.mode === 'build_only') {
+    const signal = { code: 'RELEASE_EVIDENCE_MODEL_INVALID', family: 'RELEASE' }
+    if (profile.runtime.poolMax !== 6 || profile.runtime.cloudSqlProxyMaximumConnections !== 6
+      || !verifyMigrationAbsence || !same(terminal.value.facts.failureSignal, signal)
+      || !same(rollback.value.facts.failureSignal, signal) || prepareFacts.preActivationAbortBasis
+      || !same(prepareFacts.releaseEvidence.specialIntentFields, []) || !Number.isFinite(finished) || finished >= window.start
+      || !same(facts.windowsInstaller, value.windowsInstaller) || !same(facts.windowsInstaller, provenance.value.windowsInstaller)
+      || facts.windowsInstaller?.sourceRevision !== intent.sourceRevision) fail()
+    await assertMissing(read, paths.migrationAdmission)
+    service ??= await transport.getService(profile)
+    if (!/^[1-9][0-9]*$/u.test(service.generation) || !service.etag || !same(transport.entrypointSnapshot(service), prepareFacts.entrypointBaseline)
+      || service.generation !== service.observedGeneration || service.scaling?.scalingMode !== 'AUTOMATIC'
+      || service.scaling.maxInstanceCount !== 1 || service.template?.scaling?.maxInstanceCount !== 1) fail()
+    const receipts = Object.fromEntries(await Promise.all(Object.entries(prepareFacts.prerequisiteRefs).map(async ([key, ref]) =>
+      [key, (await transport.readJson(ref, profile.artifact.releaseBucket)).value])))
+    const model = normalizeReleaseEvidence({ intent, receipts, source: { ...receipts.sourceLock, migrationRunnerRevision: prepareFacts.migrationRunnerSourceRevision },
+      runtimeConfig: receipts.runtimeConfig.runtimeConfig, readiness: prepareFacts.releaseEvidence.readiness,
+      executionMode: 'build_only', now: prepareFacts.releaseEvidence.observedAt })
+    if (!same(model, prepareFacts.releaseEvidence)) fail()
+    const failed = await transport.readOwnerSourceProof({ profile, sourceRevision: intent.sourceRevision,
+      refs: { prepare: prepare.ref, migrate: null, terminal: null }, verifyProvider })
+    assertOrdinarySourceProof(failed.proof, intent, baselineIntentRef, 'build_only', profile)
+    if (failed.proof.releaseAuthority !== false || failed.proof.migrationVerified !== false
+      || failed.proof.artifactDigest !== evidence.artifactDigest || (verifyProvider && failed.provider?.status !== 'BUILD_IMAGE_VERIFIED')) fail()
+    const graph = await readAiPdmObservationInputs(failed.proof)
+    if (graph.migrate !== null || graph.terminal !== null || graph.repair !== false || graph.migrationHistory !== null || graph.repairHistory !== null || graph.appliedMigrationOnly !== false
+      || !same(graph.intentRef, baselineIntentRef) || !same(graph.chain.deployment.ref, deployment.ref)
+      || !same(graph.bundle.ref, value.migrationBundleRef)) fail()
+    const [sbom, scan] = await Promise.all([read(paths.sbom), read(paths.scan)])
+    if (!same(sbom.ref, evidence.sbomRef) || !same(scan.ref, evidence.scanRef)) fail()
+    split = await readSplitRuns({ profile, intent, baselineIntentRef, run, verifyProvider, cloudBuild: provenance.value.cloudBuild,
+      rows: { prepare, build, provenance, sbom, scan, deployment, rollback, terminal } })
+    split.releaseId = intent.releaseId
+    split.serviceGeneration = String(service.generation)
+    // Cover both runs AND the gap between them. No submitted or live migration.
+    await assertStableNoMigrationExecution(profile, transport, intent, paths, { ...run, createdAt: split.original.createdAt })
+  } else {
+    if (!Number.isFinite(finished) || finished < window.start || finished > window.end) fail()
+    if (verifyMigrationAbsence) await assertNoMigrationExecution(profile, transport, intent, paths, run)
+  }
+  return { ...evidence, ...(split ? { split } : {}), evidenceScope: 'QUIESCENT_SEALED_BUILD_NOT_REUSED', buildRef: build.ref,
     deploymentRef: deployment.ref, migrationBundleRef: value.migrationBundleRef }
 }
 
