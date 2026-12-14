@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { closeAsyncDatabaseClient, getAsyncDatabaseClient } from "../src/lib/db-async-provider.ts";
 import {
   principalJobInitiatorFromVerifiedRequest,
   requirePrincipalJobPermissions,
@@ -34,6 +35,23 @@ export async function checkConcurrentLogins({ owner, login, request, http, guard
     { permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "drawing" },
   ];
   const results = actors.map(() => ({ status: null }));
+  const measure = process.argv.includes("--capacity");
+  const db = measure ? getAsyncDatabaseClient() : null;
+  const pool = db?.pool;
+  const metrics = { max: pool?.options.max, peak: 0, waiting: 0, pgPeak: 0, rollbacks: 0 };
+  const observe = () => {
+    metrics.peak = Math.max(metrics.peak, pool.totalCount);
+    metrics.waiting = Math.max(metrics.waiting, pool.waitingCount);
+  };
+  const connections = async () => (await owner.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+    WHERE datname=current_database() AND usename='jenfu_ai_pdm_runtime'`)).rows[0].n;
+  if (measure) {
+    assert.equal(pool.totalCount, 0);
+    assert.equal(await connections(), 0);
+    pool.on("acquire", observe);
+    pool.on("release", observe);
+  }
+  const cpu = process.cpuUsage();
   const started = performance.now();
   const attempts = await Promise.allSettled(
     actors.map(async ({ id }, i) => {
@@ -50,6 +68,60 @@ export async function checkConcurrentLogins({ owner, login, request, http, guard
   assert.equal(attempts.filter((r) => r.status === "rejected").length, 0);
   const logins = attempts.map((r) => r.value);
   const runtime = await local.localHostRuntime(request());
+  if (measure) {
+    assert.equal(runtime.database, db);
+    const summary = samples => {
+      const sorted = [...samples].sort((a,b) => a-b);
+      const rank = p => +sorted[Math.ceil(sorted.length*p)-1].toFixed(2);
+      return { n: sorted.length, p50: rank(.5), p95: rank(.95), p99: rank(.99) };
+    };
+    const runBatch = async (count, action) => {
+      const settled = await Promise.allSettled(Array.from({length:count}, async (_,i) => {
+        const start = performance.now();
+        await action(i);
+        return performance.now()-start;
+      }));
+      const errors = settled.filter(row => row.status === "rejected");
+      if (errors.length) console.error(JSON.stringify({phase: "pool", failed: errors.length,
+        deadlocks: errors.filter(row => row.reason?.code === "40P01").length,
+        timeouts: errors.filter(row => /timeout|timed out/i.test(row.reason?.message)).length}));
+      assert.equal(errors.length, 0);
+      const n = await connections();
+      metrics.pgPeak = Math.max(metrics.pgPeak,n);
+      assert.equal(n, pool.totalCount);
+      assert.equal(pool.idleCount, n);
+      assert.equal(pool.waitingCount, 0);
+      return settled.map(row=>row.value);
+    };
+    const batches = [];
+    for (const width of [10,20]) {
+      const times = [];
+      for (let repeat=0; repeat<5; repeat++) {
+        times.push(...await runBatch(width, async i => {
+          const index = i % actors.length;
+          await guard.withVerifiedJenfuPrincipalRequest(logins[index].input, async (tx, verified) => {
+            assert.equal(verified.session.principalId, "pdm-standalone-" + actors[index].id);
+            const scope = { workspaceCode: "company-jenfu" };
+            const [decision] = await permissions.evaluatePrincipalResourcePermissionsInSnapshot(tx,verified,operations,scope);
+            assert.equal(decision.allowed, true);
+            await requirePrincipalJobPermissions(tx,principalJobInitiatorFromVerifiedRequest(verified),operations,scope,{lock:false});
+          });
+        }));
+      }
+      batches.push({width,...summary(times)});
+    }
+    await runBatch(20, async () => {
+      await assert.rejects(db.transaction(tx=>tx.query("SELECT 1/0")), {code:"22012"});
+      metrics.rollbacks++;
+    });
+    await runBatch(20, async () => assert.equal((await db.queryOne("SELECT 1 AS ok")).ok,1));
+    const usage = process.cpuUsage(cpu);
+    console.log(JSON.stringify({kind:"capacity",...metrics,coldLogin:summary(results.map(x=>x.ms)),batches,
+      nodeCpuMs:(usage.user+usage.system)/1000,http503:results.filter(x=>x.status===503).length}));
+    assert.equal(metrics.peak,metrics.max);
+    assert.equal(metrics.pgPeak,metrics.max);
+    assert.ok(metrics.waiting>0);
+  }
   for (const [i, { input }] of logins.entries()) {
     const { id, admin } = actors[i];
     await guard.withVerifiedJenfuPrincipalRequest(input, async (tx, verified) => {
@@ -85,5 +157,11 @@ export async function checkConcurrentLogins({ owner, login, request, http, guard
     await guard.withVerifiedJenfuPrincipalRequest(input, async () => true);
     await requirePrincipalJobPermissions(runtime.database, initiator, operations);
     await local.logoutLocalHost(request(token));
+  }
+  if (measure) {
+    await closeAsyncDatabaseClient();
+    const remaining = await connections();
+    console.log(JSON.stringify({kind:"capacity-drained",remaining}));
+    assert.equal(remaining,0);
   }
 }

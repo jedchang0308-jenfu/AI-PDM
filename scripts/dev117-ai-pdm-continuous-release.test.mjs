@@ -225,6 +225,34 @@ test('S1B-20 AI-PDM v3 direct-run profile and strict v1 retention', () => {
   assert.ok(Object.values(LEGACY_STRICT_VALIDATORS).every((fn) => typeof fn === 'function'))
 })
 
+test('DEV-121 one serving instance shares six connections through the V3 application and proxy', () => {
+  const previous = Object.fromEntries(profile.environment.requiredPlainEnvironmentNames
+    .filter(name => !Object.hasOwn(profile.environment.fixedValues, name) && !Object.hasOwn(profile.environment.controlledValues, name))
+    .map(name => [name, 'fixture-public-value']))
+  const runtime = buildRuntimeConfig(profile, {
+    plainEnvironment: resolvePlainEnvironment(profile, previous),
+    secretVersions: Object.fromEntries(profile.environment.requiredSecretNames.map(name => [name, '1'])),
+  })
+  assertRuntimeConfig(profile, runtime)
+  assert.equal(runtime.template.scaling.maxInstanceCount, 1)
+  const app = runtime.template.containers.find(container => container.name === profile.runtime.containerName)
+  const proxy = runtime.template.containers.find(container => container.name === profile.runtime.cloudSqlProxyContainer)
+  const name = 'PDM_CLOUD_SQL_POOL_MAX'
+  assert.deepEqual(app.env.filter(entry => entry.name === name), [{ name, value: '6' }])
+  assert.deepEqual(proxy.args.filter(arg => arg.startsWith('--max-connections=')), ['--max-connections=6'])
+  for (const delta of [{ poolMax: 8, cloudSqlProxyMaximumConnections: 8 }, { cloudSqlProxyMaximumConnections: 24 }, { maxInstances: 2 }]) {
+    const drift = structuredClone(profile)
+    Object.assign(drift.runtime, delta)
+    assert.throws(() => assertDev117V3Profile(drift, v1, n1c), { code: 'RUNTIME_OR_STATE_MISMATCH' })
+  }
+  const drift = structuredClone(profile)
+  drift.environment.fixedValues[name] = '8'
+  assert.throws(() => assertDev117V3Profile(drift, v1, n1c), { code: 'ENVIRONMENT_VALUE_DRIFT' })
+  assert.throws(() => resolvePlainEnvironment(profile, { ...previous, [name]: '8' }), /RUNTIME_CONFIG_READBACK_MISMATCH/u)
+  proxy.args[proxy.args.indexOf('--max-connections=6')] = '--max-connections=24'
+  assert.throws(() => assertRuntimeConfig(profile, runtime), /RUNTIME_CONFIG_READBACK_MISMATCH/u)
+})
+
 test('DEV-121 business storage runtime binds the own bucket and rejects local or credential fallback', () => {
   const bindings = {
     PDM_STORAGE_PROVIDER: 'google_cloud_storage',
