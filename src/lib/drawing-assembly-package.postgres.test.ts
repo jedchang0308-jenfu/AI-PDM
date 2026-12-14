@@ -365,7 +365,12 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const handler=handlers[request.method];if(!handler)return new Response(null,{status:405});
       return handler(request,{params:Promise.resolve({workId:"work",id})});
     };
-    const receipt=await verifyAssemblyPackageBrowser(dispatch,process.env.DEV129_BROWSER_ZIP,{fileName:process.env.DEV129_BROWSER_FILE_NAME??"UJoint-browser.zip",receivedArchivePath:process.env.DEV129_BROWSER_RECEIVED_ARCHIVE??null});console.log(JSON.stringify({browserReceipt:receipt}));
+    const fileName=process.env.DEV129_BROWSER_FILE_NAME??"UJoint-browser.zip";
+    const receipt=await verifyAssemblyPackageBrowser(dispatch,process.env.DEV129_BROWSER_ZIP,{fileName,receivedArchivePath:process.env.DEV129_BROWSER_RECEIVED_ARCHIVE??null});
+    const current=await service().get("fixture",request(),"work");
+    expect(current.data).toMatchObject({fileName,active:true,status:"queued",downloadAvailable:true,
+      archiveSha256:receipt.downloadSha256,byteSize:receipt.uploadedBytes,nextOffset:receipt.uploadedBytes});
+    console.log(JSON.stringify({browserReceipt:receipt}));
   },90000);
   it("limits a claimed ZIP to the current device lease and preserves completion readback",async()=>{
     const current=await service().get("fixture",request(),"work");
@@ -739,8 +744,23 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       return id;
     }
     async function read(id:string) {return (await service().bom("fixture",req(),workId,id,configuration)).data;}
-    function target(draft:Awaited<ReturnType<typeof read>>) {return draft.rows.find(row=>row.partId==="quantity-part")!;}
-    const first=await upload("before",null),before=await read(first);expect(target(before).quantity).toBe("2");
+    function target(draft:Awaited<ReturnType<typeof read>>) {
+      const confirmed=draft.rows.filter(row=>row.partId==="quantity-part");
+      expect(confirmed).toHaveLength(1);
+      return confirmed[0];
+    }
+    const first=await upload("before",null),initial=await read(first);
+    // A0033.SLDPRT has no CAD part or drawing number. The filename only suggests a part.
+    const suggestions=initial.rows.filter(row=>row.suggestedPartId==="quantity-part");
+    expect(suggestions).toHaveLength(1);
+    const suggested=suggestions[0];
+    expect(suggested).toMatchObject({partId:null,partNumber:null,disposition:"suggested",suggestedPartNumber:"A0033-P01",
+      sourceEvidence:{matchBasis:"exact_manifest_filename",matchedFilename:"A0033"},quantity:"2",cadQuantity:"2"});
+    expect(suggested).toHaveProperty("occurrences.length",2);
+    await service().bom("fixture",req("PATCH","confirm-suggestion"),workId,first,configuration,
+      {rowKey:suggested.rowKey,selectionVersion:initial.selectionVersion,draftVersion:initial.draftVersion,partId:suggested.suggestedPartId,disposition:"matched"});
+    const before=await read(first);
+    expect(target(before)).toMatchObject({rowKey:suggested.rowKey,partNumber:"A0033-P01",disposition:"matched",quantity:"2"});
     await service().bom("fixture",req("PATCH","manual-three"),workId,first,configuration,{rowKey:target(before).rowKey,selectionVersion:before.selectionVersion,draftVersion:before.draftVersion,quantity:"3"});
     const unchanged=await upload("unchanged",first);expect(target(await read(unchanged)).quantity).toBe("3");
     const changed=await upload("after",unchanged),next=await read(changed),row=target(next);
@@ -834,7 +854,22 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     ]}});
     const raw={version:1,parserVersion:"solidworks-document-manager.assembly.v2",status:"blocked",mainEntryKey:main.entryKey,mainCandidates:[main.entryKey],configurationNames:["標準","維修"],configurations:[makeConfig("標準","1","2"),makeConfig("維修","4","6",true)]};
     const actor={id:"test-device:instance",companyId:"company",ownerPrincipalId:"principal"},job=(await claimAssemblyAnalysis(actor,raw.parserVersion))!;
+    expect(job.packageId).toBe(packageId);
     await finishAssembly(actor,job.jobId,{...job.leaseBasis,archiveSha256:job.archiveSha256!},raw);
+    // Only this hand-authored example models one bolt per EA. The v2 result has
+    // no file tree. Replay the same synthetic counts as individual v3 instances
+    // when the operator requests a reparse, keeping file issues out of BOM issues.
+    async function completeFileTreeReparse() {
+      const parserVersion="solidworks-document-manager.assembly.v3";
+      const next=await claimAssemblyAnalysis(actor,parserVersion);
+      expect(next).toMatchObject({packageId,archiveSha256:job.archiveSha256,deliveryConfigurations:raw.configurationNames});
+      const configurations=raw.configurations.map(config=>{
+        const rows=config.bom.rows.flatMap(row=>row.entryKey!==bolt.entryKey ? [row] :
+          Array.from({length:Number(row.quantity)},(_,i)=>({...row,quantity:"1",occurrenceKey:row.parentKey+"/"+(i+1)})));
+        return {...config,structure:{rows,externalReferences:[]},bom:{rows,issues:[]}};
+      });
+      await finishAssembly(actor,next!.jobId,{...next!.leaseBasis,archiveSha256:next!.archiveSha256!},{...raw,parserVersion,configurations});
+    }
     const base=`/api/pdm/drawing-revision-works/${workId}/assembly-packages/${packageId}`;
     const read=async(configuration:string)=>(await service().bom("fixture",request(),workId,packageId,configuration)).data;
     const standard=await read("標準"),maintenance=await read("維修");
@@ -854,15 +889,35 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.getByRole("button",{name:"儲存用量",exact:true}).click();
           await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
           expect((await read("標準")).rows.find(row=>row.rowKey===right.child.rowKey)?.quantity).toBe("2");
-          const configuration=page.getByRole("combobox",{name:/^草稿組態/u});await configuration.selectOption("維修");
+          const configuration=page.getByRole("toolbar",{name:"BOM 工具列"}).getByRole("combobox",{name:"目前編輯的 SOLIDWORKS 組態",exact:true});
+          const files=page.getByRole("button",{name:"圖檔結構",exact:true});
+          await configuration.selectOption("維修");
+          await files.click();
+          const [reparse]=await Promise.all([
+            page.waitForResponse(response=>response.request().method()==="PATCH" && new URL(response.url()).pathname===base),
+            page.getByRole("button",{name:"重新解析組立包",exact:true}).click()
+          ]);
+          expect(reparse.status()).toBe(200);
+          await page.getByText("等待解析組立", {exact:true}).waitFor();
+          await completeFileTreeReparse();
+          await page.reload();
+          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
+          await configuration.selectOption("維修");
+          await files.click();
           const missing=page.getByRole("region",{name:"參照待處理"});await missing.getByText("MissingBolt.SLDPRT",{exact:false}).waitFor();
-          expect(await missing.getByRole("button").count()).toBe(2);
+          const missingParentChoices=await missing.getByRole("button").count();
+          expect(missingParentChoices).toBe(2);
+          await missing.getByRole("button",{name:"父件 左子組立",exact:true}).waitFor();
           await missing.getByRole("button",{name:"父件 右子組立",exact:true}).click();
           const maintenanceRight=find(maintenance,"右子組立");
-          expect(await page.locator(`[data-bom-key="${maintenanceRight.parent.rowKey}"] > div > [data-select]`).getAttribute("aria-pressed")).toBe("true");
+          const selectedParent=page.locator(`[data-bom-key="${maintenanceRight.parent.occurrenceKey}"] > div > [data-select]`);
+          expect(await selectedParent.getAttribute("aria-pressed")).toBe("true");
           await page.getByRole("button",{name:"階層表",exact:true}).click();
-          expect(await page.locator(`[data-bom-key="${maintenanceRight.parent.rowKey}"] > div > [data-select]`).getAttribute("aria-pressed")).toBe("true");
-          expect(find(await read("維修"),"左子組立").child.quantity).toBe("4");expect(find(await read("維修"),"右子組立").child.quantity).toBe("6");
+          expect(await selectedParent.getAttribute("aria-pressed")).toBe("true");
+          await page.getByRole("button",{name:"用料 BOM（草稿）",exact:true}).click();
+          const repairedTree=await read("維修");
+          const maintenanceLeftQty=find(repairedTree,"左子組立").child.quantity,maintenanceRightQty=find(repairedTree,"右子組立").child.quantity;
+          expect(maintenanceLeftQty).toBe("4");expect(maintenanceRightQty).toBe("6");
           await configuration.selectOption("標準");await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
           await page.locator(`[data-bom-key="${left.child.rowKey}"] [data-select]`).click();
           expect(await page.getByRole("textbox",{name:"用量",exact:true}).inputValue()).toBe("3");
@@ -874,6 +929,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.getByRole("button",{name:"儲存用量",exact:true}).click();expect((await conflict).status()).toBe(409);
           await page.getByRole("alert").filter({hasText:"BOM 草稿已更新"}).waitFor();
           expect(await page.getByRole("textbox",{name:"用量",exact:true}).inputValue()).toBe("5");
+          expect(find(await read("標準"),"左子組立").child.quantity).toBe("4");
           await page.getByRole("textbox",{name:"用量",exact:true}).fill("3");
           const corrected=page.waitForResponse(response=>response.request().method()==="PATCH"&&response.url().endsWith("/bom"));
           await page.getByRole("button",{name:"儲存用量",exact:true}).click();expect((await corrected).status()).toBe(200);
@@ -885,14 +941,20 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           state.updateAllowed=false;
           const readonlyUrl=new URL(page.url());readonlyUrl.searchParams.set("fixtureReadOnly","1");
           await page.goto(readonlyUrl.toString());await page.getByText("唯讀",{exact:true}).waitFor();
+          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
+          await page.getByRole("complementary",{name:"BOM 組件明細"}).waitFor();
           expect(await page.getByRole("textbox",{name:"用量",exact:true}).count()).toBe(0);
-          const denied=await dispatch(new Request(new URL(base+"/bom",page.url()),{method:"PATCH",headers:{"x-fixture-principal":"fixture","content-type":"application/json"},body:JSON.stringify({configuration:"標準",rowKey:left.child.rowKey,selectionVersion:cached.selectionVersion,draftVersion:(await read("標準")).draftVersion,quantity:"9"})}));
-          expect(denied.status).toBe(403);expect(find(await read("標準"),"左子組立").child.quantity).toBe("3");
+          const denied=await page.request.patch(new URL(base+"/bom",page.url()).href,{headers:{"idempotency-key":"readonly-attempt"},data:{configuration:"標準",rowKey:left.child.rowKey,selectionVersion:cached.selectionVersion,draftVersion:(await read("標準")).draftVersion,quantity:"9"}});
+          expect(denied.status()).toBe(403);
+          const last=await read("標準"),lastLeft=find(last,"左子組立").child,lastRight=find(last,"右子組立").child;
+          expect(lastLeft).toMatchObject({partId:"shared-bolt",quantity:"3"});
+          expect(lastRight).toMatchObject({partId:"shared-bolt",quantity:"2"});
           await page.screenshot({path:path.join(evidence,"multi-parent-editing.png"),fullPage:true});
-          return {samePartId:"shared-bolt",standardLeft:"3",standardRight:"2",maintenanceLeft:"4",maintenanceRight:"6",missingParentChoices:2,selectionRetainedOnTable:true,
-            conflictPreservesInput:true,cacheHitRetainsManualQuantity:true,readOnlyUi:true,readOnlyPatchStatus:denied.status};
+          return {samePartId:lastLeft.partId,standardLeft:lastLeft.quantity,standardRight:lastRight.quantity,
+            maintenanceLeft:maintenanceLeftQty,maintenanceRight:maintenanceRightQty,missingParentChoices,selectionRetainedOnTable:true,
+            conflictPreservesInput:true,cacheHitRetainsManualQuantity:true,readOnlyUi:true,readOnlyPatchStatus:denied.status()};
         }});
-      await fs.writeFile(path.join(evidence,"receipt.json"),JSON.stringify({...receipt,scope:"typed CAD result fixture over real archive manifest; actual worker completion, PostgreSQL projection and BOM UI GET/PATCH; fixture Principal admission; no native geometry claim"},null,2)+"\n",{flag:"wx"});
+      await fs.writeFile(path.join(evidence,"receipt.json"),JSON.stringify({...receipt,scope:"synthetic v2 BOM and v3 file-tree reparse over the same archive manifest; job completion, PostgreSQL projection and BOM UI GET/PATCH; fixture Principal admission; no native geometry claim"},null,2)+"\n",{flag:"wx"});
     } finally {state.realWorkRepo=false;}
   },60000);
   it("adopts an authorized saved research draft into immutable package bytes and rejects stale or denied references", async () => {
