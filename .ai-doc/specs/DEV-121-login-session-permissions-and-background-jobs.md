@@ -45,7 +45,7 @@
 - 兩類裝置各測三種空領取，每種各 2 次。報到、空領取與本輪非空預覽／辨識未觀察到直接上游人員授權 SQL。SQL 含交易控制。個人裝置的合成原檔 8192 bytes，預覽候領／完成 41.926／193.652，辨識 2147.559／2249.650（含 2050 等待）。兩筆成功且原檔相符。原登入登出後另兩筆都拒絕領件，撤銷裝置後兩站報到均拒絕。個別資源拒絕維持 403，暫時故障保持可重試。基底預覽 61.320／245.173，辨識基底在預定時間前詢問而失敗，不能比較。使用實際佇列、租約及檔案流程，回傳合成 PNG 和檔名讀取器結果。未改服務報到間隔，未量實機輪詢相位或原生 CAD。
 - 組立以既有 DEV-129 可拋 PG、合成 ZIP 與模擬帳號及裝置准入跑兩位發起者。共用站正常候領／完成 9.196／41.561，暫停、拒絕舊租約並重領為 8.418／65.951，起點在 finalize 回傳，含個人裝置拒絕。組立授權模擬不能外推為原生身分驗收。
 - 原 #669 的三站換碼拒絕矩陣沿用下節相同條件的結果。PDM 端 v2 預備、發布、取消、重放與 v1 真撤銷分開。本站可拋本機管理員改權 A 保留原權、B 取得新權。獨立合成 A 登出後帳號與權限各 401、工作 403，B 三項均 200。三方普通改權見下方主控同庫聯測，舊版 v1 相容與真正撤銷保留。未重做正式探測。
-- 擴大測試首輪工作台失敗 32 項，恢復先前延後載入、過期清單與分批預覽行為後，22 檔 234 項通過。組立 11 通過、6 個需要額外素材或情境未跑。修正兩個舊 BOM 畫面定位。首輪 CI 在個人裝置資源拒絕 3 項失敗，縮小結案條件後相關 45 項通過。DB boundary、114／115 成對與缺件拒絕 3 項、DEV-021 本機身份 9 項、首次登入 10 項、快照 11 項與原登入工作 17 項各有隔離證據。首輪跨分頁測試把登出連結當按鈕導致逾時，修正後已驗帳號失效及資料列消失。
+- 擴大測試首輪工作台失敗 32 項，恢復先前延後載入、過期清單與分批預覽行為後，22 檔 234 項通過。組立當時 11 項通過、6 個專用情境未跑，後續見[組立回歸補驗](#assembly-regression)。修正兩個舊 BOM 畫面定位。首輪 CI 在個人裝置資源拒絕 3 項失敗，縮小結案條件後相關 45 項通過。DB boundary、114／115 成對與缺件拒絕 3 項、DEV-021 本機身份 9 項、首次登入 10 項、快照 11 項與原登入工作 17 項各有隔離證據。首輪跨分頁測試把登出連結當按鈕導致逾時，修正後已驗帳號失效及資料列消失。
 - 本機變更切片 120/120、`npm run typecheck:app`、單工 `npm run build:isolated` 146/146，產物、主資料庫不變與清理檢查通過。程式版 `34a645ecb` 的 [DEV-012 與 Production Slice QC](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/49120257247) 皆成功。後續提交以草稿 PR 對應版本的檢查為準。
 
 **重現與耐久。** 從本站獨立樹執行，Node 24、PostgreSQL 18、無視窗 Edge。環境變數 `DEV121_SYNTHETIC_FIXTURE` 指向持有同一雜湊的既有合成 `output/qa/dev121-shared-target`，不得指向正式資料。主控匯入 [consumer](../../scripts/qc-dev121-session-consumer.mjs) 的 `openPdmConsumer({port,database,pgdir,identity})`，在專用進程使用自有 loopback PG。交入實際換碼 handoff，依序執行 `login(handoff)`、`snapshot()`、`api()`、`evaluate(ops)`、`job(ops)`，結束呼叫 `close()`。命令均以工作樹根為 cwd。
@@ -142,6 +142,40 @@ node scripts/qc-dev121-session-pair.mjs 093f9df072c514b9f537b88580c5778e0d68e79e
 node scripts/qc-dev121-session-pair.mjs 093f9df072c514b9f537b88580c5778e0d68e79e 21
 node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-session-loader.mjs scripts/dev021-local-host-postgres.mjs --dev121-concurrent
 ```
+
+<a id="assembly-regression"></a>
+
+### 2026-12-14 組立回歸補驗
+
+**驗收範圍**　原有 17 案保留。12 月 13 日的 `output/health121/assembly3.log` 記錄 11 項通過、6 項略過。這次只補驗其中 5 項，沿用原 11 項的歷史證據。Luna 在兩個版本各自定向執行，每次報告 `1 passed | 16 skipped (17)`。表中秒數為單一測試耗時，無同版一次通過 16 項的紀錄。第 17 項 LIVE 仍未驗。
+
+| 版本 | 案例 | 秒 | Luna 驗證結果 |
+|---|---|---:|---|
+| `1bea758a3` | CREATE | 6.03 | 由 BOM 進入新增料號表單，實際配號、建立命令收據與一筆 outbox 記錄。回到原組態及節點，採用後重載仍綁定。 |
+| `1bea758a3` | SUBMIT | 7.26 | 缺 2D 主檔回 422。換包後解析未完成回 409，未建立送審單。解析後送審 200，核對 v2 審核包與凍結版。一般操作人員查審核包回 404，指定審核者可讀且下載與原 ZIP 一致。 |
+| `36d7d47f4` | HIERARCHY | 3.90 | 標準組態左／右用量 3／2，維修 4／6。顯示左右兩個缺檔父件，選取右父件後切到階層表仍保留選取。另一位編輯者寫入 4，舊版 PATCH 回 409，畫面保留輸入 5，資料庫仍為 4。更正為 3 回 200。唯讀頁無編輯欄，PATCH 回 403，兩筆用量不變。 |
+| `36d7d47f4` | BROWSER | 2.77 | 從本版檔案控制項選取一次 ZIP，核對一次建立、分段傳輸、同包 finalize 202、佇列狀態及下載。資料庫位移、大小與檔案雜湊相符。 |
+| `36d7d47f4` | COMPARE | 0.944 | 原生 v3 記錄兩個 A0033 實例，CAD 料號與圖號都空白。先核對檔名建議並明確採用。用量 2 手動改為 3，同用量換包仍為 3，來源改變後為 4。還原 3 後，凍結快照仍為 4。 |
+
+**差異與首敗**　`1bea758a3` 至 `36d7d47f4` 僅修改[組立測試](../../src/lib/drawing-assembly-package.postgres.test.ts)及[瀏覽器測具](../../scripts/qc-dev129-assembly-browser.mjs)。CREATE、SUBMIT 測試本體和各自使用的送審瀏覽器測具均未變。保留以下首敗及修正時的額外失敗。
+
+- HIERARCHY 初次在第一筆用量已寫入後找不到「草稿組態」。改由工具列的「目前編輯的 SOLIDWORKS 組態」操作。原合成 v2 沒有完整圖檔樹，循畫面「重新解析組立包」再領取同一 ZIP 的工作。僅此人工案例將每個 EA 螺栓模擬成一個 v3 實例，缺檔在圖檔結構按實例定位，再回用料 BOM 核對草稿。
+- BROWSER 初次只讀取面板，12 秒等不到選檔器。補上工作台的組立關聯區及 `DrawingWorkspaceUpload`。開發自查曾在成功後等待已清除的「已完成」提示逾時，改以收件回應、同包下載連結與 SHA-256 核對。
+- COMPARE 原先直接尋找已綁定的 `A0033-P01`，在舊測試第 743 行找不到。現行規則只以檔名給出建議，測試改走與「確認採用」相同的草稿寫入，重新讀回後再編輯。原始 ZIP 與原生解析 JSON 均未改寫。
+
+**請求與身分界線**　[隔離入口](../../scripts/qc-dev129-assembly-postgres.mjs)每次建立可拋 PostgreSQL，單工執行。介面案例用無視窗 Edge，COMPARE 直接呼叫服務。登入准入、角色、審核者和裝置由測具提供。使用既有原生結果或標明的合成結果，未啟動真實 CAD、Windows 解析服務或正式設定探測。這些案例不驗證真人 SSO、實機解析或正式服務。LIVE 未取得額外授權，未使用密鑰。
+
+- HIERARCHY 在重新解析排隊時讀取 BOM 有一次 404，完成後由測具重載再讀為 200。[工作台](../../src/components/assembly-bom-workspace.tsx)輪詢組立摘要，[草稿](../../src/components/drawing-assembly-bom-draft.tsx)依網址、組態及定位設定重新讀取。保留「原頁等待後能否自動恢復」為未驗範圍。衝突、唯讀與資料庫回讀均在草稿可見後驗證。
+- SUBMIT 的 8 次 GET 503 均來自測具明確排除的頁籤圖示、辨識工作階段及檔案資產路徑。2D 樣本僅驗主檔要求。不得據此判定排除路徑可用性或正式錯誤率。
+
+**來源及證據**　唯讀素材位於原 AI_PDM 的 `output/qa/`。CREATE 沿用 `dev129-bom-native-with-drawing` 的 before 素材，SUBMIT 用 after ZIP 與既有 v2 解析收據，HIERARCHY 和 BROWSER 用同目錄 `ujoint-learn-workspace.zip`。COMPARE 用 `dev129-dual-quantity-final-v3` 的 before、unchanged、after ZIP 及各自的原生 JSON，前後 ZIP 與原 `result.json` 一致。COMPARE 秒數及結果採 Luna 定向執行回報。其餘收據在獨立工作樹 `.tmp/dev121-assembly-six/`，包含各介面請求紀錄及 `hierarchy/failed-submit.json`。僅在文件記錄去識別結果，不提交原檔。
+
+| 核對檔案 | SHA-256 |
+|---|---|
+| `create/receipt.json` | `28913d6966e65760104c02eec0a84c22d9636d4ed815fe7d93f94e6c7f138675` |
+| `submit/receipt.json` | `bfc4109c308d23cd362f0d1f51a922dd2a9c272ebf19d0b6f58366dc8c13c3e4` |
+| `luna-hierarchy/receipt.json` | `72070ae8acb8854845df1d1b3c4bea65000284675603bb4e562d28d7af9b7c12` |
+| `luna-browser/received.zip` 與原 UJoint ZIP | `d67ad291d1572204db650af83ac5009799f2c653da68bf8369ea549dd510b892` |
 
 <a id="shared-target-sso"></a>
 
