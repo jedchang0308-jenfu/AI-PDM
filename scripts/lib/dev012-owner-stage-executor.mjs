@@ -958,7 +958,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     if (transport.effectiveRevision(service) !== intent.previousRevision) fail('PREPARE_BASELINE_MISMATCH')
     // A cached prepare receipt cannot certify a stopped conversion or ordinary abort.
     const continuation = intent.baselineIntentRef
-      ? await readPreActivationAbortContinuation({ profile, transport, baselineIntentRef: intent.baselineIntentRef, service,
+      ? await readPreActivationAbortContinuation({ profile, transport, baselineIntentRef: intent.baselineIntentRef, nextIntent: intent, service,
         postAbortLedgerReadbackRef: intent.postAbortLedgerReadbackRef ?? null,
         principalOnlyFenceRef: intent.principalOnlyFenceRef ?? null,
         principalOnlyRecovery: intent.principalOnlyRecovery ?? null,
@@ -969,6 +969,9 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const existing = await optionalNamedJson(transport, paths.prepare, profile)
     if (existing) {
       assertStage(existing.value, profile, intent, 'prepare')
+      // A prepare failure skips the owner failure job. Never claim control for
+      // a different execution mode or turn a build-only capsule into an abort.
+      if (exclusive) assertPreparedReleaseEvidence(existing, profile, intent, releaseMode)
       if (dataCutoverGateEnabled(profile) && !['DATA_READY_FOR_CANDIDATE', 'NEUTRAL_AUTHORITY_LIVE'].includes(existing.value.facts?.dataCutover?.status)) fail('DATA_CUTOVER_PREPARE_RECEIPT_INVALID')
     }
     const names = { sourceLock: 'sourceLockRef', authorization: 'authorizationPolicyRef', readiness: 'readinessReceiptRef', foundation: 'foundationReceiptRef', infra: 'infraReceiptRef', runtimeConfig: 'runtimeConfigRef' }

@@ -702,6 +702,16 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 
 既有 0% 候選或有標籤的修訂仍可能連資料庫。七站前提是舊版先停止連線並排空，確認無第二可連線版本，才容許新版本連庫。現有單實例設定無法單獨證明跨修訂互斥。未具備此證據時不得啟動候選。回復亦須先排空，優先使用相同配額前版。若只能回到 8，需先確認 ERP 無可連線版本，由 Platform 重核原容量及回復順序。此次沒有執行正式轉換或回復。
 
+<a id="dev121-split-owner"></a>
+
+### 26.13 DEV-121 分次建置與終止的證據邊界（2026-12-14）
+
+V3 單修訂發布的快取 prepare 必須先驗原模式。建置專用 capsule 不得接續完整發布。模式不符在 preflight 拒絕，後續建置、遷移、切流及 failure job 都不能藉此取得控制權。
+
+只在一般發布已有封存建置、終止結果為 PRE_ACTIVATION_ABORTED / NOT_APPLIED 且兩份終止收據均為 RELEASE_EVIDENCE_MODEL_INVALID 時，分開查證先前成功的 build_only 及後續失敗的 full_release。須同一官方 repo、main、workflow、source、actor、首次 attempt 及同一 intent。原生核發端以既有 gh 唯讀比對兩次 preflight 的 dispatch 參數、prepare 摘要、建置結果、失敗代碼與終止摘要。不得輸出原始 log。不可讀、分頁不完整、時間交疊、關聯不唯一或其他模式均拒絕。Cloud Build 必須在原建置步驟內，deployment 封存必須在原建置 job 內，rollback 和 terminal 必須在第二次失敗處置步驟內。兩次與中間空檔均須無遷移執行或送出證據。
+
+受保護 prepare 重新讀官方 run、jobs、服務及封存證據，核對 generation、雜湊、來源封存、installer、SBOM、掃描、migration bundle、實際舊版、入口、單實例與 100% 無標籤流量。重建結果必須與新來源的 authorization 及 readiness 兩份不可變憑據完全相同。無需在 workflow 增加讀取歷史 log 的權限。此證明只供安全續行，沒有發布、映像重用或遷移通過效力。跨 SHA 必須用新 releaseId 及合併後 exact main 的 CI 重新綁定，維持 26.12 的排空及回復限制。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。

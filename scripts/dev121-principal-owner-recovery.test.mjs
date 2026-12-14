@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { checkDispatchInputs, readSplitRuns } from './lib/dev121-preactivation-abort-continuation-split.mjs'
 import { buildRuntimeConfig, canonicalize, createOwnerTransport, migrationSubmissionIntentUri, releasePaths, sha256, stageReceipt } from './lib/dev012-owner-release-runtime.mjs'
 import { executeOwnerStage, requiresPrincipalOnlyForwardRepair, validatePrincipalRecoveryForPrepare } from './lib/dev012-owner-stage-executor.mjs'
 import { createAiPdmEvidenceContext, runAiPdmEvidenceContext, descendAiPdmEvidenceContext } from './lib/dev121-owner-release-proof.mjs'
-import { readPreActivationAbortContinuation } from './lib/dev121-preactivation-abort-continuation.mjs'
+import { assertSplitAuthority, readPreActivationAbortContinuation } from './lib/dev121-preactivation-abort-continuation.mjs'
 import { buildReleaseIntent, buildRuntimeConfigReceipt, buildSourceFreeze, executePrerequisiteProducer } from './lib/dev012-owner-prerequisite-producer.mjs'
 import { crc32cBase64 } from './lib/dev012-production-migration-runner.mjs'
 import { buildRdLedgerReadbackIntent, buildRdReadbackResult, rdReadbackJobEnvironment, rdReadbackJobProjection, rdReadbackProbeArguments, rdReadbackSha256 } from './lib/dev122-rd-permission-ledger-readback.mjs'
@@ -204,6 +205,134 @@ for (const watchdogRecovered of [false, true]) test(`owner Principal-only releas
 
 // Pure in-memory GCS/Build/Registry responses exercise the actual native proof,
 // prerequisite producer and prepare. No provider, server, credential or DB I/O.
+test('six-connection prepare rejects a changed mode before build or control publication', async () => {
+  const h = recordedHarness()
+  h.profile.runtime.poolMax = h.profile.runtime.cloudSqlProxyMaximumConnections = 6
+  const { input } = await authorizedRecordedInput(h, 'REL-MODE-CACHE')
+  const prepare = { ...input, stage: 'prepare', environment: { ...input.environment, OWNER_EXECUTION_MODE: 'build_only' } }
+  const original = await executeOwnerStage(prepare)
+  const before = [...h.objects.entries()].map(([uri, record]) => [uri, record.generation])
+  assert.equal((await executeOwnerStage(prepare)).ref.sha256, original.ref.sha256)
+  await assert.rejects(executeOwnerStage({ ...input, stage: 'prepare' }), { code: 'RELEASE_EVIDENCE_MODEL_INVALID' })
+  assert.deepEqual([...h.objects.entries()].map(([uri, record]) => [uri, record.generation]), before)
+  assert.equal(h.calls.createBuild + h.calls.runMigrationJob, 0)
+})
+
+function splitFixture() {
+  const repository = { id: 7, full_name: 'jedchang0308-jenfu/AI-PDM' }
+  const path = '.github/workflows/deploy-ai-pdm-independent-production.yml'
+  const at = s => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString()
+  const runs = [1, 2].map((id, i) => ({ id, workflow_id: 9, path, head_sha: H40, head_branch: 'main',
+    event: 'workflow_dispatch', run_attempt: 1, actor: { id: 4 }, triggering_actor: { id: 4 },
+    repository, head_repository: repository, status: 'completed', conclusion: i ? 'failure' : 'success',
+    created_at: at(i * 50), run_started_at: at(i * 50 + 1), updated_at: at(i * 50 + 45) }))
+  const jobs = runs.map((r, i) => {
+    const span = (name, start, end, conclusion = 'success') => ({ name, conclusion, status: 'completed',
+      started_at: at(i * 50 + start), completed_at: at(i * 50 + end) })
+    return [ { ...span('preflight', 2, 10), steps: [span('Verify exact merged source and required CI results', 3, 4), span('Execute prepare', 5, 9)] },
+      span('windows-installer-bind', 11, 12),
+      { ...span('build', 13, 32, r.conclusion), steps: [span('Verify bound DEV-125 Windows installer', 14, 15), span('Execute build', 16, 30, r.conclusion)] },
+      { ...span('failure', 33, 44, i ? 'success' : 'skipped'), steps: [span('Read back, roll back own traffic if needed, and publish terminal receipt', 34, 43)] },
+      ...['migrate-if-needed', 'candidate-smoke', 'activate-readback', 'canonical-readback'].map(name => span(name, 0, 0, 'skipped'))
+    ].map((job, j) => ({ ...job, run_id: r.id, id: 100 * r.id + j, head_sha: H40, run_attempt: 1 }))
+  })
+  const read = async uri => uri.startsWith('workflows/') ? { total_count: runs.length, workflow_runs: runs }
+    : { total_count: 8, jobs: jobs[Number(uri.split('/')[1]) - 1] }
+  const rows = Object.fromEntries(Object.entries({ prepare: 6, provenance: 23, sbom: 24, scan: 25, build: 26, deployment: 31, rollback: 86, terminal: 88 })
+    .map(([name, s]) => [name, { ref: { uri: name, sha256: H40 }, metadata: { timeCreated: at(s), updated: at(s), generation: String(s), metageneration: '1' }, value: { observedAt: at(s) } }]))
+  const args = { profile: { application: { repository: repository.full_name }, workflow: { path } },
+    intent: { sourceRevision: H40, deadlineAt: at(120) }, baselineIntentRef: { uri: 'gs://example/intent', sha256: 'a'.repeat(64) },
+    run: { id: '2', createdAt: at(50), updatedAt: at(95) }, rows, cloudBuild: { createTime: at(17), startTime: at(18), finishTime: at(22) }, verifyProvider: true }
+  const calls = []
+  return { args, jobs, runs, at, calls, check: () => readSplitRuns(args, read, async (...values) => { calls.push(values) }) }
+}
+
+test('distinct protected build and failed release bind the same capsule without assigning the build to the abort', async () => {
+  const f = splitFixture(), result = await f.check()
+  const capsule = f.args.baselineIntentRef.uri + '#sha256=' + f.args.baselineIntentRef.sha256
+  assert.deepEqual(f.calls.map(call => call.slice(0, 4)), [
+    [100, 'build_only', capsule, 'prepare'], [200, 'full_release', capsule, 'prepare'],
+    [102, 'build_only', capsule, 'build'], [202, 'full_release', capsule, 'failed-build'], [203, 'full_release', capsule, 'rollback'],
+  ])
+  assert.equal(result.generations.deployment, '31')
+  f.args.verifyProvider = false
+  assert.deepEqual(await f.check(), result)
+  f.args.rows.deployment.metadata.generation = '999'
+  assert.notDeepEqual(await f.check(), result)
+})
+
+test('split proof rejects ambiguous workflow, actor, source, attempt, job, receipt, window or chronology', async () => {
+  for (const mutate of [
+    f => { f.runs[1].actor.id++ }, f => { f.runs[0].triggering_actor.id++ },
+    f => { f.runs[0].head_sha = 'b'.repeat(40) }, f => { f.runs[1].head_branch = 'dev' },
+    f => { f.runs[0].path = 'other' }, f => { f.runs[1].event = 'push' },
+    f => { f.runs[1].workflow_id++ }, f => { f.runs[0].run_attempt++ },
+    f => { f.runs.push(structuredClone(f.runs[0])) }, f => { f.runs[0].updated_at = f.at(51) },
+    f => { f.jobs[0][0].steps[0].conclusion = 'skipped' }, f => { f.jobs[1][2].conclusion = 'success' },
+    f => { f.jobs[0][2].run_id = 2 }, f => { f.jobs[1][4].conclusion = 'success' },
+    f => { f.jobs[1][3].steps = [] }, f => { f.args.intent.deadlineAt = f.at(94) },
+    f => { f.args.rows.build.metadata.metageneration = '2' }, f => { f.args.rows.build.metadata.generation = '' },
+    f => { f.args.rows.prepare.value.observedAt = f.at(58) }, f => { f.args.rows.terminal.metadata.timeCreated = f.at(100) },
+    f => { f.args.cloudBuild.finishTime = f.at(70) }, f => { f.args.cloudBuild.startTime = f.at(16) },
+  ]) {
+    const f = splitFixture()
+    mutate(f)
+    await assert.rejects(f.check(), /DEV121_SPLIT_OWNER_PROOF_INVALID/u, String(mutate))
+  }
+})
+
+test('runner binding rejects absent, duplicate, contradictory modes, other capsule and unavailable logs', async () => {
+  const expected = { metadata: { generation: '123' }, ref: { uri: 'gs://example/receipt', sha256: 'a'.repeat(64) } }
+  const summary = JSON.stringify({ stage: 'prepare', ref: expected.ref, generation: '123', status: 'PASS' })
+  const good = ['RELEASE_CAPSULE_REF: capsule', 'EXECUTION_MODE: full_release', 'OWNER_EXECUTION_MODE: full_release', summary].join('\n')
+  const check = value => checkDispatchInputs(1, 'full_release', 'capsule', 'prepare', expected, async () => value)
+  await check(good)
+  for (const log of ['', good.replace('123', '124'), good.replace('example', 'other'), good.replace('PASS', 'FAIL'),
+    good.replace(expected.ref.sha256, 'b'.repeat(64)), good + '\n' + good, good.replace('capsule', 'other'), good.replace('full_release', 'candidate_only'),
+    good.replaceAll('full_release', 'build_only'), good + '\nOWNER_EXECUTION_MODE: build_only']) await assert.rejects(check(log))
+  await assert.rejects(checkDispatchInputs(1, 'full_release', 'capsule', 'prepare', expected, async () => { throw Error('private') }), /^Error: DEV121_DISPATCH_INPUTS_UNAVAILABLE$/u)
+})
+
+test('failed build has the same exact signal as the terminal writer and cannot have passed', async () => {
+  const owner = 'OWNER_EXECUTION_MODE: full_release\n'
+  const expected = { metadata: { generation: '100' }, ref: { uri: 'gs://example/terminal', sha256: 'f'.repeat(64) } }
+  const terminal = JSON.stringify({ stage: 'rollback', status: 'PASS', generation: '100', ref: expected.ref })
+  const check = (stage, line) => checkDispatchInputs(12, 'full_release', 'ref', stage, expected, async () => owner + line)
+  await check('failed-build', 'RELEASE_EVIDENCE_MODEL_INVALID')
+  await assert.rejects(check('failed-build', 'RELEASE_EVIDENCE_MODEL_INVALID\n' + terminal))
+  await check('rollback', 'PDM_RELEASE_FAILURE_CODE: RELEASE_EVIDENCE_MODEL_INVALID\n' + terminal)
+  await assert.rejects(check('rollback', 'PDM_RELEASE_FAILURE_CODE: OTHER\n' + terminal))
+})
+
+test('fresh merged source needs both exact authority receipts and the unchanged serving generation', async () => {
+  const baselineIntentRef = { uri: 'gs://example/failed', sha256: 'c'.repeat(64) }
+  const split = { serviceGeneration: '10', releaseId: 'FAILED', generations: { deployment: '7' } }
+  const result = { currentActiveRevision: previousRevision, authorityBasis: { serviceUid: 'service', sealedBuild: { split } } }
+  const nextIntent = { sourceRevision: 'b'.repeat(40), releaseId: 'FRESH', previousRevision, baselineIntentRef,
+    authorizationPolicyRef: 'authorization', readinessReceiptRef: 'readiness' }
+  const live = { uid: 'service', generation: '10', observedGeneration: '10',
+    traffic: [{ revision: previousRevision, percent: 100 }], trafficStatuses: [{ revision: previousRevision, percent: 100 }] }
+  const records = Object.fromEntries(['authorization', 'readiness'].map(kind => [kind, {
+    ...nextIntent, schemaVersion: 'jenfu.dev012.routine-owner-' + kind + '.v1', preActivationAbortBasis: result.authorityBasis,
+  }]))
+  const check = ({ source = nextIntent, data = records, service = live } = {}) => assertSplitAuthority({
+    profile: { artifact: { releaseBucket: bucket } }, result, nextIntent: source, baselineIntentRef, verifyProvider: false,
+    transport: { readJson: async key => ({ value: data[key] }), getService: async () => service, assertServiceSettled() {} },
+  })
+  await check()
+  for (const change of [
+    { source: null }, { source: { ...nextIntent, releaseId: split.releaseId } },
+    { source: { ...nextIntent, sourceRevision: H40 } }, { source: { ...nextIntent, readinessReceiptRef: 'authorization' } },
+    { service: { ...live, generation: '11', observedGeneration: '11' } }, { service: { ...live, uid: 'replacement' } },
+    { service: { ...live, traffic: [{ revision: previousRevision, percent: 100, tag: 'unexpected' }] } },
+  ]) await assert.rejects(check(change))
+  for (const kind of Object.keys(records)) {
+    const data = structuredClone(records)
+    data[kind].preActivationAbortBasis.sealedBuild.split.generations.deployment = '8'
+    await assert.rejects(check({ data }))
+  }
+})
+
 function ordinaryAbortFixture() {
   const h = recordedHarness(), objects = new Map(), builds = new Map()
   const profile = { ...h.profile, application: { ...h.profile.application, repository: 'jedchang0308-jenfu/AI-PDM' },

@@ -177,6 +177,16 @@ node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-se
 | `luna-hierarchy/receipt.json` | `72070ae8acb8854845df1d1b3c4bea65000284675603bb4e562d28d7af9b7c12` |
 | `luna-browser/received.zip` 與原 UJoint ZIP | `d67ad291d1572204db650af83ac5009799f2c653da68bf8369ea549dd510b892` |
 
+<a id="split-owner-recovery"></a>
+
+### 2026-12-14 · 配額切換前的發布恢復
+
+來源 #674 `7930eabde50cdf0442acbb74aa285769c95a510f`。[03 建置](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/49263253171) 於台北 18:26:14 完成 Cloud Build。[03 完整發布](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/49271071523) 於 19:01:33–19:07:30 因快取模式不符回 RELEASE_EVIDENCE_MODEL_INVALID，封存 PRE_ACTIVATION_ABORTED / NOT_APPLIED。現役 `ai-pdm-prod-b6543ba0fdc9` 代次 533 仍 100%，單例、池 8。未進入維護、未遷移、未切流。
+
+04 原生 routine-authority 首敗 DEV121_PREACTIVATION_CONTINUATION_INVALID。原判斷把建置完成時間放進後一次失敗作業的時間窗。[修正契約 §26.13](SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md#dev121-split-owner) 保留兩次不同作業及封存來源。核發前 GET 重播到第一個寫入點停止，未產生新正式憑據。受保護執行身分與正式切換仍待實際驗證。隔離回歸入口為 `node --test scripts/dev121-principal-owner-recovery.test.mjs` 與 release-control slice。
+
+03 的映像和 04 的 source-lock、runtime-config、infra-reuse 維持歷史證據。04 已綁定舊來源且尚無發布 intent，不得覆寫。主控 QC、合併和必要 CI 通過後以全新編號直接走 full_release。依既有指紋決定建置，重新核准共同容量及舊版排空後才可上 6，禁止直接把 8 當成可用回復容量。
+
 <a id="seven-site-pool"></a>
 
 ### 2026-12-14 · 七站共用 PostgreSQL，AI-PDM 配額 6

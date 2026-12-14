@@ -7,6 +7,7 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
+- **2026-12-14 · DEV-121**　[03 建置與終止、04 續行拒絕及新來源交接](specs/DEV-121-login-session-permissions-and-background-jobs.md#split-owner-recovery)。尚未切流。
 - **2026-12-14 · P1**　[七站連線配額與本機負載](specs/DEV-121-login-session-permissions-and-background-jobs.md#seven-site-pool)。正式仍為 8。#673 候選池和代理限 6，十人短測已歸還，另列 DEV-129 資料夾與舊 N1C 缺口。跨版本排空待驗，未發布。
 
 - **2026-12-14 · P1**　[工作台首個操作、裝置空轉與實際工作驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。沿用 #669，候選留在[草稿 #673](https://github.com/jedchang0308-jenfu/AI-PDM/pull/673)。[隔離收據](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-health-results)顯示 OrgMaster 115 合成庫連續 6 小時 180 輪零失敗，暖樣本三段達標。舊庫 SSO 仍超標。OrgMaster 116 本機選用 v2 的三站聯測 14/14 通過，[組立回歸](specs/DEV-121-login-session-permissions-and-background-jobs.md#assembly-regression)分兩版補驗 5 個專用情境，實機 CAD LIVE 未驗。正式設定探測維持延後。
