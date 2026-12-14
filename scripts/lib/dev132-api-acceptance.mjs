@@ -179,7 +179,8 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
         if(width===1440) {
           await allocate.click();
           await page.getByRole('button',{name:'建立料號並連結此圖',exact:true}).click();
-          await page.getByRole('tab',{name:'圖料關聯 · 1',exact:true}).waitFor();
+          await page.getByRole('tab',{name:'圖料關聯',exact:true}).waitFor();
+          await allocate.waitFor();
           const linked=await database.queryOne(`SELECT count(*)::int AS count FROM drawing_part_links link JOIN drawing_numbers drawing
             ON drawing.id=link.drawing_number_id JOIN part_numbers part ON part.id=link.part_number_id
             WHERE drawing.company_id='company-jenfu' AND part.company_id=drawing.company_id AND link.link_type='primary_manufacturing'`);

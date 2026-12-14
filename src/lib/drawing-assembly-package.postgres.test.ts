@@ -1107,7 +1107,6 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const browser = await verifyAssemblyPackageBrowser(dispatch, archivePath, { workId: "reference-work", referenceWorkspace: { packageId: id, configuration,
         verify: async ({ page }: { page: import("playwright").Page }) => {
           await page.setViewportSize({ width: 1242, height: 678 });
-          await page.getByRole("button", { name: "圖檔結構", exact: true }).click();
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
           await page.getByRole("button", { name: "從 PDM 補入", exact: true }).click();
           const radio = page.getByRole("radio").first(); await radio.waitFor(); await radio.check();
@@ -1116,9 +1115,10 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.getByRole("button", { name: "確認採用此版本", exact: true }).click();
           expect((await applying).status()).toBe(200);
           await page.waitForURL(url => url.searchParams.get("packageId") === nextId);
-          await page.getByRole("button", { name: "圖檔結構", exact: true }).click();
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
-          await page.getByText("引用來源 CHILD-M01 · 0.1（固定採用時內容）", { exact: true }).waitFor();
+          await page.getByText("引用 PDM 檔案", { exact: true }).click();
+          await page.getByText("CHILD-M01 · 0.1", { exact: true }).waitFor();
+          await page.getByText("已固定引用時的內容", { exact: true }).waitFor();
           expect(await page.getByText(/3D 必要參照 已齊/u).count()).toBe(0);
           await page.locator("[data-bom-root]").waitFor();
           await page.screenshot({ path: path.join(evidence, "fixed-source.png"), fullPage: true });

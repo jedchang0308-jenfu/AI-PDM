@@ -57,7 +57,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'儲存',exact:true}).count(),0);mark('fullscreen shared readonly drawing');
  await page.screenshot({path:path.join(output,'drawing-desktop.png')});
  await page.getByRole('tab',{name:'3D 模型',exact:true}).click();assert.equal(await page.getByRole('tab',{name:'3D 模型'}).getAttribute('aria-selected'),'true');
- await page.getByRole('tab',{name:'圖料關聯 · 1',exact:true}).click();await page.getByRole('table').waitFor();
+ await page.getByRole('tab',{name:'圖料關聯',exact:true}).click();await page.getByRole('table').waitFor();
  await page.screenshot({path:path.join(output,'relations-desktop.png')});mark('3D 2D relations tabs');
  await page.getByRole('button',{name:/A0054-M02/}).click();await page.getByRole('heading',{name:'A0054-M02',exact:true}).waitFor();
  assert.equal(await page.getByRole('tab',{name:'2D 圖面'}).getAttribute('aria-selected'),'true');mark('drawing target switches and resets preview');

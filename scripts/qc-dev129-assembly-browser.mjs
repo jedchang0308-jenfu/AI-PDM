@@ -30,7 +30,16 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     const referencePermissions=path.join(dir,"reference-permissions.ts");
     if(referenceWorkspace) {
       await fs.writeFile(referencePermissions,'export const usePdmPermissions=()=>({allowsAction:()=>true});');
-      await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomWorkspace}from"@/components/assembly-bom-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<AssemblyBomWorkspace workId=${JSON.stringify(workId)} packageId={new URLSearchParams(location.search).get("packageId")||${JSON.stringify(referenceWorkspace.packageId)}} initialConfiguration=${JSON.stringify(referenceWorkspace.configuration??"Default")} focusAttention={false} returnTo="/"/>);`);
+      await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";
+        import{AssemblyBomDraft}from"@/components/drawing-assembly-bom-draft";import "@/app/styles/tokens.css";import "@/app/globals.css";
+        const id=new URLSearchParams(location.search).get("packageId")||${JSON.stringify(referenceWorkspace.packageId)};
+        const base=${JSON.stringify(base)}+"/"+id;
+        fetch(base).then(r=>r.json()).then(({data})=>createRoot(document.getElementById("app")).render(
+          <div style={{height:"90vh",display:"flex",flexDirection:"column"}}>
+            <AssemblyBomDraft url={base+"/bom"} configurations={data.deliveryConfigurations} mainEntryKey={data.mainEntryKey}
+              editable={data.editable && data.active} graph initialView="files" initialConfiguration=${JSON.stringify(referenceWorkspace.configuration)}
+              onSourceChanged={next=>location.assign("?packageId="+encodeURIComponent(next))}/>
+          </div>));`);
     }
     else if(bomWorkspace) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomDraft}from"@/components/drawing-assembly-bom-draft";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<div style={{height:"90vh",display:"flex",flexDirection:"column"}}><AssemblyBomDraft url=${JSON.stringify(base+"/"+bomWorkspace.packageId+"/bom")} configurations={["Default"]} editable graph mainEntryKey={${JSON.stringify(bomWorkspace.mainEntryKey)}} mainLabel="Fixture assembly"/></div>);`);
     else if(canonical) await fs.writeFile(entry,`import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";import "@/app/styles/tokens.css";import "@/app/globals.css";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace workId="${workId}"/>);`);
@@ -110,12 +119,12 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
       await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
       if(bomWorkspace.dualView) {
         const before=calls.length;
-        await page.getByRole("button",{name:"圖檔結構",exact:true}).click();
-        await page.locator("[data-select]").first().click();
-        const detail=page.getByRole("complementary",{name:"圖檔明細"});
-        await detail.waitFor();
+        await page.getByRole("button",{name:"查看來源",exact:true}).click();
+        const detail=page.getByRole("complementary",{name:"CAD 來源"});
+        await detail.getByText(/模型組態.*唯讀/).waitFor();
+        await detail.locator("li").first().waitFor();
         assert.equal(await detail.locator("input,select").count(),0);
-        await page.getByRole("button",{name:"用料 BOM（草稿）",exact:true}).click();
+        await detail.getByRole("button",{name:"關閉來源"}).click();
         await page.waitForFunction(()=>document.querySelector('[data-select]')?.textContent?.includes("7 件"));
         assert.equal(calls.length,before,"switching projections never queues parsing or reloads data");
       }
