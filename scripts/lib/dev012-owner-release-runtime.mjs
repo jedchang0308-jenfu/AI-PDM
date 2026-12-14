@@ -630,10 +630,11 @@ export function createOwnerTransport({ token, githubToken = null, migrationExecu
     container.env = [...retained, { name, value }]
   }
 
-  async function createCandidate({ profile, artifactDigest, runtimeConfig, fingerprint, deadlineAt, principalOnly = false }) {
+  async function createCandidate({ profile, artifactDigest, runtimeConfig, fingerprint, deadlineAt, principalOnly = false, drain = null }) {
     if (!artifactDigest.startsWith(`${profile.artifact.uri}@sha256:`) || !H64.test(fingerprint)) fail('CANDIDATE_INPUT_INVALID')
     const before = await getService(profile)
     assertServiceSettled(before, 'CANDIDATE_BASELINE_INVALID')
+    if (drain && (effectiveRevision(before) !== drain.maintenance || before.etag !== drain.etag)) fail('AIPDM_DRAIN_UNVERIFIED')
     if (principalOnly && (before.scaling?.scalingMode !== 'MANUAL' || ![0, '0'].includes(before.scaling?.manualInstanceCount))) fail('PRINCIPAL_ONLY_QUIESCENCE_LOST')
     if (before.reconciling === true || !before.etag || !Array.isArray(before.traffic) || before.traffic.some((row) => row.latestRevision === true || row.tag)) fail('CANDIDATE_BASELINE_INVALID')
     const candidateRevision = `${profile.target.serviceName}-${fingerprint.slice(0, 12)}`
@@ -649,6 +650,8 @@ export function createOwnerTransport({ token, githubToken = null, migrationExecu
     const created = await getService(profile)
     assertServiceSettled(created, 'CANDIDATE_REVISION_READBACK_MISMATCH')
     if (created.latestCreatedRevision !== `projects/${profile.target.projectId}/locations/${profile.target.region}/services/${profile.target.serviceName}/revisions/${candidateRevision}` && created.latestCreatedRevision !== candidateRevision) fail('CANDIDATE_REVISION_READBACK_MISMATCH')
+    if (drain && (created.uid !== before.uid || effectiveRevision(created) !== drain.maintenance ||
+      created.traffic.length !== 1 || created.trafficStatuses.length !== 1)) fail('AIPDM_DRAIN_UNVERIFIED')
     const traffic = [...before.traffic, { type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION', revision: candidateRevision, percent: 0, tag }]
     await patchService(profile, { name: created.name, etag: created.etag, traffic }, 'traffic', deadlineAt)
     const tagged = await getService(profile)
@@ -769,9 +772,10 @@ export function createOwnerTransport({ token, githubToken = null, migrationExecu
     return status.revision
   }
 
-  async function setTraffic({ profile, revision, candidateTag = null, deadlineAt }) {
+  async function setTraffic({ profile, revision, candidateTag = null, deadlineAt, expectedActive, expectedEtag }) {
     const before = await getService(profile)
     assertServiceSettled(before, 'TRAFFIC_BASELINE_INVALID')
+    if (expectedActive && (effectiveRevision(before) !== expectedActive || (expectedEtag && before.etag !== expectedEtag))) fail('TRAFFIC_BASELINE_INVALID')
     const traffic = [{ type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION', revision, percent: 100 }]
     if (candidateTag) traffic.push({ type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION', revision, percent: 0, tag: candidateTag })
     await patchService(profile, { name: before.name, etag: before.etag, traffic }, 'traffic', deadlineAt)
