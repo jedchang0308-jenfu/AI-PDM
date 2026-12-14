@@ -27,7 +27,7 @@ const initiator: PrincipalJobInitiator = { kind:'verified_principal', principalI
 let job: Record<string,unknown>; let source: Record<string,unknown>; let companyValid:boolean; let holderValid:boolean;
 const queryOne = vi.fn(async (sql:string,params:Record<string,unknown>)=> {
   if(sql.includes("FROM preview_jobs job")) {
-    if(sql.includes("status = 'queued'")) return job;
+    if(sql.includes("status = 'queued'")) return job.status==="queued" ? job : null;
     if(!holderValid||!companyValid||job.locked_by!==params.workerId||job.attempt_count!==params.attemptCount||job.source_content_hash!==params.sourceContentHash) return null;
     return job;
   }
@@ -38,7 +38,8 @@ const queryOne = vi.fn(async (sql:string,params:Record<string,unknown>)=> {
   return holderValid?{id:"job-one"}:null;
 });
 const query = vi.fn(async () => []);
-const snapshot = {kind:"postgres",queryOne,query};
+const execute=vi.fn(async()=>{job.status="failed";});
+const snapshot = {kind:"postgres",queryOne,query,execute};
 const client = {kind:"postgres",queryOne,query,transaction:vi.fn(async (run:(tx:unknown)=>Promise<unknown>)=>run(snapshot))} as unknown as AsyncDatabaseClient;
 beforeEach(()=>{vi.clearAllMocks(); companyValid=true;holderValid=true;
  job={id:"job-one",status:"running",locked_by:"worker-one",company_id:"company-one",source_file_asset_id:"asset-one",source_content_hash:digest,
@@ -48,6 +49,22 @@ beforeEach(()=>{vi.clearAllMocks(); companyValid=true;holderValid=true;
 });
 const input={jobId:"job-one",workerId:"worker-one",ownerPrincipalId:"principal-one",leaseBasis:{companyId:"company-one",sourceFileAssetId:"asset-one",sourceContentHash:digest,attemptCount:1,lockedAt:"2026-10-23T00:00:00.000Z"}};
 describe("claimed preview source boundary",()=> {
+ it.each([403,503])("distinguishes a terminated login from a temporary dependency error (%s)",async status=>{
+  job.status="queued";
+  mocks.authority.mockRejectedValueOnce(status===403
+   ? new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED",403)
+   : new PrincipalJobAuthorityError("PRINCIPAL_JOB_AUTHORITY_UNAVAILABLE",503));
+  const claim=claimPreviewJobAsync(client,{leaseProtocolVersion:2,workerId:input.workerId,companyId:input.leaseBasis.companyId,
+   ownerPrincipalId:input.ownerPrincipalId,supportedKinds:["native_thumbnail_png"],supportedExtensions:["slddrw"]});
+  if(status===503) {
+   await expect(claim).rejects.toMatchObject({status});
+   expect(execute).not.toHaveBeenCalled();
+  }else{
+   await expect(claim).resolves.toBeNull();
+   expect(execute).toHaveBeenCalledWith(expect.stringContaining("status='failed'"),{id:"job-one",errorCode:"PRINCIPAL_JOB_INITIATOR_REVOKED"});
+  }
+  expect(mocks.read).not.toHaveBeenCalled();
+ });
  it("authorizes a current credential lease without loading CAD bytes",async()=>{
   expect(await hasClaimedPreviewSourceAccessAsync(client,input)).toBe(true);
   expect(mocks.read).not.toHaveBeenCalled();

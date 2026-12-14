@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPdmPermissionStore, pdmPermissionFetch, invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES } from "@/lib/numbering-permission-codes";
+import { clearCurrentPdmUser, fetchCurrentPdmUser } from "@/lib/pdm-current-user-client";
 import { PdmPermissionProvider, usePdmPermissions } from "./pdm-permission-provider";
 
 const navigation = vi.hoisted(() => ({ pathname: "/parts" }));
@@ -23,7 +24,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React);
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); clearCurrentPdmUser(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function Consumer({ label = "create" }: { label?: string }) {
   const { state, allowsAction, retry } = usePdmPermissions();
@@ -32,6 +33,53 @@ function Consumer({ label = "create" }: { label?: string }) {
 async function render(label = "create") {
   await act(async () => root.render(<StrictMode><PdmPermissionProvider><Consumer label={label} /><Consumer /></PdmPermissionProvider></StrictMode>));
 }
+describe("combined session projection", () => {
+  const shell = (allow: boolean) => json({ shell: { permissions: projection(allow), loginMarker: (allow ? "a" : "b").repeat(64) } });
+  async function renderShell() {
+    await act(async () => root.render(<StrictMode><PdmPermissionProvider combineSession><Consumer /></PdmPermissionProvider></StrictMode>));
+  }
+  it("shares the account response, refreshes on denial and clears protected children on logout", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(json(projection(false)))
+      .mockResolvedValueOnce(shell(false));
+    vi.stubGlobal("fetch", fetcher);
+    const identity = fetchCurrentPdmUser();
+    await renderShell();
+    expect((await identity).ok).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("button")?.disabled).toBe(false);
+    await act(async () => invalidatePdmPermissions("forbidden"));
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    await act(async () => invalidatePdmPermissions("account-changed"));
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/auth/me", "/api/numbering/permissions", "/api/auth/me"]);
+    await act(async () => invalidatePdmPermissions("logout"));
+    expect(container.querySelector("button")).toBeNull();
+  });
+  it("keeps the session on a temporary outage and waits for identity before mounting protected reads", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    expect(container.querySelector("button[data-state]")).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("重試");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(container.querySelector("button[data-state]")?.hasAttribute("disabled")).toBe(false);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/auth/me", "/api/auth/me"]);
+  });
+  it("ignores an old login resolving after an account switch and supports older servers", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(json({user:{}})).mockResolvedValueOnce(json(projection(false)));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => invalidatePdmPermissions("account-changed"));
+    await act(async () => finish(shell(true)));
+    expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(container.querySelector("button")?.disabled).toBe(true);
+    expect(fetcher.mock.calls[2][0]).toBe("/api/numbering/permissions");
+  });
+});
+
 describe("local soft waiting UI", () => {
   it("disposes the old policy store when a local hot update switches waiting policy", async () => {
     vi.useFakeTimers();

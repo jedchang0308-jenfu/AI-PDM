@@ -409,6 +409,25 @@ describe("principal-first SSO callback routing", () => {
     expect(mocks.legacyResolver).not.toHaveBeenCalled();
   });
 
+  it("clears the consumed transaction and preserves only the signed destination for fresh authentication", async () => {
+    const started = await jenfuSsoStart(new Request("https://pdm.example/api/auth/jenfu-sso/start?returnTo=%2Fparts%3Ftab%3Drecent"));
+    const state = new URL(started.headers.get("location")!).searchParams.get("state");
+    const cookie = started.headers.get("set-cookie")!.split(";")[0];
+    const proof = principalProof();
+    const exchange = vi.fn(async () => Response.json(proof));
+    vi.stubGlobal("fetch", exchange);
+    mocks.issuePrincipal.mockRejectedValueOnce(new Error("HANDOFF_REAUTH_REQUIRED"));
+    const rejected = await jenfuSsoCallback(new Request(
+      `https://pdm.example/api/auth/jenfu-sso/callback?code=single-use&state=${state}&iss=${encodeURIComponent(proof.issuer)}`,
+      { headers: { cookie } }
+    ));
+    expect(rejected.headers.get("location")).toBe("https://pdm.example/login?auth_error=sso_reauthentication_required&returnTo=%2Fparts%3Ftab%3Drecent");
+    expect(rejected.cookies.getAll().map(item => item.name)).toEqual(["__Host-jenfu_sso_tx"]);
+    expect(rejected.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expect(mocks.issuePrincipal).toHaveBeenCalledTimes(1);
+  });
+
   it("maps a typed missing published grant to access denied and never issues a session", async () => {
     const started = await jenfuSsoStart(new Request("https://pdm.example/api/auth/jenfu-sso/start"));
     const state = new URL(started.headers.get("location")!).searchParams.get("state");

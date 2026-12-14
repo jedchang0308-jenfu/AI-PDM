@@ -688,6 +688,30 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 
 - 完整發布若因 `CANDIDATE_BASELINE_INVALID` 在建立候選前中止，下一次可用新 capsule 啟動。續接先核對已終止的 owner workflow、無新增遷移的完整原生 migration 收據與 admission 連結、候選及後續收據確實不存在，以及 Cloud Run 無該輪候選 revision。以原已正式發行的 capsule 驗證目前的服務仍由原 revision 承接 100% 流量、入口設定與權限模式一致、候選標籤已清空。新一輪仍執行正常發布驗證及切流。
 
+### 26.11 Published canonical readback（DEV-121，2026-12-11）
+
+同一受保護 owner workflow 新增 `executionMode=canonical_readback`，沿原 production environment、service-wide concurrency、verifier WIF 與既有 smoke Secret。只接受現役已發布 intent 的原 `releaseCapsuleRef`；官方 main／required CI 與 clean source仍必驗。這個模式不進 owner release-stage executor，原 release jobs 全跳過，不取得 builder/deployer，不建立映像、不執行migration、不改traffic/control或業務資料。原full/build/candidate模式與保護契約不變。
+
+讀回先綁 active FINALIZED/RELEASED、published source 為執行source祖先、exact intent/terminal/canonical receipt、現役100% revision與image，再用同一正常 canonical smoke helper建立及登出煙測Session、讀me及料號工作台。執行後重讀service與control，漂移或失敗不可PASS。只新增create-only `receipts/canonical-readbacks/<run-id>-<attempt>/<hash>.json`，不覆寫發布收據；published intent舊deadline不當作新部署授權。此為正式HTTP讀回，非真人瀏覽器驗收；跨App切流前後依實際時間分開。
+
+<a id="dev121-serving-capacity"></a>
+
+### 26.12 七站應用連線上限（2026-12-14，候選）
+
+[DEV-121 來源與讀回](DEV-121-login-session-permissions-and-background-jobs.md#seven-site-pool)。V3 單一實例，應用與代理各設上限 6，共用同一份額度。須以候選固定值重新產生並驗證 runtime config，舊值 8 的收據不能續用。歷史 profile 保留。
+
+既有 0% 候選或有標籤的修訂仍可能連資料庫。七站前提是舊版先停止連線並排空，確認無第二可連線版本，才容許新版本連庫。現有單實例設定無法單獨證明跨修訂互斥。未具備此證據時不得啟動候選。回復亦須先排空，優先使用相同配額前版。若只能回到 8，需先確認 ERP 無可連線版本，由 Platform 重核原容量及回復順序。此次沒有執行正式轉換或回復。
+
+<a id="dev121-split-owner"></a>
+
+### 26.13 DEV-121 分次建置與終止的證據邊界（2026-12-14）
+
+V3 單修訂發布的快取 prepare 必須先驗原模式。建置專用 capsule 不得接續完整發布。模式不符在 preflight 拒絕，後續建置、遷移、切流及 failure job 都不能藉此取得控制權。
+
+只在一般發布已有封存建置、終止結果為 PRE_ACTIVATION_ABORTED / NOT_APPLIED 且兩份終止收據均為 RELEASE_EVIDENCE_MODEL_INVALID 時，分開查證先前成功的 build_only 及後續失敗的 full_release。須同一官方 repo、main、workflow、source、actor、首次 attempt 及同一 intent。原生核發端以既有 gh 唯讀比對兩次 preflight 的 dispatch 參數、prepare 摘要、建置結果、失敗代碼與終止摘要。不得輸出原始 log。不可讀、分頁不完整、時間交疊、關聯不唯一或其他模式均拒絕。Cloud Build 必須在原建置步驟內，deployment 封存必須在原建置 job 內，rollback 和 terminal 必須在第二次失敗處置步驟內。兩次與中間空檔均須無遷移執行或送出證據。
+
+受保護 prepare 重新讀官方 run、jobs、服務及封存證據，核對 generation、雜湊、來源封存、installer、SBOM、掃描、migration bundle、實際舊版、入口、單實例與 100% 無標籤流量。重建結果必須與新來源的 authorization 及 readiness 兩份不可變憑據完全相同。無需在 workflow 增加讀取歷史 log 的權限。此證明只供安全續行，沒有發布、映像重用或遷移通過效力。跨 SHA 必須用新 releaseId 及合併後 exact main 的 CI 重新綁定，維持 26.12 的排空及回復限制。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。

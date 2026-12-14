@@ -52,8 +52,10 @@ export function isPdmPermissionProjection(value: unknown): value is PdmPermissio
 }
 
 /** Instance-owned memory. No browser storage and no cache shared between users/Apps. */
-export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fetch(...args), timeoutMs = 10000, slowAfterMs?: number) {
+export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fetch(...args), timeoutMs = 10000, slowAfterMs?: number,
+  shellFetcher: typeof fetch = fetcher) {
   let state: PdmPermissionState = { kind: "loading" };
+  let verified = false;
   let generation = 0;
   let controller: AbortController | null = null;
   let flight: Promise<void> | null = null;
@@ -64,7 +66,12 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
   let deadlineAt: number | null = null;
   const retryDelays = [1000, 3000];
   const subscribers = new Set<() => void>();
-  function publish(next: PdmPermissionState) { state = next; subscribers.forEach(listener => listener()); }
+  function publish(next: PdmPermissionState) {
+    if (next.kind === "ready") verified = true;
+    if (next.kind === "unauthenticated") verified = false;
+    state = next;
+    subscribers.forEach(listener => listener());
+  }
   function clear() {
     generation++; controller?.abort(); controller = null; flight = null; flightReason = undefined;
     if (retryTimer !== null) clearTimeout(retryTimer);
@@ -110,7 +117,8 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
     requestTimer = timeout;
     flight = (async () => {
       try {
-        const response = await fetcher("/api/numbering/permissions", {
+        const read = reason === "forbidden" ? fetcher : shellFetcher;
+        const response = await read("/api/numbering/permissions", {
           credentials: "same-origin", cache: "no-store", signal: request.signal
         });
         if (version !== generation) return;
@@ -143,11 +151,13 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
   }
   return {
     getSnapshot: () => state,
+    hasVerifiedSession: () => verified,
     subscribe(listener: () => void) { subscribers.add(listener); return () => { subscribers.delete(listener); }; },
     ensure() { return state.kind === "loading" ? load() : Promise.resolve(); },
     retry() { clear(); return load(); },
     cancel() { clear(); publish({ kind: "unavailable", code: "permission_cancelled", retryable: true }); },
     invalidate(reason: PdmPermissionInvalidationReason) {
+      if (reason === "account-changed") verified = false;
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
       if (reason === "forbidden" && (flight || retryTimer !== null) && flightReason === "forbidden") return;

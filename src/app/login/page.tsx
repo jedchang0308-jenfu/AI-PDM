@@ -86,7 +86,7 @@ const googleErrorMessages: Record<string, string> = {
   sso_code_expired: "登入驗證已失效，請重新從鉦富平台進入。",
   sso_code_consumed: "登入驗證已失效，請重新從鉦富平台進入。",
   sso_pkce_invalid: "登入驗證已失效，請重新從鉦富平台進入。",
-  sso_reauthentication_required: "登入狀態已變更，請重新登入鉦富平台。",
+  sso_reauthentication_required: "登入狀態已變更。請重新驗證 Google 帳號，完成後會回到原頁面。",
   sso_access_denied: "登入未完成，或此帳號目前沒有 AI-PDM 的使用權限。可重新登入或改用其他 Google 帳號。",
   principal_not_active: "此帳號尚未開通 PDM，請聯絡系統管理員。",
   principal_access_denied: "此帳號尚未取得 AI-PDM 的有效權限，請聯絡系統管理員。",
@@ -111,6 +111,7 @@ export default function LoginPage() {
   const [localTestAdmin, setLocalTestAdmin] = useState(false);
   const [localHostPeople, setLocalHostPeople] = useState<{ id: string; label: string }[]>([]);
   const [ssoHandoffEnabled, setSsoHandoffEnabled] = useState(false);
+  const [reauthenticate, setReauthenticate] = useState(false);
   const [modeState, setModeState] = useState<LoginModeState>("loading");
   const modeRequestGeneration = useRef(0);
   const modeAbortController = useRef<AbortController | null>(null);
@@ -195,6 +196,7 @@ export default function LoginPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const authError = params.get("auth_error");
+    setReauthenticate(authError === "sso_reauthentication_required");
     if (authError) setError(googleErrorMessages[authError] ?? googleErrorMessages.google_failed);
     const accountKey = params.get("account");
     if (!accountKey) return;
@@ -419,11 +421,14 @@ export default function LoginPage() {
         {error ? <div className="form-error" role="alert">{error}</div> : null}
         {modeState === "ready" && !localPrincipalSandbox && ssoHandoffEnabled ? (
           <div className="google-auth-choice">
-            <button className="primary-button" type="button" disabled={loading} onClick={() => { window.location.assign(`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent(loginReturnTo())}`) }}>
+            {reauthenticate ? <a className="primary-button" href={`/api/auth/jenfu-sso/start?reauth=1&returnTo=${encodeURIComponent(loginReturnTo())}`}>
+              <LogIn size={16} aria-hidden="true" />
+              重新驗證 Google 帳號
+            </a> : <button className="primary-button" type="button" disabled={loading} onClick={() => { window.location.assign(`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent(loginReturnTo())}`) }}>
               <LogIn size={16} aria-hidden="true" />
               使用 Google 登入
-            </button>
-            {error && <a className="secondary-button" href={`/api/auth/jenfu-sso/start?reauth=1&returnTo=${encodeURIComponent(loginReturnTo())}`}>改用其他 Google 帳號</a>}
+            </button>}
+            {error && !reauthenticate && <a className="secondary-button" href={`/api/auth/jenfu-sso/start?reauth=1&returnTo=${encodeURIComponent(loginReturnTo())}`}>改用其他 Google 帳號</a>}
             <p className="login-provider-note">登入一次即可進入你有權限的 Jenfu 系統。</p>
           </div>
         ) : modeState === "ready" && !localPrincipalSandbox && authMode !== "demo" ? (

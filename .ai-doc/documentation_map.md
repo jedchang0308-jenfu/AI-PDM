@@ -3,8 +3,10 @@
 - JENFU/DEV-021 本 App 原生 solo／joint、BAT 與 owner stop／status：[README](../README.md)。預設 solo；舊控制器僅保留工程／遷移相依，主控另驗現行 daily runtime 切換。
 
 - 登入期間重用權限與工作階段撤銷：[任務入口](dev_task.md#pdm-session-revocation) · [開發契約](specs/DEV-121-target-authorization-boundary.md#pdm-session-revocation)。
+- [DEV-121 發布續行證據](specs/DEV-121-login-session-permissions-and-background-jobs.md#split-owner-recovery) · [分次建置與終止契約](specs/SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md#dev121-split-owner)。
+- [DEV-121 七站連線配額與複驗入口](specs/DEV-121-login-session-permissions-and-background-jobs.md#seven-site-pool) · [正式設定讀回及本機 8→6 對照](qa/DEV-121-seven-site-pool-2026-12-14.json)。
 - [DEV-121 一次登入，一份權限](specs/DEV-121-login-session-permissions-and-background-jobs.md) 涵蓋登入後零回查、Windows 工作綁定與登出驗收。
-- [DEV-121 六站重構中的工作台、權限快照與 Windows 服務驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。
+- [DEV-121 工作台、權限快照與 Windows 服務驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health) · [6 小時耐久與三站 v2 聯測結果](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-health-results) · [組立回歸分版結果及未驗範圍](specs/DEV-121-login-session-permissions-and-background-jobs.md#assembly-regression)。
 - [DEV-121 共用 SSO 的 PDM 端到端驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
 - 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)

@@ -70,6 +70,27 @@ describe("principal-keyed current account summary", () => {
       {principalId:'principal-one',employeeId:'JFS0005'});
   });
 
+  it("projects only the signed-in user's capabilities on shell opt-in, without a second authority lookup", async () => {
+    const query = vi.fn(async () => [{id:"company-jenfu",company_code:"JENFU",company_kind:"business",display_name:"Jenfu"}]);
+    mocks.withVerified.mockImplementation(async (_input, evaluate) => evaluate({kind:"postgres",transactionScope:"postgres",query},{
+      profile:{pdmUserId:"pdm-one",companyId:"company-jenfu"},
+      session:{principalId:"principal-one",employeeId:"JFS0005",sessionId:"synthetic",contractVersion:"jenfu.ai-pdm-session.v2"},
+      permissions:{permissions:{"action:numbering.create":[[0,true,"test-role","private-assignment"]]},scopes:[["global", null]]}
+    }));
+    mocks.getUserById.mockResolvedValue({id:"pdm-one",display_name:"Win",role:"Admin",company_id:"company-jenfu"});
+    expect((await (await GET(request())).json()).shell).toBeUndefined();
+    const input = request();
+    input.headers.set("x-pdm-shell", "1");
+    const response = await GET(input);
+    const { shell } = await response.json();
+    expect(shell.loginMarker).toMatch(/^[a-f0-9]{64}$/u);
+    expect(shell.permissions.actions["numbering.create"]).toBe(true);
+    expect(Object.values(shell.permissions.actions).filter(Boolean)).toHaveLength(1);
+    expect(JSON.stringify(shell)).not.toContain("private-assignment");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(query.mock.calls).toHaveLength(2);
+  });
+
   it("rejects missing and legacy sessions before loading a profile", async () => {
     for (const cookie of [null, "__session=legacy-session"]) {
       const response = await GET(new Request("https://pdm.example/api/auth/me",

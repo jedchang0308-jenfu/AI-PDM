@@ -151,8 +151,9 @@ export function SidebarNav() {
       return;
     }
     let cancelled = false;
-    fetch("/api/production-slice/status")
-      .then((response) => (response.ok ? response.json() : null))
+    // Skip the discarded mount when StrictMode replays shell effects.
+    void Promise.resolve().then(() => cancelled ? null : fetch("/api/production-slice/status"))
+      .then((response) => (response?.ok ? response.json() : null))
       .then((body: ProductionSliceClientStatus | null) => {
         if (!cancelled && body?.configured) setProductionSlice(body);
       })

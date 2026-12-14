@@ -71,7 +71,7 @@ export function assertDev117V3Profile(profile, v1, n1c) {
   const target = profile.target || {}
   if (target.projectId !== 'jenfu-platform-prod' || target.projectNumber !== '9536592944' || target.region !== 'asia-east1' || target.serviceName !== 'ai-pdm-prod' || target.canonicalOrigin !== 'https://ai-pdm-prod-9536592944.asia-east1.run.app' || target.database !== 'jenfu_prod' || JSON.stringify(target.entryPolicy) !== JSON.stringify({ ingress: 'INGRESS_TRAFFIC_ALL', defaultUriDisabled: false, invokerIamDisabled: true })) fail('TARGET_MISMATCH', 'AI-PDM target mismatch')
   const runtime = profile.runtime || {}
-  if (runtime.containerName !== 'ai-pdm' || runtime.cpu !== '1' || runtime.memory !== '1Gi' || runtime.port !== 8080 || runtime.concurrency !== 20 || runtime.timeoutSeconds !== 60 || runtime.maxInstances !== 1 || runtime.poolMax !== 8 || runtime.startupProbePath !== '/login' || runtime.cloudSqlConnectionName !== 'jenfu-platform-prod:asia-east1:jenfu-platform-prod-pg' || runtime.cloudSqlProxyContainer !== 'cloud-sql-proxy' || runtime.cloudSqlProxyImage !== 'gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.22.0@sha256:fa4c7308245407157c5e9c4e16f1c0f1113899d6f29dc8f8be3e30efae86467f' || runtime.cloudSqlProxyPort !== 5432 || runtime.cloudSqlProxyMaximumConnections !== 24 || runtime.network !== 'jenfu-platform-prod-vpc' || runtime.subnet !== 'jenfu-platform-prod-runtime' || profile.artifact?.releaseBucket !== 'jenfu-platform-prod-aipdm-release' || profile.state?.backendKey !== 'dev-117/production-release/default.tfstate') fail('RUNTIME_OR_STATE_MISMATCH', 'AI-PDM runtime or state mismatch')
+  if (runtime.containerName !== 'ai-pdm' || runtime.cpu !== '1' || runtime.memory !== '1Gi' || runtime.port !== 8080 || runtime.concurrency !== 20 || runtime.timeoutSeconds !== 60 || runtime.maxInstances !== 1 || runtime.poolMax !== 6 || runtime.startupProbePath !== '/login' || runtime.cloudSqlConnectionName !== 'jenfu-platform-prod:asia-east1:jenfu-platform-prod-pg' || runtime.cloudSqlProxyContainer !== 'cloud-sql-proxy' || runtime.cloudSqlProxyImage !== 'gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.22.0@sha256:fa4c7308245407157c5e9c4e16f1c0f1113899d6f29dc8f8be3e30efae86467f' || runtime.cloudSqlProxyPort !== 5432 || runtime.cloudSqlProxyMaximumConnections !== runtime.poolMax || runtime.network !== 'jenfu-platform-prod-vpc' || runtime.subnet !== 'jenfu-platform-prod-runtime' || profile.artifact?.releaseBucket !== 'jenfu-platform-prod-aipdm-release' || profile.state?.backendKey !== 'dev-117/production-release/default.tfstate') fail('RUNTIME_OR_STATE_MISMATCH', 'AI-PDM runtime or state mismatch')
   if (profile.identities?.smoke !== 'aipdm-prod-smoke@jenfu-platform-prod.iam.gserviceaccount.com') fail('RUNTIME_OR_STATE_MISMATCH', 'AI-PDM smoke identity mismatch')
   if (profile.schemas?.releaseIntent !== 'jenfu.dev117.ai-pdm-release-intent.v2' || profile.schemas?.deploymentCapsule !== 'jenfu.dev117.ai-pdm-deployment-capsule.v2') fail('SCHEMA_PROFILE_MISMATCH', 'AI-PDM release/deployment capsule schema mismatch')
   if (profile.workflow?.onlyInput !== 'releaseCapsuleRef' || profile.workflow?.concurrency !== 'production-release-ai-pdm-prod') fail('WORKFLOW_CONTRACT_MISMATCH', 'AI-PDM workflow is not single-capsule')
@@ -130,6 +130,7 @@ export function assertDev117V3Profile(profile, v1, n1c) {
     || fixed.PDM_JENFU_ENTITLEMENT_MODE !== 'enforce'
     || fixed.PDM_WORKBENCH_AUTHORITY_COMMIT !== '91de3a65df58dc60ddde88aab5263e9470a84565'
     || fixed.PDM_DB_PROVIDER !== 'cloud_sql_postgres'
+    || fixed.PDM_CLOUD_SQL_POOL_MAX !== String(runtime.poolMax)
     || fixed.PDM_STORAGE_PROVIDER !== 'google_cloud_storage'
     || fixed.PDM_GCS_PROJECT_ID !== target.projectId
     || fixed.PDM_GCS_BUCKET !== 'jenfu-platform-prod-aipdm-files'
@@ -207,7 +208,7 @@ export function assertDev117WorkflowSource(source) {
   const inputBlock = source.match(/workflow_dispatch:[^\S\r\n]*\r?\n\s*inputs:[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\s*concurrency:/)?.[1] || ''
   const keys = [...inputBlock.matchAll(/^\s{6}([A-Za-z0-9_-]+):/gm)].map((match) => match[1])
   if (JSON.stringify(keys) !== JSON.stringify(['releaseCapsuleRef', 'executionMode'])) fail('WORKFLOW_INPUT_DRIFT', 'Workflow accepts one capsule and a bounded execution mode')
-  if (!source.includes('default: full_release') || !source.includes('options: [full_release, build_only, candidate_only]')
+  if (!source.includes('default: full_release') || !source.includes('options: [full_release, build_only, candidate_only, canonical_readback]')
     || !source.includes('case "$EXECUTION_MODE" in full_release|build_only|candidate_only) ;; *) exit 1 ;; esac')
     || !source.includes("  migrate:\n    name: migrate-if-needed\n    if: ${{ inputs.executionMode != 'build_only' }}\n    needs: [preflight, build]")
     || !source.includes('  candidate-smoke:\n    name: candidate-smoke\n    needs: [preflight, migrate]')
@@ -216,12 +217,30 @@ export function assertDev117WorkflowSource(source) {
   if (!source.includes('PDM_ENFORCE_DAILY_MODE_BOUNDARY: "true"')) fail('WORKFLOW_RELEASE_MODE_BOUNDARY_MISSING', 'Daily full release must reject special recovery modes')
   for (const forbidden of ['product_owner_decision:', 'artifact_receipt_ref:', 'candidate_receipt_ref:', 'level4_receipt_ref:', 'stage:']) if (source.includes(forbidden)) fail('HISTORICAL_INPUT_ACTIVE', `Forbidden v1 workflow input ${forbidden}`)
   if (!source.includes('group: production-release-ai-pdm-prod')) fail('WORKFLOW_CONCURRENCY_DRIFT', 'Concurrency must be service-wide')
-  const expectedJobs = ['preflight', 'installer', 'build', 'migrate', 'candidate-smoke', 'activate-readback', 'failure']
+  const expectedJobs = ['preflight', 'installer', 'build', 'migrate', 'candidate-smoke', 'activate-readback', 'canonical-readback', 'failure']
   const observedJobs = [...source.matchAll(/^  ([a-z][a-z-]+):$/gmu)].map((match) => match[1])
   if (JSON.stringify(observedJobs) !== JSON.stringify(expectedJobs)) fail('WORKFLOW_JOB_MISSING', 'Owner workflow must expose five logical stages plus failure recovery')
   if (!/\n  failure:[\s\S]*?needs:\s*\[preflight, installer, build, migrate, candidate-smoke, activate-readback\]/u.test(source)) fail('FINALIZE_FAILURE_WIRING_MISSING')
   if (/CAPSULE_PROVIDER_FETCH_REQUIRED|run:\s*echo\s/iu.test(source)) fail('PROVIDER_PLACEHOLDER_ACTIVE', 'Workflow contains a provider placeholder')
-  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 6 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 2 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 2 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
+  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 7 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 3 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 3 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
+  const readback = jobBlocks['canonical-readback'] ?? ''
+  const readbackRuns = [...readback.matchAll(/^\s+(?:- )?run: (.+)$/gmu)].map(match => match[1])
+  if (!jobBlocks.preflight.includes("if: ${{ inputs.executionMode != 'canonical_readback' }}") ||
+      !readback.includes("if: ${{ inputs.executionMode == 'canonical_readback' && github.ref == 'refs/heads/main' }}") ||
+      !readback.includes('RELEASE_CAPSULE_REF: "${{ inputs.releaseCapsuleRef }}"') ||
+      !readback.includes('environment: production') || !readback.includes('timeout-minutes: 15') ||
+      !readback.includes('permissions: { contents: read, pull-requests: read, checks: read, id-token: write }') ||
+      (readback.match(/google-github-actions\/auth@v3/gu) ?? []).length !== 1 ||
+      !readback.includes('service_account: aipdm-prod-verifier@jenfu-platform-prod.iam.gserviceaccount.com') ||
+      !readback.includes('workload_identity_provider: ${{ env.WIF_PROVIDER }}') ||
+      !readback.includes('create_credentials_file: false') || !readback.includes('export_environment_variables: false') ||
+      !readback.includes('GOOGLE_OAUTH_ACCESS_TOKEN: "${{ steps.verifier_auth.outputs.access_token }}"') ||
+      !readback.includes('DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: "${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}"') ||
+      !readback.includes('DEV012_AIPDM_FIREBASE_API_KEY: "${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}"') ||
+      JSON.stringify(readbackRuns) !== JSON.stringify(['npm ci', 'node scripts/dev012-verify-official-source.mjs',
+        'node scripts/dev117-canonical-readback.mjs --release-capsule-ref "$RELEASE_CAPSULE_REF"'])) {
+    fail('WORKFLOW_CANONICAL_READBACK_BOUNDARY_DRIFT', 'Readback must reuse verifier and protected smoke identity without release stages')
+  }
   const migrationBinding = 'AIPDM_MIGRATION_EXECUTION_READ_TOKEN: "${{ steps.migration_execution_read_auth.outputs.access_token }}"'
   const preflightBlock = jobBlocks.preflight ?? ''
   const installerBlock = jobBlocks.installer ?? ''

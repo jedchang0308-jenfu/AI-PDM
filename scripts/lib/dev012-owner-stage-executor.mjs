@@ -19,6 +19,7 @@ import { executeDev127CatalogBridge } from './dev127-catalog-release-bridge.mjs'
 import { sourceStatusIsClean } from './dev122-source-authority.mjs'
 import { assertDev125WindowsInstallerReceipt, verifyDev125WindowsInstallerArtifact } from './dev125-windows-installer-artifact.mjs'
 import { appliedRdPermissionSmokeSuite, assertAppliedContinuationRuntimeBinding, assertAppliedMigrationContinuation, assertAppliedMigrationReadbackSource, assertAppliedMigrationSource, readAppliedMigrationReadbackEvidence, assertForwardAppliedMigrationContinuation, assertForwardAppliedMigrationGraph, forwardAppliedMigrationProofRefs, assertForwardMigrationAssociation } from './dev122-applied-migration-continuation.mjs'
+import { drainServingRevision, maintenanceName, withinBudget } from './dev117-serving-drain.mjs'
 import { assertDailyReleaseMode, classifyFailureFamily, classifyReleaseMode, normalizeReleaseEvidence, profileForReleaseMode, requiresPrincipalOnlyMigrationFence, requiresPrincipalOnlyRuntimeAuthority } from './dev117-release-control-policy.mjs'
 
 export { candidateTagUriMatches } from './dev012-owner-release-runtime.mjs'
@@ -623,7 +624,7 @@ async function writeControl({ transport, paths, profile, intent, fingerprint, ca
     schemaVersion: 'jenfu.dev012.owner-control-head.v1', inputFingerprint: fingerprint, ownerApplicationId: profile.application.id,
     service: profile.target.serviceName, controlBucket: profile.artifact.releaseBucket, releaseId: intent.releaseId,
     sourceRevision: intent.sourceRevision, sourceLockSha256: intent.sourceLockRef.sha256, candidateRevision: candidate?.candidateRevision ?? null,
-    previousRevision: principalOnlyRollbackRevision(intent), ownerRunRef: `https://api.github.com/repos/${profile.application.repository}/actions/runs/${environment.GITHUB_RUN_ID}`,
+    previousRevision: profile.application.id === 'ai-pdm' && profile.runtime?.poolMax === 6 && !requiresPrincipalOnlyRuntimeAuthority(intent) && state !== 'FINALIZED' ? maintenanceName(fingerprint) : principalOnlyRollbackRevision(intent), ownerRunRef: `https://api.github.com/repos/${profile.application.repository}/actions/runs/${environment.GITHUB_RUN_ID}`,
     leaseExpiresAt: expires, deadlineAt: intent.deadlineAt, state, result,
   }
   const value = { ...core, controlSha256: sha256(canonicalize(core)) }
@@ -916,7 +917,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
   profile = profileForReleaseMode(profile, releaseMode)
   if (profile.application.id === 'ai-pdm') {
     const originalTransport = transport
-    const asyncMethods = ['readJson', 'readBytes', 'readOwnerSourceProof', 'readOwnerRun', 'getService', 'getRevision', 'request', 'putJson', 'putBytes', 'createBuild', 'readArtifactImage', 'waitArtifactEvidence', 'runMigrationJob', 'createCandidate', 'configureEntrypoint', 'runHttpSuite', 'runAuthenticatedSmoke', 'runInternalCandidateSmoke', 'setTraffic', 'activatePrincipalOnly', 'removeCandidateTag', 'rollbackTraffic', 'restoreEntrypoint', 'prepareProductionStorage']
+    const asyncMethods = ['readJson', 'readBytes', 'readOwnerSourceProof', 'readOwnerRun', 'getService', 'getRevision', 'request', 'putJson', 'putBytes', 'createBuild', 'readArtifactImage', 'waitArtifactEvidence', 'runMigrationJob', 'patchService', 'createCandidate', 'configureEntrypoint', 'runHttpSuite', 'runAuthenticatedSmoke', 'runInternalCandidateSmoke', 'setTraffic', 'activatePrincipalOnly', 'removeCandidateTag', 'rollbackTraffic', 'restoreEntrypoint', 'prepareProductionStorage']
     const reads = new Set(['readJson', 'readBytes', 'readOwnerSourceProof', 'readOwnerRun', 'getService', 'getRevision'])
     transport = { ...originalTransport }
     for (const name of asyncMethods) if (typeof originalTransport[name] === 'function') transport[name] = async (...args) => {
@@ -928,6 +929,9 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     }
   }
   const fingerprint = sha256(canonicalize({ ownerApplicationId: profile.application.id, releaseId: intent.releaseId, sourceRevision: intent.sourceRevision, releaseIntentSha256: capsuleSha256 }))
+  const exclusive = profile.application.id === 'ai-pdm' && profile.runtime?.poolMax === 6 && !requiresPrincipalOnlyRuntimeAuthority(intent)
+  const servingBaseline = exclusive ? maintenanceName(fingerprint) : intent.previousRevision
+  if (exclusive && workflowAuthority.executionMode === 'candidate_only') fail('SINGLE_REVISION_CANDIDATE_ONLY_DENIED')
   const dev127AppRelease = usesDev127Consumer(profile) && !requiresPrincipalOnlyRuntimeAuthority(intent)
 
   assertProtectedGitHubContext(profile, intent, environment, { stage, migrationOnlyWorkflowPath })
@@ -954,7 +958,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     if (transport.effectiveRevision(service) !== intent.previousRevision) fail('PREPARE_BASELINE_MISMATCH')
     // A cached prepare receipt cannot certify a stopped conversion or ordinary abort.
     const continuation = intent.baselineIntentRef
-      ? await readPreActivationAbortContinuation({ profile, transport, baselineIntentRef: intent.baselineIntentRef, service,
+      ? await readPreActivationAbortContinuation({ profile, transport, baselineIntentRef: intent.baselineIntentRef, nextIntent: intent, service,
         postAbortLedgerReadbackRef: intent.postAbortLedgerReadbackRef ?? null,
         principalOnlyFenceRef: intent.principalOnlyFenceRef ?? null,
         principalOnlyRecovery: intent.principalOnlyRecovery ?? null,
@@ -965,6 +969,9 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const existing = await optionalNamedJson(transport, paths.prepare, profile)
     if (existing) {
       assertStage(existing.value, profile, intent, 'prepare')
+      // A prepare failure skips the owner failure job. Never claim control for
+      // a different execution mode or turn a build-only capsule into an abort.
+      if (exclusive) assertPreparedReleaseEvidence(existing, profile, intent, releaseMode)
       if (dataCutoverGateEnabled(profile) && !['DATA_READY_FOR_CANDIDATE', 'NEUTRAL_AUTHORITY_LIVE'].includes(existing.value.facts?.dataCutover?.status)) fail('DATA_CUTOVER_PREPARE_RECEIPT_INVALID')
     }
     const names = { sourceLock: 'sourceLockRef', authorization: 'authorizationPolicyRef', readiness: 'readinessReceiptRef', foundation: 'foundationReceiptRef', infra: 'infraReceiptRef', runtimeConfig: 'runtimeConfigRef' }
@@ -1191,8 +1198,10 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const runtimeConfig = assertPreparedReleaseEvidence(prepare, profile, intent, releaseMode).runtimeConfig
     assertRuntimeConfig(profile, runtimeConfig)
     if (Object.hasOwn(intent, 'appliedMigrationContinuation')) assertAppliedContinuationRuntimeBinding(runtimeConfig, intent)
-    const candidate = await transport.createCandidate({ profile, artifactDigest: deployment.value.artifactDigest, runtimeConfig, fingerprint, deadlineAt: intent.deadlineAt, principalOnly: requiresPrincipalOnlyRuntimeAuthority(intent) })
-    if (candidate.previousRevision !== intent.previousRevision) fail('CANDIDATE_BASELINE_MISMATCH')
+    const drain = exclusive ? await drainServingRevision({ transport, profile, intent, fingerprint, image: deployment.value.artifactDigest }) : null
+    const candidate = await transport.createCandidate({ profile, artifactDigest: deployment.value.artifactDigest, runtimeConfig, fingerprint, deadlineAt: intent.deadlineAt, principalOnly: requiresPrincipalOnlyRuntimeAuthority(intent), drain })
+    if (drain) candidate.drain = drain
+    if (candidate.previousRevision !== servingBaseline) fail('CANDIDATE_BASELINE_MISMATCH')
     const result = await writeStage(transport, paths, profile, intent, 'candidate', migration.ref, { deploymentCapsuleRef: deployment.ref, migrationReceiptRef: migration.value.facts.migrationReceiptRef, migrationAdmissionRef: migration.ref, ...candidate })
     await writeControl({ transport, paths, profile, intent, fingerprint, candidate, state: 'CANDIDATE_CREATED', environment })
     return result
@@ -1201,7 +1210,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
   if (stage === 'entrypoint') {
     if (!H64.test(profileSha256 ?? '')) fail('OWNER_PROFILE_SHA256_INVALID')
     const candidate = await readStage(transport, paths, profile, intent, 'candidate')
-    const entrypoint = await transport.configureEntrypoint({ profile, candidate: candidate.value.facts, previousRevision: intent.previousRevision, deadlineAt: intent.deadlineAt })
+    const entrypoint = await transport.configureEntrypoint({ profile, candidate: candidate.value.facts, previousRevision: servingBaseline, deadlineAt: intent.deadlineAt })
     const result = await writeStage(transport, paths, profile, intent, 'entrypoint', candidate.ref, { profileSha256, canonicalOrigin: profile.target.canonicalOrigin, ...entrypoint })
     await writeControl({ transport, paths, profile, intent, fingerprint, candidate: candidate.value.facts, state: 'ENTRYPOINT_CONFIGURED', environment })
     return result
@@ -1215,7 +1224,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     transport.assertCanonicalEntrypoint(profile, service)
     if (requiresPrincipalOnlyRuntimeAuthority(intent) && (service.scaling?.scalingMode !== 'MANUAL' || ![0, '0'].includes(service.scaling?.manualInstanceCount))) fail('PRINCIPAL_ONLY_QUIESCENCE_LOST')
     const tag = service.trafficStatuses?.find((row) => row.tag === candidate.value.facts.tag)
-    if (tag?.revision !== candidate.value.facts.candidateRevision || Number(tag.percent ?? 0) !== 0 || !candidateTagUriMatches(service, candidate.value.facts, tag.uri) || transport.effectiveRevision(service) !== intent.previousRevision) fail('CANDIDATE_TAG_READBACK_MISMATCH')
+    if (tag?.revision !== candidate.value.facts.candidateRevision || Number(tag.percent ?? 0) !== 0 || !candidateTagUriMatches(service, candidate.value.facts, tag.uri) || transport.effectiveRevision(service) !== servingBaseline) fail('CANDIDATE_TAG_READBACK_MISMATCH')
     const revision = await transport.getRevision(profile, candidate.value.facts.candidateRevision)
     const prepare = await readStage(transport, paths, profile, intent, 'prepare')
     const preparedEvidence = assertPreparedReleaseEvidence(prepare, profile, intent, releaseMode)
@@ -1257,7 +1266,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const candidate = await readStage(transport, paths, profile, intent, 'candidate')
     if (profile.environment?.fixedValues?.PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED === '1') {
       const baseline = await transport.getService(profile)
-      if (transport.effectiveRevision(baseline) !== intent.previousRevision) fail('SESSION_SNAPSHOT_REQUIRES_RECEIVER_BASELINE')
+      if (transport.effectiveRevision(baseline) !== servingBaseline) fail('SESSION_SNAPSHOT_REQUIRES_RECEIVER_BASELINE')
       assertSessionSnapshotPredecessor(profile, { plainEnvironment: profile.environment.fixedValues },
         await transport.getRevision(profile, intent.previousRevision))
     }
@@ -1265,7 +1274,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
       ? await transport.activatePrincipalOnly({ profile, oldRevision: intent.previousRevision,
         recovery: intent.principalOnlyRecovery, candidateRevision: candidate.value.facts.candidateRevision,
         candidateTag: candidate.value.facts.tag, deadlineAt: intent.deadlineAt })
-      : await transport.setTraffic({ profile, revision: candidate.value.facts.candidateRevision, candidateTag: candidate.value.facts.tag, deadlineAt: intent.deadlineAt })
+      : await transport.setTraffic({ profile, revision: candidate.value.facts.candidateRevision, candidateTag: candidate.value.facts.tag, deadlineAt: intent.deadlineAt, expectedActive: servingBaseline })
     transport.assertCanonicalEntrypoint(profile, service)
     const result = await writeStage(transport, paths, profile, intent, 'activate', decision.ref, { decisionReceiptRef: decision.ref, candidateRevision: candidate.value.facts.candidateRevision, artifactDigest: candidate.value.facts.artifactDigest, effectiveRevision: transport.effectiveRevision(service), serviceEtag: service.etag, canonicalOrigin: profile.target.canonicalOrigin, ingress: service.ingress, defaultUriDisabled: service.defaultUriDisabled === true, invokerIamDisabled: service.invokerIamDisabled === true })
     await writeControl({ transport, paths, profile, intent, fingerprint, candidate: candidate.value.facts, state: 'ACTIVE', environment })
@@ -1357,11 +1366,24 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
   const rollbackRevision = principalOnlyRollbackRevision(intent)
   let disposition = 'PRE_ACTIVATION_ABORTED'
   let entrypointRecovery = { changed: false, result: 'NOT_REQUIRED' }
+  if (exclusive && migrationAdmission) {
+    const deployment = await readDeployment(transport, paths, profile, intent, intentRef, capsuleSha256)
+    const drained = await drainServingRevision({ transport, profile, intent, fingerprint, image: deployment.value.artifactDigest, reverse: true })
+    if (drained) {
+      const old = await transport.getRevision(profile, rollbackRevision)
+      if (!withinBudget(old)) fail('MAINTENANCE_HELD_ROLLBACK_CAPACITY_EXCEEDED')
+      await requireDev127CompatibleRollback({ transport, profile, revision: rollbackRevision })
+      await transport.setTraffic({ profile, revision: rollbackRevision, deadlineAt: intent.deadlineAt,
+        expectedActive: drained.maintenance, expectedEtag: drained.etag })
+      if (candidate) disposition = 'ROLLED_BACK'
+    }
+  }
   if (candidate) {
     assertStage(candidate.value, profile, intent, 'candidate')
     const facts = candidate.value.facts
     let service = await transport.getService(profile)
     if (transport.effectiveRevision(service) === facts.candidateRevision) {
+      if (exclusive) fail('AIPDM_DRAIN_UNVERIFIED')
       if (workflowAuthority.executionMode === 'candidate_only') fail('CANDIDATE_ONLY_TRAFFIC_DRIFT')
       // Existing Principal-only DB-free maintenance recovery retains its own
       // exact proof/readback path; ordinary application rollback needs v2.

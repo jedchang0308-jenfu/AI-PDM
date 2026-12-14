@@ -109,12 +109,19 @@ try {
   const request=(token='',method='POST')=>new Request('http://localhost:12021/api/auth/local-host',{method,
     headers:{origin:'http://localhost:12021',...(token?{cookie:local.localHostSessionCookie(token).split(';')[0]}:{})}})
   const authRoute=await import('../src/app/api/auth/local-host/route.ts')
-  const login=async id=>{
+  const login=async (id, measure)=>{
     const response=await authRoute.POST(new Request('http://localhost:12021/api/auth/local-host',{method:'POST',
       headers:{origin:'http://localhost:12021','content-type':'application/json'},body:JSON.stringify({id})}))
+    measure?.(response.status)
     assert.equal(response.status,200)
     const cookie=response.headers.get('set-cookie'),prefix=local.localHostCookie()+'='
     assert.ok(cookie?.startsWith(prefix));return cookie.slice(prefix.length).split(';')[0]
+  }
+  if (process.argv.includes('--dev121-concurrent')) {
+    await (await import('./qc-dev121-session-concurrent.mjs')).checkConcurrentLogins({
+      owner, login, request, http, guard, local, permissions,
+    })
+    checks.push('ten-distinct-route-logins-admin-and-workspace-job-scope-logout-isolation')
   }
   const token=await login('engineer')
   const {verifyJenfuPrincipalSession}=await import('../src/lib/jenfu-principal-session.ts')

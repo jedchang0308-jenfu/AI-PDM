@@ -1,6 +1,6 @@
 import type { SqliteDatabase } from "@/lib/db-provider";
 import { getDb } from "@/lib/db";
-import { resolveCloudSqlRuntimeConfig } from "@/lib/cloud-sql-contract";
+import { PDM_RUNTIME_POOL_MAX, resolveCloudSqlRuntimeConfig } from "@/lib/cloud-sql-contract";
 import type { CloudSqlStartupTarget } from "@/lib/cloud-sql-contract";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { createHash } from "node:crypto";
@@ -278,7 +278,7 @@ export class PostgresAsyncDatabaseClient implements AsyncDatabaseClient {
       this.pool = new Pool({
         application_name: input.applicationName ?? "ai-pdm-postgres-runtime",
         connectionString,
-        max: input.maxConnections ?? 8,
+        max: input.maxConnections ?? PDM_RUNTIME_POOL_MAX,
         connectionTimeoutMillis: input.connectionTimeoutMillis ?? 10_000,
         idleTimeoutMillis: input.idleTimeoutMillis ?? 600_000,
         options: input.searchPath ? `-c search_path=${input.searchPath}` : undefined,
@@ -289,6 +289,9 @@ export class PostgresAsyncDatabaseClient implements AsyncDatabaseClient {
     }
 
     if (input.host !== "127.0.0.1") throw new Error("CLOUD_SQL_PROXY_LOCALHOST_REQUIRED");
+    if (!Number.isInteger(input.maxConnections) || input.maxConnections < 1 || input.maxConnections > PDM_RUNTIME_POOL_MAX) {
+      throw new Error("CLOUD_SQL_POOL_MAX_INVALID");
+    }
     this.startupTarget = input.startupTarget;
     this.pool = new Pool({
       host: input.host,
@@ -422,8 +425,8 @@ function normalizeRuntimeProviderKind(provider: string | undefined): RuntimeAsyn
 function parseMaxConnections(value: string | undefined): number | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) {
+  const parsed = Number(trimmed);
+  if (!/^[1-9]\d*$/u.test(trimmed) || parsed > PDM_RUNTIME_POOL_MAX) {
     throw new Error(`INVALID_PDM_POSTGRES_MAX_CONNECTIONS: ${value}`);
   }
   return parsed;
@@ -452,6 +455,11 @@ export function getAsyncDatabaseClient(): AsyncDatabaseClient {
   const clientKey = postgresClients ? createHash("sha256").update(signature).digest("hex") : signature;
   const existing = postgresClients?.get(clientKey);
   if (existing) return existing;
+  // Independently evaluated routes must not overlap pools on a serving instance.
+  if (process.env.K_SERVICE === "ai-pdm-prod" && postgresClients &&
+      (postgresClients.size || (globalThis as PostgresRuntimeGlobal)[postgresRuntimeDrainKey])) {
+    throw new Error("PDM_SERVING_POOL_CHANGE_REQUIRES_RESTART");
+  }
   if (kind === "sqlite" && runtimeClient && runtimeClientSignature === signature) return runtimeClient;
 
   let client: AsyncDatabaseClient;
@@ -464,7 +472,7 @@ export function getAsyncDatabaseClient(): AsyncDatabaseClient {
       kind,
       connectionString: process.env.PDM_POSTGRES_URL,
       poolerMode: process.env.PDM_POSTGRES_POOLER_MODE,
-      maxConnections: parseMaxConnections(process.env.PDM_POSTGRES_MAX_CONNECTIONS) ?? 8,
+      maxConnections: parseMaxConnections(process.env.PDM_POSTGRES_MAX_CONNECTIONS) ?? PDM_RUNTIME_POOL_MAX,
       applicationName: process.env.DEV010_N2_RUN_ID?.trim()
         ? `dev010-n2-ai-pdm-${process.env.DEV010_N2_RUN_ID.trim().replace(/[^A-Za-z0-9_-]/gu, "-").slice(0, 80)}`
         : "ai-pdm-postgres-runtime",

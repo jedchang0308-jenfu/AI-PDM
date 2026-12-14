@@ -67,19 +67,23 @@ export class JenfuPrincipalSessionRegistry {
   }
 
   async readPermissions(claims: JenfuPrincipalSessionClaims, lock: boolean) {
-    const row = await this.client.queryOne<PrincipalSessionRow>(`
-      SELECT session.*,account.pdm_user_id
+    // Only the local v3 schema has these columns. Its principal_session_time_order
+    // constraint makes a non-null expiry equivalent to bounded, with no grant cutoff.
+    // Avoid serializing the entire permission snapshot for each optional column.
+    const lifetime = claims.version === 3
+      ? `session.session_persistence='local-unbounded' AND session.expires_at IS NULL
+        AND session.authorization_valid_until IS NOT DISTINCT FROM :authorizationValidUntil
+        AND (session.authorization_valid_until IS NULL OR session.authorization_valid_until>clock_timestamp())`
+      : "session.expires_at=:expiresAt AND session.expires_at>clock_timestamp()";
+    const row = await this.client.queryOne<Pick<PrincipalSessionRow, "permission_snapshot" | "pdm_user_id">>(`
+      SELECT session.permission_snapshot,account.pdm_user_id
       FROM ai_pdm_core.principal_session_records session
       JOIN ai_pdm_core.principal_accounts account USING (principal_id)
       JOIN ai_pdm_core.users profile ON profile.id=account.pdm_user_id AND profile.company_id=account.company_id
       WHERE session.principal_id=:principalId AND session.session_id_hash=:sessionIdHash
         AND session.revoked_at IS NULL
-        AND (session.expires_at IS NULL OR session.expires_at>clock_timestamp())
-        AND ((to_jsonb(session)->>'authorization_valid_until') IS NULL OR
-          (to_jsonb(session)->>'authorization_valid_until')::timestamptz>clock_timestamp())
-        AND COALESCE(to_jsonb(session)->>'session_persistence','bounded')=:sessionPersistence
-        AND session.issued_at=:issuedAt AND session.expires_at IS NOT DISTINCT FROM :expiresAt
-        AND (to_jsonb(session)->>'authorization_valid_until')::timestamptz IS NOT DISTINCT FROM :authorizationValidUntil
+        AND ${lifetime}
+        AND session.issued_at=:issuedAt
         AND session.authenticated_at=:authenticatedAt AND session.principal_auth_epoch=:authEpoch
         AND session.assurance_level=:assuranceLevel AND session.assurance_policy_hash=:assurancePolicyHash
         AND session.lifecycle_version=:lifecycleVersion AND session.profile_version=:profileVersion
@@ -100,7 +104,6 @@ export class JenfuPrincipalSessionRegistry {
       expiresAt: claims.expiresAt === null ? null : new Date(claims.expiresAt * 1000).toISOString(),
       authorizationValidUntil: claims.version === 3 && claims.authorizationValidUntil !== null
         ? new Date(claims.authorizationValidUntil * 1000).toISOString() : null,
-      sessionPersistence: claims.version === 3 ? "local-unbounded" : "bounded",
       localHostPersonId: claims.identityIssuer === "urn:ai-pdm:standalone-test" ? claims.identitySubject : null,
       authenticatedAt: new Date(claims.authenticatedAt * 1000).toISOString(),
       authEpoch: claims.authEpoch, assuranceLevel: claims.assuranceLevel,
