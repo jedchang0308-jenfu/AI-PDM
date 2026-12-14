@@ -28,12 +28,66 @@ import { assertAppliedMigrationContinuation, readAppliedMigrationReadbackEvidenc
 
 import { readSplitRuns } from './dev121-preactivation-abort-continuation-split.mjs'
 import { normalizeReleaseEvidence } from './dev117-release-control-policy.mjs'
+import { maintenanceName } from './dev117-serving-drain.mjs'
 
 const same = (a, b) => canonicalize(a) === canonicalize(b)
 const H40 = /^[a-f0-9]{40}$/u
 const fail = () => { throw new Error('DEV121_PREACTIVATION_CONTINUATION_INVALID') }
 const traffic = (rows, revision) => Array.isArray(rows) && rows.length === 1
   && rows[0].revision === revision && Number(rows[0].percent) === 100 && !rows[0].tag
+
+// A drained candidate can fail before promotion. The maintenance revision is
+// the candidate's predecessor, but only the restored application may serve.
+async function readDrainRollback({ profile, transport, baselineIntentRef, intent, paths, terminal, terminalFacts,
+  control, service, read, seal }) {
+  const { controlSha256, ...core } = control
+  const { ownerApplicationId, releaseId, sourceRevision, previousRevision } = intent
+  const fingerprint = sha256(canonicalize({ ownerApplicationId, releaseId, sourceRevision, releaseIntentSha256: baselineIntentRef.sha256 }))
+  const candidateRevision = profile.target.serviceName + '-' + fingerprint.slice(0, 12)
+  const maintenance = maintenanceName(fingerprint)
+  const prefix = 'https://api.github.com/repos/' + profile.application.repository + '/actions/runs/'
+  const runId = control.ownerRunRef?.startsWith(prefix) ? control.ownerRunRef.slice(prefix.length) : ''
+  if (controlSha256 !== sha256(canonicalize(core)) || control.schemaVersion !== 'jenfu.dev012.owner-control-head.v1'
+    || control.state !== 'FINALIZED' || control.result !== 'ROLLED_BACK' || control.inputFingerprint !== fingerprint
+    || control.releaseId !== releaseId || control.sourceRevision !== sourceRevision || control.ownerApplicationId !== ownerApplicationId
+    || control.controlBucket !== profile.artifact.releaseBucket || control.service !== profile.target.serviceName
+    || control.sourceLockSha256 !== intent.sourceLockRef.sha256 || control.deadlineAt !== intent.deadlineAt
+    || control.previousRevision !== previousRevision || control.candidateRevision !== candidateRevision
+    || [maintenance, candidateRevision].includes(previousRevision) || !/^[1-9][0-9]*$/u.test(runId)
+    || !traffic(service.traffic, previousRevision) || !traffic(service.trafficStatuses, previousRevision)) fail()
+  const [rollback, entry, candidate, admission, migration, deployment, run] = await Promise.all([
+    ...[paths.rollback, paths.entrypoint, paths.candidate, paths.migrationAdmission, paths.migrate, paths.deployment].map(read),
+    transport.readOwnerRun(profile, control.ownerRunRef),
+  ])
+  const facts = seal(rollback, 'rollback')
+  const entryFacts = seal(entry, 'entrypoint')
+  const cad = seal(candidate, 'candidate')
+  const admitted = seal(admission, 'migrate')
+  if (run.id !== runId || run.event !== 'workflow_dispatch' || run.headSha !== sourceRevision
+    || run.status !== 'completed' || run.conclusion !== 'failure'
+    || !same(terminal.value.previousReceiptRef, rollback.ref) || !same(rollback.value.previousReceiptRef, entry.ref)
+    || !same(entry.value.previousReceiptRef, candidate.ref) || !same(candidate.value.previousReceiptRef, admission.ref)
+    || !same(admission.value.previousReceiptRef, deployment.ref) || !same(deployment.value.releaseIntentRef, baselineIntentRef)
+    || deployment.value.sourceRevision !== sourceRevision || cad.artifactDigest !== deployment.value.artifactDigest
+    || !cad.artifactDigest?.startsWith(profile.artifact.uri + '@sha256:') || !same(cad.deploymentCapsuleRef, deployment.ref)
+    || cad.candidateRevision !== candidateRevision || cad.previousRevision !== maintenance
+    || cad.drain?.maintenance !== maintenance || cad.drain.retired !== previousRevision
+    || !same(cad.migrationReceiptRef, migration.ref) || !same(cad.migrationAdmissionRef, admission.ref)
+    || admitted.disposition !== 'FORWARD_APPLIED' || !same(admitted.migrationReceiptRef, migration.ref)
+    || admitted.manifestSha256 !== intent.migrationManifestSha256 || admitted.sourceRevision !== sourceRevision
+    || !same(facts.recoveryOrder, ['TRAFFIC_ROLLBACK', 'TAG_CLEANUP', 'ENTRYPOINT_BASELINE_RESTORE'])
+    || entryFacts.changed !== false || facts.entrypointRecovery?.changed !== false
+    || facts.entrypointRecovery.result !== 'BASELINE_ALREADY_ACTIVE'
+    || !same(facts.entrypointRecovery, terminalFacts.entrypointRecovery)) fail()
+  for (const row of [facts, terminalFacts]) {
+    if (row.result !== 'ROLLED_BACK' || row.databaseDisposition !== 'FORWARD_APPLIED' || row.previousRevision !== previousRevision
+      || row.failureSignal?.code !== 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED' || row.failureSignal.family !== 'PRINCIPAL'
+      || !same(row.migrationEvidenceRef, migration.ref) || !same(row.migrationAdmissionRef, admission.ref)) fail()
+  }
+  assertMigration(migration.value, ownerApplicationId, profile.migrations, sourceRevision, intent.migrationManifestSha256)
+  return { kind: 'DRAIN_ROLLBACK', currentActiveRevision: previousRevision, result: 'ROLLED_BACK',
+    authorityBasis: { baselineIntentRef, terminalRef: terminal.ref, rollbackRef: rollback.ref, controlSha256 } }
+}
 
 export function isHistoricalReleasedEvidence(intent, migration) {
   if (migration?.value?.schemaVersion === 'aipdm.paused-app-repair-migration-association.v1') return true
@@ -96,7 +150,13 @@ export async function readPreActivationAbortContinuation({ profile, transport, b
   if (terminalFacts.result === 'RELEASED') return null
   const appliedRollback = terminalFacts.result === 'ROLLED_BACK'
     && appliedMigrationContinuation && terminalFacts.databaseDisposition === 'HISTORICAL_EVIDENCE_REUSED'
-  if (terminalFacts.result === 'ROLLED_BACK' && !appliedRollback) return null
+  if (terminalFacts.result === 'ROLLED_BACK' && !appliedRollback) {
+    if (profile.application.id !== 'ai-pdm' || intent.principalOnlyRecovery || intent.appliedMigrationContinuation) return null
+    if (intent.programOnlyBaseline || intent.principalOnlyFenceRef || principalOnlyFenceRef || principalOnlyRecovery || appliedMigrationContinuation) fail()
+    return readDrainRollback({ profile, transport, baselineIntentRef, intent, paths, terminal, terminalFacts,
+      control: control ?? JSON.parse((await transport.readBytes(paths.control, { prefixes: ['control'] })).bytes),
+      service: service ?? await transport.getService(profile), read, seal })
+  }
   if (terminalFacts.result !== 'PRE_ACTIVATION_ABORTED' && !appliedRollback) fail()
   if (!control) control = JSON.parse((await transport.readBytes(`gs://${bucket}/control/active.json`, { prefixes: ['control'] })).bytes)
   if (control.result !== terminalFacts.result) fail()
