@@ -1,0 +1,193 @@
+{
+  "task": "AI-PDM DEV-121",
+  "dateTaipei": "2026-12-14",
+  "authority": {
+    "repo": "Jenfu-Platform",
+    "revision": "a5faa93146859700c51a3db2a32470277ca9e3f1",
+    "contract": "DEV-012",
+    "file": "scripts/lib/dev038-six-system-capacity-admission.mjs",
+    "applicationPool": 6,
+    "maxInstances": 1
+  },
+  "readOnlyCloudRun": {
+    "observedUtc": "2026-12-14T03:01:16.4846297Z",
+    "project": "jenfu-platform-prod",
+    "region": "asia-east1",
+    "service": "ai-pdm-prod",
+    "generation": 533,
+    "observedGeneration": 533,
+    "revisionsListed": 152,
+    "activeRevision": "ai-pdm-prod-b6543ba0fdc9",
+    "trafficPercent": 100,
+    "trafficTags": [],
+    "maxInstances": 1,
+    "concurrency": 20,
+    "templateAndRevisionPoolMax": 8,
+    "proxyMaxConnections": 24,
+    "applicationDigest": "sha256:c425829b65598b619885d201ca1908574a6a8033506473eb08997aa464dc8138",
+    "proxyDigest": "sha256:b239a84edd20cfcf1fef20a8d297ac578a73e5cb0ba0eaaf5498782de4f9f861",
+    "migrationRunner": {
+      "tasks": 1,
+      "parallelism": 1,
+      "executionsListed": 326,
+      "active": 0
+    },
+    "productionDatabaseSampled": false
+  },
+  "probe": {
+    "entry": "node --experimental-transform-types --experimental-loader ./scripts/qc-dev121-session-loader.mjs scripts/dev021-local-host-postgres.mjs --dev121-concurrent --capacity",
+    "measurementScriptGitBlob": "1157461e497aa6daaaaf283023a76e6f16bbfa51",
+    "environment": "Node 24, disposable PG18 loopback, synthetic standalone logins. Same probe on both revisions. No remote SSO, proxy or browser.",
+    "scope": "Nearest rank ms. Cold runtime pool, 10 native login route calls. Five batches per width of verified snapshot permission and job checks. 20 forced transaction failures (22012) then 20 SELECTs. Node CPU includes probe and excludes PG. HTTP 503 counts only login. Peak is observed pool count at events and runtime role backend count at batch boundaries. waiting is peak queue length.",
+    "runs": [
+      {
+        "product": "4382bec49f0d4831a0b55a04b4d30ec3e0a0dc3c",
+        "loginStatusCodes": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "loginMs": [
+          437,
+          577,
+          508,
+          511,
+          511,
+          523,
+          519,
+          582,
+          407,
+          412
+        ],
+        "kind": "capacity",
+        "max": 8,
+        "peak": 8,
+        "waiting": 19,
+        "pgPeak": 8,
+        "rollbacks": 20,
+        "coldLogin": {
+          "n": 10,
+          "p50": 511,
+          "p95": 582,
+          "p99": 582
+        },
+        "batches": [
+          {
+            "width": 10,
+            "n": 50,
+            "p50": 30.84,
+            "p95": 46.48,
+            "p99": 51.8
+          },
+          {
+            "width": 20,
+            "n": 100,
+            "p50": 42.17,
+            "p95": 64.35,
+            "p99": 91.7
+          }
+        ],
+        "nodeCpuMs": 1124,
+        "http503": 0,
+        "remaining": 0,
+        "failedBatches": 0,
+        "observedDeadlocks": 0,
+        "observedTimeouts": 0,
+        "temporaryClusterRemoved": true,
+        "portReleased": true
+      },
+      {
+        "product": "8cabac3c7b0e6617fc26d53b9569a051ffb17623",
+        "loginStatusCodes": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "loginMs": [
+          620,
+          582,
+          582,
+          578,
+          228,
+          474,
+          443,
+          413,
+          466,
+          430
+        ],
+        "kind": "capacity",
+        "max": 6,
+        "peak": 6,
+        "waiting": 19,
+        "pgPeak": 6,
+        "rollbacks": 20,
+        "coldLogin": {
+          "n": 10,
+          "p50": 466,
+          "p95": 620,
+          "p99": 620
+        },
+        "batches": [
+          {
+            "width": 10,
+            "n": 50,
+            "p50": 22.12,
+            "p95": 66.48,
+            "p99": 66.61
+          },
+          {
+            "width": 20,
+            "n": 100,
+            "p50": 40.24,
+            "p95": 62.66,
+            "p99": 66.95
+          }
+        ],
+        "nodeCpuMs": 968,
+        "http503": 0,
+        "remaining": 0,
+        "failedBatches": 0,
+        "observedDeadlocks": 0,
+        "observedTimeouts": 0,
+        "temporaryClusterRemoved": true,
+        "portReleased": true
+      }
+    ]
+  },
+  "regression": {
+    "initialVitest": {
+      "passed": 152,
+      "failed": 3,
+      "logSha256": "0170f72d321c3c11780fe34fc2f64f6582a0d2668acbe60cf4f30ecb22178e74",
+      "failedFile": "src/components/drawing-workspace-upload.test.tsx",
+      "cause": "Directory chooser absent, including relative path and invalid path cases."
+    },
+    "n1c": {
+      "status": "NOT_RUN",
+      "logSha256": "3630f480a77bcc9d74357aaac24b79239d789315fdec855f4150a9fbcbddf827",
+      "reason": "Legacy test imports retired isValidSmokeCommandAuthority."
+    },
+    "runtimeAfterAddingN1cGuardTest": {
+      "passed": 10,
+      "failed": 0
+    },
+    "v3Release": {
+      "passed": 28,
+      "failed": 0
+    }
+  }
+}

@@ -7,6 +7,9 @@
 
 ## DEV-121：登入期間重用權限與工作階段撤銷
 
+- **2026-12-14 · P1**　[七站連線配額與本機負載](specs/DEV-121-login-session-permissions-and-background-jobs.md#seven-site-pool)。正式仍為 8。#673 候選池和代理限 6，十人短測已歸還，另列 DEV-129 資料夾與舊 N1C 缺口。跨版本排空待驗，未發布。
+
+- **2026-12-14 · P1**　[工作台首個操作、裝置空轉與實際工作驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health)。沿用 #669，候選留在[草稿 #673](https://github.com/jedchang0308-jenfu/AI-PDM/pull/673)。[隔離收據](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-health-results)顯示 OrgMaster 115 合成庫連續 6 小時 180 輪零失敗，暖樣本三段達標。舊庫 SSO 仍超標。OrgMaster 116 本機選用 v2 的三站聯測 14/14 通過，[組立回歸](specs/DEV-121-login-session-permissions-and-background-jobs.md#assembly-regression)分兩版補驗 5 個專用情境，實機 CAD LIVE 未驗。正式設定探測維持延後。
 - 12/11 健檢：[Platform 單一目標 SSO 驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。用 PDM 入口驗到帳號 API 與原工作台，另列換碼前授權變動與配對速度。切流後正式 HTTP 10/10 與隔離 3＋3 改前後配對已封存；真人 Google UI／線上延遲分布未驗。
 
 - 2026-12-11　[一次登入，一份權限：發布證據與後續驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#performance-handoff)。PDM #669、遷移 114／115 及正式閒置報到已交付。後續核對實際工作／登入的耗時，並配合 JENFU/DEV-015、ORGMASTER/DEV-057 驗普通發布 v2；正式設定探測依使用者決定延後。下列紀錄保留既有快照切片歷程。

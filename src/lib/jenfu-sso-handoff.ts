@@ -108,6 +108,7 @@ function callbackErrorCode(errorValue: unknown) {
   ].includes(errorValue.code)) return "principal_access_denied";
   const code = errorValue instanceof Error ? errorValue.message : "";
   if (code === "HANDOFF_INVALID" || code === "HANDOFF_EXPIRED") return "sso_code_invalid";
+  if (code === "HANDOFF_REAUTH_REQUIRED") return "sso_reauthentication_required";
   if (code === "STALE_HANDOFF" || code === "PRINCIPAL_PROFILE_INVALID") return "sso_principal_stale";
   if (code === "HANDOFF_FACTOR_INVALID" || code === "auth_token_invalid") return "auth_token_invalid";
   return "sso_dependency_unavailable";
@@ -305,6 +306,8 @@ export async function jenfuSsoCallback(request: Request) {
       });
   } catch (errorValue) {
     console.error(JSON.stringify({ event: "jenfu_sso_callback_failed", stage, code: callbackFailureCode(errorValue) }));
-    return callbackFailure(config, callbackErrorCode(errorValue));
+    const failure = callbackErrorCode(errorValue);
+    return callbackFailure(config, failure,
+      failure === "sso_reauthentication_required" && tx.returnTo !== "/" ? tx.returnTo : undefined);
   }
 }

@@ -61,6 +61,8 @@ function setup(available = true) {
 }
 async function render() {
   await act(async () => { root.render(<CanonicalPdmWorkbench entityType="drawing" />); });
+  // The restored filters and initial list are coalesced into one zero-delay task.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 async function clickRow(rowKey: string) {
   await act(async () => {

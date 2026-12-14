@@ -624,6 +624,23 @@ export class WindowsServiceDeviceRepository {
   async heartbeat(input: { credentialHash: string; deviceId: string; companyId: string; instanceId: string;
     capability?: WindowsCapabilityReport;
     check?: { id: string; result: CompanyParserCheckResult; evidence: CompanyParserCheckEvidence } }) {
+    if (this.client.kind === "postgres" && !input.check && !input.capability) {
+      // The conditional write rechecks the device after acquiring the row lock.
+      // No separate BEGIN, lock read, clock read or COMMIT for an idle report.
+      const row = await this.client.queryOne<DeviceRow>(`
+        UPDATE ai_pdm_core.windows_service_devices
+        SET last_seen_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
+        WHERE id=:deviceId AND company_id=:companyId AND credential_hash=:credentialHash
+          AND status='active' AND protocol_version=1 AND instance_id=:instanceId
+        RETURNING *
+      `, input);
+      if (!row) throw new WindowsServiceDeviceError("WORKER_DEVICE_UNAUTHORIZED", 403);
+      const pending = row.is_company_parser && row.company_check_instance_id === input.instanceId &&
+        row.company_check_result == null && row.company_check_expires_at && row.last_seen_at &&
+        nowMs(row.company_check_expires_at) > nowMs(row.last_seen_at);
+      return { ...mapDevice(row), lastSeenAt: iso(row.last_seen_at)!,
+        pendingCompanyCheckId: pending ? row.company_check_id ?? null : null };
+    }
     return this.client.transaction(async (client) => {
       const lock = client.kind === "postgres" ? " FOR UPDATE" : "";
       const row = await client.queryOne<DeviceRow>(`

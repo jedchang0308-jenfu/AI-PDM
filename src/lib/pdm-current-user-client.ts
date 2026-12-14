@@ -1,19 +1,37 @@
 "use client";
 
-import { subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation } from "./pdm-permission-client";
+import { invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation } from "./pdm-permission-client";
 
 // One browser app session owns this response. Never persist identity to storage.
 let current: Promise<Response> | null = null;
 let identityGeneration = 0;
-export function clearCurrentPdmUser() { identityGeneration++; current = null; }
+let pending: AbortController | null = null;
+let marker: string | null = null;
+let channel: BroadcastChannel | null = null;
+export function clearCurrentPdmUser() { identityGeneration++; pending?.abort(); pending = null; current = null; marker = null; }
+/** Only compare opaque login markers. Never import permissions from a sibling tab. */
+export function watchPdmLogin() {
+  if (typeof window.BroadcastChannel !== "function") return;
+  const bus = new window.BroadcastChannel("ai-pdm.login.v1");
+  channel = bus;
+  bus.onmessage = ({ data }) => {
+    if (!current || data === marker) return;
+    if (data === "logout" || typeof data === "string" && /^[a-f0-9]{64}$/u.test(data)) {
+      invalidatePdmPermissions("account-changed");
+    }
+  };
+  return () => { if (channel === bus) channel = null; bus.close(); };
+}
 subscribePdmPermissionInvalidation(reason => {
+  if (reason === "logout") channel?.postMessage("logout");
   // A resource 403 refreshes capabilities, not the authenticated identity.
   if (reason !== "forbidden") clearCurrentPdmUser();
 });
 
 export async function fetchCurrentPdmUser(): Promise<Response> {
   if (!current) {
-    const request = fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
+    pending = new AbortController();
+    const request = fetch("/api/auth/me", { signal: pending.signal, cache: "no-store", credentials: "same-origin", headers: { "x-pdm-shell": "1" } });
     current = request;
     void request.then(response => {
       if (!response.ok && current === request) current = null;
@@ -23,6 +41,28 @@ export async function fetchCurrentPdmUser(): Promise<Response> {
   const response = await current;
   if (generation !== identityGeneration) throw new Error("PDM_IDENTITY_CHANGED");
   return response.clone();
+}
+
+export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: RequestInit) {
+  const generation = identityGeneration;
+  const cancel = () => { if (generation === identityGeneration) clearCurrentPdmUser(); };
+  init?.signal?.addEventListener("abort", cancel, { once: true });
+  let body;
+  try {
+    const response = await fetchCurrentPdmUser();
+    if (!response.ok) return response;
+    body = await response.json();
+  } finally {
+    init?.signal?.removeEventListener("abort", cancel);
+  }
+  if (init?.signal?.aborted || generation !== identityGeneration) throw new Error("PDM_IDENTITY_CHANGED");
+  // Older servers and non-snapshot sessions use the existing endpoint.
+  if (!body.shell) return fetch(input, init);
+  if (/^[a-f0-9]{64}$/u.test(body.shell.loginMarker) && marker !== body.shell.loginMarker) {
+    marker = body.shell.loginMarker;
+    channel?.postMessage(marker);
+  }
+  return Response.json(body.shell.permissions ?? null);
 }
 
 

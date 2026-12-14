@@ -29,6 +29,17 @@ afterEach(async () => {
 });
 
 describe("local test administrator login", () => {
+  it("requests fresh Google authentication instead of silently reusing the previous login", async () => {
+    window.history.replaceState({}, "", "/login?auth_error=sso_reauthentication_required&returnTo=%2Fparts%3Ftab%3Drecent");
+    const request = vi.fn(async () => Response.json(authMode(false)));
+    vi.stubGlobal("fetch", request);
+    await act(async () => { root.render(<LoginPage />); });
+    const link = container.querySelector<HTMLAnchorElement>(".google-auth-choice a.primary-button")!;
+    expect(link.textContent).toContain("重新驗證 Google 帳號");
+    expect(link.getAttribute("href")).toBe("/api/auth/jenfu-sso/start?reauth=1&returnTo=%2Fparts%3Ftab%3Drecent");
+    expect(container.querySelector(".google-auth-choice button")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it("keeps a refused SSO attempt on login and offers change-account with its original destination", async () => {
     window.history.replaceState({}, '', '/login?auth_error=sso_access_denied&returnTo=%2Fdrawings%3Ftab%3Drecent');
     const request = vi.fn(async () => Response.json(authMode(false)));

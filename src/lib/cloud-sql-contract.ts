@@ -1,3 +1,6 @@
+// Platform DEV-012 seven-application allocation for one AI-PDM serving instance.
+export const PDM_RUNTIME_POOL_MAX = 6;
+
 export interface CloudSqlRuntimeConfig {
   kind: "cloud_sql_postgres";
   instanceConnectionName: string;
@@ -91,7 +94,11 @@ export function resolveCloudSqlRuntimeConfig(env: NodeJS.ProcessEnv = process.en
     ) throw new Error("DEV010_N1C_AI_PDM_WRONG_TARGET");
   }
 
-  const maxConnections = positiveInteger(env.PDM_CLOUD_SQL_POOL_MAX, 8, "POOL_MAX");
+  const pool = env.PDM_CLOUD_SQL_POOL_MAX?.trim();
+  const maxConnections = pool ? Number(pool) : PDM_RUNTIME_POOL_MAX;
+  if ((pool && !/^[1-9]\d*$/u.test(pool)) || maxConnections > PDM_RUNTIME_POOL_MAX) {
+    throw new Error("CLOUD_SQL_POOL_MAX_INVALID");
+  }
   if (n1cTargetRequired && maxConnections !== 2) throw new Error("DEV010_N1C_AI_PDM_POOL_BOUNDARY_INVALID");
   return {
     kind: "cloud_sql_postgres",

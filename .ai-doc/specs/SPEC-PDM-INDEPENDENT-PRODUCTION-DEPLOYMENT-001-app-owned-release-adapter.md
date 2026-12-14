@@ -694,6 +694,14 @@ AI-PDM唯一standalone入口為 `node scripts/dev117-build-migration-runner.mjs 
 
 讀回先綁 active FINALIZED/RELEASED、published source 為執行source祖先、exact intent/terminal/canonical receipt、現役100% revision與image，再用同一正常 canonical smoke helper建立及登出煙測Session、讀me及料號工作台。執行後重讀service與control，漂移或失敗不可PASS。只新增create-only `receipts/canonical-readbacks/<run-id>-<attempt>/<hash>.json`，不覆寫發布收據；published intent舊deadline不當作新部署授權。此為正式HTTP讀回，非真人瀏覽器驗收；跨App切流前後依實際時間分開。
 
+<a id="dev121-serving-capacity"></a>
+
+### 26.12 七站應用連線上限（2026-12-14，候選）
+
+[DEV-121 來源與讀回](DEV-121-login-session-permissions-and-background-jobs.md#seven-site-pool)。V3 單一實例，應用與代理各設上限 6，共用同一份額度。須以候選固定值重新產生並驗證 runtime config，舊值 8 的收據不能續用。歷史 profile 保留。
+
+既有 0% 候選或有標籤的修訂仍可能連資料庫。七站前提是舊版先停止連線並排空，確認無第二可連線版本，才容許新版本連庫。現有單實例設定無法單獨證明跨修訂互斥。未具備此證據時不得啟動候選。回復亦須先排空，優先使用相同配額前版。若只能回到 8，需先確認 ERP 無可連線版本，由 Platform 重核原容量及回復順序。此次沒有執行正式轉換或回復。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。

@@ -75,13 +75,20 @@ export async function issueSessionForPrincipalHandoff(input: {
     const state = await new JenfuAuthEpochRepository(snapshot)
       .readCanonicalPrincipalState(handoff.identity.principalId);
     const accountRepository = new JenfuPrincipalAccountRepository(snapshot);
+    const barriers = [state.revokedBefore, handoff.authState.revokedBefore]
+      .filter((value): value is string => value !== null).map(value => Date.parse(value));
     if (typed.principalId !== handoff.identity.principalId ||
       typed.employeeId !== handoff.identity.employeeId ||
       state.authEpoch !== handoff.authState.authEpoch ||
-      (state.revokedBefore !== null && authenticatedAt <= Date.parse(state.revokedBefore)) ||
-      (handoff.authState.revokedBefore !== null &&
-        authenticatedAt <= Date.parse(handoff.authState.revokedBefore))) {
+      barriers.some(cutoff => !Number.isFinite(cutoff) || authenticatedAt <= cutoff)) {
       throw new Error("STALE_HANDOFF");
+    }
+    // Both signed claim versions store whole seconds. Registry, command and
+    // job checks bind exactly that instant. A later issuance cannot repair
+    // an authentication that loses its ordering at this precision.
+    const authenticatedSeconds = Math.floor(authenticatedAt / 1000);
+    if (barriers.some(cutoff => authenticatedSeconds * 1000 <= cutoff)) {
+      throw new Error("HANDOFF_REAUTH_REQUIRED");
     }
     let publishedGrantValidated = false;
     const usePermissions = principalPermissionSnapshotsEnabled();
@@ -195,7 +202,7 @@ export async function issueSessionForPrincipalHandoff(input: {
       accountLifecycleVersion: account.lifecycleVersion,
       profileVersion: account.profileVersion,
       companyId: account.companyId,
-      authenticatedAt: Math.floor(authenticatedAt / 1000),
+      authenticatedAt: authenticatedSeconds,
       assuranceLevel: assurance.assuranceLevel,
       secondFactor: assurance.secondFactor,
       assurancePolicyHash: assurance.assurancePolicyHash
