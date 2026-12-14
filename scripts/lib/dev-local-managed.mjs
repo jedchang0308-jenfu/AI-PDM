@@ -1,7 +1,8 @@
 // App-owned lifecycle channel. No process enumeration, OS kill or Platform imports.
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises'
 import { createServer, createConnection } from 'node:net'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { localHostOrigin, resolveLocalHostOptions } from './local-host-options.mjs'
 import { fork } from 'node:child_process'
 import path from 'node:path'
 
@@ -11,7 +12,9 @@ export async function readOwner(filename, root, mode) {
   try { record = JSON.parse(await readFile(filename, 'utf8')) }
   catch (error) { if (error.code === 'ENOENT') return null; throw new Error('DEV_LOCAL_OWNER_INVALID') }
   if (record.version !== 1 || record.root !== root || record.mode !== mode ||
-      !Number.isSafeInteger(record.pid) || record.pid < 1 || !Number.isInteger(record.port) || record.port < 1 || record.port > 65535 ||
+      !Number.isSafeInteger(record.pid) || record.pid < 1 || record.pid > 2147483647 ||
+      ('cleanupFailed' in record && typeof record.cleanupFailed !== 'boolean') ||
+      !Number.isInteger(record.port) || record.port < 1 || record.port > 65535 ||
       !/^[A-Za-z0-9_-]{43}$/.test(record.token ?? '')) throw new Error('DEV_LOCAL_OWNER_INVALID')
   return record
 }
@@ -40,12 +43,61 @@ function pidAbsent(pid) {
   try { process.kill(pid, 0); return false }
   catch (error) { if (error.code === 'ESRCH') return true; throw new Error('DEV_LOCAL_OWNER_UNVERIFIED') }
 }
+// The OS releases the guard even if the launcher dies during recovery.
+async function withStartGuard(filename, run) {
+  const win = process.platform === 'win32'
+  const key = createHash('sha256').update(win ? filename.toLowerCase() : filename).digest('hex')
+  const endpoint = win ? `\\\\.\\pipe\\ai-pdm-start-${key}`
+    : process.platform === 'linux' ? `\0ai-pdm-start-${key}`
+      : { host: '127.0.0.1', port: 40000 + parseInt(key.slice(0, 8), 16) % 20000, exclusive: true }
+  const guard = createServer(socket => socket.destroy())
+  try {
+    await new Promise((resolve, reject) => { guard.once('error', reject); guard.listen(endpoint, resolve) })
+  } catch { throw new Error('DEV_LOCAL_START_BUSY: retry --status') }
+  try { return await run() } finally { await new Promise(resolve => guard.close(resolve)) }
+}
+
+async function claimOwner(filename, record, args) {
+  const { root, mode } = record
+  const old = await readOwner(filename, root, mode)
+  if (old?.cleanupFailed) throw new Error('DEV_LOCAL_STOP_CLEANUP_FAILED')
+  const options = resolveLocalHostOptions(args, root)
+  const binding = JSON.parse(await readFile(options.filename, 'utf8'))
+  const origin = localHostOrigin(binding, options.mode)
+  const port = Number(new URL(origin).port)
+  const writeOwner = () => writeFile(filename, JSON.stringify({ ...record, appPort: port }), { flag: 'wx', mode: 0o600 })
+  if (!old) { await writeOwner(); return true }
+  if (!pidAbsent(old.pid)) {
+    const status = await requestOwner(old, 'status')
+    if (status.state !== 'owner-running' || !status.childPid || old.appPort !== port ||
+        pidAbsent(status.childPid)) throw new Error('DEV_LOCAL_OWNER_EXISTS: use --status')
+    const response = await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).catch(() => null)
+    if (!response || response.status >= 500) throw new Error('DEV_LOCAL_OWNER_EXISTS: host not ready; use --status')
+    console.log(`Local URL: ${origin} (already running)`)
+    return false
+  }
+  if (old.appPort !== undefined && old.appPort !== port) throw new Error('DEV_LOCAL_BINDING_CHANGED')
+  const probe = createServer(socket => socket.destroy())
+  try {
+    await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen({ host: '127.0.0.1', port, exclusive: true }, resolve) })
+  } catch { throw new Error('DEV_LOCAL_RECOVERY_PORT_UNAVAILABLE: owner record retained') }
+  try {
+    const current = await readOwner(filename, root, mode)
+    if (current?.token !== old.token || current.pid !== old.pid || current.cleanupFailed || !pidAbsent(old.pid))
+      throw new Error('DEV_LOCAL_OWNER_UNVERIFIED')
+    await unlink(filename)
+    await writeOwner()
+    console.log(`Recovered stale ${mode} owner (PID ${old.pid})`)
+    return true
+  } finally { await new Promise(resolve => probe.close(resolve)) }
+}
+
 export async function runManagedLocalHost({ root, controlDirectory, invocation }) {
   root = path.resolve(root)
   const { mode, action, args, entry } = invocation
   const filename = path.join(controlDirectory, `dev-local-${mode}.json`)
-  const existing = await readOwner(filename, root, mode)
   if (action !== 'start') {
+    const existing = await readOwner(filename, root, mode)
     if (!existing || pidAbsent(existing.pid)) {
       const state = existing?.cleanupFailed ? 'cleanup-failed' : existing ? 'stale-owner' : 'not-managed'
       console.log(JSON.stringify({ mode, state, root }))
@@ -67,10 +119,6 @@ export async function runManagedLocalHost({ root, controlDirectory, invocation }
       throw new Error('DEV_LOCAL_STOP_TIMEOUT: owner is still cleaning up; use --status, no forced kill performed')
     }
     return
-  }
-  if (existing) {
-    throw new Error(pidAbsent(existing.pid) ? 'DEV_LOCAL_STALE_OWNER: inspect the absent owner record before removing it'
-      : 'DEV_LOCAL_OWNER_EXISTS: use --status; do not start a second owner')
   }
   await mkdir(controlDirectory, { recursive: true })
   let child, stopping = false, shutdownSent = false
@@ -111,9 +159,9 @@ export async function runManagedLocalHost({ root, controlDirectory, invocation }
   process.on('message', onMessage)
   if (process.connected) process.on('disconnect', shutdown)
   try {
-    await writeFile(filename, JSON.stringify({ version: 1, root, mode, pid: process.pid,
-      port: server.address().port, token }), { flag: 'wx', mode: 0o600 })
-    recorded = true
+    recorded = await withStartGuard(filename, () => claimOwner(filename, { version: 1, root, mode,
+      pid: process.pid, port: server.address().port, token }, args))
+    if (!recorded) return
     if (!stopping) {
       child = fork(path.resolve(root, 'scripts/lib', entry), args, {
         cwd: root, windowsHide: true, stdio: ['inherit', 'inherit', 'inherit', 'ipc'] })
