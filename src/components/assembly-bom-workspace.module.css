@@ -60,6 +60,29 @@
 .cadDetails { border-top: 1px solid #dbe3eb; padding-top: 12px; }
 .cadDetails p { color: #52677d; font-size: 13px; }
 .cadSources { display: grid; gap: 4px; }
+.detail.fileDetail { padding: 16px; background: white; }
+.fileDetail > strong { display: block; padding-right: 30px; font-size: 16px; line-height: 1.4; }
+.fileMeta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 5px 0 12px; color: #52657b; font-size: 13px; }
+.fileMeta span { padding-right: 8px; border-right: 1px solid #dbe3eb; }
+.fileMeta b { color: #18364a; font-weight: 500; }
+.fileOk, .fileAlert { vertical-align: -2px; margin-right: 5px; flex-shrink: 0; }
+.fileOk { color: #15803d; }
+.fileDetail .fileAlert { color: #a34a09; }
+.fileDetail > span[aria-label], .fileDetail > span[aria-label] img { height: 158px; margin: 0; }
+.fileDetail details { font-size: 13px; color: #52657b; }
+.fileDetail summary { cursor: pointer; }
+.fileCad { border-top: 1px solid #dbe3eb; padding-top: 10px; margin-top: 12px; }
+.fileCad p { margin: 6px 0; }
+.referenceSource { font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; color: #52657b; }
+.referenceSource summary { color: #08736e; cursor: pointer; }
+.referenceSource strong { display: block; color: #18364a; margin-top: 4px; }
+.referenceSource a { text-decoration: none; }
+.referenceSource a:hover strong { color: #08736e; text-decoration: underline; }
+.fileWarning { border-left: 3px solid #dc8126; padding-left: 10px; margin: 12px 0; font-size: 14px; }
+.fileWarning > strong, .fileWarning > summary { color: #924407; font-weight: 600; }
+.fileWarning > div { margin: 4px 0; }
+.fileWarning button { color: #08736e; min-width: 0; white-space: normal; }
+.fileWarning input { min-width: 0; }
 .dependencies { list-style: none; margin: 8px 0; padding: 0; }
 .dependencies li { display: flex; align-items: baseline; gap: 8px; }
 .dependencies button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
@@ -67,3 +90,8 @@
 @container (max-width: 900px) {
   .detail { position: absolute; inset: 0 0 0 auto; max-width: 90%; background: white; box-shadow: -8px 0 24px #16304b14; z-index: 2; }
 }
+
+.contextLink { display: inline-flex; align-items: center; gap: 5px; background: transparent; color: #0f766e; border: 0; padding: 6px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.contextLink:hover { background: #e4f4f2; border-radius: 6px; }
+.viewSwitch small { font-weight: 400; color: #52657b; }
+.viewSwitch > :last-child { margin-inline-start: auto; }

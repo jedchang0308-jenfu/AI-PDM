@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Minus, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react";
 import { bomNeedsAttention, bomRowLabel, bomUnitLabel, buildBomTree, type BomTreeRow } from "@/lib/assembly-bom-tree";
 import styles from "./assembly-bom-tree.module.css";
 import type { AssemblyFileDependency } from "@/lib/assembly-file-tree";
@@ -81,6 +81,9 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
   }));
   const pendingIssues=kind==="files"?issues.filter(issue=>!representedIssues.has(JSON.stringify([issue.parentKey,issue.reference]))):issues;
   const attentionCount = attention.length + pendingIssues.length;
+  const missingOwners=new Set(dependencies.filter(row=>row.fileStatus==="missing").map(row=>row.ownerKey));
+  const rootMissing=kind==="files" && missingOwners.size>0;
+  const externalWarning=<TriangleAlert size={16} color="#c25a06" aria-label="缺少外部參照"/>;
   const dependencyAttention=new Set(dependencies.filter(bomNeedsAttention).map(row=>row.ownerKey));
   for(const issue of pendingIssues) {
     const parents=rows.filter(row=>row.entryKey===issue.parentKey || row.rowKey===issue.parentKey);
@@ -137,7 +140,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>}
         <button data-select type="button" className={styles.select} aria-pressed={selected === row.rowKey}
-          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}${excluded ? "（未納入 BOM）" : ""}`}
+          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}${excluded ? "（未納入 BOM）" : ""}${missingOwners.has(row.rowKey)?"，缺少外部參照":""}`}
           title={`${selected === row.rowKey ? "關閉明細" : "開啟明細"}：${title}${excluded ? "（未納入 BOM）" : ""}`} onClick={() => onToggleSelect(row.rowKey)}>
           {imageHref && <AssemblyModelPreview href={imageHref} name={title}/>}
           <span className={styles.identity}>
@@ -146,7 +149,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
             aria-label={`${row.instanceCount} 個實例`} title={`${row.instanceCount} 個實例`}>{row.instanceCount}</span>}
           {kind === "files" ? fileStatus && <span className={styles.quantity}>{fileStatus}</span> :
             <span className={styles.quantity}>{row.quantity ?? "?"} {bomUnitLabel(row.unit)}</span>}
-          {(bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
+          {missingOwners.has(row.rowKey)?externalWarning:(bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
           </span>
         </button>
       </div>
@@ -216,10 +219,10 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
             if(event.key==="Enter"||event.key===" ") {event.preventDefault();if(mainEntryKey)onToggleSelect(mainEntryKey);}
           }:undefined}
           aria-pressed={kind==="files"?selected===mainEntryKey:undefined}
-          aria-label={kind === "files" ? mainLabel : undefined}>
+          aria-label={rootMissing ? `${mainLabel||"主組立"}，缺少外部參照` : kind === "files" ? mainLabel : undefined}>
           {previewHref?.(mainEntryKey,configuration??"") && <AssemblyModelPreview href={previewHref(mainEntryKey,configuration??"")!} name={mainLabel||"主組立"}/>}
-          {rootContent ?? <span className={styles.identity}>{kind === "files" ? <FileNodeLabel name={mainLabel || "主組立"}/> : mainLabel || "主組立"}</span>}
-          {kind==="files" && mainEntryKey && dependencyNeedsAttention(mainEntryKey) && <span className={styles.issue} aria-label="依賴檔案待處理">!</span>}
+          {rootContent ?? <span className={styles.identity}>{kind === "files" ? <FileNodeLabel name={mainLabel || "主組立"}/> : mainLabel || "主組立"}{rootMissing && externalWarning}</span>}
+          {!rootMissing && kind==="files" && mainEntryKey && dependencyNeedsAttention(mainEntryKey) && <span className={styles.issue} aria-label="依賴檔案待處理">!</span>}
         </div>
         <ul className={table ? styles.tableChildren : styles.branch}>
           {tree.roots.map(row => node(row, new Set(), table))}

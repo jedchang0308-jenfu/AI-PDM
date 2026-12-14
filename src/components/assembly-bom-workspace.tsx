@@ -52,7 +52,7 @@ export function AssemblyBomWorkspace({ workId, packageId, initialConfiguration, 
   const back = safeCreateReturnTo(returnTo) || "/numbering/assembly-boms";
   const main = pkg?.mainRelativePath ?? pkg?.mainCandidates?.find(entry => entry.entryKey === pkg.mainEntryKey)?.relativePath;
   return <main className={styles.page}>
-    <header className={styles.header}><Link className="secondary-button" href={back}>返回</Link><h1>{main || "BOM 工作圖"}</h1>
+    <header className={styles.header}><Link className="secondary-button" href={back}>返回</Link><h1>用料 BOM</h1>
       {pkg && (pkg.editable!==true || !permissions.allowsAction("numbering.workspace.update")) && <span className="status-badge">唯讀</span>}</header>
     {error && <p role="alert">{error} <button type="button" className="secondary-button" onClick={()=>setAttempt(value=>value+1)}>重新讀取</button></p>}
     {!pkg && !error && <LoadingIndicator>正在讀取組立</LoadingIndicator>}

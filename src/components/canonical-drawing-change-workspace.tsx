@@ -750,7 +750,6 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const canReturn = data.interaction?.canReturn ?? Boolean(reviewRequestId);
   const stale = data.interaction?.basisState === "stale";
   const rootCode = parseNumberingIdentity(data.identity?.code ?? "").rootCode;
-  const relationCount = data.relatedParts?.length ?? 0;
   const activeRelationDrawingId = data.relationMatrix?.drawings.find((item) => item.number === data.identity?.code)?.id;
   const assemblyBase = reviewRequestId ? `/api/pdm/review-requests/${encodeURIComponent(reviewRequestId)}/assembly-package`
     : data.workId && !snapshotMode ? `/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/assembly-packages` : null;
@@ -760,16 +759,15 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     {localDraft.feedback}
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
     {!canMutateContent && !snapshotMode ? <div className="dev079-workspace-notice is-readonly" role="status">{stale ? "量產基準已更新，目前工作已凍結；此頁保留原預覽與證據，僅提供可恢復的清理動作。" : "目前為唯讀；欄位、檔案、預覽與智慧辨識位置和編輯者相同。"}</div> : null}
-    <div className={`dev079-workspace-grid${embedded ? "" : " is-unified-detail"}`}>
+    <div className={`dev079-workspace-grid${embedded ? "" : " is-unified-detail"}`} data-bom-active={workspaceView === "assembly" && assemblyView === "bom" && !embedded && !snapshotMode || undefined}>
     {embedded ? null :
       <div className="dev079-workspace-mode-group">
         <button className="icon-button" type="button" onClick={leave} aria-label={returnLabel}><ArrowLeft size={18} /></button>
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
-          {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯 · {relationCount}</span></button> : null}
-          {assemblyBase && !snapshotMode ? ([{view:"files",label:"圖檔結構"},{view:"bom",label:"用料 BOM（草稿）"}] as const).map(item=><button key={item.view} type="button" role="tab"
-            aria-selected={workspaceView === "assembly" && assemblyView === item.view} className={workspaceView === "assembly" && assemblyView === item.view ? "is-active" : ""}
-            onClick={()=>{setAssemblyView(item.view);selectWorkspaceView("assembly");}}><span>{item.label}</span></button>) : null}
+          {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯</span></button> : null}
+          {assemblyBase && !snapshotMode && <button type="button" role="tab" aria-selected={workspaceView === "assembly"}
+            className={workspaceView === "assembly" ? "is-active" : ""} onClick={() => selectWorkspaceView("assembly")}>圖檔結構</button>}
         </div>
       </div>
     }

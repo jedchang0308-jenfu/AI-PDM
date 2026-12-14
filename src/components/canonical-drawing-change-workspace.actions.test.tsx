@@ -24,7 +24,7 @@ it("opens the file structure directly and preserves drawing and BOM inputs acros
     if (String(input).endsWith("/assembly-packages")) return json({data:{packageId:"package-one",status:"complete",
       selectionVersion:1,mainEntryKey:"root",mainRelativePath:"A0054.SLDASM",primaryBindingId:"3d",active:true,
       bomConfigurations:[{name:"Default",rowCount:1}]}});
-    if (String(input).includes("/bom?")) return json({data:{configuration:"Default",selectionVersion:1,draftVersion:1,
+    if (String(input).includes("/bom?")) return json({data:{configuration:"Default",structure:{rows:[],externalReferences:[]},selectionVersion:1,draftVersion:1,
       rows:[{rowKey:"r",parentKey:null,configuration:"Default",partNumber:"A0030-P01",quantity:"1",unit:"EA",disposition:"matched"}]}});
     return normal(input,init);
   });
@@ -37,13 +37,20 @@ it("opens the file structure directly and preserves drawing and BOM inputs acros
     expect(tab.textContent).toBe("圖檔結構");expect(navigation.push).not.toHaveBeenCalled();
     expect(button("圖檔結構").getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector('[role="group"][aria-label="組立檢視"]')).toBeNull();
-    await act(async()=>button("用料 BOM（草稿）").click());
+    expect(container.querySelector('[role="tablist"]')?.textContent).not.toContain("BOM");
+    await act(async()=>button("開啟 BOM 草稿 →").click());
+    expect(container.querySelector("[data-bom-active]")).not.toBeNull();
     await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(item=>item.textContent?.includes("A0030-P01"))!.click());
     const quantity=container.querySelector<HTMLInputElement>('section[aria-label="組立圖關聯"] input[aria-label="用量"]')!;
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(quantity,"9");quantity.dispatchEvent(new Event("input",{bubbles:true}));});
-    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="2D 圖面")!.click());
+    await act(async()=>button("查看來源").click());
+    expect(container.querySelector('aside[aria-label="CAD 來源"]')).not.toBeNull();
+    await act(async()=>container.querySelector<HTMLButtonElement>('button[aria-label="關閉來源"]')!.click());
+    await act(async()=>button("← 返回圖檔結構").click());
+    expect(container.querySelector("[data-bom-active]")).toBeNull();
     expect(container.querySelector("textarea")?.value).toBe("切頁保留備註");
-    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="用料 BOM（草稿）")!.click());
+    await act(async()=>button("開啟 BOM 草稿 →").click());
+    expect(quantity.isConnected).toBe(true);
     expect(quantity.value).toBe("9");expect(calls("PATCH")).toHaveLength(0);
   } finally {window.history.replaceState({},"",href);}
 });

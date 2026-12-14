@@ -2,6 +2,27 @@
 
 2026-12-11 定案。適用 AI-PDM 的互動操作與使用者發起的 Windows 背景工作。PR #669 已交付 PDM 正式端；跨系統普通改權、效能量測與正式設定探測各依下列證據追蹤。
 
+<a id="workbench-and-worker-health"></a>
+
+## DEV-121 · 工作台首次操作與背景工作（2026-12-13）
+
+**P1 · AIPDM/DEV-121**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+
+**已有成果。** 沿用下方[正式發布與領件紀錄](#performance-handoff)。12/11 改版後十分鐘的帳號／授權查詢 0／0 次只證明該窗口。16.24 秒的原始個案止於帳號 API，無法代表工作台就緒。Platform 已交付單一目標 SSO。下一步從目前版本量測完整工作台與非空工作，將登入和 Windows 流量分開歸因。
+
+### 修改範圍
+
+1. 從 `ai-pdm` 入口及有權的工作台深連結經 SSO 返回。以 [權限快照](../../src/lib/principal-session-permission-snapshot.ts) 在同一交易寫入 Session、身分、權限、來源版本。[/me 與頁面共用的權限投影](../../src/components/pdm-permission-provider.tsx)沿用原登入，切換頁面及續期不重算。身分確認後並行載入目前工作台必要資料，未開啟的預覽與其他模組延後。切換帳號、撤銷及登出清除舊畫面投影，後端仍逐次檢查實際公司、專案、資源與動作。
+2. 將裝置報到、空領取、非空領取、取檔、提交分段計數。個人及公司裝置報到、空領取只查登錄、裝置狀態及有效執行個體，人的帳號／授權重查為 0。閒置時合併重複請求，保留必要心跳與租約。非空工作只沿工作綁定的發起者 Session 和快照，裝置擁有者不能取代發起者。比較降頻前後的入列到領取及完工時間，避免延長派工等待。
+3. 普通改權沿本文件既有 v2 例外。先核實 OrgMaster 發送、Platform 轉送／讀回、PDM 接收三方版本。三方通過後驗登入 A 保留原權、登入 B 取得新權。v1 仍是撤銷。明確終止、停用、登出及 Session 到期後，舊工作再取檔及提交均拒絕。連線暫時失敗保留登入並提示重試，不能在權限未確認時交付檔案。
+4. 本輪不改共用派工、v3 金鑰或重啟延後的正式設定探測。既有 114／115 成對與缺件拒絕須保留。發布工具精簡沿 DEV-117，保留 `db/postgres` 原路徑、配對核對與相容復原。舊發送端及恢復版本仍依賴 v1 時保留必要相容性，真正的 v1 撤銷不可移除。
+
+### 可重現驗收
+
+- 從 `src/lib/principal-session-permission-snapshot.test.ts`、`src/components/pdm-permission-provider.test.tsx` 與 `npm run qc:dev-121:first-login-postgres` 開始。再以隔離原生三站候選、兩個範圍不同的帳號及已登錄裝置跑[換碼拒絕矩陣](#shared-target-sso)。從登入至 `/api/auth/me` 200 再至工作台能開啟有權資料，查無權專案須拒絕。分測重開、跨站、Google、切頁、短暫斷線及換人。
+- 預覽、辨識、組立各驗空領取及真實隔離工作。併發分頁與裝置閒置時無重複重算。解除裝置連結、工作逾期、撤銷與提交競態不能越權或重複完成。逐工作記匿名關聯、候領、完工、失敗與 SQL 數量。正式流量無工作時列缺樣，禁止把空領取的 API 耗時當成完工時間。
+- 以主控 p50／p95 目標驗重開 1／2 秒、跨站 1.5／3 秒、切頁 300／800 ms。另交同窗裝置數、非空工作量、查詢與 503，供 Platform 對照 CPU。正式接收器、三方普通發布及效能三項獨立判定。
+
 <a id="shared-target-sso"></a>
 
 ## DEV-121 · Platform 單一目標 SSO 的 AI-PDM 驗收（2026-12-11）

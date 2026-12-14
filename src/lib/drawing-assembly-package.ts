@@ -5,10 +5,11 @@ import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async
 import { withVerifiedJenfuPrincipalRequest, type VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { principalRequestInput } from "@/lib/jenfu-principal-http";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
-import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
+import { authorizeDynamicResourceCapabilityInSnapshot, isDynamicRolePolicyInSnapshot } from "@/lib/principal-resource-capability";
+import { LOCAL_HOST_ISSUER, localHostMode } from "@/lib/local-host";
 import { drawingWorkReadPermissions } from "@/lib/drawing-work-read-permissions";
 import { DrawingRevisionWorkAsyncRepository, type DrawingWorkRow } from "@/lib/repositories/drawing-revision-work-async-repository";
-import { principalJobInitiatorFromVerifiedRequest, parsePrincipalJobInitiator, requireCurrentPrincipalJobAuthority } from "@/lib/principal-job-authority";
+import { principalJobInitiatorFromVerifiedRequest, parsePrincipalJobInitiator, requireCurrentPrincipalJobAuthority, requirePrincipalJobPermissions } from "@/lib/principal-job-authority";
 import { createAssemblyStorageService, type AssemblyUploadSession, type AssemblyStoredObject } from "@/lib/assembly-storage";
 import { validateAssemblyArchive, extractAssemblyArchiveEntry, AssemblyArchiveError, type AssemblyArchiveManifest } from "@/lib/assembly-archive";
 import { createFileStorageService, buildStorageKey, createFileStorageServiceForPointer, storagePointerFromRecord, assertStoredFileIntegrity } from "@/lib/file-storage";
@@ -53,7 +54,16 @@ export async function queueAssemblyAnalysis(client: AsyncDatabaseClient, pkg: As
 export async function requireAssemblyPackageJobAuthority(client: AsyncDatabaseClient, pkg: AssemblyPackageRow) {
   const initiator = parsePrincipalJobInitiator(pkg.initiator_authority_json);
   if (!initiator || initiator.principalId !== pkg.initiator_principal_id || initiator.companyId !== pkg.company_id || initiator.pdmUserId !== pkg.created_by) assemblyError("組立包發起者資料無效", 403);
-  await requireCurrentPrincipalJobAuthority(client, initiator,
+  // Standalone legacy catalogs only publish workspace and shared model operations.
+  if (initiator.identityIssuer === LOCAL_HOST_ISSUER && localHostMode() === "standalone" &&
+      !await isDynamicRolePolicyInSnapshot(client)) {
+    await requirePrincipalJobPermissions(client, initiator, [
+      {permissionKind:"page",permissionCode:"numbering.drawings.view",resourceGroup:"drawing"},
+      {permissionKind:"action",permissionCode:"numbering.workspace.view",resourceGroup:"drawing"},
+      {permissionKind:"action",permissionCode:"numbering.workspace.update",resourceGroup:"drawing"},
+      {permissionKind:"action",permissionCode:"pdm.shared_model.view",resourceGroup:"model"},
+    ], {workspaceCode:initiator.companyId});
+  } else await requireCurrentPrincipalJobAuthority(client, initiator,
     { linkedEntityType: "drawing_revision", documentCategory: "cad_3d", action: "view_and_download" },
     { additionalPermissions: [{permissionKind:"action",permissionCode:"numbering.workspace.update",resourceGroup:"drawing"}] });
   const work = await new DrawingRevisionWorkAsyncRepository(client).readWork(client, pkg.company_id, pkg.work_id);

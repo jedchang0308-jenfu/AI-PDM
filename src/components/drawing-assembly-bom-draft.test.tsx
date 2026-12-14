@@ -14,19 +14,36 @@ it("shows root dependencies in details and preserves missing-file attention", as
       {parentKey:"main",entryKey:"part",reference:"Part.SLDPRT",configuration:"Default"},
       {parentKey:"main",entryKey:null,reference:"Base.SLDPRT",configuration:"Default"}]},
     references:{status:"blocked",issues:[]}}});
-  await mount(false,true);
-  await act(async () => [...container.querySelectorAll("button")].find(button=>button.textContent==="圖檔結構")!.click());
+  await mount(false,true,"files");
   expect(container.querySelectorAll("[data-bom-key]")).toHaveLength(1);
   const main=container.querySelector<HTMLElement>("[data-bom-root]")!;
-  expect(main.querySelector('[aria-label="依賴檔案待處理"]')).not.toBeNull();
+  expect(main.querySelector('[aria-label="缺少外部參照"]')).not.toBeNull();
   await act(async () => main.click());
   const detail=container.querySelector('aside[aria-label="圖檔明細"]')!;
-  expect(detail.querySelector("summary")?.textContent).toBe("依賴檔案（1）");
+  expect(detail.querySelector("summary")?.textContent).toBe("缺少外部參照（1）");
   expect(detail.textContent).toContain("Base.SLDPRT");
   expect(detail.textContent).toContain("缺檔");
   const next=[...container.querySelectorAll("button")].find(button=>button.textContent==="待處理 1")!;
   await act(async () => next.click());
-  expect(container.querySelector('aside[aria-label="圖檔明細"] strong')?.textContent).toBe("Base.SLDPRT");
+  expect(container.querySelector('aside[aria-label="圖檔明細"] strong')?.textContent).toBe("Base");
+  expect(container.querySelector('aside[aria-label="圖檔明細"]')?.textContent).toContain("缺檔 · Base.SLDPRT");
+});
+
+it("checks the pinned PDM revision only when the source is opened",async()=>{
+  const source={entryKey:"part",drawingId:"drawing",drawingNumber:"A0033-M01",revisionId:"old",revision:"0.1",contentHash:"abc",relativePath:"Part.SLDPRT"};
+  request.mockResolvedValueOnce({data:{configuration:"Default",selectionVersion:1,draftVersion:1,rows:[],referenceImports:[source],
+    structure:{rows:[{parentKey:"main",entryKey:"part",occurrenceKey:"main/1",reference:"Part.SLDPRT",configuration:"Default"}],externalReferences:[]}}})
+    .mockResolvedValueOnce({data:{rowKey:"cw_source",drawingId:"drawing",revisionId:"old",revision:{revision:"0.1"},files:[{contentHash:"abc",fileName:"Part.SLDPRT"}]}});
+  await mount(false,true,"files");
+  await act(async()=>container.querySelector<HTMLButtonElement>("button[data-select]")!.click());
+  const details=container.querySelector<HTMLDetailsElement>("aside details")!;
+  expect(details.querySelector("summary")?.textContent).toBe("引用 PDM 檔案");
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async()=>{details.open=true;details.dispatchEvent(new Event("toggle"));});
+  expect(request).toHaveBeenLastCalledWith("/api/numbering/drawings/drawing/history/old",expect.anything());
+  expect(details.textContent).toContain("A0033-M01 · 0.1");
+  expect(details.querySelector("a")?.getAttribute("href")).toBe("/numbering/drawings?detail=cw_source&historyRevision=old");
+  expect(details.textContent).toContain("內容一致");
 });
 
 it("adopts a unique mother suggestion from the root",async () => {
@@ -60,9 +77,9 @@ it("keeps suggested component adoption explicit and bound to the current draft",
 });
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
 vi.stubGlobal("React",React);
-async function mount(editable:boolean,graph=false) {
+async function mount(editable:boolean,graph=false,initialView:"files"|"bom"="bom") {
   container=document.createElement("div");document.body.append(container);root=createRoot(container);
-  await act(async()=>root!.render(<AssemblyBomDraft url="/bom" configurations={["Default"]} editable={editable} graph={graph} mainEntryKey="main" initialSelected={graph?"r":undefined}/>));
+  await act(async()=>root!.render(<AssemblyBomDraft url="/bom" configurations={["Default"]} editable={editable} graph={graph} mainEntryKey="main" initialView={initialView} initialSelected={graph && initialView==="bom"?"r":undefined}/>));
 }
 afterEach(async()=>{await act(async()=>root?.unmount());container?.remove();root=undefined;request.mockReset();});
 it("identifies missing BOM fields beside their controls without writing",async()=>{
@@ -97,7 +114,8 @@ describe("draft Part use is advisory",()=>{
       .map(row=>({...row,parentKey:"main",occurrenceKey:`main/${row.rowKey}`,configuration:"Default",quantity:"1",unit:"EA"}));
     request.mockResolvedValue({data:{configuration:"Default",selectionVersion:1,draftVersion:1,rows,
       structure:{rows,externalReferences:[]}}});
-    await mount(false,graph);
+    await mount(false,graph,graph?"files":"bom");
+    if(graph) await act(async()=>[...container.querySelectorAll("button")].find(button=>button.textContent==="查看用料 BOM →")!.click());
     const content=()=>container.querySelector(graph?'[data-bom-root]':'ul')?.parentElement?.textContent??"";
     expect(content()).not.toContain("Excluded.SLDPRT");
     expect(content()).toContain("Unknown.SLDPRT");
@@ -108,7 +126,7 @@ describe("draft Part use is advisory",()=>{
     await act(async()=>toggle.click());
     expect(content()).not.toContain("Excluded.SLDPRT");
     if(graph){
-      await act(async()=>[...container.querySelectorAll('button')].find(button=>button.textContent==='圖檔結構')!.click());
+      await act(async()=>[...container.querySelectorAll('button')].find(button=>button.textContent==='← 返回圖檔結構')!.click());
       expect(container.querySelector('input[type="checkbox"]')).toBeNull();
       expect(container.textContent).toContain("Excluded");
       expect(container.textContent).toContain("Unknown");
@@ -120,12 +138,8 @@ describe("draft Part use is advisory",()=>{
       references:{status:"passed",issues:[]},issues:[{parentKey:"main",reference:"Part.SLDPRT",code:"assembly_bom_behavior_unknown"}],
       rows:[{rowKey:"r",parentKey:"main",configuration:"Default",partNumber:"A0001-P01",quantity:"1",unit:"EA",disposition:"matched"}]}});
     await mount(false,true);
-    const bomTab = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("用料 BOM（草稿）"))!;
-    expect(bomTab.textContent).toBe("用料 BOM（草稿）");
-    const fileTab = [...container.querySelectorAll("button")].find(button => button.textContent === "圖檔結構")!;
-    await act(async () => fileTab.click());
+    expect(container.textContent).not.toContain("圖檔結構");
     expect(container.textContent).not.toContain("3D 必要參照");
-    await act(async () => bomTab.click());
     const pending=[...container.querySelectorAll("button")].find(button=>button.textContent==="待處理 1")!;
     expect(pending.disabled).toBe(false);
     await act(async()=>pending.click());
@@ -138,9 +152,8 @@ describe("draft Part use is advisory",()=>{
       rows:[{...raw,rowKey:"r",quantity:"3",partNumber:"A0001-P01",disposition:"matched"}]}});
     await mount(true,true);
     expect(container.querySelector('aside[aria-label="BOM 組件明細"] input')).not.toBeNull();
-    await act(async()=>[...container.querySelectorAll("button")].find(button=>button.textContent==="圖檔結構")!.click());
-    await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="開啟明細 Part.SLDPRT"]')!.click());
-    const detail=container.querySelector('aside[aria-label="圖檔明細"]')!;
+    await act(async()=>[...container.querySelectorAll("button")].find(button=>button.textContent==="查看來源")!.click());
+    const detail=container.querySelector('aside[aria-label="CAD 來源"]')!;
     expect(detail.textContent).toContain("Part.SLDPRT");
     expect(detail.querySelector("input,select")).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);

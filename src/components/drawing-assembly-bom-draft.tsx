@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Check, TriangleAlert } from "lucide-react";
 import { assemblyRequest, AssemblyHttpError } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomTree } from "@/components/assembly-bom-tree";
 import { LoadingIndicator } from "@/components/loading-indicator";
@@ -12,6 +13,39 @@ import type { AssemblyReferenceImport } from "@/lib/assembly-reference";
 import { AssemblyReferencePicker } from "./assembly-reference-picker";
 import { AssemblyModelPreview } from "./assembly-model-preview";
 import type { AssemblyModelPreviewDescriptor } from "@/lib/assembly-model-previews";
+
+function ReferenceSource({source}:{source:AssemblyReferenceImport}) {
+  const [open,setOpen]=useState(false);
+  const [status,setStatus]=useState("");
+  const [sourceHref,setSourceHref]=useState("");
+  useEffect(()=>{
+    if(!open || !source.drawingId || !source.revisionId)return;
+    const controller=new AbortController();
+    setStatus("核對來源中…");
+    setSourceHref("");
+    void assemblyRequest<{data:{rowKey?:string;drawingId:string;revisionId:string;revision:{revision:string};files:{contentHash:string;fileName:string}[]}}>(
+      `/api/numbering/drawings/${encodeURIComponent(source.drawingId)}/history/${encodeURIComponent(source.revisionId)}`,
+      {signal:controller.signal,cache:"no-store"}
+    ).then(({data})=>{
+      if(controller.signal.aborted)return;
+      const file=data.files.find(item=>item.contentHash===source.contentHash);
+      if(data.rowKey && data.drawingId===source.drawingId && data.revisionId===source.revisionId && data.revision.revision===source.revision)
+        setSourceHref(`/numbering/drawings?detail=${encodeURIComponent(data.rowKey)}&historyRevision=${encodeURIComponent(source.revisionId)}`);
+      setStatus(data.drawingId===source.drawingId && data.revisionId===source.revisionId &&
+        data.revision.revision===source.revision && source.contentHash && file
+        ? `來源檔案 ${file.fileName} · 內容一致` : "來源已變動或無法比對");
+    }).catch(()=>{if(!controller.signal.aborted)setStatus("無法核對來源");});
+    return ()=>controller.abort();
+  },[open,source]);
+  return <details className={styles.referenceSource} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary><Check className={styles.fileOk} size={15} aria-hidden="true"/>引用 PDM 檔案</summary>
+    {sourceHref ? <a href={sourceHref}><strong>{source.drawingNumber} · {source.revision} ↗</strong></a>
+      : <strong>{source.drawingNumber || "圖號待確認"} · {source.revision || "版次待確認"}</strong>}
+    <div>{source.relativePath}</div>
+    <small>已固定引用時的內容</small>
+    <div role="status">{status}</div>
+  </details>;
+}
 
 type Row={rowKey:string;parentKey:string|null;entryKey:string|null;configuration:string;occurrenceKey?:string;reference?:string;componentName?:string;occurrences?:unknown[];virtual?:boolean;
   cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;partRecordStatus?:string|null;disposition:string;
@@ -126,6 +160,8 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
   onViewChange?: (view: "files" | "bom") => void;
   showViewSwitch?: boolean;
 }) {
+  const [fileKey,setFileKey] = useState<string | null>(null);
+  const [sourceKey,setSourceKey] = useState<string | null>(null);
   const [localView, setLocalView] = useState(initialView);
   const view = controlledView ?? localView;
   const setView = onViewChange ?? setLocalView;
@@ -170,10 +206,28 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
   const selected=bomRows.find(row=>row.rowKey===editing);
   const fileRows=draft?.structure && mainEntryKey?assemblyFileRows(draft.structure,mainEntryKey):[];
   const fileView=assemblyFileView(fileRows,mainEntryKey??"");
-  const selectedFile:BomTreeRow|undefined=editing && editing===mainEntryKey
-    ? {rowKey:editing,parentKey:null,entryKey:editing,configuration:name,reference:mainLabel||"主組立",fileStatus:"found",quantity:null,unit:null,disposition:"matched"}
-    : fileView.rows.find(row=>row.rowKey===editing)??fileRows.find(row=>row.rowKey===editing);
+  const selectedFile:BomTreeRow|undefined=fileKey && fileKey===mainEntryKey
+    ? {rowKey:fileKey,parentKey:null,entryKey:fileKey,configuration:name,reference:mainLabel||"主組立",fileStatus:"found",quantity:null,unit:null,disposition:"matched"}
+    : fileView.rows.find(row=>row.rowKey===fileKey)??fileRows.find(row=>row.rowKey===fileKey);
   const fileDependencies=fileView.dependencies.filter(row=>row.ownerKey===selectedFile?.rowKey);
+  if(selectedFile && selectedFile.rowKey===mainEntryKey) {
+    // A single missing file can be referenced by multiple occurrences.
+    const identity=(row:BomTreeRow)=>JSON.stringify([row.reference,row.configuration]);
+    const seen=new Set(fileDependencies.filter(row=>row.fileStatus==="missing").map(identity));
+    for(const row of fileView.dependencies) {
+      if(row.fileStatus!=="missing" || seen.has(identity(row)))continue;
+      seen.add(identity(row));
+      fileDependencies.push(row);
+    }
+  }
+  const fileName=selectedFile?.reference||selectedFile?.componentName||"組件";
+  const source=selectedFile?.entryKey ? draft?.referenceImports?.find(item=>item.entryKey===selectedFile.entryKey) : undefined;
+  const extension=fileName.match(/\.([a-z0-9_]{1,10})$/iu)?.[1];
+  const missingDependencies=fileDependencies.filter(row=>row.fileStatus==="missing");
+  const configurationMissing=selectedFile && draft?.references?.issues?.some(issue=>
+    issue.code==="assembly_child_configuration_missing" && issue.reference===selectedFile.reference && issue.parentKey===selectedFile.parentKey);
+  const ok=<Check className={styles.fileOk} size={15} strokeWidth={2.5} aria-hidden="true"/>;
+  const warning=<TriangleAlert className={styles.fileAlert} size={15} aria-hidden="true"/>;
   const previewBySource=new Map(draft?.previews?.map(image=>[JSON.stringify([image.entryKey,image.configuration]),image]));
   function previewHref(entryKey:string|null|undefined,configuration:string) {
     const image=previewBySource.get(JSON.stringify([entryKey,configuration]));
@@ -252,19 +306,23 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
         {referenceName && referenceName!==label && <p>{referenceName}</p>}
         {row.cadQuantity!==undefined && <p>CAD 用量 {row.cadQuantity??"待確認"} {bomUnitLabel(row.cadUnit)}</p>}
         {draft?.structure && <div className={styles.cadSources}>{sourceKeys.map(key=><button key={key} type="button" className="ghost-button" onClick={()=>{
-          setView("files");setEditing(key);
+          setSourceKey(key);
         }}>{sourceKeys.length>1?`CAD 來源 ${draft.structure?.rows.find(source=>source.occurrenceKey===key)?.componentName||"組件"}`:"查看 CAD 來源"}</button>)}</div>}
       </details>}
     </>;
   }
   const excludedVisibility=<label className={styles.excludedVisibility}><input type="checkbox" checked={showExcluded}
     onChange={event=>setShowExcluded(event.target.checked)}/>顯示未納入項目</label>;
+  const shortcut=<button type="button" className={styles.contextLink}
+    onClick={()=>setView("bom")}>{editable?"開啟 BOM 草稿":"查看用料 BOM"} →</button>;
   return <div className={graph?styles.editor:"dev129-bom"}>
-    {graph && showViewSwitch && <div className={styles.viewSwitch} role="group" aria-label="組立檢視">
-      <button type="button" className="ghost-button" aria-pressed={view==="files"} onClick={()=>{setView("files");setEditing(null);}}>圖檔結構</button>
-      <button type="button" className="ghost-button" aria-pressed={view==="bom"} onClick={()=>{setView("bom");setEditing(null);}}>
-        用料 BOM（草稿）
-      </button>
+    {graph && view==="bom" && <div className={styles.viewSwitch}>
+      {initialView==="files" && <button type="button" className={styles.contextLink} onClick={()=>{setView("files");setSourceKey(null);}}>← 返回圖檔結構</button>}
+      {initialView==="files" && !showViewSwitch && <strong>用料 BOM</strong>}
+      <strong>{draft?.parentPart?.partNumber || "母件待指定"}</strong>
+      <small>{draft?.parentPart?.partName} · {editable?"草稿":"唯讀"}</small>
+      {draft?.structure && <button type="button" className={styles.contextLink} aria-expanded={sourceKey!==null}
+        onClick={()=>setSourceKey(sourceKey===null?"":null)}>查看來源</button>}
     </div>}
     {(!graph || !draft) && <label>目前編輯的 SOLIDWORKS 組態 <select value={name} onChange={e=>{
       currentName.current=e.target.value;setName(e.target.value);setEditing(null);setDraft(null);setError("");
@@ -272,15 +330,15 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
       {configurations.map(n=><option key={n}>{n}</option>)}</select></label>}
     {error && <p role="alert">{error}</p>}
     {!draft && !error && <LoadingIndicator>正在讀取 BOM</LoadingIndicator>}
-    {graph && draft && view==="files" && !draft.structure && <p>此版未保存完整圖檔結構。
+    {graph && draft && view==="files" && !draft.structure && <p>此版未保存完整圖檔結構。{shortcut}
       {editable && <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>重新解析組立包</button>}
       {reparsing && <LoadingIndicator>正在派送解析</LoadingIndicator>}</p>}
     {graph && draft && editable && draft.previewCaptureAvailable===false && <button type="button" className="ghost-button"
       disabled={reparsing} onClick={()=>void reparse()}>{reparsing?<LoadingIndicator>取得 3D 預覽中…</LoadingIndicator>:"取得 3D 預覽"}</button>}
     {graph && draft && (view==="bom" || draft.structure) && <div className={styles.body}>
-      <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={editing}
+      <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={view==="files"?fileKey:editing}
         previewHref={previewHref}
-        toolbarExtra={view==="bom"?excludedVisibility:undefined}
+        toolbarExtra={view==="bom"?excludedVisibility:shortcut}
         rootContent={view==="bom" && draft.partAccess!==false ? <div className={styles.mother}>
           <div className={styles.motherIdentity}>
             <div className={styles.motherHeading}>
@@ -305,35 +363,59 @@ export function AssemblyBomDraft({url,configurations,editable,mainEntryKey,mainL
         </div> : undefined}
         attentionAvailable={view==="files" || draft.partAccess!==false}
         configuration={name} configurations={configurations}
-        onConfigurationChange={value=>{currentName.current=value;setName(value);setEditing(null);setMotherOpen(false);setDraft(null);setError("");}}
-        onSelect={setEditing}
-        onToggleSelect={key=>setEditing(current=>current===key?null:key)}
+        onConfigurationChange={value=>{currentName.current=value;setName(value);setFileKey(null);setSourceKey(null);setEditing(null);setMotherOpen(false);setDraft(null);setError("");}}
+        onSelect={key=>{setSourceKey(null);(view==="files"?setFileKey:setEditing)(key);}}
+        onToggleSelect={key=>{setSourceKey(null);(view==="files"?setFileKey:setEditing)(current=>current===key?null:key);}}
         issues={view==="files"?draft.references?.issues:draft.issues}/>
-      {view==="files" && selectedFile && <aside className={styles.detail} aria-label="圖檔明細">
-        <button type="button" className={`icon-button ${styles.detailClose}`} aria-label="關閉明細" onClick={()=>setEditing(null)}>×</button>
-        <strong>{selectedFile.reference||selectedFile.componentName}</strong>
-        {selectedFile.fileStatus!=="embedded" && previewHref(selectedFile.entryKey,selectedFile.configuration) && <AssemblyModelPreview
-          href={previewHref(selectedFile.entryKey,selectedFile.configuration)!} name={selectedFile.reference||selectedFile.componentName||"組件"} large/>}
-        <p>模型組態：{selectedFile.configuration||"待確認"}</p>
-        {selectedFile.drawingNumber && <p>CAD 圖號 {selectedFile.drawingNumber}</p>}
-        <p>{selectedFile.referenceKind==="geometry"?"幾何外部參照":"組立元件參照"}</p>
-        <p>{{found:"檔案已找到",missing:"缺檔，後代尚無法檢查",embedded:"內嵌於父件",suppressed:"本組態已抑制"}[selectedFile.fileStatus!]}</p>
-        {fileDependencies.length>0 && <details open={fileDependencies.some(bomNeedsAttention)}>
-          <summary>依賴檔案（{fileDependencies.length}）</summary>
-          <ul className={styles.dependencies}>{fileDependencies.map(row=><li key={row.rowKey}>
-            <button type="button" className="ghost-button" onClick={()=>setEditing(row.rowKey)}
-              aria-label={`查看依賴 ${row.reference}`}>{row.reference}</button>
-            {bomNeedsAttention(row) && <span>缺檔</span>}
+      {view==="files" && selectedFile && <aside key={selectedFile.rowKey} className={`${styles.detail} ${styles.fileDetail}`} aria-label="圖檔明細">
+        <button type="button" className={`icon-button ${styles.detailClose}`} aria-label="關閉明細" onClick={()=>setFileKey(null)}>×</button>
+        <strong>{extension ? fileName.slice(0,-extension.length-1) : fileName}</strong>
+        <div className={styles.fileMeta}>
+          {extension && <span>{extension.toUpperCase()}</span>}
+          {configurationMissing || !selectedFile.configuration
+            ? <b className={styles.fileAlert}>{warning}{configurationMissing ? `缺少模型組態「${selectedFile.configuration||"指定組態"}」` : "模型組態待確認"}</b>
+            : <b>{selectedFile.fileStatus==="found" && ok}模型組態 {selectedFile.configuration}</b>}
+        </div>
+        {selectedFile.fileStatus==="embedded" && <small>{ok}內嵌於組立檔</small>}
+        {selectedFile.fileStatus==="found" && (source
+          ? <ReferenceSource key={source.revisionId+source.contentHash} source={source}/>
+          : selectedFile.entryKey && Array.isArray(draft.referenceImports)
+            ? <small>{ok}隨組立檔上傳</small>
+            : <small className={styles.fileAlert}>{warning}來源待確認</small>)}
+        {selectedFile.fileStatus==="suppressed" && <small>本組態已抑制</small>}
+        {selectedFile.fileStatus==="missing" && <div className={styles.fileWarning}>
+          <strong>{warning}缺檔 · {fileName}</strong>
+          <div>尚無法檢查此檔案的下層參照。</div>
+          {editable && /\.(?:sldprt|sldasm|step|stp|iges|igs|igf|x_t|x_b|sat|stl|jt)$/iu.test(selectedFile.reference??"") ?
+            <AssemblyReferencePicker url={url.replace(/\/bom$/u,"")} configuration={name}
+              rowKey={selectedFile.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
+              onAdopted={packageId=>{onSaved?.();onSourceChanged?.(packageId);}}/> :
+            editable ? <small>請從「加入其他檔案」補檔。</small> : <small>唯讀，請由編輯者補檔。</small>}
+        </div>}
+        {fileDependencies.length>0 && <details className={missingDependencies.length?styles.fileWarning:undefined} open={missingDependencies.length>0}>
+          <summary>{missingDependencies.length ? <>{warning}缺少外部參照（{missingDependencies.length}）</> : <>{ok}外部參照完整（{fileDependencies.length}）</>}</summary>
+          <ul className={styles.dependencies}>{[...missingDependencies,...fileDependencies.filter(row=>row.fileStatus!=="missing")].map(row=><li key={row.rowKey}>
+            <button type="button" className="ghost-button" onClick={()=>setFileKey(row.rowKey)}
+              aria-label={`查看依賴 ${row.reference}`}>{row.fileStatus==="missing"?warning:row.fileStatus==="found" && ok}{row.reference}</button>
+            {row.fileStatus==="missing" && <span>缺檔</span>}
           </li>)}</ul>
         </details>}
-        {draft.referenceImports?.filter(value=>value.entryKey===selectedFile.entryKey).map(value=><p key={value.entryKey}>
-          引用來源 {value.drawingNumber||value.relativePath} · {value.revision}（固定採用時內容）</p>)}
-        {editable && selectedFile.fileStatus==="missing" && /\.(?:sldprt|sldasm|step|stp|iges|igs|igf|x_t|x_b|sat|stl|jt)$/iu.test(selectedFile.reference??"") &&
-          <AssemblyReferencePicker key={selectedFile.rowKey} url={url.replace(/\/bom$/u,"")} configuration={name}
-            rowKey={selectedFile.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
-            onAdopted={packageId=>{onSaved?.();onSourceChanged?.(packageId);}}/>}
+        {selectedFile.fileStatus==="found" && previewHref(selectedFile.entryKey,selectedFile.configuration) && <AssemblyModelPreview
+          href={previewHref(selectedFile.entryKey,selectedFile.configuration)!} name={fileName} large/>}
+        <details className={styles.fileCad} open>
+          <summary>CAD 資料</summary>
+          {selectedFile.fileStatus!=="missing" && <p>{selectedFile.fileStatus==="found" && ok}{fileName}</p>}
+          {selectedFile.drawingNumber && <p>{ok}CAD 圖號 {selectedFile.drawingNumber}</p>}
+          {selectedFile.rowKey!==mainEntryKey && <p>{selectedFile.fileStatus==="found" && ok}{selectedFile.referenceKind==="geometry"?"幾何外部參照":"組立元件參照"}</p>}
+        </details>
       </aside>}
-      {view==="bom" && selected && <aside className={styles.detail} aria-label="BOM 組件明細">
+      {view==="bom" && sourceKey!==null && <aside className={styles.detail} aria-label="CAD 來源">
+        <button type="button" className={styles.detailClose} aria-label="關閉來源" onClick={()=>setSourceKey(null)}>×</button>
+        <strong>{mainLabel}</strong><p>模型組態：{name} · 唯讀</p>
+        <ul>{(sourceKey?fileRows.filter(row=>row.rowKey===sourceKey):fileView.rows).map(row=>
+          <li key={row.rowKey}>{row.reference||row.componentName} · {row.configuration}</li>)}</ul>
+      </aside>}
+      {selected && <aside hidden={view!=="bom" || sourceKey!==null} className={styles.detail} aria-label="BOM 組件明細">
         <button type="button" className={`icon-button ${styles.detailClose}`} aria-label="關閉明細" title="關閉明細" onClick={()=>setEditing(null)}>×</button>
         {details(selected)}
       </aside>}
