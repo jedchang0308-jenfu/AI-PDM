@@ -4,7 +4,7 @@ import type { VerifiedPrincipalRequest } from "./jenfu-principal-request-guard";
 
 const fixture = vi.hoisted(() => ({
   evaluate: vi.fn(), readWork: vi.fn(), queryOne: vi.fn(), assertBasis: vi.fn(), bytes: vi.fn(),
-  evaluateJob: vi.fn(), admitJob: vi.fn(), query:vi.fn(),
+  evaluateJob: vi.fn(), admitJob: vi.fn(), query:vi.fn(), issuer:"real", dynamic:vi.fn(), legacy:vi.fn(),
 }));
 const client = { kind: "postgres", transactionScope: "postgres", queryOne: fixture.queryOne,query:fixture.query } as unknown as AsyncDatabaseClient;
 const verified = { session: { contractVersion: "jenfu.ai-pdm-session.v2", principalId: "principal" },
@@ -20,10 +20,12 @@ vi.mock("./jenfu-principal-permission-service", () => ({
 }));
 vi.mock("./principal-job-authority", async original => ({
   ...await original<typeof import("./principal-job-authority")>(),
-  parsePrincipalJobInitiator: () => ({ principalId: "principal", pdmUserId: "reader", companyId: "company" }),
+  parsePrincipalJobInitiator: () => ({ principalId: "principal", pdmUserId: "reader", companyId: "company", identityIssuer:fixture.issuer }),
+  requirePrincipalJobPermissions:fixture.legacy,
   requireCurrentPrincipalJobAuthority: fixture.admitJob,
 }));
-vi.mock("./principal-resource-capability", () => ({ authorizeDynamicResourceCapabilityInSnapshot: fixture.bytes }));
+vi.mock("./local-host",()=>({LOCAL_HOST_ISSUER:"local",localHostMode:()=>"standalone"}));
+vi.mock("./principal-resource-capability", () => ({ authorizeDynamicResourceCapabilityInSnapshot: fixture.bytes,isDynamicRolePolicyInSnapshot:fixture.dynamic }));
 vi.mock("./repositories/drawing-revision-work-async-repository", () => ({
   DrawingRevisionWorkAsyncRepository: class { readWork = fixture.readWork; assertWorkMutationBasis = fixture.assertBasis; },
 }));
@@ -36,6 +38,7 @@ const request = new Request("https://example.test/api/pdm/drawing-revision-works
 const read = () => new DrawingAssemblyPackageService(client).get("fixture", request, "work");
 beforeEach(() => {
   vi.clearAllMocks();
+  fixture.issuer="real";
   grants = {
     "numbering.workspace.view": { allowed: true, roleCode: "viewer" },
     "numbering.workspace.update": { allowed: true, roleCode: "new-custom-cad-role" },
@@ -121,6 +124,23 @@ it.each(["view", "download"])("still requires the separate %s byte capability be
 });
 const pkg = { company_id: "company", initiator_principal_id: "principal", created_by: "reader", work_id: "work",
   revision_id: "revision", active_at: "2026-11-25", superseded_at: null, status: "accepted" } as AssemblyPackageRow;
+it("checks legacy standalone permissions on the initiating session and propagates denial",async()=>{
+  fixture.issuer="local";
+  fixture.dynamic.mockResolvedValueOnce(false);
+  fixture.legacy.mockRejectedValueOnce(Object.assign(new Error("denied"),{status:403}));
+  await expect(requireAssemblyPackageJobAuthority(client,pkg)).rejects.toMatchObject({status:403});
+  expect(fixture.legacy.mock.calls[0][2].map((item:{permissionCode:string})=>item.permissionCode)).toEqual([
+    "numbering.drawings.view","numbering.workspace.view","numbering.workspace.update","pdm.shared_model.view"]);
+  expect(fixture.admitJob).not.toHaveBeenCalled();
+  expect(fixture.assertBasis).not.toHaveBeenCalled();
+});
+it("retains CAD download checks for standalone dynamic catalogs",async()=>{
+  fixture.issuer="local";
+  fixture.dynamic.mockResolvedValueOnce(true);
+  await requireAssemblyPackageJobAuthority(client,pkg);
+  expect(fixture.admitJob).toHaveBeenCalledOnce();
+  expect(fixture.legacy).not.toHaveBeenCalled();
+});
 it("continues a custom-role initiator's admitted job on another owner's drawing", async () => {
   await expect(requireAssemblyPackageJobAuthority(client, pkg)).resolves.toMatchObject({ principalId: "principal" });
   expect(fixture.admitJob).toHaveBeenCalledOnce();

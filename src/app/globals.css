@@ -17465,3 +17465,12 @@ body:has(.dev079-workspace-state.is-fullscreen) {
   .dev130-formal-readiness-slots { grid-template-columns: 1fr; }
   .dev130-simple-preview > button { margin-inline-start: 0; }
 }
+
+/* Keep the drawing draft mounted while its assembly portal displays BOM. */
+.dev079-workspace-grid.is-unified-detail[data-bom-active] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.dev079-workspace-grid[data-bom-active] > :is(.dev079-workspace-mode-group, .dev079-workspace-detail),
+.dev079-workspace-grid[data-bom-active] .dev129-delivery-configurations { display: none; }
+.dev079-workspace-grid[data-bom-active] > section { grid-area: 1 / 1 / -1 / -1; }

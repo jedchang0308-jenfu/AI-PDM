@@ -5,18 +5,16 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
-import { resolveLocalHostOptions } from './lib/local-host-options.mjs'
+import { localHostOrigin, resolveLocalHostOptions } from './lib/local-host-options.mjs'
 import { warmLocalHostReceiver } from './local-host-receiver.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const { filename, mode } = resolveLocalHostOptions(process.argv.slice(2), root)
 const binding = JSON.parse(readFileSync(filename, 'utf8'))
-const origin = binding.origins?.[mode] ?? `http://localhost:${mode === 'standalone' ? 1021 : 1020}`
+const origin = localHostOrigin(binding, mode)
 const endpoint = new URL(origin)
 const database = new URL(binding.databaseUrl)
-if (binding.version !== 1 || endpoint.protocol !== 'http:' ||
-  !['localhost','127.0.0.1'].includes(endpoint.hostname) || endpoint.origin !== origin ||
-  !['postgres:','postgresql:'].includes(database.protocol) ||
+if (!['postgres:','postgresql:'].includes(database.protocol) ||
   !['127.0.0.1','localhost','[::1]'].includes(database.hostname) ||
   !/^\/jenfu_local_[a-z0-9_]+$/.test(database.pathname) ||
   ![binding.dataDirectory,binding.repositoryDirectory].every(value => path.isAbsolute(value))) throw new Error('LOCAL_HOST_BINDING_INVALID')

@@ -1,5 +1,6 @@
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
+import { canonicalRowKey } from "@/lib/pdm-canonical-workbench-contract";
 import { PdmCanonicalWorkbenchService } from "@/lib/pdm-canonical-workbench";
 
 export class CanonicalDrawingHistoryError extends Error {
@@ -55,8 +56,13 @@ export async function readCanonicalDrawingHistoryRevision(input: { companyId: st
   if (Number(bindingCount?.count ?? 0) !== files.length) {
     throw new CanonicalDrawingHistoryError("HISTORY_REVISION_FILE_UNAVAILABLE", "指定版次有檔案已遺失或不可讀，系統不會改用其他版次。");
   }
+  const state = await client.queryOne<{id:string}>(`SELECT id FROM canonical_workbench_states
+    WHERE company_id=:companyId AND entity_type='drawing' AND canonical_entity_id=:drawingId
+    ORDER BY CASE WHEN revision_id=:revisionId THEN 0 ELSE 1 END, id LIMIT 1`,
+    {companyId:input.companyId,drawingId:drawing.id,revisionId:revision.id});
   return {
     data: {
+      rowKey: state ? canonicalRowKey(state.id) : null,
       drawingId: drawing.id,
       revisionId: revision.id,
       identity: { code: drawing.drawing_number, purpose: drawing.purpose_code, purposeDescription: drawing.purpose_description },

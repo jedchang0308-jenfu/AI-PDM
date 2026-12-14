@@ -24,7 +24,8 @@ test('real npm dispatch reaches native solo by default without a Platform checko
   const root = mkdtempSync(path.join(tmpdir(), 'dev021-cli-'))
   try {
     mkdirSync(path.join(root, 'scripts/lib'), { recursive: true })
-    for (const file of ['dev-local-entry.mjs', 'lib/dev-local-invocation.mjs', 'lib/dev-local-managed.mjs']) copyFileSync(new URL(file, import.meta.url), path.join(root, 'scripts', file))
+    for (const file of ['dev-local-entry.mjs', 'lib/dev-local-invocation.mjs', 'lib/dev-local-managed.mjs', 'lib/local-host-options.mjs']) copyFileSync(new URL(file, import.meta.url), path.join(root, 'scripts', file))
+    writeFileSync(path.join(root, '.local-host.local.json'), '{"version":1}')
     writeFileSync(path.join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { 'dev:local': 'node scripts/dev-local-entry.mjs' } }))
     writeFileSync(path.join(root, 'scripts/lib', nativeEntry), "console.log(JSON.stringify({native:true,args:process.argv.slice(2)}))")
     const bundledNpm = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
