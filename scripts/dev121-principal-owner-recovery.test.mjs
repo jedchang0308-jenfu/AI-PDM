@@ -440,6 +440,37 @@ function ordinaryAbortFixture() {
   return { profile, transport, objects, put, service, revisions, calls, anchor, failed, controlCore, control, ownerRun,
     helperInput: { profile, transport, baselineIntentRef: failed.intentRow.ref }, h, runtime, modes, release }
 }
+test('drained login rollback requires restored traffic, exact migration and failed owner before fresh prepare', async () => {
+  const h = ordinaryAbortFixture()
+  h.profile.migrations = { ledger: 'ai_pdm_core.schema_migrations', migrationBootstrap: true, principalContractLedgerFloor: 27 }
+  const { seal, candidate, migration, migrationAdmission } = h.failed
+  const suffix = h.controlCore.inputFingerprint.slice(0, 12)
+  const maintenance = 'ai-pdm-prod-m' + suffix
+  h.controlCore.candidateRevision = 'ai-pdm-prod-' + suffix
+  h.controlCore.result = 'ROLLED_BACK'
+  h.control()
+  const drained = seal('candidate', { ...candidate.value.facts, candidateRevision: h.controlCore.candidateRevision,
+    previousRevision: maintenance, drain: { maintenance, retired: previousRevision } }, migrationAdmission.ref)
+  const entry = seal('entrypoint', { changed: false }, drained.ref)
+  const facts = { result: 'ROLLED_BACK', previousRevision, databaseDisposition: 'FORWARD_APPLIED',
+    migrationAdmissionRef: migrationAdmission.ref, migrationEvidenceRef: migration.ref,
+    entrypointRecovery: { changed: false, result: 'BASELINE_ALREADY_ACTIVE' },
+    failureSignal: { code: 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED', family: 'PRINCIPAL' } }
+  const rollback = seal('rollback', { ...facts, recoveryOrder: ['TRAFFIC_ROLLBACK','TAG_CLEANUP','ENTRYPOINT_BASELINE_RESTORE'] }, entry.ref)
+  seal('terminal', facts, rollback.ref)
+  const next = await ordinaryNextRelease(h)
+  assert.equal(next.values.readiness.preActivationAbortBasis.rollbackRef.sha256, rollback.ref.sha256)
+  await executeOwnerStage(next.input)
+  h.ownerRun.conclusion = 'success'
+  await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /CONTINUATION_INVALID/)
+  h.ownerRun.conclusion = 'failure'
+  h.service.traffic[0].revision = maintenance
+  await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /CONTINUATION_INVALID/)
+  h.service.traffic[0].revision = previousRevision
+  h.put(h.failed.paths.migrate, { ...migration.value, status: 'FAILED' })
+  await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /CONTINUATION_INVALID/)
+})
+
 async function ordinaryNextRelease(h, continuation = {}, options = {}) {
   const releaseId=options.releaseId ?? 'DEV121-FRESH-CONTINUATION', source=options.source ?? 'd'.repeat(40)
   const authorityContinuation=options.authorityContinuation ?? continuation

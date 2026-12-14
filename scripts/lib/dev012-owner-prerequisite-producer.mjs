@@ -15,7 +15,7 @@ const H40 = /^[a-f0-9]{40}$/u
 const H64 = /^[a-f0-9]{64}$/u
 const RELEASE_ID = /^[A-Z0-9][A-Z0-9-]{5,63}$/u
 const STAGES = new Set(['source-freeze', 'runtime-config', 'infra-reuse', 'routine-authority', 'dev013-transition-authority', 'release-intent'])
-const ROUTINE_ABORT_CONTINUATIONS = new Set(['PRINCIPAL_ORDINARY_ABORT', 'PROGRAM_ONLY_ABORT', 'PRINCIPAL_FENCED_ABORT_RECONCILED', 'APPLIED_MIGRATION_ABORT'])
+const ROUTINE_ABORT_CONTINUATIONS = new Set(['DRAIN_ROLLBACK', 'PRINCIPAL_ORDINARY_ABORT', 'PROGRAM_ONLY_ABORT', 'PRINCIPAL_FENCED_ABORT_RECONCILED', 'APPLIED_MIGRATION_ABORT'])
 
 function fail(code, detail = '') {
   const error = new Error(detail ? `${code}:${detail}` : code)
@@ -449,20 +449,22 @@ export async function executePrerequisiteProducer({ stage, releaseId, input, pro
     validateHistoricalBaselineIntent(baselineIntent, profile, validateIntent)
     const appliedRollback = control?.result === 'ROLLED_BACK'
       && Object.hasOwn(baselineIntent ?? {}, 'appliedMigrationContinuation')
-    const continuation = control?.result === 'PRE_ACTIVATION_ABORTED' || appliedRollback
+    const drainedRollback = control?.result === 'ROLLED_BACK' && !appliedRollback && !baselineIntent.principalOnlyRecovery
+    const continuation = control?.result === 'PRE_ACTIVATION_ABORTED' || appliedRollback || drainedRollback
       ? await readPreActivationAbortContinuation({ profile, transport, baselineIntentRef: activeBaselineRef, service, control, verifyProvider: true,
         postAbortLedgerReadbackRef: input.postAbortLedgerReadbackRef ?? null,
         principalOnlyFenceRef: input.principalOnlyFenceRef ?? null,
         principalOnlyRecovery: input.principalOnlyRecovery ?? null,
         appliedMigrationContinuation: input.appliedMigrationContinuation ?? null }) : null
-    if ((control?.result === 'PRE_ACTIVATION_ABORTED' || appliedRollback)
+    if (drainedRollback && continuation?.kind !== 'DRAIN_ROLLBACK') fail('ROUTINE_CONTROL_INVALID')
+    if ((control?.result === 'PRE_ACTIVATION_ABORTED' || appliedRollback || drainedRollback)
       && (!continuation || continuation.currentActiveRevision !== previousRevision)) fail('ROUTINE_CONTROL_INVALID')
     const { controlSha256, ...controlCore } = control ?? {}
     if (controlSha256 !== sha256(canonicalize(controlCore)) || control.state !== 'FINALIZED' || !['RELEASED', 'ROLLED_BACK', 'PRE_ACTIVATION_ABORTED'].includes(control.result)
       || control.ownerApplicationId !== profile.application.id || control.service !== profile.target.serviceName
       || control.releaseId !== baselineIntent.releaseId || control.sourceRevision !== baselineIntent.sourceRevision
       || (control.result === 'RELEASED' && control.candidateRevision !== previousRevision)) fail('ROUTINE_CONTROL_INVALID')
-    if (control.result === 'ROLLED_BACK' && !appliedRollback) {
+    if (control.result === 'ROLLED_BACK' && !appliedRollback && !drainedRollback) {
       const repair = await readPrincipalOnlyRepairBaseline({ profile, transport, baselineIntentRef: activeBaselineRef, service, control })
       if (!repair || repair.activeRevision !== previousRevision) fail('ROUTINE_CONTROL_INVALID')
     }
