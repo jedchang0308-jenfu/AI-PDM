@@ -1,3 +1,5 @@
+import { migrationNumber } from './dev134-migration-version.mjs'
+import { formalAiBindings } from './dev134-formal-ai-bindings.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -94,11 +96,14 @@ export function assertDev117V3Profile(profile, v1, n1c) {
   // that shape; sources using the receiver contract must carry the full set.
   const hasSessionRevocation = Object.keys(sessionRevocationBindings).some(name =>
     Object.hasOwn(fixed, name) || profile.environment.requiredPlainEnvironmentNames.includes(name))
+  const hasFormalAi = Object.keys(formalAiBindings).some(name =>
+    Object.hasOwn(fixed, name) || profile.environment.requiredPlainEnvironmentNames.includes(name))
   const sharedReviewWrites = 'PDM_SHARED_WORK_REVIEW_WRITE_ENABLED'
   const hasSharedReviewMigration = profile.migrations.entries.some(entry => entry.path === 'db/postgres/107_dev121_shared_work_review.sql')
   const hasSharedReviewGuard = profile.migrations.entries.some(entry => entry.path === 'db/postgres/108_dev121_shared_work_review_guards.sql')
   const expectedPlain = [...v1.environment.requiredPlainEnvironmentNames.filter((name) => !['PDM_CANDIDATE_CLOUD_RUN_SERVICE', 'PDM_CANDIDATE_CLOUD_RUN_TAG'].includes(name)), ...integrationPlain, ...settingsPlain,
     ...(hasSessionRevocation ? Object.keys(sessionRevocationBindings) : []),
+    ...(hasFormalAi ? Object.keys(formalAiBindings) : []),
     ...(hasPermissionDiagnostic ? permissionDiagnosticNames : []),
     ...(hasSharedReviewMigration ? [sharedReviewWrites] : [])]
   const expectedSecrets = [...v1.environment.requiredSecretEnvironmentNames]
@@ -113,6 +118,12 @@ export function assertDev117V3Profile(profile, v1, n1c) {
   if (hasSharedReviewMigration && (!['0', '1'].includes(fixed[sharedReviewWrites]) ||
     (fixed[sharedReviewWrites] === '1' && (!hasSharedReviewGuard || fixed.PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED !== '1')))) {
     fail('ENVIRONMENT_VALUE_DRIFT', 'Shared review writes require the local permission snapshot and the review guard migration')
+  }
+  if (hasFormalAi && (Object.entries(formalAiBindings).some(([name, value]) => fixed[name] !== value)
+    || fixed.PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED !== '1'
+    || !['db/postgres/112_dev134_ai_app_sessions.sql', 'db/postgres/113_dev134_native_catalog_consumer_acl.sql']
+      .every(source => profile.migrations.entries.some(entry => entry.path === source)))) {
+    fail('AI_RUNTIME_BINDING_DRIFT', 'Formal AI requires exact production origins, native permission snapshots and both owner migrations')
   }
   if (hasPermissionDiagnostic) {
     const expiry = fixed.PDM_SHORT_LIVED_PERMISSION_DIAGNOSTICS_UNTIL
@@ -157,7 +168,7 @@ export function assertDev117V3Profile(profile, v1, n1c) {
   if (!Array.isArray(order) || order.length < baselineOrder.length || JSON.stringify(order.slice(0, baselineOrder.length)) !== JSON.stringify(baselineOrder) || profile.migrations.baselineCount !== baselineOrder.length || profile.migrations.sourceTraceOnly !== n1c.migration.sourceTraceOnly || profile.migrations.foldedVersions !== n1c.migration.foldedVersions || JSON.stringify(profile.migrations.retiredVersions) !== JSON.stringify(n1c.migration.retiredVersions) || profile.migrations.ledger !== n1c.migration.ledger) fail('MIGRATION_MANIFEST_DRIFT', 'AI-PDM historical migration prefix drifted from N1C')
   let lastVersion = Number(path.basename(baselineOrder.at(-1)).slice(0, 3))
   for (const addition of additions) {
-    const version = Number(/^db\/postgres\/(\d{3})_[a-z0-9_]+\.sql$/u.exec(addition)?.[1])
+    const version = Number(migrationNumber(addition))
     if (!Number.isInteger(version) || version <= lastVersion) fail('MIGRATION_MANIFEST_DRIFT', 'AI-PDM owner migration suffix must be forward-only')
     lastVersion = version
   }
@@ -179,7 +190,7 @@ export function buildDev117MigrationPackage(profile, n1c) {
     const derived = deriveAiPdmMigration(entry.path, source, n1c)
     if (sha256(source) !== entry.sha256 || derived.output.includes('ai_pdm_legacy_stage')) fail('MIGRATION_PACKAGE_INVALID', entry.path)
     return {
-      version: `ai-pdm-${path.basename(entry.path).slice(0, 3)}`,
+      version: `ai-pdm-${migrationNumber(entry.path)}`,
       name: path.basename(entry.path, '.sql').slice(4),
       sourcePath: entry.path,
       sourceSha256: entry.sha256,

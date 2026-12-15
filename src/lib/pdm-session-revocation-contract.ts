@@ -95,7 +95,7 @@ export function parsePdmRevocationReceipt(value: unknown, command: PdmRevocation
   return value as PdmRevocationReceipt
 }
 
-export async function readPdmRevocationJson(message: Request | Response, maxBytes: number, upstream = false): Promise<unknown> {
+export async function readPdmRevocationText(message: Request | Response, maxBytes: number, upstream = false): Promise<string> {
   function error(status: number, code: string) {
     return upstream ? new PdmRevocationError(503, 'pdm_revocation_receipt_invalid') : new PdmRevocationError(status, code)
   }
@@ -121,9 +121,15 @@ export async function readPdmRevocationJson(message: Request | Response, maxByte
       }
       chunks.push(value)
     }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
   } catch (cause) {
     if (cause instanceof PdmRevocationError) throw cause
     throw error(400, 'pdm_revocation_json_invalid')
   } finally { reader.releaseLock() }
+}
+
+export async function readPdmRevocationJson(message: Request | Response, maxBytes: number, upstream = false): Promise<unknown> {
+  const raw = await readPdmRevocationText(message, maxBytes, upstream)
+  try { return JSON.parse(raw) }
+  catch { throw new PdmRevocationError(upstream ? 503 : 400, upstream ? 'pdm_revocation_receipt_invalid' : 'pdm_revocation_json_invalid') }
 }

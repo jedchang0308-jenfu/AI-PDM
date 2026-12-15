@@ -19,7 +19,7 @@ import {
   type DrawingRecognitionImpactChange,
   type DrawingRecognitionSourceContextType
 } from "@/lib/drawing-recognition-contract";
-import { sha256Canonical } from "@/lib/drawing-recognition-hash";
+import { recognitionAmendmentCandidateId, sha256Canonical } from "@/lib/drawing-recognition-hash";
 import {
   BROWSER_PDF_OCR_ADAPTER_CODE,
   SOLIDWORKS_NATIVE_ADAPTER_CODE,
@@ -738,32 +738,42 @@ export class DrawingRecognitionAsyncRepository {
           );
         }
       } else {
-        await client.execute(
-          `INSERT INTO drawing_recognition_candidates (
-             id, session_id, company_id, category, field_key, field_label, raw_value, proposed_value, normalized_value,
-             proposed_owner_type, proposed_owner_id, applicability_scope, variant_status, confidence_band, review_state,
-             current_formal_value, current_formal_fingerprint, group_key, sort_order, row_version, created_at, updated_at
-           )
-           SELECT 'recognition-candidate-amendment-' || :sessionId || '-' || candidate.id,
-             :sessionId, candidate.company_id, candidate.category, candidate.field_key, candidate.field_label, candidate.raw_value,
-             candidate.proposed_value, candidate.normalized_value, candidate.proposed_owner_type, candidate.proposed_owner_id,
-             candidate.applicability_scope, candidate.variant_status, candidate.confidence_band, candidate.review_state,
-             candidate.current_formal_value, candidate.current_formal_fingerprint, candidate.group_key, candidate.sort_order, 1,
-             :timestamp, :timestamp
-           FROM drawing_recognition_candidates candidate
-           WHERE candidate.session_id = :parentSessionId AND candidate.company_id = :companyId`,
-          { sessionId: id, parentSessionId: input.supersedesSessionId, companyId: input.companyId, timestamp }
+        const parents = await client.query<{ id: string }>(
+          `SELECT id FROM drawing_recognition_candidates
+           WHERE session_id = :parentSessionId AND company_id = :companyId ORDER BY id`,
+          { parentSessionId: input.supersedesSessionId, companyId: input.companyId }
         );
-        await client.execute(
-          `INSERT INTO drawing_recognition_candidate_observations (candidate_id, observation_id, company_id, created_at)
-           SELECT 'recognition-candidate-amendment-' || :sessionId || '-' || candidate.id,
-             link.observation_id, link.company_id, :timestamp
-           FROM drawing_recognition_candidate_observations link
-           JOIN drawing_recognition_candidates candidate ON candidate.id = link.candidate_id
-             AND candidate.company_id = link.company_id
-           WHERE candidate.session_id = :parentSessionId AND candidate.company_id = :companyId`,
-          { sessionId: id, parentSessionId: input.supersedesSessionId, companyId: input.companyId, timestamp }
-        );
+        for (const parent of parents) {
+          // Use the same bounded identity for the candidate and every inherited
+          // observation. Existing IDs and source evidence remain immutable.
+          const candidateId = recognitionAmendmentCandidateId(input.companyId, id, parent.id);
+          await client.execute(
+            `INSERT INTO drawing_recognition_candidates (
+               id, session_id, company_id, category, field_key, field_label, raw_value, proposed_value, normalized_value,
+               proposed_owner_type, proposed_owner_id, applicability_scope, variant_status, confidence_band, review_state,
+               current_formal_value, current_formal_fingerprint, group_key, sort_order, row_version, created_at, updated_at
+             )
+             SELECT :candidateId,
+               :sessionId, candidate.company_id, candidate.category, candidate.field_key, candidate.field_label, candidate.raw_value,
+               candidate.proposed_value, candidate.normalized_value, candidate.proposed_owner_type, candidate.proposed_owner_id,
+               candidate.applicability_scope, candidate.variant_status, candidate.confidence_band, candidate.review_state,
+               candidate.current_formal_value, candidate.current_formal_fingerprint, candidate.group_key, candidate.sort_order, 1,
+               :timestamp, :timestamp
+             FROM drawing_recognition_candidates candidate
+             WHERE candidate.id = :parentCandidateId AND candidate.session_id = :parentSessionId AND candidate.company_id = :companyId`,
+            { candidateId, parentCandidateId: parent.id, sessionId: id, parentSessionId: input.supersedesSessionId, companyId: input.companyId, timestamp }
+          );
+          await client.execute(
+            `INSERT INTO drawing_recognition_candidate_observations (candidate_id, observation_id, company_id, created_at)
+             SELECT :candidateId,
+               link.observation_id, link.company_id, :timestamp
+             FROM drawing_recognition_candidate_observations link
+             JOIN drawing_recognition_candidates candidate ON candidate.id = link.candidate_id
+               AND candidate.company_id = link.company_id
+             WHERE candidate.id = :parentCandidateId AND candidate.session_id = :parentSessionId AND candidate.company_id = :companyId`,
+            { candidateId, parentCandidateId: parent.id, parentSessionId: input.supersedesSessionId, companyId: input.companyId, timestamp }
+          );
+        }
       }
       const created = await client.queryOne<SessionRow>("SELECT * FROM drawing_recognition_sessions WHERE id = :id", { id });
       if (!created) throw new DrawingRecognitionError("RECOGNITION_SESSION_CREATE_FAILED", "辨識工作建立失敗。", 500);

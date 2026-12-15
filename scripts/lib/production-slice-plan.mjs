@@ -54,6 +54,8 @@ const RELEASE_CONTROL = [
   /^scripts\/dev125-windows-installer-evidence\.test\.mjs$/u,
   /^scripts\/(?:lib\/)?dev122-applied-continuation-capsule-refresh(?:\.|-)/u,
   /^scripts\/lib\/dev121-owner-release-proof\.mjs$/u,
+  /^scripts\/lib\/dev134-(?:migration-version|fixture-catalog)\.mjs$/u,
+  /^scripts\/(?:lib\/dev134-formal-ai-bindings\.mjs|dev134-formal-ai\.test\.mjs)$/u,
   /^scripts\/qc-dev-117-/u,
   /^scripts\/dev123-role-policy-release-contract\.test\.mjs$/u,
   /^scripts\/(?:lib\/)?production-slice-/u,
@@ -82,6 +84,7 @@ const WORKER = [
 ]
 
 const DATABASE = [
+  /^src\/lib\/ai-(?:upload-store|workbench-transport)\.ts$/u,
   /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
   /^scripts\/lib\/dev127-(?:catalog-|role-policy-upgrade)(?:.*)\.mjs$/u,
@@ -99,6 +102,12 @@ const RD_PERMISSION_DATABASE = [
 ]
 
 const AUTHORIZATION = [
+  /^scripts\/(?:lib\/)?dev134-native-(?:principal-classification|input-contract|method-catalog)(?:\.test)?\.mjs$/u,
+  /^scripts\/lib\/dev134-fixture-catalog\.mjs$/u,
+  /^src\/lib\/ai-(?:upload-(?:store|transport)|workbench-transport)(?:\.test)?\.ts$/u,
+  /^contracts\/ai-app\/v1\/local-workload\.(?:mjs|d\.mts)$/u,
+  /^config\/ai-app\/native-catalog\.v1\.json$/u,
+  /^scripts\/dev134-(?:build-ai-native-catalog|ai-app-postgres|test-postgres)(?:\.test)?\.mjs$/u,
   /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^contracts\/local-host-handoff\/v1\//u,
   /^scripts\/(?:lib\/)?dev127-local-owner(?:-|\.)/u,
@@ -146,6 +155,10 @@ const INFRASTRUCTURE = [
 ]
 
 const APPLICATION = [
+  /^scripts\/(?:lib\/)?dev134-native-(?:principal-classification|input-contract|method-catalog)(?:\.test)?\.mjs$/u,
+  /^contracts\/ai-app\/v1\/local-workload\.(?:mjs|d\.mts)$/u,
+  /^config\/ai-app\/native-catalog\.v1\.json$/u,
+  /^scripts\/dev134-(?:build-ai-native-catalog|ai-app-postgres|test-postgres)(?:\.test)?\.mjs$/u,
   /^scripts\/lib\/dev132-api-acceptance\.mjs$/u,
   /^config\/drawing-ocr-field-priorities\.json$/u,
   /^scripts\/qc-dev-082-browser\.mjs$/u,

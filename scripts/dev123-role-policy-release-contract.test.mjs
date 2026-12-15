@@ -23,7 +23,7 @@ function reseal(input) {
 }
 test('current owner proof accepts the login snapshot and job binding together and preserves the applied prefix',()=>{
   const input=fixture()
-  assert.equal(input.bundle.entries.length,55)
+  assert.equal(input.bundle.entries.length,57)
   assert.equal(input.bundle.baselineCount,15)
   assert.doesNotThrow(()=>assertAiPdmMigrationContent(input))
   assert.equal(input.bundle.entries[40].version,'ai-pdm-096')
@@ -38,7 +38,7 @@ test('current owner proof accepts the login snapshot and job binding together an
   assert.equal(input.bundle.entries[49].version,'ai-pdm-109')
   assert.equal(input.bundle.entries[50].version,'ai-pdm-111')
   assert.equal(input.bundle.entries[51].version,'ai-pdm-112')
-  assert.deepEqual(input.bundle.entries.slice(52).map(entry => entry.version), ['ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115'])
+  assert.deepEqual(input.bundle.entries.slice(52).map(entry => entry.version), ['ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115', 'ai-pdm-116', 'ai-pdm-117'])
   assert.equal(input.bundle.entries.some(entry=>/^ai-pdm-09[1-5]$/u.test(entry.version)),false)
   const previous=structuredClone(input.profile)
   previous.migrations.entries=previous.migrations.entries.slice(0,53)

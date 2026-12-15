@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { sessionCookieNames } from "@/lib/local-auth-cookie-names";
 import { getAuthMode, getJenfuPlatformAuthMode } from "@/lib/auth-config";
 import { getDb, getUserById, type DbUser } from "@/lib/db";
 
@@ -51,7 +52,7 @@ function parseCookies(header: string | null) {
 
 export function getSessionCookieToken(request: Request) {
   const cookies = parseCookies(request.headers.get("cookie"));
-  return cookies.get(FIREBASE_HOSTING_SESSION_COOKIE_NAME) ?? cookies.get(SESSION_COOKIE_NAME) ?? null;
+  return cookies.get(sessionCookieNames().hosting) ?? cookies.get(sessionCookieNames().session) ?? null;
 }
 
 export function getSessionToken(request: Request) {
@@ -109,7 +110,7 @@ export function issueSessionCookie(userId: string, input: { createdAt?: number; 
   const token = generateToken(userId, { createdAt: issuedAtMs, sessionId });
   return {
     token,
-    cookie: `${SESSION_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`,
+    cookie: `${sessionCookieNames().session}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`,
     sessionId,
     issuedAtMs,
     expiresAtMs: issuedAtMs + SESSION_COOKIE_MAX_AGE_SECONDS * 1000
@@ -122,20 +123,20 @@ export function createSessionCookie(userId: string) {
 
 export function createFirebaseBffSessionCookie(token: string) {
   if (!/^[A-Za-z0-9_.-]+$/u.test(token)) throw new Error("SESSION_V2_COOKIE_TOKEN_INVALID");
-  return `${SESSION_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${FIREBASE_BFF_SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`;
+  return `${sessionCookieNames().session}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${FIREBASE_BFF_SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`;
 }
 
 export function createFirebaseHostingBffSessionCookie(token: string) {
   if (!/^[A-Za-z0-9_.-]+$/u.test(token)) throw new Error("SESSION_V2_COOKIE_TOKEN_INVALID");
-  return `${FIREBASE_HOSTING_SESSION_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${FIREBASE_BFF_SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`;
+  return `${sessionCookieNames().hosting}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${FIREBASE_BFF_SESSION_COOKIE_MAX_AGE_SECONDS}${secureCookieDirective()}`;
 }
 
 export function createLogoutCookie() {
-  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieDirective()}`;
+  return `${sessionCookieNames().session}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieDirective()}`;
 }
 
 export function createFirebaseHostingLogoutCookie() {
-  return `${FIREBASE_HOSTING_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieDirective()}`;
+  return `${sessionCookieNames().hosting}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieDirective()}`;
 }
 
 function isSessionUserAllowed(user: DbUser | undefined | null, tokenCreatedAt: number) {

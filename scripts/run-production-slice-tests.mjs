@@ -21,6 +21,7 @@ const dryRun = args.includes('--dry-run')
 const plan = createProductionSlicePlanFromGit({ root, base: option('--base'), head: option('--head') })
 
 const CORE_TESTS = [
+  'scripts/dev134-formal-ai.test.mjs',
   'scripts/dev117-migration-runner-build.test.mjs',
   'scripts/lib/dev127-role-policy-release-gate.test.mjs',
   'scripts/dev123-role-policy-release-contract.test.mjs',
@@ -51,6 +52,7 @@ const RD_PERMISSION_DATABASE_TESTS = [
 ]
 
 const AUTHORIZATION_TESTS = [
+  'scripts/dev134-native-method-catalog.test.mjs',
   'scripts/dev127-consumer-contract.test.mjs',
   'scripts/dev123-build-role-policy-registry.test.mjs',
   'scripts/dev123-role-policy-contract.test.mjs',

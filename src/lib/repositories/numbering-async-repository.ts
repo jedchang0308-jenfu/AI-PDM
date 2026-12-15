@@ -6555,7 +6555,7 @@ export class AsyncNumberingRepository {
     const normalizedInput = {
       ...input,
       query: input.query?.trim() ?? "",
-      limit: clampNumberingListLimit(input.limit, 50)
+      limit: input.limit === null ? null : clampNumberingListLimit(input.limit, 50)
     };
     const { where, params } = buildDrawingModuleWhere(normalizedInput);
     const rows = await this.client.query<DrawingModuleListRow>(
@@ -6563,7 +6563,7 @@ export class AsyncNumberingRepository {
         ${SELECT_ASYNC_DRAWING_MODULE_RECORDS_BASE_SQL}
         ${where}
         ORDER BY d.updated_at DESC, d.drawing_number ASC
-        LIMIT :limit
+        ${normalizedInput.limit === null ? "" : "LIMIT :limit"}
       `,
       params
     );

@@ -16,7 +16,7 @@ export type JenfuPrincipalAccount = {
 
 export class JenfuPrincipalAccountError extends Error {
   constructor(readonly code: "principal_account_unavailable" | "principal_account_missing" |
-    "principal_account_inactive" | "principal_account_conflict" = "principal_account_unavailable") {
+    "principal_account_inactive" | "principal_account_conflict" | "principal_account_unauthorized" = "principal_account_unavailable") {
     super(code);
   }
 }
@@ -147,6 +147,12 @@ export class JenfuPrincipalAccountRepository {
       if (typeof error === "object" && error !== null && "code" in error &&
         (error.code === "40001" || error.code === "40P01")) throw error;
       const message = error instanceof Error ? error.message : "";
+      // Only the native command's exact admission denial is a permission failure.
+      // Other 42501 errors (for example a missing contract ACL) remain unavailable.
+      if (typeof error === "object" && error !== null && "code" in error &&
+        error.code === "42501" && message === "AIPDM_FIRST_LOGIN_UNAUTHORIZED") {
+        throw new JenfuPrincipalAccountError("principal_account_unauthorized");
+      }
       if (message.includes("AIPDM_FIRST_LOGIN_IDENTITY_CONFLICT")) {
         throw new JenfuPrincipalAccountError("principal_account_conflict");
       }
