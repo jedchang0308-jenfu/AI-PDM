@@ -712,6 +712,12 @@ V3 單修訂發布的快取 prepare 必須先驗原模式。建置專用 capsule
 
 受保護 prepare 重新讀官方 run、jobs、服務及封存證據，核對 generation、雜湊、來源封存、installer、SBOM、掃描、migration bundle、實際舊版、入口、單實例與 100% 無標籤流量。重建結果必須與新來源的 authorization 及 readiness 兩份不可變憑據完全相同。無需在 workflow 增加讀取歷史 log 的權限。此證明只供安全續行，沒有發布、映像重用或遷移通過效力。跨 SHA 必須用新 releaseId 及合併後 exact main 的 CI 重新綁定，維持 26.12 的排空及回復限制。
 
+### 26.14 建置步驟失敗且沒有輸出映像（2026-12-15）
+
+一般發布在遷移前中止，只有 rollback 與 terminal 同為 PRE_ACTIVATION_ABORTED、NOT_APPLIED、BUILD_EXECUTION_FAILED / BUILD，才可核對此失敗情形。須兩次查到同一筆終止的 Cloud Build，核對來源物件與雜湊、不可變送出收據、建置配方、身分及執行時間。唯一 Docker 步驟須為 USER_BUILD_STEP 失敗、退出碼 1，且沒有映像或其他發布產物。不得有遷移送出、准入、執行或後續發布收據。仍須核對現役舊版、入口與流量。續行只證明該次作業已停止，不可採用失敗產物。新版本依原流程重驗並重新建置。
+
+Docker 中間階段產生的 Cloud SQL 清單沿用正式 ledger 版本映射。原 SQL 來源與雜湊保持不變，輸出檔名、順序與版本採用 116、117，原 112 至 115 的意義不變。重複版本仍拒絕。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。
