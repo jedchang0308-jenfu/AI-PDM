@@ -17,10 +17,12 @@ import { getPlatformSessionKeyRing } from "@/lib/platform-session-key-ring";
 import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
 export { resolveJenfuTargetSessionExpiry } from "@/lib/jenfu-target-session-expiry";
 
+import { localAuthCookieName } from "@/lib/local-auth-cookie-names";
+
 const COOKIE = "__Host-jenfu_sso_tx";
 // Cookies share a host across ports; the HTTP loopback lane has its own name.
 function transactionCookieName(config: ReturnType<typeof getJenfuSsoHandoffConfig>) {
-  return config.base.startsWith("https://") ? COOKIE : "ai_pdm_sso_tx";
+  return localAuthCookieName(config.base.startsWith("https://") ? COOKIE : "ai_pdm_sso_tx", process.env, config.base);
 }
 const MAX_RETURN_TO = 1024;
 const BROKER_TIMEOUT_MS = 20_000;
@@ -102,6 +104,9 @@ function callbackErrorCode(errorValue: unknown) {
   if (errorValue instanceof JenfuPrincipalAccountError && errorValue.code === "principal_account_conflict") {
     return "sso_principal_stale";
   }
+  if (errorValue instanceof JenfuPrincipalAccountError && errorValue.code === "principal_account_unauthorized") {
+    return "principal_access_denied";
+  }
   if (errorValue instanceof JenfuEntitlementRepositoryError && [
     "entitlement_assignment_not_found", "entitlement_role_inactive",
     "entitlement_scope_mismatch", "permission_explicit_deny", "permission_not_granted"
@@ -175,8 +180,8 @@ function readCookie(request: Request, config: ReturnType<typeof setup>) {
   try { return decodeURIComponent(value); } catch { return undefined; }
 }
 
-function transactionCookiePresent(request: Request) {
-  const names = [COOKIE, "ai_pdm_sso_tx"];
+function transactionCookiePresent(request: Request, config: ReturnType<typeof setup>) {
+  const names = [transactionCookieName(config)];
   return request.headers.get("cookie")?.split(";").map((item) => item.trim())
     .some((item) => names.some((name) => item.startsWith(`${name}=`))) ?? false;
 }
@@ -239,7 +244,7 @@ export async function jenfuSsoCallback(request: Request) {
     && (refusal !== null ? ["access_denied", "temporarily_unavailable"].includes(refusal) : !!code && code.length <= 4096);
   if (!exactCallback) return callbackFailure(config, "sso_request_invalid");
   if (!decoded) {
-    if (refusal !== null || transactionCookiePresent(request)) return callbackFailure(config, "sso_request_invalid");
+    if (refusal !== null || transactionCookiePresent(request, config)) return callbackFailure(config, "sso_request_invalid");
     return jenfuSsoStart(new Request(new URL("/api/auth/jenfu-sso/start", config.base)));
   }
   const { transaction: tx, expired } = decoded;

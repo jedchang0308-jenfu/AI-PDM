@@ -151,4 +151,37 @@ describe("AI-PDM principal account readback", () => {
       queryOne: vi.fn(async () => { throw race; }) } as never);
     await expect(retry.ensureFirstLogin(input)).rejects.toBe(race);
   });
+
+  it.each([false, true])("preserves exact native admission denial (session authority %s)", async withSessionAuthority => {
+    const queryOne = vi.fn(async () => {
+      throw Object.assign(new Error("AIPDM_FIRST_LOGIN_UNAUTHORIZED"), { code: "42501" });
+    });
+    const repository = new JenfuPrincipalAccountRepository({ kind: "postgres", queryOne } as never);
+    await expect(repository.ensureFirstLogin({
+      identityIssuer: "issuer-one", identitySubject: "subject-one", principalId: "principal-one",
+      employeeId: "employee-one", accountType: "human_personal", mappingVersion: 1,
+      publishedAt: "2026-10-08T00:00:00.000Z", verifiedEmail: "one@example.test"
+    }, withSessionAuthority, "test-session-hash")).rejects.toMatchObject({
+      code: "principal_account_unauthorized", message: "principal_account_unauthorized"
+    });
+    expect(queryOne).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    Object.assign(new Error("permission denied for function private_contract"), { code: "42501" }),
+    Object.assign(new Error("AIPDM_FIRST_LOGIN_UNAUTHORIZED extra detail"), { code: "42501" }),
+    Object.assign(new Error("AIPDM_FIRST_LOGIN_UNAUTHORIZED"), { code: "08006" }),
+    new Error("AIPDM_FIRST_LOGIN_UNAUTHORIZED"),
+    { code: "42501", message: "AIPDM_FIRST_LOGIN_UNAUTHORIZED" }
+  ])("keeps non-native or unavailable failures unavailable without leaking details", async failure => {
+    const repository = new JenfuPrincipalAccountRepository({ kind: "postgres",
+      queryOne: vi.fn(async () => { throw failure; }) } as never);
+    await expect(repository.ensureFirstLogin({
+      identityIssuer: "issuer-one", identitySubject: "subject-one", principalId: "principal-one",
+      employeeId: "employee-one", accountType: "human_personal", mappingVersion: 1,
+      publishedAt: "2026-10-08T00:00:00.000Z", verifiedEmail: "one@example.test"
+    }, true, "test-session-hash")).rejects.toMatchObject({
+      code: "principal_account_unavailable", message: "principal_account_unavailable"
+    });
+  });
 });

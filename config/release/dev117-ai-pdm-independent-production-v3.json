@@ -205,7 +205,12 @@
       "PDM_SESSION_REVIEWER_AUTHORITY_ENABLED",
       "PDM_SESSION_REVOCATION_AUDIENCE",
       "PDM_SESSION_REVOCATION_PLATFORM_SUBJECT",
-      "PDM_SESSION_REVOCATION_PLATFORM_EMAIL"
+      "PDM_SESSION_REVOCATION_PLATFORM_EMAIL",
+      "PDM_AI_ENABLED",
+      "PDM_AI_ENVIRONMENT",
+      "PORTAL_AI_ENVIRONMENT",
+      "PDM_AI_ORIGIN",
+      "PDM_AI_PLATFORM_ORIGIN"
     ],
     "requiredSecretNames": [
       "PDM_SESSION_CURRENT_SECRET",
@@ -284,7 +289,12 @@
       "PDM_GCP_EXPECTED_PROJECT_NUMBER": "9536592944",
       "PDM_SOLIDWORKS_DOCUMENT_MANAGER_SECRET_ID": "aipdm-prod-solidworks-document-manager-key",
       "PDM_ENABLE_GCP_SECRET_READS": "true",
-      "PDM_ENABLE_GCP_SECRET_WRITES": "true"
+      "PDM_ENABLE_GCP_SECRET_WRITES": "true",
+      "PDM_AI_ENABLED": "1",
+      "PDM_AI_ENVIRONMENT": "production",
+      "PORTAL_AI_ENVIRONMENT": "production",
+      "PDM_AI_ORIGIN": "https://ai-pdm-prod-9536592944.asia-east1.run.app",
+      "PDM_AI_PLATFORM_ORIGIN": "https://jenfu-platform-prod-9536592944.asia-east1.run.app"
     },
     "controlledValues": {
       "PDM_JENFU_SSO_HANDOFF_MODE": {
@@ -582,6 +592,16 @@
         "order": 55,
         "path": "db/postgres/115_dev121_job_original_login.sql",
         "sha256": "5d85d7c2f9d2b0ae30deaf6e5770bb1a1e80a0112ba538d6eba9a4d7964d5343"
+      },
+      {
+        "order": 56,
+        "path": "db/postgres/112_dev134_ai_app_sessions.sql",
+        "sha256": "2d72ba6b17ff1678ca476b9b8f4cfa6cddd5d22b11d069b2a899b4a592fc4179"
+      },
+      {
+        "order": 57,
+        "path": "db/postgres/113_dev134_native_catalog_consumer_acl.sql",
+        "sha256": "49a5ab87df82307374a00530b90056b9165a7ce5e065f4fb3683b96256b95bef"
       }
     ]
   },

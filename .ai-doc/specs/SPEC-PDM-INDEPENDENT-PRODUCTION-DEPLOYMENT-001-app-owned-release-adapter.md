@@ -920,3 +920,8 @@ r3僅修正r2獨立QC的P2措辭：允許既有allowlist內fixed readonly source
 - Build前驗真正B14 historical32 migration receipt／capsule graph及current完整ordered entries、SQL bytes、profile／082相等；current DB ledger為UNKNOWN。Prepare發布closed prerequisite，repair migrate零Job提交且僅發布source-bound association，無runner fallback；不新增schema/data rewrite。Whole app綁reviewed official source／CI（包括已QC B18與B19–22），worker executable/resource equality保留原build provenance且零unchanged worker build。Migration／controller及worker executable等價仍必驗；實際owner prerequisite不要求preview。Proof檔屬preview Docker輸入，其current-source等價證據失效，未來使用須重新走artifact gate，B23不執行或重建preview。
 - r2新增三個既有proof／abort／runtime consumer，合計八產品／九既有tests；shared validator留owner-release-proof，generic v1 proof與preview拒historical association，fixed AI-PDM唯讀reader回傳migrationVerified=false／UNKNOWN。Terminal／rollback明列HISTORICAL_EVIDENCE_REUSED，保留B23 anchor→ordinary abort/retry相容；runtime只改既有fixed source-proof dispatch，無新helper／flags。
 - 授權延續依人類AGENTS；本契約與source／attempt bindings不新增人工同意。必要六DEV117 checks依actual affected inputs／missing evidence刷新或證明等價後重用；syntax不替代behavior。無observer、診斷API、新resource／IAM／Secret，未跑的provider與efficiency均pending。歷史§26 provenance與原fail receipts保留。
+
+
+## DEV-134：AI 連線 migration source 綁定（2026-12-04，未執行發布）
+
+同一 app-owned source slice 在既有 51 筆 immutable prefix 後追加 112（delegated native sessions／receipts／cursor tombstone）及 113（既有 OrgMaster definer 對 PDM v1 catalog 的最小 SELECT）。Current profile 為 53 筆；bundle verifier 精確核對兩筆 raw／applied SHA256，保留既有歷史分母，不把新 53 筆暗套到舊證據。既有 required CI、clean exact merged main、capsule、provider provenance、migration runner、candidate／traffic 與 recovery 契約不變。這次只準備 source；沒有 owner dispatch、正式 SQL、runtime／traffic／IAM／Secret／billing 變更，AI production enablement 仍須由其後明確授權的 release 綁定環境設定。

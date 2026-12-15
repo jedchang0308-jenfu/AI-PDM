@@ -1,3 +1,4 @@
+import { verifyLocalAiRequest } from "../../contracts/ai-app/v1/local-workload.mjs";
 import { createHash } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 import { verifyRelay } from "../../contracts/local-host-handoff/v1/relay.mjs";
@@ -7,7 +8,7 @@ import { JenfuAuthEpochRepository } from "@/lib/jenfu-auth-epoch-repository";
 import { initializeReviewerAuthority, lockReviewerProjection, updateReviewerAuthority } from "@/lib/pdm-reviewer-authority";
 import {
   parsePdmRevocationCommand, parsePdmRevocationReceipt, PdmRevocationError,
-  pdmRevocationBodyLimit, readPdmRevocationJson, type PdmRevocationCommand
+  pdmRevocationBodyLimit, readPdmRevocationJson, readPdmRevocationText, type PdmRevocationCommand
 } from "@/lib/pdm-session-revocation-contract";
 
 const oidc = new OAuth2Client();
@@ -41,6 +42,30 @@ export async function authenticatePdmSessionEvent(request: Request) {
       return;
     } catch { throw new PdmRevocationError(401, "pdm_revocation_caller_invalid"); }
   }
+  return authenticatePdmPlatformWorkload(request);
+}
+
+export async function authenticatePdmPlatformWorkload(request: Request) {
+  if (process.env.PORTAL_AI_ENVIRONMENT === "local") {
+    const origin = process.env.PDM_AI_ORIGIN, url = new URL(request.url), canonical = URL.parse(origin ?? "");
+    if (process.env.NODE_ENV !== "development" || process.env.K_SERVICE || process.env.K_REVISION || process.env.FUNCTION_TARGET
+      || !canonical || canonical.origin !== origin || canonical.protocol !== "http:"
+      || !["localhost", "127.0.0.1", "[::1]"].includes(canonical.hostname)
+      || url.origin !== origin || url.search || request.method !== "POST"
+      || !["/api/internal/pdm-session-revocation/v1", "/api/internal/pdm-session-revocation/v1/readback"].includes(url.pathname)) {
+      throw new PdmRevocationError(503, "pdm_revocation_config_invalid");
+    }
+    const body = await readPdmRevocationText(request.clone(), pdmRevocationBodyLimit);
+    try {
+      const publicKey = JSON.parse(process.env.JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON ?? "{}").platform;
+      const authorization = request.headers.get("authorization") ?? "";
+      if (typeof publicKey !== "string" || publicKey.length > 8192 || !authorization.startsWith("JenfuLocal ")) throw Error("invalid");
+      verifyLocalAiRequest({ proof: authorization.slice(11), publicKey, subject: "platform", audience: origin,
+        method: request.method, url: request.url, body });
+      return;
+    } catch { throw new PdmRevocationError(401, "pdm_revocation_caller_invalid"); }
+  }
+
   const audience = process.env.PDM_SESSION_REVOCATION_AUDIENCE;
   const expectedSubject = process.env.PDM_SESSION_REVOCATION_PLATFORM_SUBJECT;
   const expectedEmail = process.env.PDM_SESSION_REVOCATION_PLATFORM_EMAIL;
@@ -62,6 +87,7 @@ export async function authenticatePdmSessionEvent(request: Request) {
     throw new PdmRevocationError(403, "pdm_revocation_caller_denied");
   }
 }
+
 
 async function readReceipt(database: AsyncDatabaseClient, command: PdmRevocationCommand) {
   const row = await database.queryOne<{ receipt: unknown }>(`

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localAuthCookieName } from '@/lib/local-auth-cookie-names';
 import { getJenfuSsoHandoffConfig } from '@/lib/auth-config';
 import { jenfuSsoStart, jenfuSsoCallback } from '@/lib/jenfu-sso-handoff';
 
@@ -23,6 +24,31 @@ beforeEach(()=>{
 afterEach(()=>{vi.unstubAllEnvs();vi.restoreAllMocks();});
 
 describe('SSO transaction cookie transport',()=>{
+  it('keeps two localhost candidates pending independently and cancels only its own transaction',async()=>{
+    const jar=new Map<string,string>();
+    const apply=(response: Awaited<ReturnType<typeof jenfuSsoStart>>)=>{
+      for(const cookie of response.cookies.getAll()) {
+        if(cookie.maxAge===0)jar.delete(cookie.name);else jar.set(cookie.name,cookie.value);
+      }
+    };
+    const starts=[];
+    for(const port of [12025,1020]) {
+      const base=`http://localhost:${port}`;vi.stubEnv('PDM_PUBLIC_BASE_URL',base);
+      const response=await jenfuSsoStart(new Request(`${base}/api/auth/jenfu-sso/start?returnTo=%2Fparts`));
+      apply(response);starts.push({base,state:new URL(response.headers.get('location')!).searchParams.get('state')!});
+    }
+    expect(jar.size).toBe(2);
+    for(const start of starts) {
+      vi.stubEnv('PDM_PUBLIC_BASE_URL',start.base);
+      const callback=new URL('/api/auth/jenfu-sso/callback',start.base);
+      callback.search=new URLSearchParams({error:'access_denied',state:start.state,iss:'http://localhost:4000/api/sso'}).toString();
+      const response=await jenfuSsoCallback(new Request(callback,{headers:{cookie:[...jar].map(([k,v])=>`${k}=${v}`).join('; ')}}));
+      expect(new URL(response.headers.get('location')!).searchParams.get('auth_error')).toBe('sso_access_denied');
+      apply(response);
+    }
+    expect(jar.size).toBe(0);expect(service).not.toHaveBeenCalled();
+  });
+
   it.each(['access_denied', 'temporarily_unavailable'])('returns a verified %s without exchanging a code and preserves returnTo',async refusal=>{
     const start=await jenfuSsoStart(new Request('http://127.0.0.1:3000/api/auth/jenfu-sso/start?returnTo=%2Fdrawings%3Ftab%3Drecent'));
     const authorize=new URL(start.headers.get('location')!);
@@ -79,8 +105,9 @@ describe('SSO transaction cookie transport',()=>{
   it.each([
     ['http://127.0.0.1:3000','ai_pdm_sso_tx',false],
     ['https://pdm.example','__Host-jenfu_sso_tx',true],
-  ] as const)('selects one cookie name for %s and reads/clears it on callback',async(base,name,secure)=>{
+  ] as const)('selects one cookie name for %s and reads/clears it on callback',async(base,baseName,secure)=>{
     vi.stubEnv('PDM_PUBLIC_BASE_URL',base);
+    const name=localAuthCookieName(baseName);
     const start=await jenfuSsoStart(new Request(`${base}/api/auth/jenfu-sso/start`));
     expect(start.status).toBe(303);
     const cookie=start.headers.get('set-cookie')!;
@@ -98,7 +125,7 @@ describe('SSO transaction cookie transport',()=>{
     expect(result.headers.get('set-cookie')).toContain(`${name}=`);
     expect(result.headers.get('set-cookie')).toMatch(/Max-Age=0/iu);
   });
-  it('rejects the local cookie name on HTTPS before any broker exchange',async()=>{
+  it('ignores a foreign local cookie on HTTPS and starts its own transaction',async()=>{
     vi.stubEnv('PDM_PUBLIC_BASE_URL','https://pdm.example');
     const start=await jenfuSsoStart(new Request('https://pdm.example/api/auth/jenfu-sso/start'));
     const location=new URL(start.headers.get('location')!);
@@ -107,7 +134,8 @@ describe('SSO transaction cookie transport',()=>{
     const cookie=start.headers.get('set-cookie')!.split(';')[0].replace('__Host-jenfu_sso_tx=','ai_pdm_sso_tx=');
     const result=await jenfuSsoCallback(new Request(callback,{headers:{cookie}}));
     expect(service).not.toHaveBeenCalled();
-    expect(result.headers.get('location')).toContain('auth_error=sso_request_invalid');
+    expect(new URL(result.headers.get('location')!).pathname).toBe('/api/sso/authorize');
+    expect(result.cookies.get('ai_pdm_sso_tx')).toBeUndefined();
   });
   it('restarts an expired 15-minute transaction with a fresh state and PKCE binding',async()=>{
     vi.useFakeTimers();

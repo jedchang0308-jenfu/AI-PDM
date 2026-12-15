@@ -5,6 +5,28 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classifyProductionPath, createProductionSlicePlan, isRdPermissionDatabasePath, normalizeChangedPath } from './lib/production-slice-plan.mjs'
 
+test('formal AI release bindings and admission regression select release controls without unknown fallback',()=>{
+  const plan=createProductionSlicePlan(['scripts/lib/dev134-formal-ai-bindings.mjs','scripts/dev134-formal-ai.test.mjs'])
+  assert.equal(plan.classification,'AFFECTED_SLICES')
+  assert.equal(plan.gates.releaseCore,true)
+  assert.equal(plan.gates.full,false)
+})
+
+test('DEV-134 native file/cursor transport selects application, authorization and database checks',()=>{
+  const plan=createProductionSlicePlan(['src/lib/ai-upload-store.ts','src/lib/ai-upload-transport.ts','src/lib/ai-workbench-transport.ts']);
+  assert.equal(plan.gates.application,true);assert.equal(plan.gates.authorization,true);assert.equal(plan.gates.database,true);
+  assert.equal(plan.gates.infrastructure,false);assert.equal(plan.gates.worker,false);
+});
+test('DEV-134 app contract and generated catalog retain app and authorization gates', () => {
+  const plan = createProductionSlicePlan(['contracts/ai-app/v1/local-workload.mjs',
+    'config/ai-app/native-catalog.v1.json', 'scripts/dev134-build-ai-native-catalog.mjs'])
+  assert.equal(plan.classification, 'AFFECTED_SLICES')
+  assert.equal(plan.gates.application, true)
+  assert.equal(plan.gates.authorization, true)
+  assert.equal(plan.gates.releaseCore, false)
+  assert.equal(createProductionSlicePlan(['contracts/ai-app/v1/unknown.mjs']).classification, 'FULL')
+})
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 test('normalizes Windows paths before classification', () => {

@@ -266,7 +266,7 @@ test('routine authority binds a fresh source to the exact active baseline withou
   assert.throws(() => buildRoutineAuthority({ profile, releaseId: 'REL-001', sourceLock, runtimeConfigReceipt: runtime, baselineIntentRef: ref('baseline-intent'), dataCutoverCompletionRef: { ...dataCutoverCompletionRef, uri: 'gs://sibling/receipts/completion.json' }, previousRevision: 'ai-pdm-prod-00001-old', observedAt: NOW, expiresAt: '2999-01-01T00:00:00.000Z' }), /PREREQUISITE_REF_INVALID/)
 })
 
-for (const entryCount of [35, 38, 39, 40, 41, 51]) test(`routine authority preserves the historical program-only predecessor under current ${entryCount} source`, () => {
+for (const entryCount of [35, 38, 39, 40, 41, 51, 53, 55, 57]) test(`routine authority preserves the historical program-only predecessor under current ${entryCount} source`, () => {
   const profile35 = { application: { id: 'ai-pdm' }, migrations: { entries: [
     ...Array.from({ length: 34 }, (_, index) => ({ order: index + 1, path: index === 33 ? 'db/postgres/084_dev121_unlinked_legacy_profile_cleanup.sql' : `db/postgres/${String(index + 1).padStart(3, '0')}_fixture.sql` })),
     { order: 35, path: 'db/postgres/085_dev121_principal_role_catalog_v7.sql' },
@@ -275,13 +275,18 @@ for (const entryCount of [35, 38, 39, 40, 41, 51]) test(`routine authority prese
   if (entryCount >= 39) profile35.migrations.entries.push({ order:39,path:'db/postgres/089_dev125_windows_service_devices.sql' })
   if (entryCount >= 40) profile35.migrations.entries.push({ order:40,path:'db/postgres/090_dev125_windows_device_owner_principal.sql' })
   if (entryCount >= 41) profile35.migrations.entries.push({ order:41,path:'db/postgres/096_dev127_platform_super_admin_consumer.sql' })
-  if (entryCount === 51) profile35.migrations.entries.push(...[
+  if (entryCount >= 51) profile35.migrations.entries.push(...[
     '101_dev121_principal_session_16_hours.sql', '102_draft_numbering_delete_terminal_openswx.sql',
     '103_restore_part_preview_settings.sql', '104_dev121_principal_session_revocation.sql',
     '105_dev121_role_policy_session_guard.sql', '106_dev121_reviewer_authority.sql',
     '107_dev121_shared_work_review.sql', '108_dev121_shared_work_review_guards.sql',
     '109_dev129_assembly_packages.sql', '111_dev131_shared_windows_cad_parser.sql',
   ].map((name, index) => ({ order: 42 + index, path: `db/postgres/${name}` })))
+  if (entryCount > 51) profile35.migrations.entries.push(...[
+    '112_dev129_bom_source_comparison.sql', '113_dev121_principal_login_state.sql',
+    '114_dev121_login_snapshot_lifetime.sql', '115_dev121_job_original_login.sql',
+    '112_dev134_ai_app_sessions.sql', '113_dev134_native_catalog_consumer_acl.sql',
+  ].slice(0, entryCount - 51).map((name, index) => ({ order: 52 + index, path: `db/postgres/${name}` })))
   const historical = { programOnlyBaseline: { releaseId: 'DEV122-PROGRAM-20261011-B36-R10' } }
   const calls = []
   const validate = (value, candidateProfile) => {

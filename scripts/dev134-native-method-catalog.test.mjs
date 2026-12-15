@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createNativeMethodAnalyzer } from './lib/dev134-native-principal-classification.mjs'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const catalog = JSON.parse(fs.readFileSync(path.join(root, 'config/ai-app/native-catalog.v1.json'), 'utf8'))
+const policy = JSON.parse(fs.readFileSync(path.join(root, 'config/access-control/jenfu-route-permission-map.v2.json'), 'utf8'))
+const classify = createNativeMethodAnalyzer(root, policy)
+const op = name => {
+  const result = catalog.operations.find(entry => entry.name === 'native.' + name)
+  assert.ok(result, name)
+  return result
+}
+test('native method/helper chain admits all nineteen reviewed business methods', () => {
+  const names = ['handoff.export.get', 'integrations.procurement.releases.get',
+    'numbering.drawings.by_drawing_number.attachments.by_attachment_id.previews.post',
+    ...['amendments', 'cancel_amendment', 'commit', 'formalize', 'handoff'].map(action =>
+      'numbering.recognition_sessions.by_session_id.' + action + '.post'),
+    'numbering.records.by_root_code.obsolete.post',
+    ...['drawing_part', 'drawings', 'parts'].map(action => 'numbering.roots.by_root_code.' + action + '.post'),
+    'parts.by_part_number.attachments.by_attachment_id.restore.post', 'parts.by_part_number.attachments.by_attachment_id.delete',
+    'technical_transfer.by_id.export.get', 'technical_transfer.get',
+    ...['publish', 'submit_review', 'withdraw_review'].map(action => 'transfer_packages.by_id.' + action + '.post')]
+  assert.equal(names.length, 19)
+  for (const name of names) {
+    assert.equal(op(name).status, 'available', name)
+    assert.equal(classify(op(name).file, op(name).method).state, 'principal', name)
+  }
+})
+test('a preceding legacy guard wins over a later Principal-aware command helper', () => {
+  const entry = op('numbering.part_number_drafts.post')
+  assert.equal(entry.status, 'pending')
+  const evidence = classify(entry.file, entry.method)
+  assert.equal(evidence.state, 'blocked')
+  assert.equal(evidence.evidence[0].call, 'requireNumberingActionAsync')
+  assert.equal(op('lifecycle.obsolete_requests.post').status, 'pending')
+})
+test('same-file methods cannot borrow another method admission or retirement', () => {
+  for (const name of ['admin.account_invitations.get', 'admin.account_invitations.post', 'admin.account_invitations.patch',
+    'approvals.requests.by_request_id.get', 'numbering.drawings.by_drawing_number.attachments.post',
+    'numbering.monthly_audit_reports.post']) assert.equal(op(name).status, 'pending', name)
+  assert.equal(op('numbering.drawings.by_drawing_number.attachments.get').status, 'available')
+  assert.equal(op('numbering.drawings.by_drawing_number.attachments.by_attachment_id.previews.get').status, 'pending')
+  assert.equal(op('numbering.drawings.by_drawing_number.attachments.by_attachment_id.previews.post').status, 'available')
+  assert.equal(op('numbering.monthly_audit_reports.get').status, 'available')
+  assert.equal(op('policy.management.get').status, 'available')
+  assert.equal(op('policy.management.put').status, 'pending')
+  assert.equal(op('submissions.get').status, 'available')
+  assert.equal(op('submissions.post').status, 'pending')
+})
+test('feature metadata stays outside business tools; exports reuse native attachment chunk transport', () => {
+  for (const name of ['production_slice.status.get', 'numbering.state_flow.status.get']) {
+    assert.equal(op(name).status, 'pending')
+    assert.match(op(name).reason, /non-business/u)
+  }
+  for (const name of ['handoff.export.get', 'technical_transfer.by_id.export.get']) assert.equal(op(name).kind, 'attachment')
+  assert.deepEqual(catalog.denominator, { routes: 304, methods: 349 })
+})
+
+test('assembly BOM reads retain native pagination while internal and login routes stay excluded', () => {
+  const read = op('pdm.assembly_boms.get')
+  assert.equal(read.status, 'available')
+  assert.equal(read.inputContract.properties.query.properties.query.maxLength, 150)
+  assert.equal(read.inputContract.properties.query.properties.cursor.type, 'string')
+  for (const name of ['auth.local_host.get', 'auth.local_host.post', 'internal.pdm_session_publication.v2.readback.post',
+    'internal.pdm_session_publication.v2.post', 'windows_service.report.post']) assert.equal(op(name).status, 'pending')
+})

@@ -148,7 +148,7 @@ export type DrawingModuleListInput = {
   recordStatus?: NumberingRecordStatus;
   purposeCode?: DrawingPurposeCode;
   sortDirection?: NumberSortDirection;
-  limit?: number;
+  limit?: number | null;
 };
 
 export type NumberingSearchEntityType = "all" | "part_root" | "part_number" | "drawing_number";
@@ -6040,7 +6040,7 @@ export function listDrawingModuleRecords(input: DrawingModuleListInput = {}) {
       LIMIT ?
     `
     )
-    .all(...params, clampListLimit(input.limit, 50)) as DrawingModuleListRow[];
+    .all(...params, clampListLimit(input.limit ?? undefined, 50)) as DrawingModuleListRow[];
 
   const partsByRoot = selectDrawingModuleLinkedPartsByRoot(
     database,

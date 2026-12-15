@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiNativeRequestInput } from "@/lib/ai-native-context";
 import { principalSessionTokenFromRequest } from "@/lib/jenfu-principal-http";
 import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-read";
 import { AsyncNumberingRepository } from "@/lib/repositories/numbering-async-repository";
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
   const seriesCode = url.searchParams.get("seriesCode")?.trim() || undefined;
   const workStatusQuery = normalizeWorkStatusQuery(url.searchParams.get("humanStatus"), url.searchParams.get("history"), url.searchParams.get("view"));
   const humanStatus = workStatusQuery.filter;
-  const requestedLimit = normalizeLimit(url.searchParams.get("limit"), 50);
+  const requestedLimit = aiNativeRequestInput(request) ? undefined : normalizeLimit(url.searchParams.get("limit"), 50);
 
   return await withPrincipalNumberingCompanyRead(request, "numbering.search", async (snapshot, company, verified) => {
     const repository = new AsyncNumberingRepository(snapshot);
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
         seriesCode,
         recordStatus,
         sortDirection: parseNumberSortDirection(url.searchParams.get("sortDirection")),
-        limit: humanStatus === "all" ? requestedLimit : null,
+        limit: humanStatus === "all" && requestedLimit !== undefined ? requestedLimit : null,
         includeHistory: workStatusQuery.includeHistory
       }),
       repository.listProductSeriesOptions(company.companyId),
