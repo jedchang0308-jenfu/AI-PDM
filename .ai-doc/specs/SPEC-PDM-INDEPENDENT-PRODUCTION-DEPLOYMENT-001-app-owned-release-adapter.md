@@ -712,6 +712,12 @@ V3 單修訂發布的快取 prepare 必須先驗原模式。建置專用 capsule
 
 受保護 prepare 重新讀官方 run、jobs、服務及封存證據，核對 generation、雜湊、來源封存、installer、SBOM、掃描、migration bundle、實際舊版、入口、單實例與 100% 無標籤流量。重建結果必須與新來源的 authorization 及 readiness 兩份不可變憑據完全相同。無需在 workflow 增加讀取歷史 log 的權限。此證明只供安全續行，沒有發布、映像重用或遷移通過效力。跨 SHA 必須用新 releaseId 及合併後 exact main 的 CI 重新綁定，維持 26.12 的排空及回復限制。
 
+### 26.14 建置步驟失敗且沒有輸出映像（2026-12-15）
+
+一般發布在遷移前中止，只有 rollback 與 terminal 同為 PRE_ACTIVATION_ABORTED、NOT_APPLIED、BUILD_EXECUTION_FAILED / BUILD，才可核對此失敗情形。須兩次查到同一筆終止的 Cloud Build，核對來源物件與雜湊、不可變送出收據、建置配方、身分及執行時間。唯一 Docker 步驟須為 USER_BUILD_STEP 失敗、退出碼 1，且沒有映像或其他發布產物。不得有遷移送出、准入、執行或後續發布收據。仍須核對現役舊版、入口與流量。續行只證明該次作業已停止，不可採用失敗產物。新版本依原流程重驗並重新建置。
+
+Docker 中間階段產生的 Cloud SQL 清單沿用正式 ledger 版本映射。原 SQL 來源與雜湊保持不變，輸出檔名、順序與版本採用 116、117，原 112 至 115 的意義不變。重複版本仍拒絕。
+
 ## 27. R25 provider-proven IAM correction（current additive authority）
 
 AI-PDM APP_INFRA stage A新增own builder的project metadata-only `roles/storage.bucketViewer`、`roles/containeranalysis.notes.attacher`，以及regional Artifact Analysis bucket上`roles/storage.objectAdmin`；最後一項必以condition鎖定encoded `asia-east1-docker.pkg.dev%2Fjenfu-platform-prod%2Faipdm-release%2F` prefix。Project-wide Storage Admin／Object Admin、OrgMaster／Platform prefix及sibling artifact讀寫均禁止。
@@ -920,3 +926,8 @@ r3僅修正r2獨立QC的P2措辭：允許既有allowlist內fixed readonly source
 - Build前驗真正B14 historical32 migration receipt／capsule graph及current完整ordered entries、SQL bytes、profile／082相等；current DB ledger為UNKNOWN。Prepare發布closed prerequisite，repair migrate零Job提交且僅發布source-bound association，無runner fallback；不新增schema/data rewrite。Whole app綁reviewed official source／CI（包括已QC B18與B19–22），worker executable/resource equality保留原build provenance且零unchanged worker build。Migration／controller及worker executable等價仍必驗；實際owner prerequisite不要求preview。Proof檔屬preview Docker輸入，其current-source等價證據失效，未來使用須重新走artifact gate，B23不執行或重建preview。
 - r2新增三個既有proof／abort／runtime consumer，合計八產品／九既有tests；shared validator留owner-release-proof，generic v1 proof與preview拒historical association，fixed AI-PDM唯讀reader回傳migrationVerified=false／UNKNOWN。Terminal／rollback明列HISTORICAL_EVIDENCE_REUSED，保留B23 anchor→ordinary abort/retry相容；runtime只改既有fixed source-proof dispatch，無新helper／flags。
 - 授權延續依人類AGENTS；本契約與source／attempt bindings不新增人工同意。必要六DEV117 checks依actual affected inputs／missing evidence刷新或證明等價後重用；syntax不替代behavior。無observer、診斷API、新resource／IAM／Secret，未跑的provider與efficiency均pending。歷史§26 provenance與原fail receipts保留。
+
+
+## DEV-134：AI 連線 migration source 綁定（2026-12-04，未執行發布）
+
+同一 app-owned source slice 在既有 51 筆 immutable prefix 後追加 112（delegated native sessions／receipts／cursor tombstone）及 113（既有 OrgMaster definer 對 PDM v1 catalog 的最小 SELECT）。Current profile 為 53 筆；bundle verifier 精確核對兩筆 raw／applied SHA256，保留既有歷史分母，不把新 53 筆暗套到舊證據。既有 required CI、clean exact merged main、capsule、provider provenance、migration runner、candidate／traffic 與 recovery 契約不變。這次只準備 source；沒有 owner dispatch、正式 SQL、runtime／traffic／IAM／Secret／billing 變更，AI production enablement 仍須由其後明確授權的 release 綁定環境設定。

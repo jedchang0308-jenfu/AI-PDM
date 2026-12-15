@@ -1,4 +1,5 @@
 import { getSessionCookieToken } from "@/lib/auth";
+import { aiNativeRequestInput } from "@/lib/ai-native-context";
 import { localHostMode, localHostRuntime, readLocalHostToken, LOCAL_HOST_ISSUER, LOCAL_HOST_POLICY } from "@/lib/local-host";
 import { getGoogleWorkspaceMfaTrustPolicy, getJenfuIdentityConfig } from "@/lib/auth-config";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -26,6 +27,8 @@ import {
 
 /** Envelope inspection only; withVerifiedJenfuPrincipalRequest authenticates the token. */
 export function principalSessionTokenFromRequest(request: Request): string | null {
+  const delegated = aiNativeRequestInput(request);
+  if (delegated) return delegated.token;
   let token: string | null;
   try {
     if (localHostMode()) return readLocalHostToken(request);
@@ -63,6 +66,11 @@ function unverifiedIdentityIssuer(token: string): string | null {
 }
 
 export async function principalRequestInput(token: string, request: Request): Promise<PrincipalRequestInput> {
+  const delegated = aiNativeRequestInput(request);
+  if (delegated) {
+    if (delegated.token !== token) throw new JenfuPrincipalRequestError("auth_session_invalid");
+    return delegated;
+  }
   const tokenIdentityIssuer = unverifiedIdentityIssuer(token);
   if (localHostMode()) {
     const local = await localHostRuntime(request);

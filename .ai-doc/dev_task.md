@@ -1,6 +1,14 @@
 
 - 2026-11-25 Platform DEV-015 consumer source candidate：[SSO 拒絕／取消返回及原目的頁恢復](specs/DEV-013-ai-pdm-sso-consumer.md#dev015-sso-error-return)。68 focused tests／app typecheck／isolated build PASS（限制見契約）；留獨立 worktree 給 Platform 整鏈，未發布。
 
+<a id="dev-134-platform-ai-native-connection"></a>
+
+## DEV-134：跨系統 AI 連線的 AI-PDM 本人同權接入
+
+2026-12-15 `JENFU/DEV-023` 正式接線續作：已直接核對人類正式部署及公開主線授權，原 source export hold 僅作歷史。從最新 main 建乾淨交付 branch `codex/dev023-pdm-ai-production`，原 branch 保留；補固定正式 AI env、OIDC 正反與舊 runtime 相容、116／117 ledger／新隔離 initializer。PR／CI 完成後等主控窗口才 merge／正式寫入，不改其他同號工作台任務。資料／操作分母及真人待驗界線繼續沿下列契約，不能把接線或合成 PASS 當全量真人驗收。
+
+Cross-ref `JENFU/DEV-023`。[本專案契約與交接](specs/DEV-134-platform-ai-native-connection.md)。本機 native／隔離同權、命令、原檔與撤權回歸已收斂；續補大型 multipart 分段暫存→原生命令及工作台無聚合上限續頁，描述版次 v4（組裝 BOM 清單、method/helper 分類、B19 接入與原生輸入／CAS 描述）。保留候選供主控真人／跨工具驗收，停在 merge／發布前。原生 API 分母與逐操作 available/pending 位於 `config/ai-app/native-catalog.v1.json`；原119條已按呼叫鏈分類 A98／B業務19＋metadata2／C0，現 170 native handlers available、179 pending，不做額外 legacy 遷移，不把 handler 接入或合成測試稱為全資料／真人同權驗收。專用 `localhost:12025`、disposable native PG；保留 DEV-021 runtime。GitHub remote 為 public，依源碼保密限制暫停 push／draft PR；主控另協調既有 private CI 的 source build。只更新本任務，不改既有 DEV-132／133 或其他工作樹。 2026-12-05 續驗已完成獨立人工辨識修訂／技轉正式料件正向鏈與原 operationId readback／重播；修正候選 ID 連續修訂超長，保留舊 ID／觀察來源與原判權。原生 rd 的辨識非本人編輯允許與技轉受限拒絕均已如實比對，詳契約與 source-bound 收據；不代表所有業務變體或真人驗收。
+
 - 2026-12-09 JENFU/DEV-021：本 App `dev:local` 缺省改原生 solo，明示僅 solo／joint；BAT 明示 solo，stop／status 使用本 checkout 私有 owner 通道與原 IPC／lease 收尾。公開入口拒絕 legacy flags，內部舊控制器暫留給主控退役既有 runtime。本輪 RD 自查：入口／原生 lifecycle 9/9、保留 engineering caller 1/1 PASS（TEMP 假 child／隨機 port，含 shutdown 等待與 cleanup 失敗非成功）。首輪 fake socket 收尾等待已修正並重跑，未操作日常 runtime。來源與隔離測試不代替日常 live 切換／登入驗收；日常 runtime 與資料由主控保留。另已逐段修正README快速啟動與owner文件中的1001登入、背景關窗、舊預設埠／控制器及不存在別名指示；`owner-running`僅為程序狀態，HTTP模式與登入readiness由主控live驗證。本輪未改native auth或啟停runtime。詳 [README 本機入口](../README.md)。
 
 <a id="pdm-session-revocation"></a>

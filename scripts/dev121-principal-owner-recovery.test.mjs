@@ -2416,8 +2416,8 @@ test('ordinary unsealed abort rejects unexpected recipes, artifacts, migration a
   }
 })
 
-test('unsealed provider build accepts exact current submission tags only with the immutable claim', async () => {
-  const f = await ordinaryArtifactPolicyAbortFixture(), { h, build } = f
+function bindUnsealedBuildSubmission(f) {
+  const { h, build } = f
   const request = { source: build.source, steps: build.steps, images: build.images, timeout: build.timeout,
     queueTtl: build.queueTtl, logsBucket: build.logsBucket, serviceAccount: build.serviceAccount,
     options: { logging: 'GCS_ONLY', logStreamingOption: 'STREAM_OFF', requestedVerifyOption: 'VERIFIED' } }
@@ -2427,6 +2427,60 @@ test('unsealed provider build accepts exact current submission tags only with th
   const uri = `gs://${bucket}/receipts/build-inputs/${buildInputSha256}/submission-1.json`
   h.put(uri, { schemaVersion: 'jenfu.dev012.build-submission.v1', ownerApplicationId: 'ai-pdm', buildInputSha256,
     sourceArchiveSha256: f.sourceSha256, submission: 1, inputTag })
+  return uri
+}
+
+async function failedDockerStepFixture() {
+  const f = await ordinaryArtifactPolicyAbortFixture()
+  const { h, build } = f
+  const claim = bindUnsealedBuildSubmission(f)
+  build.status = 'FAILURE'
+  build.failureInfo = { type: 'USER_BUILD_STEP' }
+  Object.assign(build.steps[0], { status: 'FAILURE', exitCode: 1 })
+  delete build.results.images
+  delete build.options.workerRelease
+  const failureSignal = { code: 'BUILD_EXECUTION_FAILED', family: 'BUILD' }
+  const rollback = h.failed.seal('rollback', { ...h.objects.get(h.failed.paths.rollback).value.facts, failureSignal })
+  h.failed.seal('terminal', { ...h.objects.get(h.failed.paths.terminal).value.facts, failureSignal }, rollback.ref)
+  return { h, build, claim }
+}
+
+test('failed Docker step without output proves only quiescence and revalidates on prepare', async () => {
+  const { h, build } = await failedDockerStepFixture()
+  const result = await readPreActivationAbortContinuation({ ...h.helperInput, verifyProvider: true })
+  const proof = result.authorityBasis.preparedBuild
+  assert.equal(proof.executionFailed, true)
+  assert.equal(proof.releaseAuthority, false)
+  assert.equal(proof.migrationVerified, false)
+  assert.equal(Object.hasOwn(proof, 'failedArtifactDigest'), false)
+  const next = await ordinaryNextRelease(h)
+  const prepared = await executeOwnerStage(next.input)
+  assert.deepEqual(prepared.value.facts.preActivationAbortBasis, result.authorityBasis)
+  build.status = 'WORKING'
+  await assert.rejects(executeOwnerStage(next.input), /CONTINUATION_INVALID/)
+})
+
+test('failed Docker recovery refuses ambiguous output, provider drift, missing claim or migration admission', async () => {
+  for (const mutate of [
+    f => { f.build.results.images = [{ name: f.build.images[0], digest: 'sha256:' + '1'.repeat(64) }] },
+    f => { f.build.results.artifactManifest = 'unexpected' },
+    f => { f.build.steps[0].exitCode = 0 },
+    f => { f.build.failureInfo.type = 'PUSH_FAILED' },
+    f => { f.build.status = 'CANCELLED' },
+    f => { f.build.tags = ['dev-012','ai-pdm',f.h.failed.intent.releaseId.toLowerCase()] },
+    f => f.h.objects.delete(f.claim),
+    f => f.h.put(f.h.failed.paths.migrationAdmission, { unexpected: true }),
+  ]) {
+    const f = await failedDockerStepFixture()
+    mutate(f)
+    await assert.rejects(readPreActivationAbortContinuation({ ...f.h.helperInput, verifyProvider: true }), /CONTINUATION|MISSING/)
+    assert.equal(f.h.calls.puts, 0)
+  }
+})
+
+test('unsealed provider build accepts exact current submission tags only with the immutable claim', async () => {
+  const f = await ordinaryArtifactPolicyAbortFixture(), { h, build } = f
+  const uri = bindUnsealedBuildSubmission(f)
   assert.equal((await readPreActivationAbortContinuation(h.helperInput)).authorityBasis.preparedBuild.releaseAuthority, false)
   h.objects.delete(uri)
   await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /MISSING/)

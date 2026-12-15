@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { aiNativeRequestInput } from "@/lib/ai-native-context";
 import { ACTIVE_DRAWING_PURPOSE_CODES } from "@/lib/numbering-identity";
 import { principalSessionTokenFromRequest } from "@/lib/jenfu-principal-http";
 import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-read";
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
     query: url.searchParams.get("query") ?? "",
     productSeries, seriesCode, recordStatus, purposeCode,
     sortDirection: parseNumberSortDirection(url.searchParams.get("sortDirection")),
-    limit: Number(url.searchParams.get("limit") ?? 50)
+    limit: aiNativeRequestInput(request) ? null : Number(url.searchParams.get("limit") ?? 50)
   };
 
   const principalResponse = await withPrincipalNumberingCompanyRead(request, "numbering.drawings.view",

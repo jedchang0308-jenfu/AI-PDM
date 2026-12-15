@@ -5,11 +5,14 @@ import type { CloudSqlStartupTarget } from "@/lib/cloud-sql-contract";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { createHash } from "node:crypto";
 import { recordPdmDiagnosticDatabaseQuery } from "@/lib/pdm-short-lived-permission-diagnostic";
+import { aiNativeDatabase } from "@/lib/ai-native-context";
 
 export type AsyncDatabaseProviderKind = "sqlite" | "postgres";
 type RuntimeAsyncDatabaseProviderKind = AsyncDatabaseProviderKind | "cloud_sql_postgres";
 export type AsyncDatabaseQueryParams = readonly unknown[] | Record<string, unknown>;
 export type AsyncDatabaseTransactionOptions = {
+  /** External adapters can require explicit operation readback before retries. */
+  retrySerialization?: boolean;
   serializable?: boolean;
   isolationLevel?: "read_committed" | "repeatable_read" | "serializable";
   readOnly?: boolean;
@@ -363,7 +366,7 @@ export class PostgresAsyncDatabaseClient implements AsyncDatabaseClient {
     await this.assertStartupReady();
     const client = await this.pool.connect();
     const isolationLevel = options?.serializable ? "SERIALIZABLE" : options?.isolationLevel === "repeatable_read" ? "REPEATABLE READ" : options?.isolationLevel === "serializable" ? "SERIALIZABLE" : options?.isolationLevel === "read_committed" ? "READ COMMITTED" : null;
-    const retrySerializable = isolationLevel === "SERIALIZABLE" && !options?.readOnly;
+    const retrySerializable = isolationLevel === "SERIALIZABLE" && !options?.readOnly && options?.retrySerialization !== false;
     const maxAttempts = retrySerializable ? 3 : 1;
     try {
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -447,6 +450,8 @@ function getRuntimeClientSignature(kind: RuntimeAsyncDatabaseProviderKind) {
 }
 
 export function getAsyncDatabaseClient(): AsyncDatabaseClient {
+  const pinned = aiNativeDatabase();
+  if (pinned) return pinned;
   const kind = normalizeRuntimeProviderKind(process.env.PDM_DB_PROVIDER);
   // Validate the complete Cloud SQL profile even when a client is cached.
   const cloudSqlConfig = kind === "cloud_sql_postgres" ? resolveCloudSqlRuntimeConfig() : null;

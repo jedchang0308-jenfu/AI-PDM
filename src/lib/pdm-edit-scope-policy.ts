@@ -11,7 +11,8 @@ const PDM_NON_OWNER_EDIT_ROLES = new Set([
   "Admin",
   "rd_manager",
   "pdm_admin",
-  "system_admin"
+  "system_admin",
+  "application_system_admin"
 ]);
 
 export function hasPdmNonOwnerEditScope(actor: PdmEditScopeActor) {

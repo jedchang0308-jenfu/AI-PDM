@@ -1,3 +1,4 @@
+import { migrationNumber } from './dev134-migration-version.mjs'
 import { assertProgramOnlyPolicy, deriveProgramOnlyBundles, programOnlyNativeUri, programOnlyHash, sealProgramOnlyEvidence, readProgramOnlyAssociation, readProgramOnlyReleasedBaseline, PROGRAM_ONLY_DISPOSITION } from './dev117-ai-pdm-program-only-baseline.mjs'
 import { assertMigrationBundle } from './dev012-production-migration-runner.mjs'
 import { UNLINKED_PROFILE_CLEANUP_PREFIX, assertUnlinkedProfileCleanupRef, assertUnlinkedProfileCleanupEntry, assertUnlinkedProfileCleanupBundleBinding, readUnlinkedProfileCleanupOperation, assertUnlinkedProfileCleanupReceipt } from './dev121-unlinked-profile-cleanup.mjs'
@@ -881,7 +882,7 @@ async function readOwnerCleanupBinding({ intent, profile, transport, readSource,
   if (bound.bundle.manifestSha256 !== intent.migrationManifestSha256
     || sha256(canonicalize(baseCore)) !== sourceLock.migrationManifestSha256) fail('UNLINKED_PROFILE_CLEANUP_SOURCE_LOCK_INVALID')
   const entries = profile.migrations?.entries?.map(row => ({ ...row, sourceSha256: row.sha256,
-    version: `ai-pdm-${row.path?.split('/').at(-1)?.slice(0, 3)}`,
+    version: `ai-pdm-${migrationNumber(row.path)}`,
     name: row.path?.split('/').at(-1)?.slice(4, -4) }))
   const entry = assertUnlinkedProfileCleanupEntry(entries)
   let bytes

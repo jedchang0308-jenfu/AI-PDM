@@ -1360,9 +1360,10 @@ async function readPrebuildAbort({ profile, transport, baselineIntentRef, intent
   const partial = !build && provenance ? await readUnpublishedBuild({ profile, transport, baselineIntentRef, intent, paths, provenance, read, run }) : null
   let preparedBuild = null
   if (!completed && !partial) {
-    if (same(terminalFacts.failureSignal, { code: 'ARTIFACT_POLICY_FAILED', family: 'ARTIFACT' })
+    const executionFailed = !reconciled && same(terminalFacts.failureSignal, { code: 'BUILD_EXECUTION_FAILED', family: 'BUILD' })
+    if ((executionFailed || same(terminalFacts.failureSignal, { code: 'ARTIFACT_POLICY_FAILED', family: 'ARTIFACT' }))
       && same(rollbackFacts.failureSignal, terminalFacts.failureSignal)) {
-      preparedBuild = await readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef, intent, run })
+      preparedBuild = await readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef, intent, run, executionFailed })
       await assertMissing(read, paths.migrationAdmission)
       await assertStableNoMigrationExecution(profile, transport, intent, paths, run)
     } else await assertZeroBuilds(profile, transport, intent)
@@ -1943,7 +1944,7 @@ async function assertZeroBuilds(profile, transport, intent) {
 // before any release-owned build/provenance receipt is sealed.  This proves
 // only a quiescent failed attempt.  The image and scan result never become
 // reusable release authority.
-async function readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef, intent, run }) {
+async function readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef, intent, run, executionFailed = false }) {
   const bucket = profile.artifact.releaseBucket
   const first = await readFailedBuilds(profile, transport, intent, 2)
   const second = await readFailedBuilds(profile, transport, intent, 2)
@@ -1986,7 +1987,7 @@ async function readPreparedUnsealedProviderBuild({ profile, transport, baselineI
     waitFor: [], id: '', timeout: null, automapSubstitutions: false, allowExitCodes: [],
   })
   const legacyTags = ['dev-012', profile.application.id, intent.releaseId.toLowerCase()]
-  let tagsVerified = same(build.tags, legacyTags)
+  let tagsVerified = !executionFailed && same(build.tags, legacyTags)
   if (!tagsVerified && Array.isArray(build.tags) && build.tags.length === 5
     && /^owner-submission-[1-3]$/u.test(build.tags[4] ?? '')) {
     const request = { source: { storageSource: expectedStorage },
@@ -2012,8 +2013,17 @@ async function readPreparedUnsealedProviderBuild({ profile, transport, baselineI
   }
   const window = closedOwnerWindow(run)
   const created = Date.parse(build.createTime), started = Date.parse(build.startTime), finished = Date.parse(build.finishTime)
+  // A failed Docker step can leave a submitted build but no output image.
+  // It proves quiescence only, never authorizes reusing an artifact.
+  const expectedOptions = { logging: 'GCS_ONLY', logStreamingOption: 'STREAM_OFF', pool: {}, requestedVerifyOption: 'VERIFIED' }
+  const outputValid = executionFailed
+    ? build.status === 'FAILURE' && build.failureInfo?.type === 'USER_BUILD_STEP'
+      && step?.status === 'FAILURE' && step.exitCode === 1 && build.results != null
+      && typeof build.results === 'object' && !Array.isArray(build.results)
+      && Object.keys(build.results).every(key => ['buildStepImages', 'buildStepOutputs', 'resourceUsage'].includes(key))
+    : build.status === 'SUCCESS' && image?.length === 1 && /^sha256:[a-f0-9]{64}$/u.test(image[0].digest ?? '')
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(build.id ?? '') || !names.includes(build.name)
-    || build.projectId !== project || build.status !== 'SUCCESS'
+    || build.projectId !== project || !outputValid
     || build.serviceAccount !== `projects/${project}/serviceAccounts/${profile.identities.builder}`
     || !same(build.source, { storageSource: expectedStorage }) || !same(build.sourceProvenance?.resolvedStorageSource, expectedStorage)
     || build.steps?.length !== 1 || (![expectedArgs, installerArgs].some(args => same(stepRecipe, expectedStepRecipe(args))))
@@ -2022,16 +2032,15 @@ async function readPreparedUnsealedProviderBuild({ profile, transport, baselineI
     || !same(build.images, [tag])
     || build.timeout !== '1800s' || build.queueTtl !== '300s'
     || build.logsBucket !== `gs://${profile.artifact.releaseBucket}/logs/cloud-build`
-    || !same(build.options, { logging: 'GCS_ONLY', logStreamingOption: 'STREAM_OFF', pool: {},
-      requestedVerifyOption: 'VERIFIED', workerRelease: 'legacy' })
+    || !(same(build.options, { ...expectedOptions, workerRelease: 'legacy' })
+      || (executionFailed && same(build.options, expectedOptions)))
     || !tagsVerified
-    || image?.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(image[0].digest ?? '')
     || !Number.isFinite(created) || !Number.isFinite(started) || !Number.isFinite(finished)
     || created < window.start || created > started || started > finished || finished > window.end) fail()
   return {
     evidenceScope: 'QUIESCENT_UNSEALED_PROVIDER_BUILD_NOT_REUSED', releaseAuthority: false,
     artifactPolicyPassed: false, migrationVerified: false, buildId: build.id,
-    sourceObject, imageTag: tag, failedArtifactDigest: `${profile.artifact.uri}@${image[0].digest}`,
+    sourceObject, imageTag: tag, ...(executionFailed ? { executionFailed: true } : { failedArtifactDigest: `${profile.artifact.uri}@${image[0].digest}` }),
     finishTime: build.finishTime,
   }
 }
@@ -2195,9 +2204,10 @@ async function readInheritedPrebuildAnchor({ profile, transport, intent, inherit
     || run.event !== 'workflow_dispatch' || run.headSha !== prior.sourceRevision) fail()
   if (basis.preparedBuild) {
     await assertMissing(read, priorPaths.migrationAdmission)
-    const signal = { code: 'ARTIFACT_POLICY_FAILED', family: 'ARTIFACT' }
+    const executionFailed = basis.preparedBuild.executionFailed === true
+    const signal = executionFailed ? { code: 'BUILD_EXECUTION_FAILED', family: 'BUILD' } : { code: 'ARTIFACT_POLICY_FAILED', family: 'ARTIFACT' }
     if (!same(terminal.value.facts.failureSignal, signal) || !same(rollback.value.facts.failureSignal, signal)) fail()
-    const observed = await readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef: ref, intent: prior, run })
+    const observed = await readPreparedUnsealedProviderBuild({ profile, transport, baselineIntentRef: ref, intent: prior, run, executionFailed })
     if (!same(observed, basis.preparedBuild)) fail()
     await assertStableNoMigrationExecution(profile, transport, prior, priorPaths, run)
   } else await assertZeroBuilds(profile, transport, prior)

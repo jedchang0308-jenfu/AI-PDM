@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { migrationNumber } from "./lib/dev134-migration-version.mjs";
 
 export const DEV046_CLOUDSQL_MIGRATION_PACKAGE_VERSION = "dev-046-cloudsql-migration-package/v1";
 
@@ -33,8 +34,8 @@ function listSqlFiles(relativeDirectory) {
   const directory = projectPath(relativeDirectory);
   return fs.readdirSync(directory)
     .filter((name) => name.endsWith(".sql"))
-    .sort((left, right) => left.localeCompare(right, "en", { numeric: true }))
-    .map((name) => `${relativeDirectory}/${name}`);
+    .map((name) => `${relativeDirectory}/${name}`)
+    .sort((left, right) => migrationName(left).localeCompare(migrationName(right), "en", { numeric: true }));
 }
 
 function collectLineFindings({ file, source, pattern, type, classify }) {
@@ -68,7 +69,11 @@ function quoteIdentifier(value) {
 }
 
 function migrationName(file) {
-  return path.basename(file).replace(/\.sql$/u, "");
+  // Keep source paths and checksums immutable. Only the packaged name,
+  // ordering and ledger version follow the owner release mapping.
+  const name = path.basename(file).replace(/\.sql$/u, "");
+  const version = migrationNumber(file);
+  return version ? name.replace(/^\d{3}_/u, version + "_") : name;
 }
 
 function cloudSqlOutputName(file) {

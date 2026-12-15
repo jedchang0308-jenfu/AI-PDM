@@ -23,7 +23,7 @@ function reseal(input) {
 }
 test('current owner proof accepts edit leases and independent BOM together and preserves applied prefixes',()=>{
   const input=fixture()
-  assert.equal(input.bundle.entries.length,57)
+  assert.equal(input.bundle.entries.length,59)
   assert.equal(input.bundle.baselineCount,15)
   assert.doesNotThrow(()=>assertAiPdmMigrationContent(input))
   assert.equal(input.bundle.entries[40].version,'ai-pdm-096')
@@ -38,7 +38,7 @@ test('current owner proof accepts edit leases and independent BOM together and p
   assert.equal(input.bundle.entries[49].version,'ai-pdm-109')
   assert.equal(input.bundle.entries[50].version,'ai-pdm-111')
   assert.equal(input.bundle.entries[51].version,'ai-pdm-112')
-  assert.deepEqual(input.bundle.entries.slice(52).map(entry => entry.version), ['ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115', 'ai-pdm-118', 'ai-pdm-119'])
+  assert.deepEqual(input.bundle.entries.slice(52).map(entry => entry.version), ['ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115', 'ai-pdm-116', 'ai-pdm-117', 'ai-pdm-118', 'ai-pdm-119'])
   assert.equal(input.bundle.entries.some(entry=>/^ai-pdm-09[1-5]$/u.test(entry.version)),false)
   const n1c=JSON.parse(readFileSync('config/platform/dev-010-n1c-ai-pdm.json','utf8'))
   for (const count of [53,55]) {

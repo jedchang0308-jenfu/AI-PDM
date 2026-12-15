@@ -71,10 +71,12 @@ export function validateHistoricalBaselineIntent(value, profile, validateIntent)
       '113_dev121_principal_login_state.sql',
       '114_dev121_login_snapshot_lifetime.sql',
       '115_dev121_job_original_login.sql',
+      '112_dev134_ai_app_sessions.sql',
+      '113_dev134_native_catalog_consumer_acl.sql',
       '118_dev134_workbench_edit_leases.sql',
       '119_dev129_independent_bom.sql',
     ]
-    const currentHasDeferred085 = [35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57].includes(entries?.length)
+    const currentHasDeferred085 = [35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59].includes(entries?.length)
       && entries[34]?.order === 35
       && entries[34]?.path === 'db/postgres/085_dev121_principal_role_catalog_v7.sql'
       && entries.slice(35).every((entry, index) => entry.order === 36 + index && entry.path === `db/postgres/${knownSuffix[index]}`)
