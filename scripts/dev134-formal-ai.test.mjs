@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { formalAiBindings } from './lib/dev134-formal-ai-bindings.mjs'
 import { migrationNumber } from './lib/dev134-migration-version.mjs'
+import { buildDev046CloudSqlMigrationPackage } from './dev-046-cloudsql-migration-package.mjs'
 import { compileOwnMigrations } from './lib/dev122-own-postgres-fixture.mjs'
 import { assertDev117V3Profile } from './lib/dev117-ai-pdm-continuous-release.mjs'
 import { buildRuntimeConfig, resolvePlainEnvironment } from './lib/dev012-owner-release-runtime.mjs'
@@ -12,6 +13,22 @@ const read=p=>JSON.parse(fs.readFileSync(p,'utf8'))
 const profile=read('config/release/dev117-ai-pdm-independent-production-v3.json')
 const prior=read('config/release/dev117-ai-pdm-independent-production.json')
 const n1c=read('config/platform/dev-010-n1c-ai-pdm.json')
+
+for (const target of ['staging', 'production']) {
+  test(`Docker Cloud SQL package keeps original sources and orders ledger versions for ${target}`, () => {
+    const rows = buildDev046CloudSqlMigrationPackage({ target }).candidatePackage.orderedSchemaMigrations
+    assert.equal(new Set(rows.map(row => row.version)).size, rows.length)
+    assert.deepEqual(rows.map(row => row.version), rows.map(row => row.version).sort())
+    const expected = profile.migrations.entries.filter(entry => ['112','113','114','115','116','117'].includes(migrationNumber(entry.path)))
+    const affected = rows.filter(row => Number(row.version) >= 112 && Number(row.version) <= 117)
+    assert.deepEqual(affected.map(row => row.version), ['112','113','114','115','116','117'])
+    assert.deepEqual(affected.map(row => [row.source, row.sourceSha256]), expected.map(entry => [entry.path, entry.sha256]))
+    for (const row of affected) {
+      assert.ok(row.name.startsWith(row.version + '_'))
+      assert.equal(row.output, `sql/${row.name}.cloudsql.sql`)
+    }
+  })
+}
 
 test('fixture adoption requires producer-completed ownership and exact placeholder source',()=>{
   const view={relname:'v_application_role_catalog_v1',relkind:'v',owner:'jenfu_ai_pdm_migrator',definition_sha256:fixtureCatalogPlaceholderSha256}
