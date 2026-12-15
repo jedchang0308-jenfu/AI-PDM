@@ -21,8 +21,9 @@ export function aiOrigin(key: "PDM_AI_ORIGIN" | "PDM_AI_PLATFORM_ORIGIN") {
 export async function authenticateAiWorkload(request: Request, rawBody: string) {
   const origin = aiOrigin("PDM_AI_ORIGIN");
   const url = new URL(request.url);
-  if (url.origin !== origin || url.search) throw new AiAppError("unauthenticated", 401);
+  if (url.search || url.username || url.password || url.hash) throw new AiAppError("unauthenticated", 401);
   if (process.env.PORTAL_AI_ENVIRONMENT === "local") {
+    if (url.origin !== origin) throw new AiAppError("unauthenticated", 401);
     try {
       const peers = object(JSON.parse(process.env.JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON ?? "{}"));
       const authorization = request.headers.get("authorization") ?? "";
@@ -31,6 +32,17 @@ export async function authenticateAiWorkload(request: Request, rawBody: string) 
         audience: origin, method: request.method, url: request.url, body: rawBody });
       return;
     } catch { throw new AiAppError("unauthenticated", 401); }
+  }
+  // Next standalone constructs initURL from the container listener. Only the
+  // deployed listener can differ from the configured external authority.
+  const host = new URL(origin).host;
+  const internal = process.env.K_SERVICE === "ai-pdm-prod" && process.env.NODE_ENV === "production"
+    && process.env.PORTAL_AI_ENVIRONMENT === "production" && process.env.PDM_AI_ENVIRONMENT === "production"
+    && process.env.PDM_PUBLIC_BASE_URL === origin && url.host === "0.0.0.0:8080"
+    && (url.protocol === "https:" || url.protocol === "http:");
+  if ((url.origin !== origin && !internal) || request.headers.get("host") !== host
+    || (request.headers.has("x-forwarded-host") && request.headers.get("x-forwarded-host") !== host)) {
+    throw new AiAppError("unauthenticated", 401);
   }
   if (process.env.PDM_SESSION_REVOCATION_AUDIENCE !== origin) throw new AiAppError("source_unavailable", 503);
   try { await authenticatePdmPlatformWorkload(request); }

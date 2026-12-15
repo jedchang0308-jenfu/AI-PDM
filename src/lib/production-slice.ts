@@ -59,6 +59,9 @@ const alwaysAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp 
 ];
 
 const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }> = [
+  // Only dispatch the V1 transport. Its handler authenticates the workload
+  // and applies this same slice to the resolved native mutation.
+  { method: "POST", pattern: /^\/api\/ai\/v1\/(?:sessions|invoke|operations\/readback|connections\/revoke)$/u },
   // Dispatch only the mounted recognition commands. Principal grants, resource
   // ownership, revocation and same-snapshot write checks remain in their owners.
   { method: "POST", pattern: /^\/api\/numbering\/recognition-sessions$/u },
