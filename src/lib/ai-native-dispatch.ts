@@ -7,6 +7,7 @@ import { bindAiNativeRequest, withAiNativeDatabase } from "@/lib/ai-native-conte
 import type { PrincipalRequestInput, VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { aiOrigin } from "@/lib/ai-app-workload";
+import { isProductionSliceAllowedApiMutation, isProductionSliceEnforced, isWriteMethod } from "@/lib/production-slice";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { NUMBERING_PAGE_PERMISSION_CODES } from "@/lib/numbering-permission-codes";
 import { createHash } from "node:crypto";
@@ -69,6 +70,10 @@ export function nativeRequestShape(op: NativeOperation, raw: unknown, principalI
   }).join("/");
   if (Object.keys(path).some(key => !expected.includes(key))) throw new AiAppError("invalid_request");
   const url = new URL(pathname, aiOrigin("PDM_AI_ORIGIN"));
+  // In-process route calls do not run Next middleware. Enforce its exact
+  // native path and method decision before constructing the command body.
+  if (isProductionSliceEnforced() && isWriteMethod(op.method)
+    && !isProductionSliceAllowedApiMutation(op.method, url.pathname)) throw new AiAppError("forbidden", 403);
   if (input.query !== undefined) for (const [key, rawValue] of Object.entries(object(input.query))) {
     if (!/^[A-Za-z][A-Za-z0-9_.-]{0,100}$/u.test(key)) throw new AiAppError("invalid_request");
     const values = Array.isArray(rawValue) ? rawValue : [rawValue];

@@ -10,6 +10,16 @@ function setup() {
 }
 afterEach(() => vi.unstubAllEnvs());
 describe("DEV-134 native invocation boundary", () => {
+  it("keeps the production lifecycle gate on the resolved native command", () => {
+    setup();
+    vi.stubEnv("PDM_PRODUCTION_SLICE_MODE", "official-numbering-draft");
+    const op = findNativeOperation("native.numbering.records.by_root_code.obsolete.post");
+    const shape = () => nativeRequestShape(op, { path: { rootCode: "A0001" } }, "p", requestId, requestId);
+    vi.stubEnv("PDM_PRODUCTION_NUMBERING_LIFECYCLE_GATE", "containment");
+    expect(shape).toThrow("forbidden");
+    vi.stubEnv("PDM_PRODUCTION_NUMBERING_LIFECYCLE_GATE", "draft-obsolete");
+    expect(shape().request.nextUrl.pathname).toBe("/api/numbering/records/A0001/obsolete");
+  });
   it("mounts exact native paths and rejects route traversal or actor/header substitution", () => {
     setup();
     const op = findNativeOperation("native.pdm.drawing_revision_works.by_work_id.get");
