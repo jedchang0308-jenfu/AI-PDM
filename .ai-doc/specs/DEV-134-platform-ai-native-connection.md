@@ -6,7 +6,7 @@
 
 正式 profile 增加五個固定非秘密 AI env，須 native permission snapshot 與兩筆 AI migration 同時存在才允許啟用。先前已驗 source 檔名 `112_dev134_ai_app_sessions.sql`／`113_dev134_native_catalog_consumer_acl.sql` 保持原 bytes，native ledger 以既有映射記 `116／117`，避免和 main 的 `112` BOM／`113` login-state 衝突；前 55 筆與歷史 receipt 相容仍由原生執行器驗證。新增 schema 為 additive，舊 runtime 環境不強加 AI flags；既有 rollback／撤權／CAS／原 operationId readback 規則不變。
 
-隔離接線沿 owner initializer／`localhost:12025`。本輪新 shared PG 是 `127.0.0.1:65354/jenfu_local_dev023`，用獨立 `DEV134_TASK_DIR` 保留新環境 receipt；不沿舊 `57075` signer／資料／owner 交接。新環境只有 Platform-owned PDM catalog placeholder 時，先停 schema 初始化等待原 producer 收斂，不把舊 exact-target handoff 授權套到新 cluster。正常測試資料與 key 僅存 ignored task 目錄，不提交。
+隔離接線沿 owner initializer／`localhost:12025`。本輪新 shared PG 是 `127.0.0.1:65354/jenfu_local_dev023`，用獨立 `DEV134_TASK_DIR` 保留新環境 receipt；不沿舊 `57075` signer／資料／owner 交接。新環境的 Platform-owned PDM catalog placeholder 已有 Org grants view 依賴，原 producer 必須先正常交接 view／schema owner；PDM 只採納已屬自身 migrator、exact source hash 相符且唯一的 placeholder，沿 055 原位替換保留 OID，不 DROP／rename／CASCADE，不套用舊 exact-target 授權。正常測試資料與 key 僅存 ignored task 目錄，不提交。
 
 ## 2026-12-14 主線對齊
 

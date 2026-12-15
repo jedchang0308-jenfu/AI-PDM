@@ -54,7 +54,7 @@ const RELEASE_CONTROL = [
   /^scripts\/dev125-windows-installer-evidence\.test\.mjs$/u,
   /^scripts\/(?:lib\/)?dev122-applied-continuation-capsule-refresh(?:\.|-)/u,
   /^scripts\/lib\/dev121-owner-release-proof\.mjs$/u,
-  /^scripts\/lib\/dev134-migration-version\.mjs$/u,
+  /^scripts\/lib\/dev134-(?:migration-version|fixture-catalog)\.mjs$/u,
   /^scripts\/(?:lib\/dev134-formal-ai-bindings\.mjs|dev134-formal-ai\.test\.mjs)$/u,
   /^scripts\/qc-dev-117-/u,
   /^scripts\/dev123-role-policy-release-contract\.test\.mjs$/u,
@@ -103,6 +103,7 @@ const RD_PERMISSION_DATABASE = [
 
 const AUTHORIZATION = [
   /^scripts\/(?:lib\/)?dev134-native-(?:principal-classification|input-contract|method-catalog)(?:\.test)?\.mjs$/u,
+  /^scripts\/lib\/dev134-fixture-catalog\.mjs$/u,
   /^src\/lib\/ai-(?:upload-(?:store|transport)|workbench-transport)(?:\.test)?\.ts$/u,
   /^contracts\/ai-app\/v1\/local-workload\.(?:mjs|d\.mts)$/u,
   /^config\/ai-app\/native-catalog\.v1\.json$/u,

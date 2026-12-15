@@ -9,6 +9,7 @@ import { buildLocalDev090MigrationSource } from './lib/dev126-local-native-boots
 import pg from 'pg'
 import { compileOwnMigrations } from './lib/dev122-own-postgres-fixture.mjs'
 import { migrationNumber } from './lib/dev134-migration-version.mjs'
+import { assertOwnedFixtureCatalog } from './lib/dev134-fixture-catalog.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const task = path.resolve(root, process.env.DEV134_TASK_DIR ?? '.tmp/dev134-integration')
@@ -75,7 +76,8 @@ try {
     inet_server_port() AS port,current_setting('data_directory') AS directory,
     to_regclass('ai_pdm_core.dev134_fixture_marker')::text AS marker,
     EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='ai_pdm_core') AS schema_exists,
-    EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='ai_pdm_contract') AS contract_exists`)
+    EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='ai_pdm_contract') AS contract_exists,
+    (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='ai_pdm_contract') AS contract_owner`)
   if (state.database !== config.database || state.address !== '127.0.0.1' || state.port !== config.handle.port
     || normalize(state.directory) !== normalize(config.handle.dataRoot)) throw Error('DEV134_LIVE_MARKER_MISMATCH')
   let completed = []
@@ -89,6 +91,14 @@ try {
     if (!state.marker) {
     if (state.schema_exists) throw Error('DEV134_EXISTING_OWNER_SCHEMA_REQUIRES_REVIEW')
     if (state.contract_exists) {
+    if (state.contract_owner === 'jenfu_ai_pdm_migrator') {
+      const { rows } = await admin.query(`SELECT c.relname,c.relkind,pg_get_userbyid(c.relowner) AS owner,
+        CASE WHEN c.relkind='v' THEN encode(sha256(convert_to(pg_get_viewdef(c.oid,true),'UTF8')),'hex') END AS definition_sha256
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ai_pdm_contract'`)
+      assertOwnedFixtureCatalog(state.contract_owner, rows)
+      // 055 replaces this exact view in place. Preserve the OID used by Org's
+      // already-installed grants views instead of stranding them on a renamed stub.
+    } else {
       assertExistingHandoffAuthorization()
       const { rows } = await admin.query(`SELECT c.relname,c.relkind,pg_get_userbyid(c.relowner) AS owner
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ai_pdm_contract'`)
@@ -96,6 +106,7 @@ try {
         || rows[0].owner !== 'jenfu_platform_migrator') throw Error('DEV134_EXISTING_CONTRACT_REQUIRES_REVIEW')
       await admin.query(`ALTER VIEW ai_pdm_contract.v_application_role_catalog_v1 RENAME TO dev134_prior_application_role_catalog_v1;
         ALTER SCHEMA ai_pdm_contract OWNER TO jenfu_ai_pdm_migrator`)
+    }
     }
     await admin.query(`GRANT CREATE ON DATABASE jenfu_local_dev023 TO jenfu_ai_pdm_migrator;
       CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;

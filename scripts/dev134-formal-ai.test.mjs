@@ -6,11 +6,22 @@ import { migrationNumber } from './lib/dev134-migration-version.mjs'
 import { compileOwnMigrations } from './lib/dev122-own-postgres-fixture.mjs'
 import { assertDev117V3Profile } from './lib/dev117-ai-pdm-continuous-release.mjs'
 import { buildRuntimeConfig, resolvePlainEnvironment } from './lib/dev012-owner-release-runtime.mjs'
+import { assertOwnedFixtureCatalog, fixtureCatalogPlaceholderSha256 } from './lib/dev134-fixture-catalog.mjs'
 
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8'))
 const profile=read('config/release/dev117-ai-pdm-independent-production-v3.json')
 const prior=read('config/release/dev117-ai-pdm-independent-production.json')
 const n1c=read('config/platform/dev-010-n1c-ai-pdm.json')
+
+test('fixture adoption requires producer-completed ownership and exact placeholder source',()=>{
+  const view={relname:'v_application_role_catalog_v1',relkind:'v',owner:'jenfu_ai_pdm_migrator',definition_sha256:fixtureCatalogPlaceholderSha256}
+  assert.doesNotThrow(()=>assertOwnedFixtureCatalog('jenfu_ai_pdm_migrator',[view]))
+  assert.throws(()=>assertOwnedFixtureCatalog('jenfu_platform_migrator',[view]),/PLACEHOLDER_MISMATCH/)
+  for(const drift of [{owner:'jenfu_platform_migrator'},{definition_sha256:'a'.repeat(64)},{relkind:'r'},{relname:'other_view'}]){
+    assert.throws(()=>assertOwnedFixtureCatalog('jenfu_ai_pdm_migrator',[{...view,...drift}]),/PLACEHOLDER_MISMATCH/)
+  }
+  assert.throws(()=>assertOwnedFixtureCatalog('jenfu_ai_pdm_migrator',[view,view]),/PLACEHOLDER_MISMATCH/)
+})
 
 test('formal native AI uses exact workload/environment bindings with existing secrets',()=>{
   assert.equal(assertDev117V3Profile(profile,prior,n1c),profile)

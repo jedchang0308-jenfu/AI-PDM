@@ -10,6 +10,10 @@ test('formal AI release bindings and admission regression select release control
   assert.equal(plan.classification,'AFFECTED_SLICES')
   assert.equal(plan.gates.releaseCore,true)
   assert.equal(plan.gates.full,false)
+  const fixture=createProductionSlicePlan(['scripts/lib/dev134-fixture-catalog.mjs'])
+  assert.equal(fixture.gates.releaseCore,true)
+  assert.equal(fixture.gates.authorization,true)
+  assert.equal(fixture.gates.full,false)
 })
 
 test('DEV-134 native file/cursor transport selects application, authorization and database checks',()=>{
