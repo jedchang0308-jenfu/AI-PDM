@@ -57,6 +57,11 @@ export function buildPdmApprovalOwnerHref(
   item: Pick<ApprovalPlatformInboxItem, "actionCode" | "id" | "primaryTarget">,
   returnTo: string
 ) {
+  if (item.primaryTarget?.type === "bom" && item.primaryTarget.targetId &&
+      ["numbering.pdm_bom_research_review", "numbering.pdm_bom_formal_review"].includes(item.actionCode)) {
+    const query = new URLSearchParams({ bomId: item.primaryTarget.targetId, kind: "review", id: item.id, returnTo });
+    return `/numbering/assembly-boms/workspace?${query}`;
+  }
   const context = resolvePdmApprovalOwnerContext(item);
   if (!context) return null;
   const target = item.primaryTarget;

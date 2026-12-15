@@ -170,6 +170,43 @@ describe.skipIf(!connectionString)("DEV-121 shared review PostgreSQL contract", 
       const transferDenied = await inbox.listPrincipalWorkReviewInbox({ ...reviewFilter,
         sharedAccess: { ...reviewFilter.sharedAccess, transfer: false } });
       expect(transferDenied.summary.pending).toBe(4);
+
+      await raw.query(`CREATE ROLE jenfu_ai_pdm_runtime NOLOGIN;
+        SET ROLE jenfu_ai_pdm_migrator;
+        CREATE TABLE ai_pdm_core.drawing_assembly_packages(id text, company_id text, work_id text, revision_id text, configurations_json jsonb);
+        CREATE TABLE ai_pdm_core.drawing_assembly_analysis(id text, company_id text, package_id text, draft_version integer,
+          result_json jsonb, overrides_json jsonb, comparison_json jsonb, selection_version integer, status text);
+        RESET ROLE;`);
+      await raw.query(readFileSync("db/postgres/119_dev129_independent_bom.sql", "utf8"));
+      await raw.query(`
+        INSERT INTO ai_pdm_core.pdm_boms (id,company_id,mother_part_id,created_by)
+        VALUES ('assembly','company-one','part-one','submitter');
+        INSERT INTO ai_pdm_core.pdm_bom_works (id,company_id,bom_id,status,major,minor,payload,created_by,updated_by)
+        VALUES ('assembly-draft','company-one','assembly','reviewing',0,1,'{}','submitter','submitter');
+        INSERT INTO ai_pdm_core.pdm_bom_reviews (id,company_id,bom_id,purpose,status,source_work_id,source_major,
+          source_minor,current_attempt,submitted_by,updated_by)
+        VALUES ('assembly-review','company-one','assembly','research','reviewing','assembly-draft',0,1,1,'submitter','submitter');
+        INSERT INTO ai_pdm_core.pdm_bom_review_attempts (company_id,review_id,attempt,payload,content_hash,submitted_by,created_at)
+        VALUES ('company-one','assembly-review',1,'{"mother":{"number":"BOM-P01","name":"組立母件"}}',
+          repeat('a',64),'submitter','2000-01-01');
+      `);
+      const mine = { ...scope, domainCode: "numbering", readable: { ...scope.readable, bom: true }, limit: 3 };
+      const mixed = await inbox.listPrincipalSubmittedReviews(mine);
+      expect(mixed.summary).toMatchObject({ total: 4, pending: 3 });
+      const lastPage = await inbox.listPrincipalSubmittedReviews({ ...mine, cursor: mixed.nextCursor });
+      expect(lastPage.items).toMatchObject([{ id: "assembly-review", source: "pdm_bom_review",
+        title: "組立母件 0.1", targetSummary: "BOM-P01", historyOnly: true }]);
+      const prior = await inbox.listPrincipalSubmittedReviews({ ...mine, cursor: lastPage.previousCursor });
+      expect(prior.items).toEqual(mixed.items);
+      for (const denied of [{ ...mine, readable: scope.readable }, { ...mine, actorId: "another-submitter" }]) {
+        await expect(inbox.listPrincipalSubmittedReviews({ ...denied, query: "BOM-P01" }))
+          .resolves.toMatchObject({ items: [], summary: { total: 0 } });
+      }
+      const mixedPending = { ...reviewFilter, sharedAccess: { ...reviewFilter.sharedAccess, part: true, bom: true } };
+      await expect(inbox.listPrincipalWorkReviewInbox({ ...mixedPending, query: "BOM-P01" }))
+        .resolves.toMatchObject({ items: [{ id: "assembly-review", primaryTarget: { targetId: "assembly" } }] });
+      await expect(inbox.listPrincipalWorkReviewInbox({ ...mixedPending, summaryOnly: true }))
+        .resolves.toMatchObject({ summary: { pending: 507 } });
     } finally {
       await database.close();
       await raw.end();

@@ -71,7 +71,7 @@ describe("Principal approval inbox", () => {
     expect(mocks.listPrincipal).not.toHaveBeenCalled();
     expect(mocks.listSubmitted).toHaveBeenCalledWith(expect.objectContaining({
       companyId: "company-jenfu", actorId: "profile-one", status: "all",
-      readable: { drawing: true, part: false, transfer: false }
+      readable: { drawing: true, part: false, transfer: false, bom: false }
     }));
   });
 

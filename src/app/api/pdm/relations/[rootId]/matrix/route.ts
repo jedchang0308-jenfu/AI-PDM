@@ -1,3 +1,5 @@
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
+import { workbenchEditProof, type PartWorkEdit } from "@/lib/workbench-edit-contract";
 import { NextResponse } from "next/server";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { RelationFormalAuthorityRepository, type RelationMatrixChange } from "@/lib/repositories/relation-formal-authority-async-repository";
@@ -23,12 +25,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ root
     const response = await withPrincipalNumberingCompanyRead(request, "numbering.search",
       async (snapshot, company, verified) => {
         const { rootId } = await params;
-        const [view] = new URL(request.url).searchParams.get("surface") === "work"
+        const query = new URL(request.url).searchParams;
+        const sourceWork = query.get("workId");
+        const [view, update] = query.get("surface") === "work"
           ? await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified,
-            [{ permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }]) : [];
+            [{ permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" },
+             ...(sourceWork ? [{ permissionKind: "action" as const, permissionCode: "numbering.workspace.update", resourceGroup: "part" as const }] : [])]) : [];
         const matrix = await new RelationFormalAuthorityRepository(snapshot)
           .getMatrix({ companyId: company.companyId, rootId, ...(view?.allowed
-            ? { actorId: verified.profile.pdmUserId } : {}) });
+            ? { actorId: verified.profile.pdmUserId, ...(sourceWork && allowsPartWorkHandoff(update) && { sharedWorkId: sourceWork }) } : {}) });
         return NextResponse.json({ data: matrix,
           meta: { contractToken: await issueCanonicalWorkbenchContract(snapshot,
             { companyId: company.companyId, actorId: verified.profile.pdmUserId }) } },
@@ -58,10 +63,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ ro
       companyId: verified.profile.companyId, actorId: verified.profile.pdmUserId,
       token: request.headers.get("x-pdm-workbench-contract")
     });
-    let body: { changes?: RelationMatrixChange[]; selection?: DrawingWorkPartSelection };
+    let body: { changes?: RelationMatrixChange[]; selection?: DrawingWorkPartSelection; sourcePartWorkId?: string; partEditors?: Record<string, PartWorkEdit> };
     try { body = (await request.json()) ?? {}; } catch { body = {}; }
     const result = await new RelationFormalAuthorityRepository(snapshot).applyMatrixPrincipal({
       companyId: verified.profile.companyId, rootId, changes: body.changes ?? [], selection: body.selection,
+      ...(body.selection && { drawingProof: workbenchEditProof(request) }),
+      ...(body.sourcePartWorkId && { sourcePartWorkId: body.sourcePartWorkId }),
+      ...(body.partEditors && { partEditors: body.partEditors }),
       ifMatch: request.headers.get("if-match"),
       idempotencyKey: request.headers.get("idempotency-key") ?? ""
     }, verified);

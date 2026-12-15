@@ -293,6 +293,23 @@ for (const entryCount of [35, 38, 39, 40, 41, 51]) test(`routine authority prese
   assert.deepEqual(calls, [entryCount, 34])
 })
 
+test('current shared-edit and independent-BOM migrations retain exact historical baseline compatibility', () => {
+  const current = JSON.parse(readFileSync(new URL('../config/release/dev117-ai-pdm-independent-production-v3.json', import.meta.url), 'utf8'))
+  assert.equal(current.migrations.entries.length, 57)
+  const historical = { programOnlyBaseline: { releaseId: 'DEV122-PROGRAM-20261011-B36-R10' } }
+  const counts = []
+  const validate = (value, candidate) => {
+    counts.push(candidate.migrations.entries.length)
+    if (candidate.migrations.entries.length !== 34) throw Object.assign(new Error('historical baseline'), { code: 'PROGRAM_ONLY_BASELINE_INVALID' })
+    return value
+  }
+  assert.equal(validateHistoricalBaselineIntent(historical, current, validate), historical)
+  assert.deepEqual(counts, [57, 34])
+  const changed = structuredClone(current)
+  changed.migrations.entries[56].path = 'db/postgres/119_unreviewed.sql'
+  assert.throws(() => validateHistoricalBaselineIntent(historical, changed, validate), { code: 'PROGRAM_ONLY_BASELINE_INVALID' })
+})
+
 test('historical baseline fallback never masks a non-program-only or unrelated validation failure', () => {
   const profile35 = { application: { id: 'ai-pdm' }, migrations: { entries: [
     ...Array.from({ length: 34 }, (_, index) => ({ order: index + 1, path: index === 33 ? 'db/postgres/084_dev121_unlinked_legacy_profile_cleanup.sql' : `db/postgres/${String(index + 1).padStart(3, '0')}_fixture.sql` })),

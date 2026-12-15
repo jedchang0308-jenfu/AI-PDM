@@ -10,7 +10,7 @@ import type { JenfuRouteDiscriminator } from "@/lib/jenfu-route-permission-map";
 
 describe("DEV-121 route authorization manifest", () => {
   it("retires the auxiliary context policies and preserves the exact denominator", () => {
-    expect(JENFU_ROUTE_PERMISSION_MAP.denominator).toEqual({ uniqueFiles: 170, uniqueMethods: 196, policyEntries: 206 });
+    expect(JENFU_ROUTE_PERMISSION_MAP.denominator).toEqual({ uniqueFiles: 188, uniqueMethods: 219, policyEntries: 229 });
     const path = "src/app/api/numbering/openswx-metadata/drawing_revision/own-context/route.ts";
     expect(resolveJenfuRoutePolicy(path, "GET", { expectedPermissionCode: "numbering.recognition.review" })).toBeNull();
     expect(resolveJenfuRoutePolicy(path, "POST", { expectedPermissionCode: "numbering.recognition.run" })).toBeNull();
@@ -96,6 +96,19 @@ describe("DEV-121 route authorization manifest", () => {
     })).toBeNull();
   });
 
+  it("selects the static BOM operation before checking its permission", () => {
+    for (const name of ["assembly-entry", "legacy-sources"]) {
+      const path = "src/app/api/pdm/boms/" + name + "/route.ts";
+      const request = new Request("https://pdm.test/api/pdm/boms/" + name);
+      expect(resolveJenfuRouteAuthorization(path, "GET")?.path).toBe(path);
+      expect(resolveJenfuRoutePolicyFromRequest(request, "numbering.workspace.view")?.path).toBe(path);
+      expect(resolveJenfuRoutePolicyFromRequest(request, "numbering.workspace.update")).toBeNull();
+    }
+    expect(resolveJenfuRouteAuthorization("src/app/api/pdm/boms/B-1/route.ts", "GET")?.path)
+      .toBe("src/app/api/pdm/boms/[bomId]/route.ts");
+    expect(resolveJenfuRouteAuthorization("src/app/api/pdm/boms/B-1/works/W-1/submit/route.ts", "POST")?.path)
+      .toBe("src/app/api/pdm/boms/[bomId]/works/[workId]/submit/route.ts");
+  });
   it("binds a Principal command to the actual method, URL and reviewed capability", () => {
     const request = new Request("https://ai-pdm.test/api/numbering/records", { method: "POST" });
     expect(resolveJenfuRoutePolicyFromRequest(request, "numbering.create")).toMatchObject({

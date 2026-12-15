@@ -93,6 +93,18 @@ it("opens details from the URL only for a row returned by the submitted inbox", 
   expect(drawer()?.textContent).toContain("A0002-M01");
 });
 
+it("opens the submitted BOM version from a filtered review list and preserves the return location", async () => {
+  fetchInbox.mockResolvedValueOnce(Response.json({ rows: [{ ...reviewer, source: "pdm_bom_review",
+    id: "case-one", rowKey: "approval:pdm_bom_review:case-one", actionCode: "numbering.pdm_bom_formal_review",
+    primaryTarget: { type: "bom", targetId: "bom-one", code: "A0054-P01", label: "母件" } }] }));
+  await renderInbox("/approvals?action=numbering.pdm_bom_formal_review&status=active");
+  await act(async () => rows()[0].click());
+  const to = new URL(push.mock.calls[0][0], window.location.origin);
+  expect(to.pathname).toBe("/numbering/assembly-boms/workspace");
+  expect(Object.fromEntries(to.searchParams)).toEqual({ bomId: "bom-one", id: "case-one", kind: "review",
+    returnTo: "/approvals?action=numbering.pdm_bom_formal_review&status=active" });
+});
+
 it("keeps review rows linked to their authorized decision workspace", async () => {
   await renderInbox("/approvals?status=active");
   await act(async () => rows()[0].click());

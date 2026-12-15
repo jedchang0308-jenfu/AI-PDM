@@ -582,6 +582,16 @@
         "order": 55,
         "path": "db/postgres/115_dev121_job_original_login.sql",
         "sha256": "5d85d7c2f9d2b0ae30deaf6e5770bb1a1e80a0112ba538d6eba9a4d7964d5343"
+      },
+      {
+        "order": 56,
+        "path": "db/postgres/118_dev134_workbench_edit_leases.sql",
+        "sha256": "363aa98d3cf87d1339f0fd6c327a1d3c17e0ebfc8c110d18a8e263fc88acb0ca"
+      },
+      {
+        "order": 57,
+        "path": "db/postgres/119_dev129_independent_bom.sql",
+        "sha256": "dc3d3ab9801b759a33bcc68b196287d8aa4e0a86b7cf704238c0d8596f808499"
       }
     ]
   },

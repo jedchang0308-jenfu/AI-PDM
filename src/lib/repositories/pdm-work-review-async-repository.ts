@@ -82,6 +82,12 @@ export class PdmWorkReviewAsyncRepository {
   })) {
     const id = crypto.randomUUID();
     const reviewCycleId = crypto.randomUUID();
+    if (tx.kind === "postgres" && (input.entityType === "drawing" || input.entityType === "part")) {
+      const parameters = { companyId: input.companyId, entityId: input.canonicalEntityId, entityType: input.entityType };
+      const table = input.entityType === "drawing" ? "drawings" : "part_numbers";
+      await tx.queryOne(`SELECT id FROM ${table} WHERE company_id=:companyId AND id=:entityId FOR UPDATE`, parameters);
+      await assertReviewAvailable(tx, input.companyId, input.entityType, input.canonicalEntityId);
+    }
     const shared = input.reviewerUserId === null;
     if (shared && (tx.kind !== "postgres" || !input.submittedBy)) {
       throw new Error("SHARED_WORK_REVIEW_SUBMITTER_REQUIRED");
@@ -163,4 +169,14 @@ export class PdmWorkReviewAsyncRepository {
       request
     );
   }
+}
+
+export async function assertReviewAvailable(tx: AsyncDatabaseClient, companyId: string, entityType: "drawing" | "part", entityId: string) {
+  const other = await tx.queryOne<{ id: string }>(`SELECT r.id FROM pdm_work_review_requests r
+    WHERE r.company_id=:companyId AND ((r.entity_type=:entityType AND r.canonical_entity_id=:entityId)
+      OR (:entityType='part' AND r.request_kind='drawing_revision' AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(r.snapshot_payload::jsonb->'manufacturing'->'members') member
+        WHERE member->>'partId'=:entityId AND member->'firstRelease'->>'workId' IS NOT NULL)))
+    LIMIT 1`, { companyId, entityId, entityType });
+  if (other?.id) throw new CanonicalWorkbenchError("WORKBENCH_ACTIVE_WORK_EXISTS", "已有審核案，請先查看審核進度", 409);
 }

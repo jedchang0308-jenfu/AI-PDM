@@ -58,7 +58,7 @@ export function DrawingWorkSubmitAction({ drawingId, submitHref, disabled, onBef
       writeStarted = true;
       const submitted = await fetch(submitHref, {
         method: "POST", headers: { "content-type": "application/json", "if-match": `"${work.rowVersion}"`,
-          "idempotency-key": crypto.randomUUID(), "x-pdm-workbench-contract": packet.meta.contractToken }, body: "{}"
+          "x-pdm-submit-source": "saved-work", "idempotency-key": crypto.randomUUID(), "x-pdm-workbench-contract": packet.meta.contractToken }, body: "{}"
       });
       const result = await readJson(submitted);
       if (!mounted.current) return;

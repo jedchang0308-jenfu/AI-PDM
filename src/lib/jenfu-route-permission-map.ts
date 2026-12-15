@@ -76,7 +76,7 @@ export function validateJenfuRoutePermissionMap(value = JENFU_ROUTE_PERMISSION_M
 }
 
 export function resolveJenfuRouteAuthorization(path: string, method: string, discriminator?: JenfuRouteDiscriminator | null) {
-  const routeEntries = JENFU_ROUTE_PERMISSION_MAP.entries.filter((entry) => routePathMatches(entry.path, path) && entry.method === method);
+  const routeEntries = matchingRouteEntries(path).filter(entry => entry.method === method);
   const contextualEntries = routeEntries.filter((entry) => entry.discriminator !== null);
   // The existing account list already has a null policy. Its one new view has
   // a stricter, explicit discriminator; all other contextual routes still
@@ -106,19 +106,27 @@ export function resolveJenfuRoutePolicyFromRequest(request: Request, expectedPer
   let actualPath: string;
   try { actualPath = new URL(request.url).pathname; }
   catch { return null; }
-  const matches = JENFU_ROUTE_PERMISSION_MAP.entries.filter((entry) =>
+  const matches = matchingRouteEntries("src/app" + actualPath + "/route.ts").filter(entry =>
     entry.method === request.method && entry.discriminator === discriminator &&
-    entry.authorizationMode === "permission" && entry.permissionCode === expectedPermissionCode &&
-    routePathMatches(entry.path.replace(/^src\/app/u, "").replace(/\/route\.ts$/u, ""), actualPath));
+    entry.authorizationMode === "permission" && entry.permissionCode === expectedPermissionCode);
   return matches.length === 1 ? matches[0] : null;
 }
 
-function routePathMatches(template: string, actual: string) {
-  const templateParts = template.split("/");
-  const actualParts = actual.split("/");
-  if (templateParts.length !== actualParts.length) return false;
-  return templateParts.every((part, index) => {
-    if (/^\[[^\]]+\]$/u.test(part)) return actualParts[index].length > 0;
-    return part === actualParts[index];
-  });
+// Next resolves a literal segment before a sibling parameter. Resolve the path
+// before checking the method or capability, so a denied literal cannot fall back.
+const routeTemplates = Array.from(new Set(JENFU_ROUTE_PERMISSION_MAP.entries.map(entry => entry.path)),
+  path => ({ path, segments: path.split("/") }));
+
+function matchingRouteEntries(actual: string) {
+  const segments = actual.split("/");
+  let candidates = routeTemplates.filter(route => route.segments.length === segments.length &&
+    route.segments.every((value, index) => value === segments[index] || (value.startsWith("[") && Boolean(segments[index]))));
+  for (const [index, segment] of segments.entries()) {
+    const literal = candidates.filter(route => route.segments[index] === segment);
+    candidates = literal.length ? literal : candidates.filter(route =>
+      segment.length > 0 && /^\[[^\]]+\]$/u.test(route.segments[index]));
+    if (!candidates.length) return [];
+  }
+  if (candidates.length !== 1) return [];
+  return JENFU_ROUTE_PERMISSION_MAP.entries.filter(entry => entry.path === candidates[0].path);
 }

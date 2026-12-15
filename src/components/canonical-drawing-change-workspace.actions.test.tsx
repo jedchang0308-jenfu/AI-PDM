@@ -18,13 +18,29 @@ const fetchMock = vi.fn<typeof fetch>();
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const calls = (method: string) => fetchMock.mock.calls.filter(([, init]) => init?.method === method);
 
-it("opens the file structure directly and preserves drawing and BOM inputs across workspace tabs",async()=>{
+it.each(["save to switch tab","discard BOM then continue drawing"])("keeps the drawing revision and selected configuration when leaving an embedded BOM: %s",async scenario=>{
   const normal=fetchMock.getMockImplementation()!;
+  const mother = {partId:"mother", number:"A0054-P01", name:"從動軸", status:"Released"};
+  const selector = {kind:"work",id:"bom-work"};
+  const payload = {version:1,mother,noChildrenConfirmed:false,source:null,sourceDecisions:[],lines:[{
+    id:"child",parentId:null,partId:"part",number:"A0030-P01",name:"軸",partStatus:"Released",quantity:"1",unit:"件",included:true,origin:"manual",sourceKey:null
+  }]};
   fetchMock.mockImplementation(async (input,init) => {
     if (String(input).endsWith("/assembly-packages")) return json({data:{packageId:"package-one",status:"complete",
       selectionVersion:1,mainEntryKey:"root",mainRelativePath:"A0054.SLDASM",primaryBindingId:"3d",active:true,
-      bomConfigurations:[{name:"Default",rowCount:1}]}});
-    if (String(input).includes("/bom?")) return json({data:{configuration:"Default",structure:{rows:[],externalReferences:[]},selectionVersion:1,draftVersion:1,
+      bomConfigurations:[{name:"Default",rowCount:1},{name:"折彎",rowCount:1}]}});
+    if (String(input).startsWith("/api/pdm/boms/assembly-entry?")) return json({data:{
+      selection:{packageId:"package-one",configuration:new URL(String(input),"http://localhost").searchParams.get("configuration")},configurations:["Default","折彎"],sourceReady:true,rights:{create:true},
+      mothers:[{part:mother,bom:{bomId:"bom",rows:[{selector,label:"0.1",status:"editing",readonly:false}],reviews:[]}}]}});
+    if (String(input).startsWith("/api/pdm/boms/bom?")) return json({data:{bomId:"bom",selector,label:"0.1",status:"editing",readonly:false,
+      rowVersion:1,openingRevisionId:null,workKind:"draft",rights:{edit:true,create:true,submit:false,review:false,publish:false},payload}});
+    if (String(input).includes("/edit-sessions/bom/")) return json({data:{editable:true,owned:init?.method==="POST",generation:1,rowVersion:1}});
+    if (String(input).includes("/legacy")) return json({data:{sources:[],nextCursor:null}});
+    if (String(input).endsWith("/works/bom-work") && init?.method==="PATCH") {
+      payload.lines = JSON.parse(String(init.body)).lines;
+      return json({data:{rowVersion:2,payload}});
+    }
+    if (String(input).includes("/bom?")) return json({data:{structure:{rows:[],externalReferences:[]},configuration:new URL(String(input),"http://localhost").searchParams.get("configuration"),selectionVersion:1,draftVersion:1,
       rows:[{rowKey:"r",parentKey:null,configuration:"Default",partNumber:"A0030-P01",quantity:"1",unit:"EA",disposition:"matched"}]}});
     return normal(input,init);
   });
@@ -38,20 +54,36 @@ it("opens the file structure directly and preserves drawing and BOM inputs acros
     expect(button("圖檔結構").getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector('[role="group"][aria-label="組立檢視"]')).toBeNull();
     expect(container.querySelector('[role="tablist"]')?.textContent).not.toContain("BOM");
-    await act(async()=>button("開啟 BOM 草稿 →").click());
-    expect(container.querySelector("[data-bom-active]")).not.toBeNull();
-    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>("button")].find(item=>item.textContent?.includes("A0030-P01"))!.click());
-    const quantity=container.querySelector<HTMLInputElement>('section[aria-label="組立圖關聯"] input[aria-label="用量"]')!;
+    const configuration = () => container.querySelector<HTMLSelectElement>('select[aria-label="目前編輯的 SOLIDWORKS 組態"]')!;
+    await act(async()=>{const field=configuration();field.value="折彎";field.dispatchEvent(new Event("change",{bubbles:true}));});
+    expect(configuration().value).toBe("折彎");
+    await act(async()=>button("開啟用料 BOM →").click());
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/assembly-entry?") && new URL(String(url),"http://localhost").searchParams.get("configuration")==="折彎")).toBe(true);
+    await act(async()=>[...container.querySelectorAll("button")].find(item=>item.textContent?.startsWith("開啟 BOM 草稿"))!.click());
+    await act(async()=>container.querySelector<HTMLButtonElement>('[data-bom-key="child"] button')!.click());
+    const quantity=container.querySelector<HTMLInputElement>('aside[aria-label="BOM 用料明細"] input[inputmode="decimal"]')!;
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(quantity,"9");quantity.dispatchEvent(new Event("input",{bubbles:true}));});
-    await act(async()=>button("查看來源").click());
-    expect(container.querySelector('aside[aria-label="CAD 來源"]')).not.toBeNull();
-    await act(async()=>container.querySelector<HTMLButtonElement>('button[aria-label="關閉來源"]')!.click());
-    await act(async()=>button("← 返回圖檔結構").click());
-    expect(container.querySelector("[data-bom-active]")).toBeNull();
+    await act(async()=>[...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item=>item.textContent==="2D 圖面")!.click());
+    await act(async()=>button("繼續編輯").click());
+    expect(quantity.value).toBe("9"); expect(calls("PATCH")).toHaveLength(0);
+    if (scenario==="discard BOM then continue drawing") {
+      await act(async()=>container.querySelector<HTMLButtonElement>('button[aria-label="返回圖號清單"]')!.click());
+      await act(async()=>button("放棄修改並返回").click());
+      await act(async()=>button("繼續編輯").click());
+      expect(button("圖檔結構").getAttribute("aria-selected")).toBe("true");
+      expect(configuration().value).toBe("折彎");
+      expect(container.querySelector("textarea")?.value).toBe("切頁保留備註");
+      expect(container.querySelector('aside[aria-label="BOM 用料明細"]')).toBeNull();
+      expect(calls("PATCH")).toHaveLength(0);
+      expect(calls("DELETE").map(([url])=>String(url))).toEqual(["/api/pdm/edit-sessions/bom/bom-work"]);
+      expect(navigation.push).not.toHaveBeenCalled();
+      return;
+    }
+    await act(async()=>button("2D 圖面").click());
+    await act(async()=>button("儲存並返回").click());
     expect(container.querySelector("textarea")?.value).toBe("切頁保留備註");
-    await act(async()=>button("開啟 BOM 草稿 →").click());
-    expect(quantity.isConnected).toBe(true);
-    expect(quantity.value).toBe("9");expect(calls("PATCH")).toHaveLength(0);
+    expect(payload.lines[0].quantity).toBe("9");
+    expect(calls("PATCH").map(([url])=>String(url))).toEqual(["/api/pdm/boms/bom/works/bom-work"]);
   } finally {window.history.replaceState({},"",href);}
 });
 const button = (name: string) => {
@@ -67,6 +99,16 @@ function preview(member: boolean) {
       ...(member ? [] : [{ kind: "part", code: "A0054-P01", status: "reusable" }, { kind: "root", code: "A0054", status: "reusable" }])
     ], affectedFileAssets: 1, fileNames: ["A0054.SLDASM"], affectedAuxiliaryJobs: 0, transferReferences: [], fingerprint: "a".repeat(64) };
 }
+it.each(["SLDPRT", "SLDASM"])("only requests a frozen assembly package for assembly reviews (%s)", async ext => {
+  if (!work.files?.some(file => file.role === "cad_3d")) throw new Error("Missing 3D CAD review fixture");
+  const data = { ...work, readonly: true, files: work.files.map(file =>
+    file.role === "cad_3d" ? {...file, file_name:"A0054."+ext} : file) };
+  fetchMock.mockImplementation(async () => json({data:null}));
+  await act(async () => root.render(<CanonicalDrawingChangeWorkspace initialData={data} reviewRequestId="review-one" />));
+  const reads = fetchMock.mock.calls.filter(([url])=>String(url).endsWith("/review-requests/review-one/assembly-package"));
+  expect(reads).toHaveLength(ext === "SLDASM" ? 1 : 0);
+});
+
 async function render() {
   await act(async () => root.render(<CanonicalDrawingChangeWorkspace drawingId="drawing-one" workId="work-one" />));
 }
@@ -86,7 +128,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("React", React);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith("/api/pdm/edit-sessions/drawing/") ? Promise.resolve(json({data:{
+      editable:true, rowVersion:work.rowVersion, editor:null, generation:1, owned:init?.method === "POST" || init?.method === "PATCH"
+    }})) : fetchMock(input,init));
   vi.spyOn(window, "confirm").mockReturnValue(true);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { callback(0); return 1; });
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -111,6 +156,54 @@ beforeEach(() => {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
 
+describe("drawing workspace return", () => {
+  it.each([403, 503])("distinguishes denied access from a retryable load failure (%i)", async status => {
+    fetchMock.mockResolvedValue(json({ code: "unavailable" }, status));
+    await render();
+    expect(container.textContent?.includes("無權查看此圖號工作")).toBe(status === 403);
+    expect(container.textContent?.includes("重新載入資料")).toBe(status === 503);
+    expect(container.textContent).toContain("返回圖號清單");
+  });
+  it("reconciles a changed note after another editor saved and keeps their other fields", async () => {
+    await render();
+    await editNote("我的備註");
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    work = { ...work, rowVersion: 8, payload: { serverField: "新資料",
+      changeImpact: { ...work.payload.changeImpact as object, note: "同事的備註", fitState: "suspected_impact" } } };
+    await act(async () => button("繼續編輯").click());
+    expect(container.querySelector("textarea")?.disabled).toBe(true);
+    expect(container.textContent).toContain("目前已儲存 · 同事的備註");
+    await act(async () => button("我的輸入 · 我的備註").click());
+    expect(container.querySelector("textarea")?.value).toBe("我的備註");
+    await act(async () => button("儲存").click());
+    const [, request] = calls("PATCH")[0];
+    expect(request?.headers).toMatchObject({ "if-match": '"8"' });
+    expect(JSON.parse(String(request?.body))).toMatchObject({serverField: "新資料",
+      changeImpact: {note: "我的備註", fitState: "suspected_impact"}});
+  });
+  it.each(["繼續編輯","放棄修改並返回","儲存並返回"])("handles %s without changing the drawing version", async choice => {
+    await render();
+    await editNote("留在這個圖版的備註");
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="返回圖號清單"]')!.click());
+    expect(container.querySelector("dialog[open]")).not.toBeNull();
+    await act(async () => button(choice).click());
+    expect(calls("PATCH")).toHaveLength(choice === "儲存並返回" ? 1 : 0);
+    expect(navigation.push).toHaveBeenCalledTimes(choice === "繼續編輯" ? 0 : 1);
+    if (choice === "繼續編輯") expect(container.querySelector("textarea")?.value).toBe("留在這個圖版的備註");
+  });
+  it("keeps the input and stays on the drawing after save-and-return is rejected", async () => {
+    await render(); await editNote("保留備註");
+    const normal = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url,init) => init?.method === "PATCH"
+      ? Promise.resolve(json({error:{code:"WORKBENCH_ROW_VERSION_CONFLICT",message:"版次資料已更新"}},409)) : normal(url,init));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="返回圖號清單"]')!.click());
+    await act(async () => button("儲存並返回").click());
+    expect(container.querySelector("textarea")?.value).toBe("保留備註");
+    expect(container.textContent).toContain("版次資料已更新");
+    expect(navigation.push).not.toHaveBeenCalled();
+  });
+});
+
 describe("direct submission from Drawing detail", () => {
   const done = vi.fn();
   async function renderAction(before = () => true) {
@@ -120,7 +213,7 @@ describe("direct submission from Drawing detail", () => {
   it("reads the fresh saved work, submits it without PATCH, and refreshes the list", async () => {
     await renderAction(); await act(async () => button("送審").click());
     expect(calls("PATCH")).toHaveLength(0); expect(calls("POST")).toHaveLength(1);
-    expect(calls("POST")[0][1]?.headers).toMatchObject({ "if-match": '"4"', "x-pdm-workbench-contract": "contract-one" });
+    expect(calls("POST")[0][1]?.headers).toMatchObject({ "if-match": '"4"', "x-pdm-workbench-contract": "contract-one", "x-pdm-submit-source": "saved-work" });
     expect(done).toHaveBeenCalledOnce(); expect(navigation.push).not.toHaveBeenCalled();
   });
   it.each(["readiness", "server-validation"])("opens the editor only when %s requires corrections", async kind => {

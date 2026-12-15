@@ -31,7 +31,9 @@ export function principalDev087RoutePolicyAvailable(request: Request,
     { expectedPermissionCode: input.permissionCode });
   return policy?.path === input.path && policy.method === input.method &&
     policy.authorizationMode === "permission" && policy.scopeResolver === "workspace" &&
-    input.readOnly === (input.method === "GET");
+    input.readOnly === (input.method === "GET" || (
+      input.method === "POST" && input.path === "src/app/api/pdm/drawing-revision-works/[workId]/submit/route.ts" &&
+      ["check", "check-many", "receipt"].includes(new URL(request.url).searchParams.get("batch") ?? "")));
 }
 
 /** Keep route policy, principal admission, permission and the resource decision in one snapshot. */

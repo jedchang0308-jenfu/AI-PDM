@@ -1,3 +1,4 @@
+import { partAttachmentEdit } from "@/lib/workbench-edit-contract";
 import { requireNumberingPlatformCommandAsync } from "@/lib/platform-command-context";
 import { NextResponse } from "next/server";
 import {
@@ -42,7 +43,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ p
       entityCode: decodeURIComponent(partNumber),
       attachmentId,
       reason: String(body.reason ?? "")
-    }, access.metadata);
+    }, access.metadata, partAttachmentEdit(request));
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "MASTER_ATTACHMENT_DELETE_FAILED";

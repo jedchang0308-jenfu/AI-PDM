@@ -4,6 +4,7 @@ import { uploadAssemblyPackage } from "./assembly-package-upload-client";
 describe("one file selection uploads and finalizes a package",()=>{
   it("resumes at the confirmed offset after a lost chunk reply and reads back an accepted finalize",async()=>{
     const file=new File(["012345678"],"assembly.zip");
+    const editHeaders = { "x-pdm-edit-token": "example-edit-token", "x-pdm-edit-generation": "3" };
     const bytes:number[]=[];
     const calls:string[]=[];
     let accepted=false,first=true;
@@ -11,6 +12,10 @@ describe("one file selection uploads and finalizes a package",()=>{
       const url=String(input);
       const method=init?.method??"GET";
       calls.push(method+" "+url);
+      if (method !== "GET") {
+        const headers = new Headers(init?.headers);
+        for (const [key, value] of Object.entries(editHeaders)) expect(headers.get(key)).toBe(value);
+      }
       const summary=()=>Response.json({data:{packageId:"package-1",fileName:file.name,
         nextOffset:bytes.length,chunkBytes:4,status:accepted?"queued":"uploading"}});
       if (url==="/packages" && method==="POST") return summary();
@@ -25,10 +30,20 @@ describe("one file selection uploads and finalizes a package",()=>{
       if(url.endsWith("/finalize")){accepted=true;throw new TypeError("connection closed after accept");}
       throw new Error("unexpected call");
     };
-    expect(await uploadAssemblyPackage("/packages",file,null,{fetcher})).toBe("package-1");
+    expect(await uploadAssemblyPackage("/packages",file,null,{fetcher,editHeaders})).toBe("package-1");
     expect(Buffer.from(bytes).toString()).toBe("012345678");
     expect(calls.filter(c=>c==="POST /packages")).toHaveLength(1);
     expect(calls.filter(c=>c.endsWith("/finalize"))).toHaveLength(1);
+  });
+  it("stops at the first chunk when another editor takes over",async()=>{
+    const methods:string[]=[];
+    const fetcher:typeof fetch=async(_url,init)=>{
+      methods.push(init?.method ?? "GET");
+      return methods.length===1 ? Response.json({data:{packageId:"one",nextOffset:0,chunkBytes:4,status:"uploading"}}) :
+        Response.json({error:{code:"WORKBENCH_EDIT_LOCK_REQUIRED",message:"lock expired"}},{status:409});
+    };
+    await expect(uploadAssemblyPackage("/packages",new File(["part"],"a.zip"),null,{fetcher})).rejects.toMatchObject({status:409});
+    expect(methods).toEqual(["POST","PUT"]);
   });
   it("stops immediately on revoked access",async()=>{
     let calls=0;

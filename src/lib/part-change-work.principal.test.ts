@@ -67,13 +67,15 @@ vi.mock("@/lib/pdm-review-package", async (importOriginal) => ({
   reviewPackageV2WriteEnabled: () => false
 }));
 
+import { createHash } from "node:crypto";
 import { PartChangeWorkService } from "@/lib/part-change-work";
 
 const tx = { kind: "postgres", transactionScope: "postgres",
   execute: vi.fn(), queryOne: vi.fn(), query: vi.fn() } as unknown as AsyncDatabaseClient;
 const verified = { profile: { pdmUserId: "profile-one", companyId: "company-jenfu" },
-  session: { principalId: "principal-one", assuranceLevel: "aal1" } } as VerifiedPrincipalRequest;
-const context = { idempotencyKey: "decision-one", contractToken: "contract-one",
+  session: { sessionId: "part-session", principalId: "principal-one", assuranceLevel: "aal1" } } as VerifiedPrincipalRequest;
+const partProof = { token: "p".repeat(32), generation: 7 };
+const context = { proof: partProof, idempotencyKey: "decision-one", contractToken: "contract-one",
   expectedRowVersion: 3 };
 const payload = {
   partName: "Updated part", itemKind: "manufactured", customSpecification: null,
@@ -83,7 +85,11 @@ const payload = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(tx.queryOne).mockImplementation(async sql => sql.includes("RETURNING id") ? { id: "part-work-state" } : null);
+  vi.mocked(tx.queryOne).mockImplementation(async sql => sql.includes("workbench_edit_leases") ? {
+    holder_user_id: "profile-one", session_hash: createHash("sha256").update("part-session").digest("hex"),
+    token_hash: createHash("sha256").update(partProof.token).digest("hex"), generation: 7, active: true,
+    expires_at: "2099-01-01T00:00:00Z"
+  } : sql.includes("RETURNING id") ? { id: "part-work-state" } : null);
   mocks.resolveReviewResources.mockImplementation(async (_tx, input) => [input.entityType]);
   mocks.evaluate.mockResolvedValue([{ allowed: true }]);
   mocks.verifyContract.mockResolvedValue(undefined);
@@ -155,7 +161,22 @@ describe("principal part-review decision", () => {
     expect(mocks.returnForCorrection).not.toHaveBeenCalled();
   });
 
-  it("rejects a legacy review package under a principal session", async () => {
+  it("returns only an assigned hash-bound v1 part work", async () => {
+    const { dev087RequestHash } = await import("@/lib/pdm-canonical-command");
+    const snapshotPayload = { partName: "original" };
+    mocks.getReview.mockResolvedValueOnce({ id: "review-one", companyId: "company-jenfu", entityType: "part",
+      canonicalEntityId: "part-one", reviewerUserId: "profile-one", requestStatus: "pending", requestKind: "part_change",
+      workId: "work-one", rowVersion: 3, snapshotPayload, snapshotHash: dev087RequestHash(snapshotPayload) });
+    mocks.parsePackage.mockReturnValueOnce({ kind: "legacy", value: snapshotPayload });
+    mocks.evaluate.mockImplementation(async (_tx, _actor, checks) => checks.map((check: object) =>
+      ({ ...check, allowed: true, principalId: "principal-one" })));
+    vi.mocked(tx.query).mockResolvedValueOnce([{ code: "A0001-P01", revision_id: null }]);
+    await new PartChangeWorkService(tx).decidePrincipal("review-one", "return_for_correction", verified, context);
+    expect(mocks.returnForCorrection).toHaveBeenCalledOnce();
+    expect(mocks.formalize).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid legacy review package under a principal session", async () => {
     mocks.parsePackage.mockReturnValueOnce({ kind: "legacy", value: {} });
     await expect(new PartChangeWorkService(tx)
       .decidePrincipal("review-one", "return_for_correction", verified, context))
@@ -201,6 +222,19 @@ describe("principal part-review submission", () => {
         snapshotHash: "a".repeat(64) }));
   });
 
+  it("allows the next editor to submit a part with their native submit grant and current lease", async () => {
+    mocks.evaluate.mockResolvedValueOnce([{ allowed: true, roleCode: "rd" }]);
+    mocks.getWork.mockResolvedValueOnce({ ...(await mocks.getWork()), owner_user_id: "previous-editor" });
+    await expect(new PartChangeWorkService(tx).submitPrincipal("work-one", verified, context))
+      .resolves.toMatchObject({ requestId: "review-created" });
+  });
+
+  it.each([null, { ...partProof, generation: 6 }])("refuses part submission after the page loses the lease", async invalid => {
+    await expect(new PartChangeWorkService(tx).submitPrincipal("work-one", verified, { ...context, proof: invalid }))
+      .rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED", status: 409 });
+    expect(mocks.createReview).not.toHaveBeenCalled();
+  });
+
   it("rejects a different owner inside the command before reviewer selection", async () => {
     mocks.getWork.mockResolvedValueOnce({
       owner_user_id: "other-profile", row_version: 3
@@ -236,7 +270,34 @@ describe("principal part-work commands", () => {
       expect.objectContaining({ ownerUserId: "profile-one", companyId: "company-jenfu" }));
   });
 
-  it("requires current owner for updates and cancels inside the transaction", async () => {
+  it("checks the page lease and its generation for part updates", async () => {
+    const hash = (value:string) => createHash("sha256").update(value).digest("hex");
+    const proof = {token:"p".repeat(32),generation:7};
+    vi.mocked(tx.queryOne).mockImplementation(async sql => sql.includes("workbench_edit_leases") ? {
+      active:true,holder_user_id:"profile-one",session_hash:hash("part-session"),token_hash:hash(proof.token),generation:7
+    } : null);
+    const service = new PartChangeWorkService(tx);
+    for (const invalid of [null, {...proof,generation:6}]) {
+      await expect(service.updatePrincipal("work-one", payload, verified, {...context, proof:invalid}))
+        .rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED",status:409});
+    }
+    expect(mocks.updateWork).not.toHaveBeenCalled();
+    mocks.getWork.mockResolvedValueOnce({ owner_user_id: "first-editor" });
+    mocks.evaluate.mockResolvedValueOnce([{ allowed:true, roleCode:"rd" }]);
+    await service.updatePrincipal("work-one", payload, verified, {...context,proof});
+    expect(mocks.updateWork).toHaveBeenCalledOnce();
+  });
+  it("requires the current editor to discard part changes", async () => {
+    const service = new PartChangeWorkService(tx);
+    await expect(service.cancelPrincipal("work-one", verified, {...context,proof:{...partProof,generation:6}}))
+      .rejects.toMatchObject({ code:"WORKBENCH_EDIT_LOCK_REQUIRED" });
+    expect(mocks.cancelWork).not.toHaveBeenCalled();
+    await expect(service.cancelPrincipal("work-one", verified, context)).resolves.toMatchObject({cancelled:true});
+    expect(tx.execute).toHaveBeenCalledWith(expect.stringContaining("SET expires_at=clock_timestamp()"),
+      expect.objectContaining({generation:partProof.generation}));
+  });
+
+  it("rejects non-owner writes without the corresponding handoff permission", async () => {
     mocks.getWork.mockResolvedValueOnce({ owner_user_id: "other-profile" });
     await expect(new PartChangeWorkService(tx)
       .updatePrincipal("work-one", payload, verified, context))

@@ -1,0 +1,24 @@
+.batch { background:white; border:1px solid #d6e0ea; border-radius:10px; display:flex; flex-direction:column; height:calc(100dvh - 84px); min-height:300px; font-size:14px }
+.bar { display:flex; flex-wrap:wrap; gap:6px; padding:10px; align-items:center }
+.bar button, .scroll button { border:1px solid transparent; border-radius:6px; padding:6px 9px; cursor:pointer; font:inherit }
+.bar button:not(:global(.primary-button)) { background:white; color:#42546c; border-color:#d6e0ea }
+.bar button[aria-pressed=true] { background:#e3f5f2; color:#08655c; border-color:#0f766e }
+.bar button:last-child { margin-left:auto }
+.batch button:disabled { opacity:.55; cursor:default }
+.scroll { overflow:auto; flex:1; border-block:1px solid #d6e0ea }
+.scroll table { width:100%; border-collapse:collapse; min-width:660px }
+.scroll th { position:sticky; top:0; background:#f6f8fc; color:#52657c }
+.scroll th, .scroll td { padding:9px; text-align:left; border-bottom:1px solid #e6ebf1 }
+.scroll td:nth-child(3) { max-width:200px; overflow-wrap:anywhere }
+.scroll td:last-child { width:38%; overflow-wrap:anywhere }
+.scroll button { color:inherit; background:none; padding:0; text-align:left; text-decoration:underline; text-underline-offset:3px }
+.scroll tr:has(input:checked) { background:#eff9f7 }
+.batch input { accent-color:#0f766e }
+.scroll tr:is([data-state=ready],[data-state=sent]) td:last-child { color:#087355 }
+.scroll tr:is([data-state=blocked],[data-state=failed]) td:last-child, .batch [role=alert] { color:#ae352b }
+.scroll tr:is([data-state=warning],[data-state=unknown]) td:last-child { color:#994a05 }
+.scroll tr:is([data-state=skip],[data-state=pending]) { color:#63748b }
+.batch dialog { margin:auto; border:0; border-radius:12px; padding:20px; width:min(460px,95vw); max-height:80dvh; color:inherit }
+.batch dialog::backdrop { background:#13284050 }
+.batch dialog .bar { padding:0 }
+.batch summary { cursor:pointer; color:#0f766e }

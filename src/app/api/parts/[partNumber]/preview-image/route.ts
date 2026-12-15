@@ -1,6 +1,7 @@
 import { principalSessionTokenFromRequest, principalRequestFailure } from "@/lib/jenfu-principal-http";
 import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
 import { withPrincipalDev087Route } from "@/lib/pdm-principal-dev087-route";
+import { partAttachmentEdit } from "@/lib/workbench-edit-contract";
 import { changePartPreview } from "@/lib/part-preview-change";
 import { isPartWorkbenchPreviewGalleryV1Enabled } from "@/lib/number-state-flow-feature";
 import { PART_PREVIEW_IMAGE_MAX_BYTES, PartPreviewImageValidationError } from "@/lib/part-preview-image";
@@ -25,7 +26,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ par
       const data = await changePartPreview(tx, verified, {
         partNumber: decodeURIComponent(partNumber), expectedRowVersion: form.has("expectedRowVersion") ? Number(form.get("expectedRowVersion")) : NaN,
         expectedWorkVersion: form.has("expectedWorkVersion") ? Number(form.get("expectedWorkVersion")) : null,
-        idempotencyKey: request.headers.get("idempotency-key") ?? "", file
+        edit: partAttachmentEdit(request), idempotencyKey: request.headers.get("idempotency-key") ?? "", file
       });
       return Response.json({ data }, { headers: { "cache-control": "private, no-store" } });
     } catch (error) {

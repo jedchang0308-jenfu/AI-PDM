@@ -91,7 +91,8 @@ export class PdmCanonicalWorkbenchService {
     });
     const response: CanonicalWorkbenchListDto = {
       data: {
-        groups: result.groups.map((group) => ({ groupKey: group.groupKey, rows: sortCanonicalGroupRows(group.rows).flatMap((row) => projectCanonicalWorkbenchRows(row, actor)) })),
+        groups: result.groups.map((group) => ({ groupKey: group.groupKey, rows: sortCanonicalGroupRows(group.rows).flatMap((row) => projectCanonicalWorkbenchRows(row, actor))
+          .filter(row => entityType !== "drawing" || query.layers.includes(row.layer)) })).filter(group => group.rows.length),
         nextCursor: result.nextCursor,
         previousCursor: result.previousCursor,
         totalGroups: result.totalGroups,
@@ -573,7 +574,7 @@ export class PdmCanonicalWorkbenchService {
           )
         )
       ORDER BY COALESCE(revision.controlled_at, revision.released_at, revision.updated_at) DESC, revision.id DESC`, { companyId, drawingId });
-    return rows.map((row) => ({ id: String(row.id), drawingId: String(row.drawing_id), revision: textValue(row.revision), layerLabel: row.layer === "production" ? "量產版" : "研發版" }));
+    return rows.map((row) => ({ id: String(row.id), drawingId: String(row.drawing_id), revision: textValue(row.revision), layerLabel: row.layer === "production" ? "正式版" : "研發版" }));
   }
 
 }

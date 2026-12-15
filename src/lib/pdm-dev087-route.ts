@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { workbenchEditProof } from "@/lib/workbench-edit-contract";
 import { NextResponse } from "next/server";
 import { JenfuEntitlementRepositoryError } from "@/lib/repositories/jenfu-entitlement-repository";
 import { getAuthMode, getJenfuPlatformAuthMode } from "@/lib/auth-config";
@@ -107,6 +108,7 @@ export function dev087CommandContext(request: Request) {
   if (!Number.isFinite(expectedRowVersion) || expectedRowVersion < 1) throw new Error("DEV087_IF_MATCH_REQUIRED");
   return {
     idempotencyKey: request.headers.get("idempotency-key")?.trim() ?? "",
+    proof: workbenchEditProof(request),
     contractToken: request.headers.get("x-pdm-workbench-contract")?.trim() ?? "",
     expectedRowVersion,
     correlationId: request.headers.get("x-correlation-id")?.trim() || undefined

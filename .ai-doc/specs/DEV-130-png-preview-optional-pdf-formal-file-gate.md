@@ -69,6 +69,8 @@ Related authority:
 
 ### 4.2 Server authority
 
+**2026-12-15 補充，待實作**　[DEV-135-01](DEV-135-pdm-lifecycle-simplification.md#dev-135-01) 定義進版、檢查、送審及核准共用的本版有效檔案範圍。Q9 帶入只建立本版綁定，前版僅供追溯，核准沿用最後送審內容。組立包來源隨版固定。原檔案門檻、警示、來源權限與歷史驗收保留。
+
 - 檔案缺漏由單一 server readiness policy 計算，client 只投影結果。
 - 研發版送審沿用 `DRAWING_2D_REQUIRED`、`DRAWING_3D_REQUIRED` 及 primary／extension 檢查；不得因缺 PDF／DWG 產生 warning、blocker 或待辦。
 - 執行「送出正式版」時，除上述檢查外新增穩定 blocker：

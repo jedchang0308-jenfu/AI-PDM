@@ -282,7 +282,25 @@ describe("principal DEV-087 review detail", () => {
     expect(mocks.legacyActor).not.toHaveBeenCalled();
   });
 
-  it("rejects an old review snapshot without issuing a new principal contract", async () => {
+  it("shows only identification and return for a verified assigned v1 request", async () => {
+    const snapshotPayload = { partName: "private-test" };
+    mocks.getReview.mockResolvedValueOnce({ id: "review-one", companyId: "company-jenfu", entityType: "part",
+      canonicalEntityId: "part-one", reviewerUserId: "profile-one", requestStatus: "pending", requestKind: "part_change",
+      workId: "work-one", rowVersion: 3, snapshotPayload, snapshotHash: dev087RequestHash(snapshotPayload) });
+    mocks.parsePackage.mockReturnValueOnce({ kind: "legacy", value: snapshotPayload });
+    mocks.evaluate.mockImplementation(async (_tx, _actor, checks) => checks.map((check: object) =>
+      ({ ...check, allowed: true, principalId: "principal-one" })));
+    tx.query.mockResolvedValueOnce([{ code: "A0001-P01", revision_id: null }]);
+    const response = await GET(request(), params);
+    expect(response.status).toBe(200);
+    const {data} = await response.json();
+    expect(data.actions).toEqual([{ key: "return_for_correction", label: "退回修改" }]);
+    expect(data.code).toBe("A0001-P01");
+    expect(JSON.stringify(data)).not.toContain("private-test");
+    expect(mocks.readPrimary).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid old review snapshot without issuing a new principal contract", async () => {
     mocks.parsePackage.mockReturnValueOnce({ kind: "legacy", value: {} });
     expect((await GET(request(), params)).status).toBe(409);
     expect(mocks.verifyPackage).not.toHaveBeenCalled();

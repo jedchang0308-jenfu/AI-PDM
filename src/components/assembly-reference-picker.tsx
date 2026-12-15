@@ -8,8 +8,8 @@ import { LoadingIndicator } from "./loading-indicator";
 const stateLabel = (value: string) => ({ preparing: "研發草稿", correction_required: "待修正", in_review: "審核中",
   rd_controlled: "研發核准版", released: "正式核准版", superseded: "歷史版" }[value] ?? value);
 
-export function AssemblyReferencePicker({ url, configuration, rowKey, reference, selectionVersion, draftVersion, onAdopted }: {
-  url: string; configuration: string; rowKey: string; reference: string; selectionVersion: number; draftVersion: number;
+export function AssemblyReferencePicker({ url, editHeaders, configuration, rowKey, reference, selectionVersion, draftVersion, onAdopted }: {
+  editHeaders?:()=>Record<string,string>; url: string; configuration: string; rowKey: string; reference: string; selectionVersion: number; draftVersion: number;
   onAdopted: (packageId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -42,7 +42,7 @@ export function AssemblyReferencePicker({ url, configuration, rowKey, reference,
     setBusy(true); setError("");
     try {
       const result = await assemblyRequest<{ data: { packageId: string } }>(url, { method: "PATCH",
-        headers: { "content-type": "application/json", "idempotency-key": operation.current!.key }, body: signature });
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": operation.current!.key }, body: signature });
       onAdopted(result.data.packageId);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "採用失敗"); setBusy(false); }
   }

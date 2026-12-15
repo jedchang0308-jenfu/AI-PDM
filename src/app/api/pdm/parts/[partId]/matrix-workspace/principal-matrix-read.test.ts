@@ -51,6 +51,16 @@ it("reads the company-scoped matrix under a verified principal and published cap
   expect(mocks.legacyActor).not.toHaveBeenCalled();
 });
 
+it("projects takeover only from the allowed part update decision", async () => {
+  mocks.evaluate.mockImplementationOnce(async (_tx, _verified, actions) => actions.map((action: {permissionCode:string,resourceGroup:string}) => {
+    expect(action.resourceGroup).toBe("part");
+    return {permissionCode:action.permissionCode,principalId:"principal-one",roleCode:"rd",allowed:true};
+  }));
+  const response = await GET(new Request("https://ai-pdm.test/api/pdm/parts/part-one/matrix-workspace?workId=work-one"), {params:Promise.resolve({partId:"part-one"})});
+  expect(response.status).toBe(200);
+  expect(mocks.matrix).toHaveBeenCalledWith(expect.objectContaining({actor:expect.objectContaining({canEditNonOwned:true})}));
+});
+
 it("rejects missing Principal session before matrix or old actor access", async () => {
   mocks.token.mockReturnValue(null);
   const request = new Request("https://ai-pdm.test/api/pdm/parts/part-one/matrix-workspace?workId=work-one");

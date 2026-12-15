@@ -34,6 +34,7 @@ import type {
 } from "@/lib/pdm-canonical-workbench-contract";
 
 // Keep detail/PDF/relation code out of the initial list bundle.
+const DrawingBatch = dynamic(() => import("./drawing-batch").then(module => module.DrawingBatch));
 const Drawer = dynamic(() => import("./canonical-workbench-drawer").then(module => module.CanonicalWorkbenchDrawer), {
   loading: () => <div className="canonical-list-meta"><LoadingIndicator>正在開啟明細…</LoadingIndicator></div>
 });
@@ -62,7 +63,7 @@ const DOMAIN_CONFIG: Record<"drawing" | "part", DomainConfig> = {
     searchPlaceholder: "搜尋圖號、品名或料號",
     layerFilterLabel: "版本",
     layerHeader: "版本",
-    layerOptions: [{ value: "production", label: "量產版" }, { value: "rd", label: "研發版" }]
+    layerOptions: [{ value: "production", label: "正式版" }, { value: "rd", label: "研發版" }]
   },
   part: {
     entityType: "part",
@@ -122,6 +123,7 @@ type RevisionTargetResponse = {
 type LayerSelection = PdmWorkbenchFilterSelection<CanonicalLayer>;
 type HandlingSelection = PdmWorkbenchFilterSelection<CanonicalHandling>;
 type PurposeSelection = PdmWorkbenchFilterSelection<ActiveDrawingPurposeCode>;
+type DrawingFileTypeSelection = PdmWorkbenchFilterSelection<"part" | "assembly">;
 type ItemKindSelection = PdmWorkbenchFilterSelection<CanonicalNumberingItemKind>;
 type SeriesSelection = PdmWorkbenchFilterSelection<string>;
 type SeriesFilterOption = { value: string; label: string };
@@ -157,9 +159,9 @@ function obsoleteRequestErrorMessage(body: unknown, entityType: "drawing" | "par
   return message;
 }
 
-function replaceLocation(patch: { query?: string; layer?: LayerSelection; handling?: HandlingSelection; purposeFilter?: PurposeSelection; itemKindFilter?: ItemKindSelection; seriesFilter?: SeriesSelection; materialFilter?: string; colorFilter?: string; sortBy?: CanonicalWorkbenchSortField; sort?: "asc" | "desc"; detail?: string | null; historyRevision?: string | null; layout?: CanonicalWorkbenchLayout | null; cursor?: string | null; direction?: "after" | "before"; pageIndex?: number; historyMode?: "replace" | "push" }) {
+function replaceLocation(patch: { query?: string; layer?: LayerSelection; handling?: HandlingSelection; purposeFilter?: PurposeSelection; drawingFileTypeFilter?: DrawingFileTypeSelection; itemKindFilter?: ItemKindSelection; seriesFilter?: SeriesSelection; materialFilter?: string; colorFilter?: string; sortBy?: CanonicalWorkbenchSortField; sort?: "asc" | "desc"; detail?: string | null; historyRevision?: string | null; layout?: CanonicalWorkbenchLayout | null; cursor?: string | null; direction?: "after" | "before"; pageIndex?: number; historyMode?: "replace" | "push" }) {
   const url = new URL(window.location.href);
-  const queryChanged = patch.query !== undefined || patch.layer !== undefined || patch.handling !== undefined || patch.purposeFilter !== undefined || patch.itemKindFilter !== undefined || patch.seriesFilter !== undefined || patch.materialFilter !== undefined || patch.colorFilter !== undefined || patch.sortBy !== undefined || patch.sort !== undefined;
+  const queryChanged = patch.query !== undefined || patch.layer !== undefined || patch.handling !== undefined || patch.purposeFilter !== undefined || patch.drawingFileTypeFilter !== undefined || patch.itemKindFilter !== undefined || patch.seriesFilter !== undefined || patch.materialFilter !== undefined || patch.colorFilter !== undefined || patch.sortBy !== undefined || patch.sort !== undefined;
   if (queryChanged && patch.cursor === undefined) { url.searchParams.delete("cursor"); url.searchParams.delete("direction"); url.searchParams.delete("page"); }
   if (patch.query !== undefined) {
     if (patch.query.trim()) url.searchParams.set("query", patch.query.trim());
@@ -168,6 +170,7 @@ function replaceLocation(patch: { query?: string; layer?: LayerSelection; handli
   if (patch.layer !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "layer", patch.layer);
   if (patch.handling !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "handling", patch.handling);
   if (patch.purposeFilter !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "purpose", patch.purposeFilter, { allowedValues: ACTIVE_DRAWING_PURPOSE_CODES });
+  if (patch.drawingFileTypeFilter !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "drawingFileType", patch.drawingFileTypeFilter, { allowedValues: ["part", "assembly"] });
   if (patch.itemKindFilter !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "itemKind", patch.itemKindFilter, { allowedValues: CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((option) => option.value) });
   if (patch.seriesFilter !== undefined) serializePdmWorkbenchFilterSelection(url.searchParams, "series", patch.seriesFilter);
   const csvPatches: Array<[string, string | undefined]> = [["material", patch.materialFilter], ["color", patch.colorFilter]];
@@ -252,6 +255,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const [layer, setLayer] = useState<LayerSelection>({ mode: "all" });
   const [handling, setHandling] = useState<HandlingSelection>({ mode: "all" });
   const [purposeFilter, setPurposeFilter] = useState<PurposeSelection>({ mode: "all" });
+  const [drawingFileTypeFilter, setDrawingFileTypeFilter] = useState<DrawingFileTypeSelection>({ mode: "all" });
   const [itemKindFilter, setItemKindFilter] = useState<ItemKindSelection>({ mode: "all" });
   const [seriesFilter, setSeriesFilter] = useState<SeriesSelection>({ mode: "all" });
   const [seriesOptions, setSeriesOptions] = useState<SeriesFilterOption[]>([]);
@@ -300,6 +304,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   const [previewByRowKey, setPreviewByRowKey] = useState<Record<string, CanonicalPreviewProjection | null>>({});
   const [previewCapability, setPreviewCapability] = useState(false);
   const { allowsAction, workbenchCache } = usePdmPermissions();
+  const [batch, setBatch] = useState(false);
+  const canBatch = entityType === "drawing" && allowsAction("numbering.candidate.review.submit");
   const canManageAttachments = entityType === "part" && allowsAction("numbering.attachments.manage");
   const [previewPollingStopped, setPreviewPollingStopped] = useState(false);
   const [previewPollGeneration, setPreviewPollGeneration] = useState(0);
@@ -324,6 +330,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   }, []);
 
   const restoreLocationState = useCallback(() => {
+    setBatch(new URLSearchParams(window.location.search).get("batch") === "1");
     if (filterTimerRef.current !== null) window.clearTimeout(filterTimerRef.current);
     filterTimerRef.current = null;
     filtersDirtyRef.current = false;
@@ -334,6 +341,9 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     setHandling(parsePdmWorkbenchFilterSelectionForBrowser(url.searchParams, "handling", { allowedValues: HANDLING_OPTIONS.map((option) => option.value) }));
     setPurposeFilter(entityType === "drawing"
       ? parsePdmWorkbenchFilterSelectionForBrowser(url.searchParams, "purpose", { allowedValues: ACTIVE_DRAWING_PURPOSE_CODES })
+      : { mode: "all" });
+    setDrawingFileTypeFilter(entityType === "drawing"
+      ? parsePdmWorkbenchFilterSelectionForBrowser(url.searchParams, "drawingFileType", { allowedValues: ["part", "assembly"] })
       : { mode: "all" });
     setItemKindFilter(entityType === "part"
       ? parsePdmWorkbenchFilterSelectionForBrowser(url.searchParams, "itemKind", { allowedValues: CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((option) => option.value) })
@@ -395,6 +405,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   }, [workbenchCache, seriesRequested]);
 
   useEffect(() => workbenchCache.subscribe(() => {
+    setBatch(false);
     // A denial/account change must also remove any restored display data.
     detailRequestRef.current++;
     detailAbortRef.current?.abort();
@@ -490,6 +501,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     serializePdmWorkbenchFilterSelection(params, "layer", layer);
     serializePdmWorkbenchFilterSelection(params, "handling", handling);
     if (entityType === "drawing") serializePdmWorkbenchFilterSelection(params, "purpose", purposeFilter, { allowedValues: ACTIVE_DRAWING_PURPOSE_CODES });
+    if (entityType === "drawing") serializePdmWorkbenchFilterSelection(params, "drawingFileType", drawingFileTypeFilter, { allowedValues: ["part", "assembly"] });
     if (entityType === "part") serializePdmWorkbenchFilterSelection(params, "itemKind", itemKindFilter, { allowedValues: CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((option) => option.value) });
     serializePdmWorkbenchFilterSelection(params, "series", seriesFilter);
     if (entityType === "part") {
@@ -499,7 +511,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     if (sortBy === "name") params.set("sortBy", "name");
     params.set("sort", sort);
     return `${config.listEndpoint}${params.size ? `?${params}` : ""}`;
-  }, [colorFilter, config.listEndpoint, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
+  }, [colorFilter, config.listEndpoint, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
   const seriesFilterOptions = useMemo(() => {
     const selectedValues = seriesFilter.mode === "some" ? seriesFilter.values : [];
     return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...selectedValues] });
@@ -607,10 +619,10 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
 
   const syncFilterLocation = useCallback(() => {
     if (!filtersDirtyRef.current) return;
-    replaceLocation({ query, layer, handling, purposeFilter: entityType === "drawing" ? purposeFilter : undefined, itemKindFilter: entityType === "part" ? itemKindFilter : undefined, seriesFilter, materialFilter, colorFilter, sortBy, sort, pageIndex: 0 });
+    replaceLocation({ query, layer, handling, purposeFilter: entityType === "drawing" ? purposeFilter : undefined, drawingFileTypeFilter: entityType === "drawing" ? drawingFileTypeFilter : undefined, itemKindFilter: entityType === "part" ? itemKindFilter : undefined, seriesFilter, materialFilter, colorFilter, sortBy, sort, pageIndex: 0 });
     filtersDirtyRef.current = false;
     setPageIndex(0);
-  }, [colorFilter, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
+  }, [colorFilter, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
 
   useEffect(() => {
     // Only typing needs debouncing; initial entry, back/forward and applied filters do not.
@@ -632,7 +644,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       window.clearTimeout(timer);
       if (filterTimerRef.current === timer) filterTimerRef.current = null;
     };
-  }, [colorFilter, entityType, handling, itemKindFilter, layer, load, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy, syncFilterLocation]);
+  }, [colorFilter, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, load, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy, syncFilterLocation]);
 
   const previewPollState = useMemo<"pending" | "delayed" | null>(() => {
     let hasPending = false;
@@ -903,7 +915,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     const idempotencyKey = options?.idempotencyKey ?? crypto.randomUUID();
     const request = async () => {
       const response = await fetch(href, {
-        method: "POST", headers: { "content-type": "application/json", "if-match": `\"${row.rowVersion}\"`, "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": contractToken }, body: JSON.stringify(body)
+        method: "POST", headers: { "content-type": "application/json", "if-match": `\"${row.rowVersion}\"`, "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": contractToken,
+          ...(options?.discardConfirmed ? { "x-pdm-cancel-source": "saved-work" } : {}) }, body: JSON.stringify(body)
       });
       return { response, result: await readJson(response) };
     };
@@ -1046,15 +1059,28 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     window.history.replaceState({}, "", `${url.pathname}${url.search}`); setRetiredQuery(false);
   }, []);
 
+  function toggleBatch(open: boolean) {
+    const url = new URL(window.location.href);
+    if (open) url.searchParams.set("batch", "1");
+    else url.searchParams.delete("batch");
+    window.history.replaceState({}, "", url.pathname + url.search);
+    setBatch(open);
+    if (!open) void load(url.searchParams.get("cursor"), url.searchParams.get("direction") === "before" ? "before" : "after");
+  }
+  if (batch && canBatch) return <div className="canonical-workbench">
+    <header className="canonical-workbench-header"><h1>圖號工作台</h1></header>
+    <DrawingBatch key={listUrl} listUrl={listUrl} exit={() => toggleBatch(false)} />
+  </div>;
   return <div className="canonical-workbench">
     <header className="canonical-workbench-header"><h1>{config.title}</h1><div className="canonical-workbench-header-actions"><CanonicalNumberingCreateAction surface={entityType} /></div></header>
     <section className="canonical-toolbar" aria-label="清單篩選">
       <label className="canonical-search" htmlFor={searchId}><span>搜尋</span><input id={searchId} value={query} onChange={(event) => changeFilter(query, event.target.value, () => setQuery(event.target.value), true)} placeholder={config.searchPlaceholder} /></label>
       <PdmWorkbenchMultiSelectFilter label={config.layerFilterLabel} value={layer} options={config.layerOptions} onApply={(value) => changeFilter(layer, value, () => setLayer(value))} />
-      <PdmWorkbenchMultiSelectFilter label="處理" value={handling} options={HANDLING_OPTIONS} onApply={(value) => changeFilter(handling, value, () => setHandling(value))} />
+      <PdmWorkbenchMultiSelectFilter label="後續處理" value={handling} options={HANDLING_OPTIONS} onApply={(value) => changeFilter(handling, value, () => setHandling(value))} />
       {entityType === "drawing" ? <PdmWorkbenchMultiSelectFilter label="用途" value={purposeFilter} options={DRAWING_PURPOSE_OPTIONS} onApply={(value) => changeFilter(purposeFilter, value, () => setPurposeFilter(value))} /> : null}
+      {entityType === "drawing" ? <PdmWorkbenchMultiSelectFilter label="圖檔類型" value={drawingFileTypeFilter} options={[{ value: "part", label: "零件檔" }, { value: "assembly", label: "組立檔" }]} onApply={(value) => changeFilter(drawingFileTypeFilter, value, () => setDrawingFileTypeFilter(value))} /> : null}
       {entityType === "part" ? <PdmWorkbenchMultiSelectFilter label="料件類型" value={itemKindFilter} options={CANONICAL_NUMBERING_ITEM_KIND_OPTIONS} onApply={(value) => changeFilter(itemKindFilter, value, () => setItemKindFilter(value))} /> : null}
-      <PdmWorkbenchMultiSelectFilter label="系列" value={seriesFilter} options={seriesFilterOptions} searchable onOpen={() => setSeriesRequested(true)} loading={seriesOptionsLoading} onApply={(value) => changeFilter(seriesFilter, value, () => setSeriesFilter(value))} />
+      <PdmWorkbenchMultiSelectFilter label="產品系列" value={seriesFilter} options={seriesFilterOptions} searchable onOpen={() => setSeriesRequested(true)} loading={seriesOptionsLoading} onApply={(value) => changeFilter(seriesFilter, value, () => setSeriesFilter(value))} />
       {entityType === "part" ? <label className="canonical-domain-filter"><span>材質</span><input value={materialFilter} onChange={(event) => changeFilter(materialFilter, event.target.value, () => setMaterialFilter(event.target.value), true)} placeholder="代碼或名稱" /></label> : null}
       {entityType === "part" ? <label className="canonical-domain-filter"><span>顏色</span><input value={colorFilter} onChange={(event) => changeFilter(colorFilter, event.target.value, () => setColorFilter(event.target.value), true)} placeholder="代碼或名稱" /></label> : null}
     </section>
@@ -1065,7 +1091,10 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         previewPollRef.current.starts = 0;
         setPreviewPollingStopped(false);
       }}>重試預覽</button></div> : null}
-      {previewCapability ? <div className="canonical-result-display-bar" data-canonical-result-display-bar><span className="canonical-result-display-label">顯示方式</span><PdmWorkbenchLayoutSwitch value={layout} onChange={changeLayout} disabled={busy} /></div> : null}
+      {previewCapability || canBatch ? <div className="canonical-result-display-bar" data-canonical-result-display-bar>
+        {canBatch && <button className="secondary-button" disabled={busy || loading || !!error} onClick={() => { syncFilterLocation(); toggleBatch(true); }}>批次送審</button>}
+        {previewCapability && <><span className="canonical-result-display-label">顯示方式</span><PdmWorkbenchLayoutSwitch value={layout} onChange={changeLayout} disabled={busy} /></>}
+      </div> : null}
       {previewCapability && layout === "preview" ? <CanonicalEntityPreviewGallery
         rows={flatRows}
         previewByRowKey={previewByRowKey}
@@ -1074,7 +1103,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         onSelect={(row) => setSelectedRowKey(row.rowKey)}
         onOpen={(row) => selectDetail(row.rowKey)}
         onCloseDetail={closeDetail}
-      /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr><th aria-sort={sortBy === "code" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="編號" direction={sort} active={sortBy === "code"} onToggle={() => { if (sortBy === "code") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "code", () => { setSortBy("code"); setSort("asc"); }) }} /></th><th aria-sort={sortBy === "name" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="品名" direction={sort} active={sortBy === "name"} onToggle={() => { if (sortBy === "name") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "name", () => { setSortBy("name"); setSort("asc"); }) }} /></th><th>版本</th><th>資料狀態</th><th>處理</th></tr></thead><tbody>
+      /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr><th aria-sort={sortBy === "code" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label={entityType === "drawing" ? "圖號" : "料號"} direction={sort} active={sortBy === "code"} onToggle={() => { if (sortBy === "code") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "code", () => { setSortBy("code"); setSort("asc"); }) }} /></th><th aria-sort={sortBy === "name" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="品名" direction={sort} active={sortBy === "name"} onToggle={() => { if (sortBy === "name") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "name", () => { setSortBy("name"); setSort("asc"); }) }} /></th><th>版本</th><th>資料狀態</th><th>後續處理</th></tr></thead><tbody>
          {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => selectDetail(row.rowKey)}>
            <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); selectDetail(row.rowKey); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
         </tr>))}
@@ -1118,7 +1147,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             <span className="canonical-revision-mode-fixed">系統建議</span>
           </div>
         </section>
-      </div> : null}{candidateRecovery ? <div className="canonical-revision-recovery" role="alert"><span>這個研發分支的量產基準已更新，不能沿用舊分支進版。</span><button type="button" className="secondary-button" disabled={busy} onClick={async () => { setCandidateError(""); setManualRule(null); setCandidates([]); setBusy(true); const response = await fetch(candidateRecovery.targetsHref, { cache: "no-store" }); const body = await readJson(response); setBusy(false); if (!response.ok) setCandidateError(errorMessage(body, "無法取得目前量產版")); else { const result = body as RevisionTargetResponse; setCandidateSourceRowKey(result.data.source.rowKey); setCandidateSourceRowVersion(result.data.source.rowVersion); setCandidates(result.data.candidates); setCandidateRecovery(result.data.recovery); setManualRule(result.data.manualRule); setCandidateKind(result.data.candidates.find((candidate) => candidate.kind === "rd" && candidate.enabled) ? "rd" : "production"); setContractToken(result.meta.contractToken); } }}>{candidateRecovery.label}</button></div> : null}{manualRule?.enabled ? <div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={busy || (candidateMode === "manual_minor" ? !manualMinor || Number(manualMinor) <= Number(manualRule.minExclusive) : !candidates.some((candidate) => candidate.kind === candidateKind && candidate.enabled && candidate.candidateToken))} onClick={() => void createRevision()}>{busy ? "建立中…" : "建立進版工作"}</button></div> : null}</section></div> : null}
+      </div> : null}{candidateRecovery ? <div className="canonical-revision-recovery" role="alert"><span>這個研發分支的量產基準已更新，不能沿用舊分支進版。</span><button type="button" className="secondary-button" disabled={busy} onClick={async () => { setCandidateError(""); setManualRule(null); setCandidates([]); setBusy(true); const response = await fetch(candidateRecovery.targetsHref, { cache: "no-store" }); const body = await readJson(response); setBusy(false); if (!response.ok) setCandidateError(errorMessage(body, "無法取得目前正式版")); else { const result = body as RevisionTargetResponse; setCandidateSourceRowKey(result.data.source.rowKey); setCandidateSourceRowVersion(result.data.source.rowVersion); setCandidates(result.data.candidates); setCandidateRecovery(result.data.recovery); setManualRule(result.data.manualRule); setCandidateKind(result.data.candidates.find((candidate) => candidate.kind === "rd" && candidate.enabled) ? "rd" : "production"); setContractToken(result.meta.contractToken); } }}>{candidateRecovery.label}</button></div> : null}{manualRule?.enabled ? <div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={busy || (candidateMode === "manual_minor" ? !manualMinor || Number(manualMinor) <= Number(manualRule.minExclusive) : !candidates.some((candidate) => candidate.kind === candidateKind && candidate.enabled && candidate.candidateToken))} onClick={() => void createRevision()}>{busy ? "建立中…" : "建立進版工作"}</button></div> : null}</section></div> : null}
     {obsoleteRow ? <div className="canonical-modal-backdrop"><section className="canonical-modal canonical-obsolete-modal" role="dialog" aria-modal="true" aria-labelledby="canonical-obsolete-title"><header><div><h2 id="canonical-obsolete-title">申請正式資料作廢</h2><p>{obsoleteRow.code} · {obsoleteRow.layerLabel}</p></div><button className="secondary-button" type="button" onClick={() => setObsoleteRow(null)} disabled={busy}>關閉</button></header>{obsoleteLoading ? <><p role="status">正在讀取最新影響範圍…</p>{obsoleteError ? <p className="canonical-error" role="alert">{obsoleteError}</p> : null}</> : obsoleteError && !obsoleteImpact ? <p className="canonical-error" role="alert">{obsoleteError}</p> : obsoleteImpact ? <><p>影響項目：{obsoleteImpact.dependencies.length} 筆。送出前會再次驗證範圍；若資料已變更，系統會載入新範圍並要求重新確認。</p>{obsoleteImpact.dependencies.length ? <ul className="canonical-record-list">{obsoleteImpact.dependencies.map((dependency) => <li className="canonical-record" key={`${dependency.kind}:${dependency.id}`}><span>{dependency.code}</span><small>受影響項目</small></li>)}</ul> : <p className="canonical-empty">目前沒有其他受影響項目</p>}<label className="canonical-obsolete-reason"><span>作廢原因</span><textarea value={obsoleteReason} onChange={(event) => setObsoleteReason(event.target.value)} placeholder="請說明正式資料為何需要作廢" rows={3} /></label>{obsoleteError ? <p className="canonical-error" role="alert">{obsoleteError}</p> : null}<div className="canonical-modal-actions"><button type="button" className="primary-button" disabled={!obsoleteReason.trim() || busy} onClick={() => void requestObsolete()}>{busy ? "送出中…" : "送出作廢申請"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => setObsoleteRow(null)}>取消</button></div></> : null}</section></div> : null}
   </div>;
 }

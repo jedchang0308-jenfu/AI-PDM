@@ -17,8 +17,8 @@ const ragData = readRequired("src/lib/pdm-policy-rag-data.ts");
 const checks = [
   {
     id: "POL-001",
-    name: "drawing revision uniqueness is documented",
-    passed: /同一圖號與版次不得重複送審/.test(policy)
+    name: "one active review allows corrected resubmission",
+    passed: [policy, ragData].every(text => ["缺 DWG 不影響研發送審","一次只審一案","原版次更正重送","沒有 BOM 也能送審","料號不編版號","正式版再補 PDF、DWG","CAD 差異可稍後核對"].every(rule => text.includes(rule)) && !/每筆送審至少需包含一個檔案|同一圖號與版次不得重複送審|同時最多 3 個未結束研發分支/.test(text))
   },
   {
     id: "POL-002",
@@ -87,7 +87,7 @@ const checks = [
     name: "generated RAG data is aligned with policy source",
     passed:
       ragData.includes("圖號規則") &&
-      ragData.includes("同一圖號與版次不得重複送審") &&
+      ragData.includes("參考料號不列入") &&
       ragData.includes("不同零件若在正式發行區使用相同檔名，禁止發布") &&
       ragData.includes("AI 助手只能協助查詢與說明") &&
       ragData.includes("提出建議版次") &&

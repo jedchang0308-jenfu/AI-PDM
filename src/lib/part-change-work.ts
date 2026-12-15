@@ -14,6 +14,7 @@ import { assertPdmEntityWriteAllowedAsync } from "@/lib/pdm-review-lock";
 import { beginDev087Approval, canAccessWorkReviewAssignment, dev087FaultHandling, recordDev087Fault, returnDev087WorkForCorrection, sharedWorkReviewWritesEnabled, type Dev087ReviewDecision } from "@/lib/pdm-work-review";
 import { PartChangeWorkAsyncRepository, validatePartChangePayload, type PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import { PdmWorkReviewAsyncRepository } from "@/lib/repositories/pdm-work-review-async-repository";
+import { legacyReturnTarget } from "@/lib/legacy-review-return";
 import { selectPrincipalReviewerInSnapshot } from "@/lib/repositories/pdm-principal-reviewer-selector";
 import { resolvePrincipalReviewResourceGroupsInSnapshot,
   requirePrincipalReviewResourceCapabilitiesInSnapshot, sharedWorkReviewAssignment } from "@/lib/pdm-principal-review-resource";
@@ -25,13 +26,18 @@ export type PartChangeActor = {
   id: string; companyId: string; canEditNonOwned: boolean;
   permissions: { create: boolean; update: boolean; submit: boolean; cancel: boolean; decide: boolean };
 };
-type CommandContext = { idempotencyKey: string; contractToken: string; expectedRowVersion: number; correlationId?: string };
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
+import type { PartWorkEdit, WorkbenchEditProof } from "@/lib/workbench-edit-contract";
+
+type CommandContext = { proof?: WorkbenchEditProof | null; idempotencyKey: string; contractToken: string; expectedRowVersion: number; correlationId?: string };
 
 function correlation(value?: string) { return value?.trim() || crypto.randomUUID(); }
 function assertAllowed(allowed: boolean) { if (!allowed) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403); }
 function assertEditor(actor: PartChangeActor, ownerId: string) {
   if (actor.id !== ownerId && !actor.canEditNonOwned) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
 }
+
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
 
 export class PartChangeWorkService {
   constructor(private readonly client: AsyncDatabaseClient = getAsyncDatabaseClient()) {}
@@ -49,7 +55,7 @@ export class PartChangeWorkService {
     if (!capability?.allowed) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
-    return { companyId: verified.profile.companyId, actorId: verified.profile.pdmUserId };
+    return { companyId: verified.profile.companyId, actorId: verified.profile.pdmUserId, canEditNonOwned: allowsPartWorkHandoff(capability) };
   }
 
   private async verify(actor: PartChangeActor, token: string) {
@@ -57,20 +63,26 @@ export class PartChangeWorkService {
   }
 
   /** Runs inside the authenticated attachment command and its receipt transaction. */
-  async changeReleasedPartAttachment(verified: VerifiedPrincipalRequest, kind: "delete" | "restore", partNumber: string, attachmentId: string, reason: string) {
-    const work = await this.prepareReleasedPartAttachmentWork(verified, partNumber, attachmentId);
+  async changeReleasedPartAttachment(verified: VerifiedPrincipalRequest, kind: "delete" | "restore", partNumber: string, attachmentId: string, reason: string, edit: PartWorkEdit | null = null) {
+    const work = await this.preparePartWorkForEdit(verified, partNumber, attachmentId, edit);
     if (!work) return null;
     return new PartChangeWorkAsyncRepository(this.client).stageAttachmentChange(this.client, { ...work, attachmentId, reason, kind });
   }
 
-  async prepareReleasedPartAttachmentWork(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId?: string) {
+  async preparePartWorkForEdit(verified: VerifiedPrincipalRequest, partNumber: string, attachmentId?: string, edit: PartWorkEdit | null = null) {
     const companyId = verified.profile.companyId;
     const part = await this.client.queryOne<{ id: string; record_status: string }>(
       "SELECT id, record_status FROM part_numbers WHERE company_id = :companyId AND part_number = :partNumber FOR UPDATE",
       { companyId, partNumber: partNumber.trim() });
     if (!part) throw new Error("MASTER_ATTACHMENT_ENTITY_NOT_FOUND");
-    if (!["Released", "Active"].includes(part.record_status)) return null;
-    const { actorId } = await this.requirePrincipalCapability(verified, "numbering.workspace.update");
+    // Unreleased parts use their direct-write workflow under any active work lock.
+    if (!["Released", "Active"].includes(part.record_status)) {
+      const work = await this.client.queryOne<{ id: string }>(
+        "SELECT id FROM part_change_works WHERE company_id = :companyId AND part_id = :partId FOR UPDATE", { companyId, partId: part.id });
+      if (work || edit) await this.checkPartEditor(verified, work?.id, edit);
+      return null;
+    }
+    const { actorId, canEditNonOwned } = await this.requirePrincipalCapability(verified, "numbering.workspace.update");
     await assertCanonicalWorkbenchAuthority(this.client);
     await assertPdmEntityWriteAllowedAsync(this.client, { companyId, targetIds: attachmentId ? [part.id, attachmentId] : [part.id],
       targetRefs: attachmentId ? [{ type: "part_number", id: part.id }, { type: "attachment", id: attachmentId }] : [{ type: "part_number", id: part.id }] });
@@ -78,6 +90,7 @@ export class PartChangeWorkService {
     const existing = await this.client.queryOne<{ id: string }>(
       "SELECT id FROM part_change_works WHERE company_id = :companyId AND part_id = :partId", { companyId, partId: part.id });
     let workId = existing?.id;
+    if (edit && edit.workId !== workId) throw new CanonicalWorkbenchError("WORKBENCH_EDIT_LOCK_REQUIRED", "料號工作已變更，請重新開啟。", 409);
     if (!workId) {
       await this.requirePrincipalCapability(verified, "numbering.workspace.create");
       const formal = await this.client.queryOne<{ row_version: number }>(
@@ -92,9 +105,24 @@ export class PartChangeWorkService {
          ON state.work_id = work.id AND state.company_id = work.company_id
        WHERE work.id = :workId AND work.part_id = :partId AND work.company_id = :companyId FOR UPDATE OF work, state`,
       { workId, partId: part.id, companyId });
-    if (!editable || editable.owner_user_id !== actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
+    if (!editable || (editable.owner_user_id !== actorId && !canEditNonOwned)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "沒有修改此料號工作的權限", 403);
     if (editable.handling !== "owner") throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "目前資料不可編輯", 409);
-    return { workId, actorId, companyId };
+    await this.checkPartEditor(verified, workId, edit);
+    return { workId, actorId, companyId, canEditNonOwned };
+  }
+
+  private async checkPartEditor(verified: VerifiedPrincipalRequest, workId: string | undefined, edit: PartWorkEdit | null) {
+    if (!workId || (edit && edit.workId !== workId)) throw new CanonicalWorkbenchError("WORKBENCH_EDIT_LOCK_REQUIRED", "料號工作已變更，請重新開啟。", 409);
+    const scope = { kind: "part" as const, companyId: verified.profile.companyId, workId };
+    const lease = new WorkbenchEditLease(this.client);
+    if (edit) {
+      await lease.assert(scope, verified, edit.proof);
+    } else {
+      // A standalone action can use an idle work. The work and
+      // lease rows remain locked through the surrounding command transaction.
+      const proof = await lease.forTerminalCommand(scope, verified, null, true);
+      await lease.release(scope, verified, proof);
+    }
   }
 
   async read(workId: string, actor: PartChangeActor) {
@@ -128,7 +156,7 @@ export class PartChangeWorkService {
     const [update] = await evaluatePrincipalWorkspacePermissionsInSnapshot(this.client,
       verified, [{ permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "part" }]);
     const result = await this.read(workId, {
-      id: actorId, companyId, canEditNonOwned: false,
+      id: actorId, companyId, canEditNonOwned: allowsPartWorkHandoff(update),
       permissions: { create: false, update: false, submit: false,
         cancel: false, decide: false }
     });
@@ -183,7 +211,7 @@ export class PartChangeWorkService {
 
   async updatePrincipal(workId: string, payload: unknown,
     verified: VerifiedPrincipalRequest, context: CommandContext) {
-    const { companyId, actorId } = await this.requirePrincipalCapability(verified,
+    const { companyId, actorId, canEditNonOwned } = await this.requirePrincipalCapability(verified,
       "numbering.workspace.update");
     await verifyCanonicalWorkbenchCommandContract(this.client,
       { companyId, actorId, token: context.contractToken });
@@ -203,9 +231,10 @@ export class PartChangeWorkService {
       const repository = new PartChangeWorkAsyncRepository(tx);
       const locked = await repository.readWork(tx, companyId, workId, true);
       if (!locked) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "修改資料不存在", 404);
-      if (locked.owner_user_id !== actorId) {
+      if (locked.owner_user_id !== actorId && !canEditNonOwned) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
       }
+      await new WorkbenchEditLease(tx).assert({ companyId, kind: "part", workId }, verified, context.proof);
       return repository.update(tx, { companyId, workId,
         expectedRowVersion: context.expectedRowVersion, payload: validated, lifecycleIntent });
     });
@@ -228,7 +257,7 @@ export class PartChangeWorkService {
   /** The HTTP caller must have verified the v2 session in this serializable write snapshot. */
   async submitPrincipal(workId: string, verified: VerifiedPrincipalRequest, context: CommandContext,
     capability?: ReadPrincipalRouteCapability) {
-    const { companyId, actorId } = await this.requirePrincipalCapability(verified,
+    const { companyId, actorId, canEditNonOwned } = await this.requirePrincipalCapability(verified,
       "numbering.candidate.review.submit", this.client, capability);
     await verifyCanonicalWorkbenchCommandContract(this.client,
       { companyId, actorId, token: context.contractToken });
@@ -237,22 +266,26 @@ export class PartChangeWorkService {
       request: { workId, expectedRowVersion: context.expectedRowVersion },
       effectKey: `part-work:${workId}:review`, correlationId: correlation(context.correlationId)
     }, (tx) => this.applySubmission(tx, workId, companyId,
-      context.expectedRowVersion, true, actorId));
+      context.expectedRowVersion, true, { verified, canEditNonOwned, proof: context.proof }));
   }
 
   private async applySubmission(tx: AsyncDatabaseClient, workId: string,
     companyId: string, expectedRowVersion: number, principalOnly: boolean,
-    principalOwnerId?: string) {
+    editor?: { verified: VerifiedPrincipalRequest; canEditNonOwned: boolean; proof?: WorkbenchEditProof | null }) {
+    const principalOwnerId = editor?.verified.profile.pdmUserId;
     const locked = await new PartChangeWorkAsyncRepository(tx)
       .readWork(tx, companyId, workId, true);
     if (!locked || Number(locked.row_version) !== expectedRowVersion) {
       throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
     }
-    if (principalOnly && locked.owner_user_id !== principalOwnerId) {
+    if (principalOnly && locked.owner_user_id !== principalOwnerId && !editor?.canEditNonOwned) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
+    const scope = { companyId, kind: "part" as const, workId };
+    const lease = new WorkbenchEditLease(tx);
+    if (editor) await lease.assert(scope, editor.verified, editor.proof);
     const lifecycle = principalOnly
-      ? await new PartChangeWorkAsyncRepository(tx).readLifecycleBasis(tx, companyId, locked)
+      ? await new PartChangeWorkAsyncRepository(tx).readLifecycleBasis(tx, companyId, locked, "submit")
       : undefined;
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const snapshotPayload = typeof locked.proposed_payload === "string"
@@ -296,6 +329,7 @@ export class PartChangeWorkService {
     const claimed = await tx.queryOne<{ id: string }>(`UPDATE canonical_workbench_states SET handling = 'review_owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
       WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner' RETURNING id`, { companyId, workId });
     if (!claimed) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "此料號工作已送審，請重新載入。", 409);
+    if (editor?.proof) await lease.release(scope, editor.verified, editor.proof);
     return { requestId: request.id, reviewCycleId: request.reviewCycleId,
       rowVersion: request.rowVersion };
   }
@@ -314,7 +348,7 @@ export class PartChangeWorkService {
   }
 
   async cancelPrincipal(workId: string, verified: VerifiedPrincipalRequest,
-    context: CommandContext) {
+    context: CommandContext & { fromSavedWork?: boolean }) {
     const { companyId, actorId } = await this.requirePrincipalCapability(verified,
       "numbering.workspace.cancel");
     await verifyCanonicalWorkbenchCommandContract(this.client,
@@ -330,8 +364,13 @@ export class PartChangeWorkService {
       if (locked.owner_user_id !== actorId) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
       }
-      return repository.cancel(tx, { companyId, workId,
+      const scope = { companyId: companyId, kind: "part" as const, workId };
+      const lease = new WorkbenchEditLease(tx);
+      const proof = await lease.forTerminalCommand(scope, verified, context.proof, context.fromSavedWork);
+      const result = await repository.cancel(tx, { companyId: companyId, workId,
         expectedRowVersion: context.expectedRowVersion });
+      await lease.release(scope, verified, proof);
+      return result;
     });
   }
 
@@ -384,6 +423,10 @@ export class PartChangeWorkService {
     const parsedPackage = parseReviewPackageSnapshot(locked.snapshotPayload);
     if (parsedPackage.kind === "invalid" || parsedPackage.kind === "v3") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "此審核包無法由單一料號決策處理", 409);
     if (principalOnly && parsedPackage.kind !== "v2") {
+      if (parsedPackage.kind === "legacy" && decision === "return_for_correction" && verified) {
+        await legacyReturnTarget(tx, verified, locked, true);
+        return returnDev087WorkForCorrection(tx, locked, actorId);
+      }
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
     }
     const verifiedPackage = parsedPackage.kind === "v2" ? verifyReviewPackageIntegrity(locked.snapshotPayload, locked.snapshotHash) : null;

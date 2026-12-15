@@ -82,7 +82,7 @@ export function mergeDrawingRevisionPolicySnapshot(existing: unknown, patch: Rec
 }
 
 export function drawingRevisionBasisReason(basisState: DrawingRevisionBasisState) {
-  if (basisState === "stale") return "量產基準已更新，請從目前量產版另開工作或先處理此分支。";
-  if (basisState === "preproduction") return "目前尚無量產版；可繼續 0.x 研發，或由系統建立第一個量產版。";
+  if (basisState === "stale") return "量產基準已更新，請從目前正式版另開工作或先處理此分支。";
+  if (basisState === "preproduction") return "目前尚無正式版；可繼續 0.x 研發，或由系統建立第一個正式版。";
   return null;
 }

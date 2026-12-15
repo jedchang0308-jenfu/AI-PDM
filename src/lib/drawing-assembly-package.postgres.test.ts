@@ -1,15 +1,19 @@
+import { IndependentBomService } from "./independent-bom/service";
+import { IndependentBomCadService } from "./independent-bom/cad-source";
 import pg from "pg";
-import {beforeAll,beforeEach,afterAll,describe,it,expect,vi} from "vitest";
+import {beforeAll,beforeEach,afterAll,afterEach,describe,it,expect,vi} from "vitest";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createAsyncDatabaseClient,type AsyncDatabaseClient} from "./db-async-provider";
+import { WorkbenchEditLease } from "./workbench-edit-lease";
+import { workbenchEditHeaders, type WorkbenchEditProof } from "./workbench-edit-contract";
 import {assemblyCrc32} from "./assembly-archive";
 import {DrawingAssemblyPackageService,readAssemblyPackage,bindAssemblyPackageMain,assemblyJson} from "./drawing-assembly-package";
 import {projectAssemblyAnalysisResult,addAssemblyQuantities} from "./drawing-assembly-bom";
-import {currentAssemblySubmission,freezeAssemblyReview,approveAssemblyReview,readAssemblyReviewSnapshot,readAssemblyEffectiveSnapshot,assemblyFrozenResponse} from "./drawing-assembly-review";
+import {assemblySubmitAvailability,currentAssemblySubmission,freezeAssemblyReview,approveAssemblyReview,readAssemblyReviewSnapshot,readAssemblyEffectiveSnapshot,assemblyFrozenResponse} from "./drawing-assembly-review";
 import type {DrawingWorkRow,DrawingRevisionWorkAsyncRepository as CanonicalWorkRepository} from "./repositories/drawing-revision-work-async-repository";
 import type {VerifiedPrincipalRequest} from "./jenfu-principal-request-guard";
 import {principalJobInitiatorFromVerifiedRequest} from "./principal-job-authority";
@@ -96,8 +100,53 @@ function zip(main="first-main",size=0) {
   }
   const cd=Buffer.concat(centrals),end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(files.length,8);end.writeUInt16LE(files.length,10);end.writeUInt32LE(cd.length,12);end.writeUInt32LE(offset,16);return Buffer.concat([...locals,cd,end]);
 }
-const request=(method="GET",url="http://localhost/api/pdm/drawing-revision-works/work/assembly-packages",body?:BodyInit,headers:Record<string,string>={})=>new Request(url,{method,body,headers:{"x-fixture-principal":"fixture",...headers}});
+const fixtureEditToken = crypto.randomUUID();
+let editHeaders:Record<string,string>={};
+const heldEdits = new Map<string,{actor:VerifiedPrincipalRequest; proof:WorkbenchEditProof}>();
+async function acquireFixtureEdit(workId:string, actor=verified, token=fixtureEditToken) {
+  const status=await state.client.transaction(tx=>new WorkbenchEditLease(tx).acquire(
+    {companyId:actor.profile.companyId,kind:"drawing",workId},actor,token));
+  const proof={token,generation:status.generation};
+  expect(status.owned).toBe(true);
+  heldEdits.set(workId,{actor,proof});
+  editHeaders=workbenchEditHeaders(proof);
+  return proof;
+}
+async function releaseFixtureEdit(workId:string, actor:VerifiedPrincipalRequest, proof:WorkbenchEditProof) {
+  await state.client.transaction(tx=>new WorkbenchEditLease(tx).release(
+    {companyId:actor.profile.companyId,kind:"drawing",workId},actor,proof));
+}
+const request=(method="GET",url="http://localhost/api/pdm/drawing-revision-works/work/assembly-packages",body?:BodyInit,headers:Record<string,string>={})=>new Request(url,{method,body,headers:{"x-fixture-principal":"fixture",...editHeaders,...headers}});
 function expectSameArchive(actual:Buffer,expected:Buffer){expect(actual.length).toBe(expected.length);expect(crypto.createHash("sha256").update(actual).digest("hex")).toBe(crypto.createHash("sha256").update(expected).digest("hex"));}
+const bomTx=<T>(run:(bom:IndependentBomService,cad:IndependentBomCadService)=>Promise<T>)=>state.client.transaction(tx=>{
+  const bom=new IndependentBomService(tx,verified);
+  return run(bom,new IndependentBomCadService(bom));
+},{serializable:true});
+async function independentDraft(prefix:string,packageId:string,configuration:string) {
+  if(!(await state.client.queryOne<{installed:string|null}>("SELECT to_regclass('ai_pdm_core.pdm_boms') AS installed"))?.installed){
+    await state.client.execute(await fs.readFile("db/postgres/119_dev129_independent_bom.sql","utf8"));
+  }
+  const mother=prefix+"-mother";
+  await state.client.execute("INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES(:id,'company',:code,'Released')",{id:mother,code:prefix.toUpperCase()+"-M01"});
+  const result=await bomTx(bom=>bom.create(mother,{idempotencyKey:crypto.randomUUID()},{packageId,configuration}));
+  if(!("workId" in result) || !result.workId)throw new Error("Expected independent work");
+  const {bomId,workId}=result;
+  const read=()=>bomTx(bom=>bom.work(bomId,workId!));
+  return {bomId,workId:workId!,read};
+}
+async function dispatchIndependent(req:Request, draft:{bomId:string;workId:string}){
+  const {bomId,workId}=draft, pathName=new URL(req.url).pathname;
+  const base="/api/pdm/boms/"+bomId;
+  const routes:Record<string,string>={
+    "/api/pdm/boms/assembly-entry":"boms/assembly-entry","/api/pdm/boms/legacy-sources":"boms/legacy-sources",
+    [base]:"boms/[bomId]",[base+"/works/"+workId]:"boms/[bomId]/works/[workId]",
+    [base+"/works/"+workId+"/cad"]:"boms/[bomId]/works/[workId]/cad",
+    ["/api/pdm/edit-sessions/bom/"+workId]:"edit-sessions/[kind]/[workId]"
+  };
+  if(!routes[pathName])return new Response(null,{status:404});
+  const route=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("src/app/api/pdm/"+routes[pathName]+"/route.ts")).href);
+  return route[req.method](req,{params:Promise.resolve({bomId,workId,kind:"bom"})});
+}
 const service=()=>new DrawingAssemblyPackageService(state.client);
 let firstId:string;let firstBytes:Buffer;let firstAccepted=false,mainBound=false;
 describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package paths (fixture admission)",()=>{
@@ -117,7 +166,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       CREATE TABLE drawing_numbers(id text PRIMARY KEY,company_id text,drawing_number text);
       CREATE TABLE drawing_part_links(part_number_id text,drawing_number_id text,link_type text DEFAULT 'primary_manufacturing');
       CREATE TABLE pdm_work_review_requests(id text,company_id text,request_kind text,entity_type text,canonical_entity_id text,work_id text,branch_id text,reviewer_user_id text,review_cycle_id text,snapshot_payload text,snapshot_hash text,request_status text,row_version integer);
-      INSERT INTO companies VALUES('company'),('other');INSERT INTO users VALUES('user','company');INSERT INTO part_roots VALUES('root','company');INSERT INTO drawings VALUES('drawing','company','root');INSERT INTO drawing_revisions VALUES('revision','company','drawing');
+      INSERT INTO companies VALUES('company'),('other');INSERT INTO users VALUES('user','company');INSERT INTO part_roots VALUES('root','company');INSERT INTO drawings VALUES('drawing','company','root');INSERT INTO drawing_revisions VALUES('revision','company','drawing');ALTER TABLE drawing_revisions ADD COLUMN policy_snapshot_json text;
       INSERT INTO drawing_revision_works VALUES('work','company','drawing','revision','user','owner',1,'1.1',CURRENT_TIMESTAMP);
       INSERT INTO canonical_workbench_states VALUES('company','work','owner',1,CURRENT_TIMESTAMP);
       GRANT ALL ON ALL TABLES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_migrator;`);
@@ -125,6 +174,8 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       ALTER TABLE drawings ADD COLUMN formal_drawing_number_id text DEFAULT 'd1';
       ALTER TABLE part_roots ADD COLUMN core_name text DEFAULT 'Assembly';
       ALTER TABLE drawing_revisions ADD COLUMN revision text DEFAULT '0.1';`);
+    await state.client.execute("ALTER TABLE users ADD COLUMN display_name text DEFAULT 'Fixture editor'");
+    await state.client.execute(await fs.readFile("db/postgres/118_dev134_workbench_edit_leases.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/109_dev129_assembly_packages.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/112_dev129_bom_source_comparison.sql","utf8"));
     await state.client.execute(`CREATE ROLE jenfu_platform_runtime; CREATE ROLE jenfu_orgmaster_runtime;
@@ -141,8 +192,12 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("ALTER TABLE windows_service_devices ADD COLUMN owner_principal_id text");
     await state.client.execute(await fs.readFile("db/postgres/111_dev131_shared_windows_cad_parser.sql","utf8"));
   },30000);
+  afterEach(async()=>{
+    for (const [workId,{actor,proof}] of heldEdits) await releaseFixtureEdit(workId,actor,proof);
+    heldEdits.clear(); editHeaders={};
+  });
   afterAll(async()=>{await state.client?.close();});
-  beforeEach(()=>{state.allowed=true;state.bytes=true;state.revoked=false;state.updateAllowed=true;state.realWorkRepo=false;state.numberingFixture=false;state.companyParser=undefined;});
+  beforeEach(async()=>{await acquireFixtureEdit("work");state.allowed=true;state.bytes=true;state.revoked=false;state.updateAllowed=true;state.realWorkRepo=false;state.numberingFixture=false;state.companyParser=undefined;});
   it("preserves personal jobs, reports offline recovery and fences a paused or replaced shared parser", async () => {
     const companyId = "dispatch-fixture", deviceId = crypto.randomUUID(), instanceId = crypto.randomUUID();
     const instance = { companyId, deviceId, instanceId, credentialHash: "e".repeat(64) };
@@ -181,6 +236,45 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
   it("rejects no session and denied workspace permission through normal route handlers",async()=>{
     expect((await collectionGET(new Request("http://localhost/api/pdm/drawing-revision-works/work/assembly-packages"),{params:Promise.resolve({workId:"work"})})).status).toBe(401);
     state.allowed=false;expect((await collectionGET(request(),{params:Promise.resolve({workId:"work"})})).status).toBe(403);state.allowed=true;
+  });
+  it("fences stale assembly upload commands after an editor handoff",async()=>{
+    const workId="work", payload=zip(), workScope={params:Promise.resolve({workId})};
+    const oldProof=await acquireFixtureEdit(workId);
+    const oldHeaders=workbenchEditHeaders(oldProof);
+    const declaration=JSON.stringify({fileName:"handoff.zip",byteSize:payload.length});
+    const start=await collectionPOST(request("POST",undefined,declaration,{"idempotency-key":"handoff-start"}),workScope);
+    expect(start.status).toBe(201);
+    const id=(await start.json()).data.packageId;
+    const scope={params:Promise.resolve({workId,id})};
+    const url="http://localhost/api/pdm/drawing-revision-works/work/assembly-packages/"+id;
+    const range={"content-range":`bytes 0-${payload.length-1}/${payload.length}`};
+    await releaseFixtureEdit(workId,verified,oldProof);
+    const nextProof=await acquireFixtureEdit(workId,verified,crypto.randomUUID());
+    try {
+      expect(nextProof.generation).toBeGreaterThan(oldProof.generation);
+      const stale=await contentPUT(request("PUT",url+"/content",new Uint8Array(payload),{...range,...oldHeaders}),scope);
+      expect(stale.status).toBe(409);
+      expect((await stale.json()).error.code).toBe("WORKBENCH_EDIT_LOCK_REQUIRED");
+      for(const response of [
+        await finalizePOST(request("POST",url+"/finalize",undefined,oldHeaders),scope),
+        await packagePATCH(request("PATCH",url,JSON.stringify({selectionVersion:1}),{...oldHeaders,"idempotency-key":"old-selection"}),scope)
+      ]) expect(response.status).toBe(409);
+      const pending=await service().get("fixture",request(),"work",id);
+      expect(pending.data).toMatchObject({status:"uploading",nextOffset:0});
+      const resumed=await contentPUT(request("PUT",url+"/content",new Uint8Array(payload),range),scope);
+      expect(resumed.status).toBe(200);
+      expect((await resumed.json()).nextOffset).toBe(payload.length);
+      await releaseFixtureEdit(workId,verified,nextProof);
+      await state.client.execute("INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING");
+      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal"},
+        profile:{...verified.profile,pdmUserId:"reviewer"}};
+      await acquireFixtureEdit(workId,otherEditor,crypto.randomUUID());
+      await expect(service().cancel("fixture",request("DELETE",url+"/upload",undefined,workbenchEditHeaders(nextProof)),workId,id))
+        .rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED"});
+      await expect(service().content("reviewer",request(),workId,id,`bytes 0-${payload.length-1}/${payload.length}`,payload))
+        .rejects.toMatchObject({status:403});
+      expect(await service().cancel("reviewer",request(),workId,id)).toMatchObject({status:"cancelled"});
+    } finally { await releaseFixtureEdit(workId,verified,nextProof); }
   });
   it("matches exact same-company materials, retains multi-material drawing ambiguity and unknown purpose",async()=>{
     await state.client.execute(`INSERT INTO part_numbers VALUES('p1','company','P1','Draft'),('p2','company','P2','Released'),('foreign','other','P1','Released');
@@ -223,20 +317,14 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     expect((await currentAssemblySubmission(state.client,work))?.archiveSha256).toBe(crypto.createHash("sha256").update(firstBytes).digest("hex"));
     await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('review','company','drawing_revision','drawing','drawing','work',NULL,'reviewer','cycle','{}','review-hash','pending',1)`);
     await state.client.transaction(tx=>freezeAssemblyReview(tx,work,"review"));
-    const frozen=await readAssemblyReviewSnapshot(state.client,"company","review");expect(frozen?.bom.Default.rows[0].quantity).toBe("1");
-    const edited=await service().bom("fixture",request(),"work",firstId,"Default",{configuration:"Default",rowKey:"row",selectionVersion:1,draftVersion:1,quantity:"2.50"});expect(edited.data.rows[0].quantity).toBe("2.5");
-    await expect(service().bom("fixture",request(),"work",firstId,"Default",{rowKey:"row",draftVersion:1,quantity:"3"})).rejects.toMatchObject({status:409});
-    await expect(service().bom("fixture",request(),"work",firstId,"Default",{rowKey:"row",selectionVersion:99,draftVersion:2,quantity:"3"})).rejects.toMatchObject({status:409});
-    await state.client.execute(`UPDATE drawing_assembly_analysis SET comparison_json=:comparison WHERE package_id=:id`, {
-      id:firstId,comparison:JSON.stringify({version:1,source:null,changes:{Default:{row:{
-        previousCadQuantity:"1",previousQuantity:"3",previousUnit:"EA",reason:"cad_changed"
-      }}}})
-    });
-    const restored=await service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"row",selectionVersion:1,draftVersion:2,action:"restore_previous_quantity"
-    });
-    expect(restored.data.rows[0].quantity).toBe("3");
-    expect(restored.data.rows[0].cadQuantity).toBe("1");
+    const frozen=await readAssemblyReviewSnapshot(state.client,"company","review");expect(frozen?.result.configurations.find(c=>c.name==="Default")?.bom.rows[0].quantity).toBe("1");
+    await expect(service().bom("fixture",request(),"work",firstId,"Default",{rowKey:"row",quantity:"2.50"})).rejects.toMatchObject({status:410});
+    const legacyOverrides = {Default:{row:{quantity:"3"}}};
+    await state.client.execute("UPDATE drawing_assembly_analysis SET overrides_json=:overrides WHERE package_id=:id",
+      {overrides:JSON.stringify(legacyOverrides),id:firstId});
+    const legacy = await service().bom("fixture",request(),"work",firstId,"Default");
+    expect(legacy.data.rows[0].quantity).toBe("3");
+    expect((await currentAssemblySubmission(state.client,work))?.result.configurations.find(c=>c.name==="Default")?.bom.rows[0].quantity).toBe("1");
     const listing=await service().list("fixture",request("GET","http://localhost/api/pdm/assembly-boms?query=P1"));
     expect(listing.data.map(item=>item.packageId)).toContain(firstId);
     state.bytes=false;
@@ -245,22 +333,12 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     state.allowed=false;
     await expect(service().list("fixture",request())).rejects.toMatchObject({status:403});
     state.allowed=true;
-    const browserModule=await import(pathToFileURL(path.resolve("scripts/qc-dev129-assembly-browser.mjs")).href);
-    const browserArchive=path.join(process.env.PDM_REPOSITORY_DIR!,"bom-editor-source.zip");
-    await fs.mkdir(path.dirname(browserArchive),{recursive:true});
-    await fs.writeFile(browserArchive,firstBytes);
-    const editor=await browserModule.verifyAssemblyPackageBrowser((req:Request)=>{
-      const params={params:Promise.resolve({workId:"work",id:firstId})};
-      return req.method==="PATCH"?bomPATCH(req,params):bomGET(req,params);
-    },browserArchive,{bomWorkspace:{packageId:firstId}});
-    expect(editor.reloadRetained).toBe(true);
-    expect((await service().bom("fixture",request(),"work",firstId,"Default")).data.rows[0].quantity).toBe("7");
-    expect((await readAssemblyReviewSnapshot(state.client,"company","review"))?.bom.Default.rows[0].quantity).toBe("1");
+    expect((await readAssemblyReviewSnapshot(state.client,"company","review"))?.result.configurations.find(c=>c.name==="Default")?.bom.rows[0].quantity).toBe("1");
     const review={...frozen!.reviewAssignment!};await state.client.transaction(tx=>approveAssemblyReview(tx,work,review));
     expect(await state.client.queryOne("SELECT id FROM drawing_assembly_review_snapshots WHERE effective_at IS NOT NULL")).toBeTruthy();
     await expect(state.client.execute("UPDATE drawing_assembly_review_snapshots SET snapshot_json='{}'")).rejects.toThrow(/IMMUTABLE/u);
   },120000);
-  it("shares a read-only source tree and an explicitly targeted material draft across the real routes",async context=>{
+  it("keeps the source tree and drawing review independent of the legacy BOM selections",async context=>{
     if(!mainBound){context.skip();return;}
     const pkg=(await readAssemblyPackage(state.client,"company",firstId))!;
     const analysis=await state.client.queryOne<{result_json:string}>("SELECT result_json FROM drawing_assembly_analysis WHERE package_id=:id",{id:firstId});
@@ -272,46 +350,21 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("INSERT INTO part_numbers VALUES('mother','company','MOTHER-ONLY','Draft')");
     const current=(await service().bom("fixture",request(),"work",firstId,"Default")).data;
     expect(current.motherCandidates).toHaveLength(2);
-    await expect(service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"$mother",selectionVersion:1,draftVersion:current.draftVersion,partId:"p1",action:"adopt_mother_suggestion"
-    })).rejects.toMatchObject({status:409});
-    await state.client.execute("UPDATE drawing_part_links SET link_type='reference' WHERE part_number_id='p2'");
-    const suggested=(await service().bom("fixture",request(),"work",firstId,"Default")).data;
-    expect(suggested.motherCandidates).toEqual([{partId:"p1",partNumber:"P1",partName:""}]);
-    const suggestionApplied=(await service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"$mother",selectionVersion:1,draftVersion:suggested.draftVersion,partId:"p1",action:"adopt_mother_suggestion"
-    })).data;
-    expect(suggestionApplied.parentPart?.partId).toBe("p1");
-    const adopted=(await service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"$mother",selectionVersion:1,draftVersion:suggestionApplied.draftVersion,partId:"mother"
-    })).data;
-    expect(adopted.parentPart).toMatchObject({partId:"mother",partNumber:"MOTHER-ONLY"});
-    expect(adopted.structure).toEqual(current.structure);
-    const list=await service().list("fixture",request("GET","http://localhost/api/pdm/assembly-boms?query=MOTHER-ONLY"));
-    expect(list.data).toEqual([expect.objectContaining({packageId:firstId,parentPartNumber:"MOTHER-ONLY"})]);
-    await expect(service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"$mother",selectionVersion:1,draftVersion:current.draftVersion,partId:"p1"
-    })).rejects.toMatchObject({status:409});
-    await service().bom("fixture",request(),"work",firstId,"Default",{
-      rowKey:"row",selectionVersion:1,draftVersion:adopted.draftVersion,quantity:"6"
-    });
-    const browserModule=await import(pathToFileURL(path.resolve("scripts/qc-dev129-assembly-browser.mjs")).href);
-    const browser=await browserModule.verifyAssemblyPackageBrowser((req:Request)=>{
-      const params={params:Promise.resolve({workId:"work",id:firstId})};
-      return req.method==="PATCH"?bomPATCH(req,params):bomGET(req,params);
-    },path.join(process.env.PDM_REPOSITORY_DIR!,"bom-editor-source.zip"),{
-      bomWorkspace:{packageId:firstId,mainEntryKey:pkg.main_entry_key,dualView:true}
-    });
-    expect(browser.reloadRetained).toBe(true);
-    expect((await readAssemblyReviewSnapshot(state.client,"company","review"))?.bom.Default.rows[0].quantity).toBe("1");
-    expect((await service().bom("fixture",request(),"work",firstId,"Default")).data.structure).toEqual(current.structure);
+    const params = {params:Promise.resolve({workId:"work",id:firstId})};
+    const url = "http://localhost/api/pdm/drawing-revision-works/work/assembly-packages/"+firstId+"/bom?configuration=Default";
+    const attempted = await bomPATCH(request("PATCH",url,JSON.stringify({rowKey:"$mother",configuration:"Default",selectionVersion:1,draftVersion:current.draftVersion,partId:"mother"})),params);
+    expect(attempted.status).toBe(410);
+    const read = await bomGET(request("GET",url),params);
+    expect(read.status).toBe(200);
+    expect((await read.json()).data.structure).toEqual(current.structure);
+    expect((await readAssemblyReviewSnapshot(state.client,"company","review"))?.result.configurations.find(c=>c.name==="Default")?.bom.rows[0].quantity).toBe("1");
     await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('review-target','company','drawing_revision','drawing','drawing','work',NULL,'reviewer','cycle','{}','target-hash','pending',1)`);
     const work=(await state.client.queryOne<DrawingWorkRow>("SELECT * FROM drawing_revision_works WHERE id='work'"))!;
     await state.client.transaction(tx=>freezeAssemblyReview(tx,work,"review-target"));
     const frozen=await readAssemblyReviewSnapshot(state.client,"company","review-target");
-    expect(frozen?.bom.Default.parentPart?.partNumber).toBe("MOTHER-ONLY");
+    expect(frozen?.result.configurations.find(c=>c.name==="Default")?.bom.parentPart).toBeUndefined();
     expect(frozen?.result.configurations[0].structure).toEqual(current.structure);
-    expect(frozen?.bom.Default.rows[0].quantity).toBe("7");
+    expect(frozen?.result.configurations.find(c=>c.name==="Default")?.bom.rows[0].quantity).toBe("1");
   },120000);
   it("keeps previous active download during replacement and rejects stale submission after new intake",async context=>{
     if(!mainBound){console.log("NOT_RUN replacement conflict: controlled main prerequisite failed");context.skip();return;}
@@ -333,6 +386,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute(`INSERT INTO drawings(id,company_id,part_root_id) VALUES('history-drawing','company','root');INSERT INTO drawing_revisions(id,company_id,drawing_id) VALUES('history-revision','company','history-drawing');
       INSERT INTO drawing_revision_works VALUES('history-work','company','history-drawing','history-revision','user','owner',1,'2.1',CURRENT_TIMESTAMP);
       INSERT INTO canonical_workbench_states VALUES('company','history-work','owner',1,CURRENT_TIMESTAMP);`);
+    await acquireFixtureEdit("history-work");
     const bytes=zip("history-main"),started=await service().start("fixture",request(),"history-work",{fileName:"history.zip",byteSize:bytes.length,activePackageId:null},"history-upload");
     const id=started.data!.packageId;
     await service().content("fixture",request(),"history-work",id,`bytes 0-${bytes.length-1}/${bytes.length}`,bytes);await service().finalize("fixture",request(),"history-work",id);
@@ -366,7 +420,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       return handler(request,{params:Promise.resolve({workId:"work",id})});
     };
     const fileName=process.env.DEV129_BROWSER_FILE_NAME??"UJoint-browser.zip";
-    const receipt=await verifyAssemblyPackageBrowser(dispatch,process.env.DEV129_BROWSER_ZIP,{fileName,receivedArchivePath:process.env.DEV129_BROWSER_RECEIVED_ARCHIVE??null});
+    const receipt=await verifyAssemblyPackageBrowser(dispatch,process.env.DEV129_BROWSER_ZIP,{fileName,editHeaders,receivedArchivePath:process.env.DEV129_BROWSER_RECEIVED_ARCHIVE??null});
     const current=await service().get("fixture",request(),"work");
     expect(current.data).toMatchObject({fileName,active:true,status:"queued",downloadAvailable:true,
       archiveSha256:receipt.downloadSha256,byteSize:receipt.uploadedBytes,nextOffset:receipt.uploadedBytes});
@@ -414,7 +468,13 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
     const trace = process.env.DEV121_MEASURE_ASSEMBLY === "1" ? vi.spyOn(pg.Client.prototype, "query") : null;
     try {
+      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+      const sessionProof=await acquireFixtureEdit("work");
       for (const token of ["fixture", "reviewer"]) {
+        if (token==="reviewer") {
+          await releaseFixtureEdit("work",verified,sessionProof);
+          await acquireFixtureEdit("work",submitterActor);
+        }
         const current = await service().get(token, request(), "work");
         const bytes = zip("shared-" + token);
         const started = await service().start(token, request(), "work", { fileName: token + ".zip", byteSize: bytes.length,
@@ -478,9 +538,18 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     if(process.env.DEV129_LIVE_ARCHIVE_SHA256)expect(sourceHash).toBe(process.env.DEV129_LIVE_ARCHIVE_SHA256);
     const {installDev129SubmitFixture}=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/lib/dev129-submit-postgres-fixture.mjs")).href);
     await installDev129SubmitFixture(state.client,"live");state.realWorkRepo=true;
+    let liveDraft:Awaited<ReturnType<typeof independentDraft>>|undefined;
+    const canonical=process.env.DEV129_UPLOAD_CANONICAL==="1";
+    if (!canonical) await acquireFixtureEdit("live-work");
     const dispatch=async(request:Request)=>{
       const pathname=new URL(request.url).pathname;
       const base="/api/pdm/drawing-revision-works/live-work/assembly-packages";
+      if(pathname==="/api/pdm/edit-sessions/drawing/live-work"){
+        const route=await import("../app/api/pdm/edit-sessions/[kind]/[workId]/route");
+        return route[request.method as "GET"|"POST"|"DELETE"|"PATCH"](request,{params:Promise.resolve({kind:"drawing",workId:"live-work"})});
+      }
+      if(liveDraft && (pathname.startsWith("/api/pdm/boms/") || pathname.startsWith("/api/pdm/edit-sessions/bom/"))) return dispatchIndependent(request,liveDraft);
+      if (!canonical && pathname.startsWith(base)) for(const [key,value] of Object.entries(editHeaders))request.headers.set(key,value);
       let routePath:string,params:Record<string,string>;
       if(pathname.startsWith(base)) {
         const suffix=pathname.slice(base.length).split("/").filter(Boolean),id=suffix[0]??"";
@@ -558,37 +627,43 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           expect(actual).toEqual([...oracle.components].sort((a,b)=>a.relativePath.localeCompare(b.relativePath)));
           await fs.writeFile(path.join(evidence,"independent-bom-comparison.json"),JSON.stringify({expected:oracle,actual,match:true},null,2)+"\n",{flag:"wx"});
         }
-        if(process.env.DEV129_UPLOAD_CANONICAL==="1") {
-          await page.getByRole("tab",{name:"組立圖關聯",exact:true}).click();
-          const files=page.getByRole("button",{name:"圖檔結構",exact:true});
-          await files.waitFor();expect(await files.getAttribute("aria-pressed")).toBe("true");
+        if(canonical) {
+          const files=page.getByRole("tab",{name:"圖檔結構",exact:true});
+          await files.click();expect(await files.getAttribute("aria-selected")).toBe("true");
           await page.locator("[data-select]").first().click();
           const sourceDetail=page.getByRole("complementary",{name:"圖檔明細"});
           await sourceDetail.waitFor();expect(await sourceDetail.locator("input,select").count()).toBe(0);
           await page.screenshot({path:path.join(evidence,"file-structure.png"),fullPage:true});
           await page.getByRole("button",{name:"關閉明細",exact:true}).click();
-          await page.getByRole("button",{name:"用料 BOM 草稿",exact:true}).click();
-        } else await page.getByRole("link",{name:/^BOM 工作圖/u}).click({timeout:15000});
+        }
+        liveDraft=await independentDraft("live",summary.packageId,configuration);
+        const payload=(await liveDraft.read()).payload;
+        expect(payload.lines).toHaveLength(draft.data.rows.length);
+        await page.getByRole("button",{name:/^開啟用料 BOM/}).click();
+        const entry=page.getByRole("region",{name:"組立來源的獨立 BOM"});
+        await entry.getByRole("combobox",{name:"模型組態"}).selectOption(configuration);
         const openedAt=Date.now();
-        await page.waitForFunction(expected=>document.querySelectorAll("[data-bom-key]").length===expected,draft.data.rows.length,{timeout:15000});
+        await entry.getByRole("button",{name:/^開啟 BOM 草稿/}).click();
+        await page.getByLabel("顯示未納入項目",{exact:true}).check();
+        await page.waitForFunction(expected=>document.querySelectorAll("[data-bom-key]").length===expected,payload.lines.length,{timeout:15000});
         let hierarchyProbe;
         if(process.env.DEV129_LIVE_EXPECT_NESTED==="1") {
           const openMs=Date.now()-openedAt;
-          const keys=new Set(draft.data.rows.map(row=>row.rowKey));
-          const child=draft.data.rows.find(row=>row.parentKey && keys.has(row.parentKey));expect(child).toBeTruthy();
-          const search=(child!.reference??child!.componentName??"").split(/[\\/]/u).at(-1)!;expect(search).toBeTruthy();
+          const keys=new Set(payload.lines.map(row=>row.id));
+          const child=payload.lines.find(row=>row.parentId && keys.has(row.parentId));expect(child).toBeTruthy();
+          const search=child!.name;expect(search).toBeTruthy();
           const searchAt=Date.now();await page.getByRole("textbox",{name:"搜尋 BOM 組件"}).fill(search);
           await page.getByRole("button",{name:"定位",exact:true}).click();
-          await page.locator(`[data-bom-key="${child!.rowKey}"] [data-select][aria-pressed="true"]`).waitFor();
+          await page.locator(`[data-bom-key="${child!.id}"] [data-select][aria-pressed="true"]`).waitFor();
           const searchMs=Date.now()-searchAt;
           await page.getByRole("button",{name:"關閉明細",exact:true}).click();
-          const parent=page.locator(`[data-bom-key="${child!.parentKey}"]`),collapseAt=Date.now();
+          const parent=page.locator(`[data-bom-key="${child!.parentId}"]`),collapseAt=Date.now();
           await parent.locator('button[aria-expanded="true"]').first().click();
-          expect(await page.locator(`[data-bom-key="${child!.rowKey}"]`).count()).toBe(0);
+          expect(await page.locator(`[data-bom-key="${child!.id}"]`).count()).toBe(0);
           hierarchyProbe={source:"real native CAD and PostgreSQL projection",rows:draft.data.rows.length,openMs,searchMs,collapseMs:Date.now()-collapseAt};
         }
         await page.screenshot({path:path.join(evidence,"persisted-bom.png"),fullPage:true});
-        await fs.writeFile(path.join(evidence,"persisted-bom.json"),JSON.stringify(draft.data,null,2)+"\n",{flag:"wx"});
+        await fs.writeFile(path.join(evidence,"persisted-bom.json"),JSON.stringify(payload,null,2)+"\n",{flag:"wx"});
         return {status:summary.status,configuration,rows:draft.data.rows.length,primaryBindingId:summary.primaryBindingId,hierarchyProbe};
       }});
     if(!native)throw new Error("LIVE_WORKER_DID_NOT_RUN");
@@ -632,7 +707,8 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const original=await fs.readFile(archivePath),hash=crypto.createHash("sha256").update(original).digest("hex");
     const nativeReceipt=JSON.parse(await fs.readFile(nativeReceiptPath,"utf8")) as {sourceSha256:string;nativeExecutableSha256:string;referencesPassed:boolean};
     expect(hash).toBe(nativeReceipt.sourceSha256);expect(nativeReceipt.referencesPassed).toBe(true);
-    const raw=JSON.parse(await fs.readFile(nativePath,"utf8"));expect(raw.parserVersion).toBe("solidworks-document-manager.assembly.v2");
+    const raw=JSON.parse(await fs.readFile(nativePath,"utf8"));
+    expect(raw.parserVersion).toBe(process.env.DEV129_SUBMIT_V3==="1"?"solidworks-document-manager.assembly.v3":"solidworks-document-manager.assembly.v2");
     const fixtureModulePath=path.resolve("scripts/lib/dev129-submit-postgres-fixture.mjs");
     const {installDev129SubmitFixture}=await import(/* webpackIgnore: true */ pathToFileURL(fixtureModulePath).href);await installDev129SubmitFixture(state.client);
     state.realWorkRepo=true;
@@ -643,6 +719,16 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const base="/api/pdm/drawing-revision-works/submit-work",unselectedPaths=new Set<string>();
     const dispatch=async(request:Request)=>{
       const pathname=new URL(request.url).pathname;let routePath:string,params:Record<string,string>;
+      if(pathname==="/api/pdm/edit-sessions/drawing/submit-work"){
+        const route=await import("../app/api/pdm/edit-sessions/[kind]/[workId]/route");
+        const result=await route[request.method as "GET"|"POST"|"DELETE"|"PATCH"](request,{params:Promise.resolve({kind:"drawing",workId:"submit-work"})});
+        if(request.method==="POST"&&result.ok){
+          const {data}=await result.clone().json();
+          expect(data.owned).toBe(true);
+          editHeaders=workbenchEditHeaders({token:request.headers.get("x-pdm-edit-token")!,generation:data.generation});
+        }
+        return result;
+      }
       if(pathname.startsWith("/api/pdm/drawing-revision-works/")) {
         const suffix=pathname.slice("/api/pdm/drawing-revision-works/".length).split("/");const workId=suffix.shift()!;
         const tail=suffix[0]==="assembly-packages"?suffix.length===1?"assembly-packages/route":suffix.length===2?"assembly-packages/[id]/route":`assembly-packages/[id]/${suffix[2]}/route`:suffix.length?`${suffix[0]}/route`:"route";
@@ -657,6 +743,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const handlers=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(routePath)).href),handler=handlers[request.method];
       return handler?handler(request,{params:Promise.resolve(params)}):new Response(null,{status:405});
     };
+    const initialProof=await acquireFixtureEdit("submit-work");
     const workRequest=(method="GET",tail="",body?:BodyInit,headers:Record<string,string>={})=>request(method,"http://localhost"+base+tail,body,headers);
     const upload=async(key:string,activePackageId:string|null)=>{
       const started=await service().start("fixture",workRequest(),"submit-work",{fileName:path.basename(archivePath),byteSize:original.length,activePackageId},key);
@@ -679,13 +766,16 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const twoD=manifest.entries.find(entry=>entry.relativePath.toLowerCase().endsWith(".slddrw"));if(!twoD)throw new Error("AUTHORIZED_2D_ROLE_FIXTURE_MISSING");
       const object=assemblyJson<import("./assembly-storage").AssemblyStoredObject>(pkg.storage_object_json,null!);
       const twoDBytes=await extractAssemblyArchiveEntry(await createAssemblyStorageService().openObject(object),manifest,twoD.entryKey,10*1024*1024);
-      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId:"submit-work",outputDirectory:evidence,
+      await releaseFixtureEdit("submit-work",verified,initialProof);
+      heldEdits.delete("submit-work");
+      editHeaders={};
+      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId:"submit-work",drawingId:(await initial.json()).data.entityId,outputDirectory:evidence,
         exercise:async({page,origin,calls}:{page:import("playwright").Page;origin:string;calls:{method:string;path:string;status:number}[]})=>{
           const submit=page.getByRole("button",{name:"送審",exact:true});await submit.waitFor({timeout:15000});
           await submit.click();await page.getByText("請補齊本版 2D 與 3D 主檔。",{exact:true}).waitFor();
           expect(calls.filter(call=>call.method==="POST"&&call.path===base+"/submit")).toHaveLength(0);
           const initialData=await (await page.request.get(origin+base)).json();
-          const commandHeaders={"if-match":`"${initialData.data.rowVersion}"`,"idempotency-key":crypto.randomUUID(),"x-pdm-workbench-contract":initialData.meta.contractToken,"content-type":"application/json"};
+          const commandHeaders={...editHeaders,"if-match":`"${initialData.data.rowVersion}"`,"idempotency-key":crypto.randomUUID(),"x-pdm-workbench-contract":initialData.meta.contractToken,"content-type":"application/json"};
           const denied=await page.request.post(origin+base+"/submit",{headers:commandHeaders,data:"{}"});expect(denied.status()).toBe(422);expect((await denied.json()).error.code).toBe("DRAWING_2D_REQUIRED");
           expect((await state.client.queryOne<{n:string}>("SELECT count(*) AS n FROM pdm_work_review_requests WHERE work_id='submit-work'"))?.n).toBe("0");
           state.updateAllowed=false;expect((await page.request.get(origin+base+"/assembly-packages")).status()).toBe(200);
@@ -701,7 +791,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           const before=await (await page.request.get(origin+base)).json();
           const stale=await page.request.post(origin+base+"/submit",{headers:{...commandHeaders,"if-match":`"${before.data.rowVersion}"`,"idempotency-key":crypto.randomUUID()},data:"{}"});expect(stale.status()).toBe(409);
           expect((await state.client.queryOne<{n:string}>("SELECT count(*) AS n FROM pdm_work_review_requests WHERE work_id='submit-work'"))?.n).toBe("0");
-          await complete(fresh);await page.reload();await submit.waitFor({timeout:15000});await page.waitForFunction(()=>!(document.querySelector('button.primary-button') as HTMLButtonElement|null)?.disabled);
+          await complete(fresh);
+          expect((await page.request.delete(origin+"/api/pdm/edit-sessions/drawing/submit-work",{headers:editHeaders})).status()).toBe(200);
+          await page.reload();await submit.waitFor({timeout:15000});await page.waitForFunction(()=>!(document.querySelector('button.primary-button') as HTMLButtonElement|null)?.disabled);
           expect(await submit.isEnabled()).toBe(true);await page.screenshot({path:path.join(evidence,"ready-for-submit.png"),fullPage:true});
           const [submitted]=await Promise.all([page.waitForResponse(response=>response.url()===origin+base+"/submit"&&response.request().method()==="POST"),submit.click()]);
           const body=await submitted.json();expect(submitted.status(),JSON.stringify(body)).toBe(200);const requestId=body.data.requestId;expect(requestId).toBeTruthy();
@@ -729,6 +821,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute(`INSERT INTO part_roots(id,company_id,root_code) VALUES('quantity-root','company','A0033');
       INSERT INTO part_numbers(id,company_id,part_number,record_status,part_root_id) VALUES('quantity-part','company','A0033-P01','Draft','quantity-root');`);
     const actor={id:"test-device:instance",companyId:"company",ownerPrincipalId:"principal"};
+    await acquireFixtureEdit("compare-work");
     const workId="compare-work",configuration="預設";
     const req=(method="GET",key="")=>request(method,"http://localhost/api/pdm/drawing-revision-works/compare-work/assembly-packages",undefined,{"idempotency-key":key});
     async function upload(name:string,activePackageId:string|null) {
@@ -744,11 +837,6 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       return id;
     }
     async function read(id:string) {return (await service().bom("fixture",req(),workId,id,configuration)).data;}
-    function target(draft:Awaited<ReturnType<typeof read>>) {
-      const confirmed=draft.rows.filter(row=>row.partId==="quantity-part");
-      expect(confirmed).toHaveLength(1);
-      return confirmed[0];
-    }
     const first=await upload("before",null),initial=await read(first);
     // A0033.SLDPRT has no CAD part or drawing number. The filename only suggests a part.
     const suggestions=initial.rows.filter(row=>row.suggestedPartId==="quantity-part");
@@ -757,22 +845,41 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     expect(suggested).toMatchObject({partId:null,partNumber:null,disposition:"suggested",suggestedPartNumber:"A0033-P01",
       sourceEvidence:{matchBasis:"exact_manifest_filename",matchedFilename:"A0033"},quantity:"2",cadQuantity:"2"});
     expect(suggested).toHaveProperty("occurrences.length",2);
-    await service().bom("fixture",req("PATCH","confirm-suggestion"),workId,first,configuration,
-      {rowKey:suggested.rowKey,selectionVersion:initial.selectionVersion,draftVersion:initial.draftVersion,partId:suggested.suggestedPartId,disposition:"matched"});
-    const before=await read(first);
-    expect(target(before)).toMatchObject({rowKey:suggested.rowKey,partNumber:"A0033-P01",disposition:"matched",quantity:"2"});
-    await service().bom("fixture",req("PATCH","manual-three"),workId,first,configuration,{rowKey:target(before).rowKey,selectionVersion:before.selectionVersion,draftVersion:before.draftVersion,quantity:"3"});
-    const unchanged=await upload("unchanged",first);expect(target(await read(unchanged)).quantity).toBe("3");
-    const changed=await upload("after",unchanged),next=await read(changed),row=target(next);
-    expect(row.quantity).toBe("4");expect(row.cadQuantity).toBe("4");expect(row.quantityChange?.previousQuantity).toBe("3");
+    const independent=await independentDraft("quantity",first,configuration);
+    const {bomId,workId:bomWorkId}=independent;
+    const token=crypto.randomUUID();
+    const lease=await bomTx(bom=>new WorkbenchEditLease(bom.tx).acquire({companyId:"company",kind:"bom",workId:bomWorkId},verified,token));
+    expect(lease.owned).toBe(true);
+    const command=(expectedRowVersion:number)=>({expectedRowVersion,idempotencyKey:crypto.randomUUID(),proof:{token,generation:lease.generation}});
+    const before=await independent.read();
+    const candidates=before.payload.lines.filter(line=>line.name.toUpperCase().includes("A0033") && !line.partId);
+    expect(candidates).toHaveLength(1);
+    const line=candidates[0];
+    expect(line.quantity).toBe("2");
+    const lines=before.payload.lines.map(row=>row.id===line.id?{...row,partId:"quantity-part",quantity:"3"}:row);
+    await bomTx(bom=>bom.save(bomId,bomWorkId,{lines,noChildrenConfirmed:false},command(1)));
+    const target=async()=> (await independent.read()).payload.lines.find(row=>row.id===line.id);
+    const unchanged=await upload("unchanged",first);
+    expect(await target()).toMatchObject({quantity:"3",partId:"quantity-part"});
+    expect((await bomTx((_,cad)=>cad.preview(bomId,bomWorkId))).differences).toEqual([]);
+    const changed=await upload("after",unchanged);
+    const next=await bomTx((_,cad)=>cad.preview(bomId,bomWorkId));
+    expect(next.differences.find(diff=>diff.key===line.sourceKey)).toMatchObject({line:{quantity:"3"},after:{quantity:"4"}});
+    expect(await target()).toMatchObject({quantity:"3"});
     const work=(await new (await import("./repositories/drawing-revision-work-async-repository")).DrawingRevisionWorkAsyncRepository(state.client).readWork(state.client,"company",workId))!;
     await state.client.execute(`INSERT INTO pdm_work_review_requests(id,company_id,request_kind,entity_type,canonical_entity_id,work_id,branch_id,reviewer_user_id,review_cycle_id,snapshot_payload,snapshot_hash,request_status,row_version)
       VALUES('quantity-review','company','drawing_revision','drawing','compare-drawing','compare-work',NULL,'reviewer','quantity-cycle','{}','quantity-hash','pending',1)`);
     await state.client.transaction(tx=>freezeAssemblyReview(tx,work,"quantity-review"));
-    await service().bom("fixture",req("PATCH","restore-three"),workId,changed,configuration,{rowKey:row.rowKey,selectionVersion:next.selectionVersion,draftVersion:next.draftVersion,action:"restore_previous_quantity"});
-    expect(target(await read(changed)).quantity).toBe("3");
+    await bomTx((_,cad)=>cad.apply(bomId,bomWorkId,{sourceToken:next.sourceToken,resolutions:[{key:line.sourceKey!,decision:"adopt"}]},command(next.rowVersion)));
+    expect(await target()).toMatchObject({quantity:"4"});
+    await bomTx((_,cad)=>cad.restoreQuantity(bomId,bomWorkId,line.sourceKey!,command(next.rowVersion+1)));
+    expect(await target()).toMatchObject({quantity:"3"});
     const frozen=(await readAssemblyReviewSnapshot(state.client,"company","quantity-review"))!;
-    expect(frozen.bom[configuration].rows.find(value=>value.partId==="quantity-part")?.quantity).toBe("4");
+    expect(frozen).not.toHaveProperty("bom");
+    const rawRows=frozen.result.configurations.find(c=>c.name===configuration)!.bom.rows;
+    expect(rawRows.some(row=>row.partId==="quantity-part")).toBe(false);
+    const frozenRows=rawRows.filter(row=>row.reference?.toUpperCase().includes("A0033"));
+    expect(frozenRows.reduce((sum,row)=>sum+Number(row.quantity),0)).toBe(4);
     await state.client.execute("UPDATE canonical_workbench_states SET handling='review_owner' WHERE work_id=:workId",{workId});
     expect((await service().get("fixture",req(),workId,changed)).data?.editable).toBe(false);
   },45000);
@@ -782,46 +889,57 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await installDev129SubmitFixture(state.client,"create");await installDev129NumberingCreateFixture(state.client);
     state.realWorkRepo=true;state.numberingFixture=true;
     const archive=await fs.readFile(path.join(source,"before.zip")),raw=JSON.parse(await fs.readFile(path.join(source,"before-native.json"),"utf8"));
+    await acquireFixtureEdit("create-work");
     const started=await service().start("fixture",request(),"create-work",{fileName:"before.zip",byteSize:archive.length,activePackageId:null},"create-round-trip");
     const packageId=started.data!.packageId;
     await service().content("fixture",request(),"create-work",packageId,`bytes 0-${archive.length-1}/${archive.length}`,archive);
     await service().finalize("fixture",request(),"create-work",packageId);
     const actor={id:"test-device:instance",companyId:"company",ownerPrincipalId:"principal"},job=(await claimAssemblyAnalysis(actor,raw.parserVersion))!;
     await finishAssembly(actor,job.jobId,{...job.leaseBasis,archiveSha256:job.archiveSha256!},raw);
-    const configuration="預設",draft=(await service().bom("fixture",request(),"create-work",packageId,configuration)).data;
-    const node=draft.rows.find(row=>!row.partId)!.rowKey;
+    const configuration="預設",draft=await independentDraft("create",packageId,configuration);
+    const node=(await draft.read()).payload.lines.find(row=>!row.partId)!.id;
     const evidence=path.resolve(process.env.DEV129_CREATE_OUTPUT??"output/qa/dev129-bom-create-"+Date.now());
     const dispatch=async(req:Request)=>{
       const url=new URL(req.url);
       if(url.pathname==="/api/auth/me")return Response.json({session:{principalId:"principal",companyId:"company"},user:{id:"user"}});
       if(url.pathname==="/api/numbering/series-codes")return Response.json({seriesCodeOptions:[]});
       const files:Record<string,string>={"/api/numbering/records":"src/app/api/numbering/records/route.ts","/api/numbering/records/preview":"src/app/api/numbering/records/preview/route.ts"};
-      const base=`/api/pdm/drawing-revision-works/create-work/assembly-packages/${packageId}`;
-      if(url.pathname===base || url.pathname===base+"/bom")files[url.pathname]="src/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/"+(url.pathname.endsWith("/bom")?"bom/route.ts":"route.ts");
-      if(!files[url.pathname])return new Response(null,{status:404});
+      if(url.pathname==="/api/numbering/search"){
+        const results=await state.client.query('SELECT id AS "entityId",part_number AS "displayCode",part_name AS "displayName" FROM part_numbers WHERE company_id=:company AND part_number=:number',{company:'company',number:url.searchParams.get("query")});
+        return Response.json({results});
+      }
+      if(!files[url.pathname])return dispatchIndependent(req,draft);
       const route=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve(files[url.pathname])).href);
       return route[req.method](req,{params:Promise.resolve({workId:"create-work",id:packageId})});
     };
     try {
       const {verifyAssemblySubmitBrowser}=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/qc-dev129-assembly-submit-browser.mjs")).href);
-      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId:"create-work",createContext:{packageId,configuration,node},outputDirectory:evidence,
+      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId:"create-work",createContext:{bomId:draft.bomId,kind:"work",id:draft.workId},outputDirectory:evidence,
         exercise:async({page,origin}:{page:import("playwright").Page;origin:string})=>{
-          await page.getByRole("link",{name:"新增新料號",exact:true}).click();
-          await page.waitForURL(url=>url.pathname==="/numbering/create");
-          await page.getByLabel("料件類型",{exact:true}).selectOption("purchased");
-          await page.getByLabel("主要名詞",{exact:true}).fill("DEV129 回程零件");
-          await page.getByRole("button",{name:"套用此品名",exact:true}).click();
-          const creation=page.waitForResponse(response=>response.url()===origin+"/api/numbering/records"&&response.request().method()==="POST");
-          await page.getByRole("button",{name:"建立",exact:true}).click();
+          page.setDefaultTimeout(6500);
+          const row=page.locator('[data-bom-key="'+node+'"] > div > [data-select]');
+          await row.click();
+          const [form]=await Promise.all([page.waitForEvent("popup"),page.getByRole("link",{name:/建新料件及編號/}).click()]);
+          form.setDefaultTimeout(6500);
+          await form.getByLabel("料件類型",{exact:true}).selectOption("purchased");
+          await form.getByLabel("主要名詞",{exact:true}).fill("DEV129 回程零件");
+          await form.getByRole("button",{name:"套用此品名",exact:true}).click();
+          const creation=form.waitForResponse(response=>response.url()===origin+"/api/numbering/records"&&response.request().method()==="POST");
+          await form.getByRole("button",{name:"建立",exact:true}).click();
           const createdResponse=await creation,body=await createdResponse.json();expect(createdResponse.status(),JSON.stringify(body)).toBe(201);
           const part=body.partNumber;expect(part.id).toBeTruthy();
-          await page.waitForURL(url=>url.pathname==="/numbering/assembly-boms/workspace"&&url.searchParams.get("createdPart")===part.id);
-          const returned=new URL(page.url());expect(returned.searchParams.get("node")).toBe(node);expect(returned.searchParams.get("configuration")).toBe(configuration);
-          await page.getByRole("button",{name:"使用 "+part.partNumber,exact:true}).click();
-          await page.locator(`[data-bom-key="${node}"]`).getByText(part.partNumber,{exact:true}).waitFor();
-          await page.reload();await page.locator(`[data-bom-key="${node}"]`).getByText(part.partNumber,{exact:true}).waitFor();
-          const current=(await service().bom("fixture",request(),"create-work",packageId,configuration)).data;
-          expect(current.rows.find(row=>row.rowKey===node)?.partId).toBe(part.id);
+          await form.close();
+          expect(await row.getAttribute("aria-pressed")).toBe("true");
+          expect((await draft.read()).payload.lines.find(item=>item.id===node)?.partId).toBeNull();
+          await page.getByLabel("查找料號",{exact:true}).fill(part.partNumber);
+          await page.getByRole("button",{name:new RegExp("^"+part.partNumber)}).click();
+          const saved=page.waitForResponse(response=>response.request().method()==="PATCH"&&new URL(response.url()).pathname.endsWith("/works/"+draft.workId));
+          await page.getByRole("button",{name:"儲存",exact:true}).click();
+          expect((await saved).status()).toBe(200);
+          await page.reload();await row.getByText(part.partNumber,{exact:true}).waitFor();
+          const current=(await draft.read()).payload;
+          expect(current.source?.configuration).toBe(configuration);
+          expect(current.lines.find(item=>item.id===node)?.partId).toBe(part.id);
           const key=createdResponse.request().headers()["idempotency-key"];expect(key).toBeTruthy();
           const repeated=await page.request.post(origin+"/api/numbering/records",{headers:{"content-type":"application/json","idempotency-key":key},data:createdResponse.request().postData()!});
           expect(repeated.status()).toBe(201);expect((await repeated.json()).partNumber.id).toBe(part.id);
@@ -839,6 +957,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await installDev129SubmitFixture(state.client,"hierarchy");state.realWorkRepo=true;
     const archive=await fs.readFile(path.join(source,"ujoint-learn-workspace.zip"));
     await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES('shared-bolt','company','A9000-P01','Draft')`);
+    await acquireFixtureEdit("hierarchy-work");
     const workId="hierarchy-work",started=await service().start("fixture",request(),workId,{fileName:"hierarchy.zip",byteSize:archive.length,activePackageId:null},"hierarchy-source");
     const packageId=started.data!.packageId;
     await service().content("fixture",request(),workId,packageId,`bytes 0-${archive.length-1}/${archive.length}`,archive);await service().finalize("fixture",request(),workId,packageId);
@@ -852,7 +971,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       {occurrenceKey:main.entryKey+"/L/1",parentKey:main.entryKey+"/L",entryKey:bolt.entryKey,configuration:"Default",reference:bolt.relativePath,cadPartNumber:"A9000-P01",quantity:left,unit:"EA",disposition:"material"},
       {occurrenceKey:main.entryKey+"/R/1",parentKey:main.entryKey+"/R",entryKey:bolt.entryKey,configuration:"Default",reference:bolt.relativePath,cadPartNumber:"A9000-P01",quantity:right,unit:"EA",disposition:"material"},
     ]}});
-    const raw={version:1,parserVersion:"solidworks-document-manager.assembly.v2",status:"blocked",mainEntryKey:main.entryKey,mainCandidates:[main.entryKey],configurationNames:["標準","維修"],configurations:[makeConfig("標準","1","2"),makeConfig("維修","4","6",true)]};
+    const raw={version:1,parserVersion:"solidworks-document-manager.assembly.v2",status:"needs_input",mainEntryKey:main.entryKey,mainCandidates:[main.entryKey],configurationNames:["標準","維修"],configurations:[makeConfig("標準","1","2"),makeConfig("維修","4","6",true)]};
     const actor={id:"test-device:instance",companyId:"company",ownerPrincipalId:"principal"},job=(await claimAssemblyAnalysis(actor,raw.parserVersion))!;
     expect(job.packageId).toBe(packageId);
     await finishAssembly(actor,job.jobId,{...job.leaseBasis,archiveSha256:job.archiveSha256!},raw);
@@ -874,36 +993,50 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const read=async(configuration:string)=>(await service().bom("fixture",request(),workId,packageId,configuration)).data;
     const standard=await read("標準"),maintenance=await read("維修");
     const find=(draft:typeof standard,name:string)=>{const parent=draft.rows.find(row=>row.componentName===name)!;return {parent,child:draft.rows.find(row=>row.parentKey===parent.rowKey)!};};
-    const left=find(standard,"左子組立"),right=find(standard,"右子組立");
+    expect(find(standard,"左子組立").child.quantity).toBe("1");
+    const draft=await independentDraft("hierarchy",packageId,"標準");
+    const children=async()=>{
+      const {lines}= (await draft.read()).payload;
+      const child=(name:string)=>{const parent=lines.find(row=>row.name===name)!;return lines.find(row=>row.parentId===parent.id)!;};
+      return [child("左子組立"),child("右子組立")];
+    };
+    const [left,right]=await children();
+    expect(left.id).not.toBe(right.id);
     const dispatch=async(req:Request)=>{
-      const pathname=new URL(req.url).pathname;if(pathname!==base && pathname!==base+"/bom")return new Response(null,{status:404});
+      const pathname=new URL(req.url).pathname;
+      if(pathname!==base && pathname!==base+"/bom")return dispatchIndependent(req,draft);
       const route=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("src/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/"+(pathname.endsWith("/bom")?"bom/route.ts":"route.ts"))).href);
+      for(const [key,value] of Object.entries(editHeaders)) req.headers.set(key,value);
       return route[req.method](req,{params:Promise.resolve({workId,id:packageId})});
     };
     const evidence=path.resolve(process.env.DEV129_HIERARCHY_OUTPUT??"output/qa/dev129-bom-hierarchy-"+Date.now());
     try {
       const {verifyAssemblySubmitBrowser}=await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/qc-dev129-assembly-submit-browser.mjs")).href);
-      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId,createContext:{packageId,configuration:"標準",node:left.child.rowKey},outputDirectory:evidence,
+      const receipt=await verifyAssemblySubmitBrowser({dispatch,workId,createContext:{bomId:draft.bomId,kind:"work",id:draft.workId},outputDirectory:evidence,
         exercise:async({page}:{page:import("playwright").Page})=>{
-          await page.getByRole("textbox",{name:"用量",exact:true}).fill("3");
-          await page.getByRole("button",{name:"儲存用量",exact:true}).click();
-          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
-          expect((await read("標準")).rows.find(row=>row.rowKey===right.child.rowKey)?.quantity).toBe("2");
-          const configuration=page.getByRole("toolbar",{name:"BOM 工具列"}).getByRole("combobox",{name:"目前編輯的 SOLIDWORKS 組態",exact:true});
-          const files=page.getByRole("button",{name:"圖檔結構",exact:true});
-          await configuration.selectOption("維修");
-          await files.click();
+          page.setDefaultTimeout(7000);
+          const workspace=page.url(),component=page.locator('[data-bom-key="'+left.id+'"] > div > [data-select]');
+          const quantity=page.getByRole("textbox",{name:"用量",exact:true});
+          const workPath="/api/pdm/boms/"+draft.bomId+"/works/"+draft.workId;
+          const save=async(value:string)=>{
+            await quantity.fill(value);
+            const response=page.waitForResponse(res=>res.request().method()==="PATCH"&&new URL(res.url()).pathname===workPath);
+            await page.getByRole("button",{name:"儲存",exact:true}).click();
+            return response;
+          };
+          await component.click();
+          expect((await save("3")).status()).toBe(200);
+          expect((await children()).map(row=>row.quantity)).toEqual(["3","2"]);
+          const files=new URL(workspace);
+          files.searchParams.set("files",base+"/bom");files.searchParams.set("main",main.entryKey);files.searchParams.set("packageId",packageId);
+          await page.goto(files.href);
           const [reparse]=await Promise.all([
             page.waitForResponse(response=>response.request().method()==="PATCH" && new URL(response.url()).pathname===base),
             page.getByRole("button",{name:"重新解析組立包",exact:true}).click()
           ]);
           expect(reparse.status()).toBe(200);
-          await page.getByText("等待解析組立", {exact:true}).waitFor();
           await completeFileTreeReparse();
           await page.reload();
-          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
-          await configuration.selectOption("維修");
-          await files.click();
           const missing=page.getByRole("region",{name:"參照待處理"});await missing.getByText("MissingBolt.SLDPRT",{exact:false}).waitFor();
           const missingParentChoices=await missing.getByRole("button").count();
           expect(missingParentChoices).toBe(2);
@@ -914,39 +1047,40 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           expect(await selectedParent.getAttribute("aria-pressed")).toBe("true");
           await page.getByRole("button",{name:"階層表",exact:true}).click();
           expect(await selectedParent.getAttribute("aria-pressed")).toBe("true");
-          await page.getByRole("button",{name:"用料 BOM（草稿）",exact:true}).click();
           const repairedTree=await read("維修");
           const maintenanceLeftQty=find(repairedTree,"左子組立").child.quantity,maintenanceRightQty=find(repairedTree,"右子組立").child.quantity;
           expect(maintenanceLeftQty).toBe("4");expect(maintenanceRightQty).toBe("6");
-          await configuration.selectOption("標準");await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
-          await page.locator(`[data-bom-key="${left.child.rowKey}"] [data-select]`).click();
-          expect(await page.getByRole("textbox",{name:"用量",exact:true}).inputValue()).toBe("3");
-          const latest=await read("標準");
-          await service().bom("fixture",request("PATCH","http://localhost"+base+"/bom",undefined,{"idempotency-key":"other-editor"}),workId,packageId,"標準",
-            {rowKey:left.child.rowKey,selectionVersion:latest.selectionVersion,draftVersion:latest.draftVersion,quantity:"4"});
-          await page.getByRole("textbox",{name:"用量",exact:true}).fill("5");
-          const conflict=page.waitForResponse(response=>response.request().method()==="PATCH"&&response.url().endsWith("/bom"));
-          await page.getByRole("button",{name:"儲存用量",exact:true}).click();expect((await conflict).status()).toBe(409);
-          await page.getByRole("alert").filter({hasText:"BOM 草稿已更新"}).waitFor();
-          expect(await page.getByRole("textbox",{name:"用量",exact:true}).inputValue()).toBe("5");
-          expect(find(await read("標準"),"左子組立").child.quantity).toBe("4");
-          await page.getByRole("textbox",{name:"用量",exact:true}).fill("3");
-          const corrected=page.waitForResponse(response=>response.request().method()==="PATCH"&&response.url().endsWith("/bom"));
-          await page.getByRole("button",{name:"儲存用量",exact:true}).click();expect((await corrected).status()).toBe(200);
+          await page.getByRole("combobox",{name:"目前編輯的 SOLIDWORKS 組態"}).selectOption("標準");
+          await page.getByRole("button",{name:/^開啟用料 BOM/}).click();
+          const entry=page.getByRole("region",{name:"組立來源的獨立 BOM"});
+          await entry.getByRole("button",{name:/^開啟 BOM 草稿/}).click();
+          await component.click();
+          expect(await quantity.inputValue()).toBe("3");
+          // Send a stale version with the editor's own valid lease, never bypassing a competing editor.
+          await page.route("**"+workPath,route=>route.continue({headers:{...route.request().headers(),"if-match":"1"}}),{times:1});
+          expect((await save("5")).status()).toBe(409);
+          await page.getByText(/已儲存內容有變更/).first().waitFor();
+          expect(await quantity.inputValue()).toBe("5");
+          expect((await children())[0].quantity).toBe("3");
+          expect((await save("4")).status()).toBe(200);
+          expect((await save("3")).status()).toBe(200);
+          const release=page.waitForResponse(response=>response.request().method()==="DELETE" && response.url().endsWith("/edit-sessions/bom/"+draft.workId));
+          await page.getByRole("button",{name:"返回組立圖",exact:true}).click();
+          expect((await release).status()).toBe(200);
+          await page.getByRole("button",{name:/^開啟用料 BOM/}).waitFor();
+          expect(await page.getByRole("combobox",{name:"目前編輯的 SOLIDWORKS 組態"}).inputValue()).toBe("標準");
           const summary=(await service().get("fixture",request(),workId,packageId)).data!;
           const cached=(await service().select("fixture",request("PATCH","http://localhost"+base,undefined,{"idempotency-key":"cached-standard"}),workId,packageId,
             {selectionVersion:summary.selectionVersion,deliveryConfigurations:["標準"]},"cached-standard")).data!;
           expect(cached.status).toBe("complete");expect(cached.selectionVersion).toBe(summary.selectionVersion+1);
-          expect(find(await read("標準"),"左子組立").child.quantity).toBe("3");
+          expect((await children())[0].quantity).toBe("3");
           state.updateAllowed=false;
-          const readonlyUrl=new URL(page.url());readonlyUrl.searchParams.set("fixtureReadOnly","1");
-          await page.goto(readonlyUrl.toString());await page.getByText("唯讀",{exact:true}).waitFor();
-          await page.locator(`[data-bom-key="${left.child.rowKey}"]`).getByText("3 件",{exact:true}).waitFor();
-          await page.getByRole("complementary",{name:"BOM 組件明細"}).waitFor();
-          expect(await page.getByRole("textbox",{name:"用量",exact:true}).count()).toBe(0);
-          const denied=await page.request.patch(new URL(base+"/bom",page.url()).href,{headers:{"idempotency-key":"readonly-attempt"},data:{configuration:"標準",rowKey:left.child.rowKey,selectionVersion:cached.selectionVersion,draftVersion:(await read("標準")).draftVersion,quantity:"9"}});
+          await page.goto(workspace);await component.click();
+          expect(await quantity.isDisabled()).toBe(true);
+          const current=await draft.read();
+          const denied=await page.request.patch(new URL(workPath,page.url()).href,{headers:{"idempotency-key":"readonly-attempt","if-match":String(current.row_version)},data:{lines:current.payload.lines,noChildrenConfirmed:false}});
           expect(denied.status()).toBe(403);
-          const last=await read("標準"),lastLeft=find(last,"左子組立").child,lastRight=find(last,"右子組立").child;
+          const [lastLeft,lastRight]=await children();
           expect(lastLeft).toMatchObject({partId:"shared-bolt",quantity:"3"});
           expect(lastRight).toMatchObject({partId:"shared-bolt",quantity:"2"});
           await page.screenshot({path:path.join(evidence,"multi-parent-editing.png"),fullPage:true});
@@ -971,6 +1105,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const nativeReceipt = nativeInput ? JSON.parse(await fs.readFile(path.join(nativeInput, "receipt.json"), "utf8")) : null;
       const configuration = nativeReceipt?.configuration ?? "Default";
       const original = nativeInput ? await fs.readFile(path.join(nativeInput, "missing.zip")) : zip("reference main");
+      await acquireFixtureEdit("reference-work");
       const started = await service().start("fixture", req(), "reference-work", { fileName: "reference.zip", byteSize: original.length }, "reference-original");
       const id = started.data!.packageId;
       await service().content("fixture", req(), "reference-work", id, `bytes 0-${original.length - 1}/${original.length}`, original);
@@ -1019,12 +1154,15 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       let correctedEntry: string | null = null;
       if (nativeInput) {
         await state.client.execute("INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES('reference-mother','company','REF-P01','Draft')");
-        current = (await service().bom("fixture", req(), "reference-work", id, configuration, {
-          rowKey: "$mother", partId: "reference-mother", selectionVersion: current.selectionVersion, draftVersion: current.draftVersion })).data;
+        // A pre-cutover override is fixture data. The retired PATCH must never create new decisions.
         const editableRow = current.rows.find(row => row.entryKey && row.quantity !== null && row.disposition !== "excluded");
         expect(editableRow).toBeTruthy(); correctedEntry = editableRow!.entryKey;
-        current = (await service().bom("fixture", req(), "reference-work", id, configuration, {
-          rowKey: editableRow!.rowKey, quantity: "7", selectionVersion: current.selectionVersion, draftVersion: current.draftVersion })).data;
+        await state.client.execute("UPDATE drawing_assembly_analysis SET overrides_json=:edits WHERE package_id=:id",{
+          id,edits:JSON.stringify({[configuration]:{$mother:{partId:"reference-mother",partNumber:"REF-P01"},[editableRow!.rowKey]:{quantity:"7"}}})
+        });
+        current = (await service().bom("fixture", req(), "reference-work", id, configuration)).data;
+        expect(current.parentPart?.partId).toBe("reference-mother");
+        expect(current.rows.find(row=>row.entryKey===correctedEntry)?.quantity).toBe("7");
       }
       const raw = current.structure!.rows.find(row => !row.entryKey && /\.sldprt$/iu.test(String(row.reference??"")))!;
       expect(raw).toBeTruthy();
@@ -1095,7 +1233,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
             await fs.writeFile(receivedPath, Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer()));
             await runNative(receivedPath, "repaired-worker");
           } else {
-            await state.client.execute("UPDATE drawing_assembly_analysis SET status='complete',result_json=:result,raw_result_json=:result,result_digest='reference-fixture' WHERE package_id=:id", { id: nextId, result: JSON.stringify(completed) });
+            await state.client.execute("UPDATE drawing_assembly_analysis SET status='complete',result_json=:result,raw_result_json=:result,parser_version=:parser,result_digest='reference-fixture' WHERE package_id=:id", { id: nextId, parser: completed.parserVersion, result: JSON.stringify(completed) });
             await bindAssemblyPackageMain({ client: state.client, companyId: "company", packageId: nextId, selectionVersion: 1, mainEntryKey: stored.main_entry_key! });
           }
         }
@@ -1104,7 +1242,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const archivePath = path.join(process.env.PDM_REPOSITORY_DIR!, "reference-browser-source.zip");
       await fs.writeFile(archivePath, original);
       const { verifyAssemblyPackageBrowser } = await import(/* webpackIgnore: true */ pathToFileURL(path.resolve("scripts/qc-dev129-assembly-browser.mjs")).href);
-      const browser = await verifyAssemblyPackageBrowser(dispatch, archivePath, { workId: "reference-work", referenceWorkspace: { packageId: id, configuration,
+      const browser = await verifyAssemblyPackageBrowser(dispatch, archivePath, { workId: "reference-work", referenceWorkspace: { packageId: id, configuration, editHeaders, mainEntryKey:pkg.main_entry_key,
         verify: async ({ page }: { page: import("playwright").Page }) => {
           await page.setViewportSize({ width: 1242, height: 678 });
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
@@ -1114,7 +1252,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           const applying = page.waitForResponse(response => response.request().method() === "PATCH");
           await page.getByRole("button", { name: "確認採用此版本", exact: true }).click();
           expect((await applying).status()).toBe(200);
-          await page.waitForURL(url => url.searchParams.get("packageId") === nextId);
+          await page.waitForFunction(id => document.querySelector("[data-reference-package]")?.getAttribute("data-reference-package") === id, nextId);
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
           await page.getByText("引用 PDM 檔案", { exact: true }).click();
           await page.getByText("CHILD-M01 · 0.1", { exact: true }).waitFor();
@@ -1164,7 +1302,65 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect((await state.client.queryOne<{ lifecycle_state: string }>("SELECT lifecycle_state FROM drawing_revisions WHERE id='reference-revision'"))?.lifecycle_state).toBe("preparing");
       const frozen = await state.client.transaction(tx => assemblyFrozenResponse(tx, verified, snapshot!, "download", ""), { readOnly: true });
       expectSameArchive(Buffer.from(await (await frozen()).arrayBuffer()), downloaded);
-      await fs.writeFile(path.join(evidence, "receipt.json"), JSON.stringify({ browser, originalRetained: true, draftReplacementRetainsBytes: true,
+      await state.client.transaction(tx=>approveAssemblyReview(tx,work,snapshot!.reviewAssignment!));
+      // Complete the fixture's source branch. Use the owning repository for both
+      // creation and cancellation so an accidental tombstone of shared bytes is observable.
+      await state.client.execute(`ALTER TABLE drawing_revisions ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+        ALTER TABLE drawing_revision_works ALTER COLUMN row_version SET DEFAULT 1;
+        CREATE TABLE IF NOT EXISTS shared_cad_model_versions(source_file_asset_id text,status text);
+        UPDATE drawing_rd_branches SET latest_approved_revision_id='reference-revision' WHERE id='reference-branch';
+        UPDATE drawing_revision_claims SET claim_state='approved' WHERE id='reference-claim';
+        UPDATE canonical_workbench_states SET handling='none',work_id=NULL WHERE id='reference-state';
+        DELETE FROM drawing_revision_work_files WHERE work_id='reference-work';
+        DELETE FROM drawing_revision_works WHERE id='reference-work';`);
+      const repo=new (await import("./repositories/drawing-revision-work-async-repository")).DrawingRevisionWorkAsyncRepository(state.client);
+      const advance=async(withActor:boolean)=>{
+        const basis=(await repo.readSourceState(state.client,"company","reference-state"))!;
+        const created=await state.client.transaction(tx=>repo.create(tx,{companyId:"company",ownerUserId:"user",
+          sourceRowId:basis.id,expectedRowVersion:basis.row_version,selectionMode:"recommended",requestedMinor:null,
+          target:{major:1,minor:0,label:"1"},assemblyActor:withActor?principalJobInitiatorFromVerifiedRequest(verified):undefined}));
+        return (await repo.readWork(state.client,"company",created.workId))!;
+      };
+      const cancel=(row:DrawingWorkRow)=>state.client.transaction(tx=>repo.cancel(tx,{companyId:"company",workId:row.id,expectedRowVersion:Number(row.row_version)}));
+      const missing=await advance(false);
+      expect(await assemblySubmitAvailability(state.client,missing)).toMatchObject({applicable:true,canSubmit:false});
+      await expect(currentAssemblySubmission(state.client,missing)).rejects.toThrow(/缺少本版組立包/);
+      await cancel(missing);
+      const draft=await advance(true);
+      const target={workId:draft.id,revisionId:draft.revision_id,sourceRevisionId:work.revision_id,assetId:snapshot!.primaryAssetId};
+      const carried=(await currentAssemblySubmission(state.client,draft))!;
+      expect(carried.packageId).not.toBe(nextId);
+      expect(carried).toMatchObject({workId:target.workId,revisionId:target.revisionId,primaryBindingId:expect.any(String),
+        primaryAssetId:target.assetId,storageObject:snapshot!.storageObject,archiveSha256:snapshot!.archiveSha256,
+        mainEntryKey:snapshot!.mainEntryKey,deliveryConfigurations:snapshot!.deliveryConfigurations,
+        selectionVersion:snapshot!.selectionVersion,referenceDigest:snapshot!.referenceDigest});
+      expect(carried.primaryBindingId).not.toBe(snapshot!.primaryBindingId);
+      expect(carried.referenceImports).toEqual(snapshot!.referenceImports);
+      expect(carried.referenceImports![0].contentHash).toBe(source.sha256);
+      expect(carried).not.toHaveProperty("bom");
+      const analysis=await state.client.queryOne("SELECT status,lease_token,overrides_json FROM drawing_assembly_analysis WHERE package_id=:id",{id:carried.packageId});
+      expect(analysis).toMatchObject({status:"complete",lease_token:null,overrides_json:"{}"});
+      if(carried.storageObject.provider==="local_repository"){
+        const archivePath=path.join(process.env.PDM_REPOSITORY_DIR!,carried.storageObject.key);
+        const hidden=archivePath+".missing-"+crypto.randomUUID();
+        await fs.rename(archivePath,hidden);
+        try{
+          await expect(currentAssemblySubmission(state.client,draft)).rejects.toThrow(/原檔無法讀取/);
+          expect((await assemblySubmitAvailability(state.client,draft)).canSubmit).toBe(false);
+        }finally{await fs.rename(hidden,archivePath);}
+      }
+      expect((await assemblySubmitAvailability(state.client,draft)).canSubmit).toBe(true);
+      await state.client.execute("UPDATE drawing_assembly_packages SET selection_version=selection_version+1 WHERE id=:id",{id:carried.packageId});
+      await expect(currentAssemblySubmission(state.client,draft)).rejects.toThrow(/必要參照/);
+      await cancel(draft);
+      expect(await state.client.queryOne("SELECT deleted_at FROM file_assets WHERE id=:assetId",target)).toEqual({deleted_at:null});
+      expect(await state.client.queryOne("SELECT removed_at FROM drawing_revision_files WHERE id=:id",{id:snapshot!.primaryBindingId})).toEqual({removed_at:null});
+      const effective=(await readAssemblyEffectiveSnapshot(state.client,"company",target.sourceRevisionId))!;
+      expect(effective.packageId).toBe(nextId);
+      expect(effective.referenceImports).toEqual(snapshot!.referenceImports);
+      const historical=await assemblyFrozenResponse(state.client,verified,effective,"download","");
+      expectSameArchive(Buffer.from(await (await historical()).arrayBuffer()),downloaded);
+      await fs.writeFile(path.join(evidence, "receipt.json"), JSON.stringify({ browser, carryRetainsReferenceAndArchive:true,repositoryCancelPreservesSource:true,missingArchiveBlocked:true, originalRetained: true, draftReplacementRetainsBytes: true,
         frozenDownloadRetainsBytes: true, staleSelectionRejected: true, staleDraftRejected: true, deniedReadRejected: true, deniedWriteRejected: true,
         adoptionReplaySamePackage: true, adoptedContentHash: source.sha256,
         foreignCandidateRejected: true, unavailableCandidateRejected: true,

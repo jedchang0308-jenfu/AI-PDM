@@ -29,7 +29,10 @@ beforeEach(() => {
     }
     throw new Error("Unexpected fixture request: " + String(input));
   });
-  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith("/api/pdm/edit-sessions/drawing/") ? Promise.resolve(json({data:{
+      editable:true, rowVersion:work.rowVersion, editor:null, generation:1, owned:init?.method === "POST" || init?.method === "PATCH"
+    }})) : fetcher(input,init));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => {
@@ -56,7 +59,19 @@ it("keeps unsaved drawing text editable and savable after an assembly 403, witho
   expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/assembly-packages"))).toHaveLength(1);
   await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "儲存")!.click());
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
+  const mutation = fetcher.mock.calls.find(([,init]) => init?.method === "PATCH");
+  expect(new Headers(mutation?.[1]?.headers).get("x-pdm-edit-generation")).toBe("1");
   expect((work.payload.changeImpact as { note: string }).note).toBe("尚未儲存的備註");
+});
+it("shows another editor and keeps drawing fields read-only", async () => {
+  const normal = fetch;
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).startsWith("/api/pdm/edit-sessions/drawing/")
+    ? Promise.resolve(json({data:{editable:true, rowVersion:1, editor:{id:"other",name:"乙工程師"}, generation:2, owned:false}})) : normal(url,init));
+  await render();
+  expect(container.textContent).toContain("乙工程師 正在編輯");
+  expect(container.querySelector("textarea")?.disabled).toBe(true);
+  expect([...container.querySelectorAll("button")].some(button => button.textContent === "儲存")).toBe(false);
+  expect(fetcher.mock.calls.some(([,init]) => init?.method === "PATCH")).toBe(false);
 });
 it("still closes the drawing editor when the assembly response establishes an invalid session", async () => {
   await render();

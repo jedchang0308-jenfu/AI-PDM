@@ -2,11 +2,11 @@
   "contractVersion": "jenfu.platform-entitlement.v1",
   "applicationId": "ai-pdm",
   "source": "AIPDM/DEV-121#principal-only-route-policy; DEV-005 v1 preserved",
-  "sourceSha256": "f8a966e7f2a219b0c08a3e74d921db2a37e60d08d962a2ffb3af57d3684101a0",
+  "sourceSha256": "462f04f74c96e2dc4a7edf5403b76538175e9bc20b9a0c5282c7696db3e216a9",
   "denominator": {
-    "uniqueFiles": 170,
-    "uniqueMethods": 196,
-    "policyEntries": 206
+    "uniqueFiles": 188,
+    "uniqueMethods": 219,
+    "policyEntries": 229
   },
   "entries": [
     {
@@ -2068,6 +2068,236 @@
       "authorizationTarget": "numbering.workspace.view",
       "scopeResolver": "workspace",
       "preservedGuards": "DEV-129 verified Principal and drawing workspace read; same-company active work packages; no native bytes"
+    },
+    {
+      "path": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-134 verified Principal; server-resolved same-company real work and native drawing/part resource permission; editable state for acquire/renew; session and per-page random token plus monotonic generation; work then lease lock order; viewing never acquires"
+    },
+    {
+      "path": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-134 verified Principal; server-resolved same-company real work and native drawing/part resource permission; editable state for acquire/renew; session and per-page random token plus monotonic generation; work then lease lock order; viewing never acquires"
+    },
+    {
+      "path": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "method": "PATCH",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-134 verified Principal; server-resolved same-company real work and native drawing/part resource permission; editable state for acquire/renew; session and per-page random token plus monotonic generation; work then lease lock order; viewing never acquires"
+    },
+    {
+      "path": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "method": "DELETE",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-134 verified Principal; server-resolved same-company real work and native drawing/part resource permission; editable state for acquire/renew; session and per-page random token plus monotonic generation; work then lease lock order; viewing never acquires"
+    },
+    {
+      "path": "src/app/api/pdm/boms/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.create",
+      "authorizationTarget": "numbering.workspace.create",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/history/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/works/[workId]/route.ts",
+      "method": "PATCH",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/works/[workId]/[action]/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/revise/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM: verified Principal and native part scope; same-company stable mother and explicit work/revision IDs; per-write session-bound edit lease and If-Match; immutable history and idempotent command receipt; drawing lifecycle is not BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/cad-sources/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 CAD import: verified Principal native part edit plus drawing/model read scope; company and fixed drawing revision/configuration; source fingerprint rechecked under transaction lock; per-work lease, If-Match, idempotency; keep/adopt only selected changes and preserve manual values"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 CAD import: verified Principal native part edit plus drawing/model read scope; company and fixed drawing revision/configuration; source fingerprint rechecked under transaction lock; per-work lease, If-Match, idempotency; keep/adopt only selected changes and preserve manual values"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.update",
+      "authorizationTarget": "numbering.workspace.update",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 CAD import: verified Principal native part edit plus drawing/model read scope; company and fixed drawing revision/configuration; source fingerprint rechecked under transaction lock; per-work lease, If-Match, idempotency; keep/adopt only selected changes and preserve manual values"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/works/[workId]/submit/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.candidate.review.submit",
+      "authorizationTarget": "numbering.candidate.review.submit",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM review: verified Principal/native part scope; explicit source work/revision and immutable attempt; work submit requires session-bound edit lease and If-Match; review decisions require current attempt and case version; approve additionally verifies native publish right; master-serialized atomic revision number/effective pointer; returned issued source uses separate same-label correction; no drawing lifecycle gate"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/submit/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.candidate.review.submit",
+      "authorizationTarget": "numbering.candidate.review.submit",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM review: verified Principal/native part scope; explicit source work/revision and immutable attempt; work submit requires session-bound edit lease and If-Match; review decisions require current attempt and case version; approve additionally verifies native publish right; master-serialized atomic revision number/effective pointer; returned issued source uses separate same-label correction; no drawing lifecycle gate"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM review: verified Principal/native part scope; explicit source work/revision and immutable attempt; work submit requires session-bound edit lease and If-Match; review decisions require current attempt and case version; approve additionally verifies native publish right; master-serialized atomic revision number/effective pointer; returned issued source uses separate same-label correction; no drawing lifecycle gate"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/decision/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "approval.request.decide",
+      "authorizationTarget": "approval.request.decide",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM review: verified Principal/native part scope; explicit source work/revision and immutable attempt; work submit requires session-bound edit lease and If-Match; review decisions require current attempt and case version; approve additionally verifies native publish right; master-serialized atomic revision number/effective pointer; returned issued source uses separate same-label correction; no drawing lifecycle gate"
+    },
+    {
+      "path": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/withdraw/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.candidate.review.submit",
+      "authorizationTarget": "numbering.candidate.review.submit",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 independent BOM review: verified Principal/native part scope; explicit source work/revision and immutable attempt; work submit requires session-bound edit lease and If-Match; review decisions require current attempt and case version; approve additionally verifies native publish right; master-serialized atomic revision number/effective pointer; returned issued source uses separate same-label correction; no drawing lifecycle gate"
+    },
+    {
+      "path": "src/app/api/pdm/boms/assembly-entry/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 assembly/legacy entry: native part and drawing/model read scopes; exact company/source/configuration; reads never create; explicit adoption binds immutable source token, mother and unique source-version mapping; preserve raw text and manual changes; conflict never overwrites independent BOM; drawing work lifecycle grants no BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/legacy-sources/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 assembly/legacy entry: native part and drawing/model read scopes; exact company/source/configuration; reads never create; explicit adoption binds immutable source token, mother and unique source-version mapping; preserve raw text and manual changes; conflict never overwrites independent BOM; drawing work lifecycle grants no BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/route.ts",
+      "method": "GET",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.view",
+      "authorizationTarget": "numbering.workspace.view",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 assembly/legacy entry: native part and drawing/model read scopes; exact company/source/configuration; reads never create; explicit adoption binds immutable source token, mother and unique source-version mapping; preserve raw text and manual changes; conflict never overwrites independent BOM; drawing work lifecycle grants no BOM authority"
+    },
+    {
+      "path": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/adopt/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.workspace.create",
+      "authorizationTarget": "numbering.workspace.create",
+      "scopeResolver": "workspace",
+      "preservedGuards": "DEV-129 assembly/legacy entry: native part and drawing/model read scopes; exact company/source/configuration; reads never create; explicit adoption binds immutable source token, mother and unique source-version mapping; preserve raw text and manual changes; conflict never overwrites independent BOM; drawing work lifecycle grants no BOM authority"
     }
   ]
 }

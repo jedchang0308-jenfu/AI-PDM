@@ -227,10 +227,10 @@ function prepareTaskOwnedRuntimeProject(targetRoot) {
 const drawingTitles = {
   D01: "無量產資料建立第一份 0.1 工作", D02: "第一份 0.1 工作取消", D03: "0.1 編輯儲存 reload",
   D04: "0.1 送審退回", D05: "0.1 重送核准", D06: "0.1 進版 0.2",
-  D07: "研發版進量產版 1", D08: "量產版 1 建立研發版 1.1", D09: "量產版 1 建立量產版 2",
+  D07: "研發版進正式版 1", D08: "正式版 1 建立研發版 1.1", D09: "正式版 1 建立正式版 2",
   D10: "approved branch 建下一版後取消", D11: "新 branch 第一份工作取消", D12: "建立三個 open branches",
   D13: "第四 branch 拒絕", D14: "同 target claim 競合", D15: "branch 推進 production",
-  D16: "stale branch 凍結並可從目前量產版重啟", D17: "stale token 阻擋量產且 zero write", D18: "作廢 modal 取消",
+  D16: "stale branch 凍結並可從目前正式版重啟", D17: "stale token 阻擋量產且 zero write", D18: "作廢 modal 取消",
   D19: "作廢申請退回", D20: "作廢申請核准", D21: "進版與作廢競合", D22: "reviewer 決策競合",
   D23: "快速連點與 reload", D24: "圖號搜尋篩選與歷史", D25: "正式圖作廢退回",
   D26: "正式圖作廢核准", D27: "既有 merged/history Drawing 唯讀"
@@ -308,7 +308,7 @@ async function waitForRevisionModal(page, timeout = 30_000) {
 }
 
 function enabledRevisionTarget(modal, kind) {
-  const label = kind === "production" ? "量產版" : "研發版";
+  const label = kind === "production" ? "正式版" : "研發版";
   return modal.locator(".canonical-revision-targets label:not(.is-disabled)").filter({ hasText: label }).first();
 }
 
@@ -377,7 +377,7 @@ async function runSupplementalJourney(context, definition) {
 
 async function runSupplementalJourneys(context) {
   const definitions = [
-    { id: "J01-drawing-create-cancel", kind: "drawing", route: "/numbering/drawings?query=A0002-M01", heading: "圖號工作台", layerText: "量產版 1", actionLabel: "進版" },
+    { id: "J01-drawing-create-cancel", kind: "drawing", route: "/numbering/drawings?query=A0002-M01", heading: "圖號工作台", layerText: "正式版 1", actionLabel: "進版" },
     { id: "J02-part-create-cancel", kind: "part", route: "/parts?query=A0002-P01", heading: "料號工作台", layerText: "正式資料", actionLabel: "建立修改", editorLabel: "料號編輯" }
   ];
   for (const definition of definitions) supplementalJourneys.push(await runSupplementalJourney(context, definition));
@@ -493,8 +493,8 @@ async function startDrawingWork(page, definition, candidateKind = "rd") {
   let candidateLabel = null;
   let candidateModal = null;
   const sources = candidateKind === "rd"
-    ? ["量產版 1", "研發版 1.1", "研發版 0.2", "研發版 0.1", "量產版", "研發版"]
-    : ["量產版 1", "研發版 1.1", "研發版 0.2", "研發版 0.1", "量產版", "研發版"];
+    ? ["正式版 1", "研發版 1.1", "研發版 0.2", "研發版 0.1", "正式版", "研發版"]
+    : ["正式版 1", "研發版 1.1", "研發版 0.2", "研發版 0.1", "正式版", "研發版"];
   for (const source of sources) {
     try {
       const { action } = await openCanonicalAction(page, definition, source, "進版");
@@ -971,7 +971,7 @@ async function promoteProductionThroughUi(page, reviewerContext, spec, actions, 
   actions.push({ kind: await editAndSaveWork(page, spec) });
   await submitWork(page);
   actions.push({ kind: "submit-promotion" });
-  const review = await reviewSubmittedWork(reviewerContext, spec, started.label.replace("量產版", "研發版"), "approve", options);
+  const review = await reviewSubmittedWork(reviewerContext, spec, started.label.replace("正式版", "研發版"), "approve", options);
   actions.push(...review.actions.map((action) => ({ ...action, scope: "promotion" })));
   if (review.status !== "PASS") throw Object.assign(new Error(review.reason || "stale setup promotion failed"), { journeyBlocked: review.status === "BLOCKED" });
   return started.label;
@@ -996,7 +996,7 @@ async function assertDrawingBranchCap(page, spec, actions) {
   const rows = await visibleDrawingRows(page);
   const rdRows = rows.filter((text) => text.includes("研發版"));
   if (rdRows.length < 3) throw journeyBlocked(`DRAWING_BRANCH_FIXTURE_BELOW_CAP:${rdRows.length}`);
-  const production = await openLayerRow(page, "量產版");
+  const production = await openLayerRow(page, "正式版");
   const advance = production.getByRole("button", { name: "進版", exact: true }).first();
   if (await advance.count() > 0) {
     await advance.click();
@@ -1058,7 +1058,7 @@ async function runDrawingMultiContextJourney(context, reviewerContext, spec, ope
     // openDrawingLayer is a readiness/readability assertion.  Close the
     // resulting drawer before the cap assertion opens the same production
     // row; otherwise the drawer backdrop intercepts the second row click.
-    const preview = await openDrawingLayer(page, spec, "量產版");
+    const preview = await openDrawingLayer(page, spec, "正式版");
     await closeCanonicalDrawer(page);
     await assertDrawingBranchCap(page, spec, actions);
     return;
@@ -1067,7 +1067,7 @@ async function runDrawingMultiContextJourney(context, reviewerContext, spec, ope
     // Claim the same next target from two rendered UI contexts. Both tabs
     // may see the candidate before either submits; exactly one POST commits
     // and the other must fail closed with 409.
-    await openDrawingLayer(page, spec, "量產版");
+    await openDrawingLayer(page, spec, "正式版");
     const row = page.locator(".pdm-entity-detail-drawer").last();
     const advance = row.getByRole("button", { name: "進版", exact: true }).first();
     if (await advance.count() === 0) throw journeyBlocked("NO_OPEN_BRANCH_FOR_TWO_TAB_CLAIM");
@@ -1075,11 +1075,11 @@ async function runDrawingMultiContextJourney(context, reviewerContext, spec, ope
     const other = await context.newPage(); monitor(other, `J-${spec.id}-tab2`, spec.id);
     const second = await context.newPage(); monitor(second, `J-${spec.id}-tab3`, spec.id);
     try {
-      await openDrawingLayer(other, spec, "量產版");
+      await openDrawingLayer(other, spec, "正式版");
       const otherDialog = other.locator(".pdm-entity-detail-drawer").last();
       const otherAdvance = otherDialog.getByRole("button", { name: "進版", exact: true }).first();
       if (await otherAdvance.count() === 0) throw journeyBlocked("NO_SECOND_TAB_TARGET");
-      await openDrawingLayer(second, spec, "量產版");
+      await openDrawingLayer(second, spec, "正式版");
       const secondDialog = second.locator(".pdm-entity-detail-drawer").last();
       const secondAdvance = secondDialog.getByRole("button", { name: "進版", exact: true }).first();
       if (await secondAdvance.count() === 0) throw journeyBlocked("NO_THIRD_TAB_TARGET");
@@ -1185,12 +1185,12 @@ async function runDrawingMultiContextJourney(context, reviewerContext, spec, ope
         const recovery = staleModal.locator(".canonical-revision-recovery");
         if (await staleTargets.count() !== 0 || await recovery.count() !== 1) throw new Error("STALE_BRANCH_NOT_FROZEN_WITH_RECOVERY");
         const recoveryText = (await recovery.innerText()).trim();
-        if (!recoveryText.includes("量產基準已更新") || !recoveryText.includes("從目前量產版建立新工作")) throw new Error(`STALE_BRANCH_RECOVERY_COPY_MISSING:${recoveryText}`);
-        await recovery.getByRole("button", { name: "從目前量產版建立新工作", exact: true }).click();
+        if (!recoveryText.includes("量產基準已更新") || !recoveryText.includes("從目前正式版建立新工作")) throw new Error(`STALE_BRANCH_RECOVERY_COPY_MISSING:${recoveryText}`);
+        await recovery.getByRole("button", { name: "從目前正式版建立新工作", exact: true }).click();
         const recoveredTargets = staleModal.locator(".canonical-revision-targets label:not(.is-disabled)");
         await recoveredTargets.first().waitFor({ state: "visible", timeout: 15_000 });
         const recoveredLabels = (await recoveredTargets.locator("strong").allTextContents()).map((value) => value.trim());
-        if (!recoveredLabels.some((label) => label === "研發版 2.1") || !recoveredLabels.some((label) => label === "量產版 3")) throw new Error(`STALE_BRANCH_RECOVERY_TARGET_MISMATCH:${safeJson(recoveredLabels)}`);
+        if (!recoveredLabels.some((label) => label === "研發版 2.1") || !recoveredLabels.some((label) => label === "正式版 3")) throw new Error(`STALE_BRANCH_RECOVERY_TARGET_MISMATCH:${safeJson(recoveredLabels)}`);
         actions.push({ kind: "assert", target: "stale-branch-freeze-and-restart", observed: { noStaleTargets: true, recoveryText, recoveredLabels } });
       }
     } finally { await stale.close().catch(() => undefined); }
@@ -1347,7 +1347,7 @@ async function runExtendedLifecycleJourney(context, reviewerContext, spec) {
         if ([6, 7, 8, 9, 15].includes(operation)) {
           actions.push({ kind: await editAndSaveWork(page, spec) });
           await submitWork(page); actions.push({ kind: "submit" });
-          const reviewRowText = candidateKind === "production" ? started.label.replace("量產版", "研發版") : started.label;
+          const reviewRowText = candidateKind === "production" ? started.label.replace("正式版", "研發版") : started.label;
           const review = await reviewSubmittedWork(reviewerContext, spec, reviewRowText, "approve");
           actions.push(...review.actions);
           if (review.status !== "PASS") throw Object.assign(new Error(review.reason || "revision review journey failed"), { journeyBlocked: review.status === "BLOCKED" });
@@ -1530,7 +1530,7 @@ async function runInitialDrawingLifecycleJourney(context, reviewerContext, spec)
           assertInitialDrawingCheckpoint(checkpoints.approved01, { revision: "0.1", handling: "none", lifecycle: "rd_controlled" });
           const candidateKind = operation === 7 ? "production" : "rd";
           const started = await startDrawingWork(page, spec, candidateKind);
-          const expectedCandidate = operation === 7 ? "量產版 1" : "研發版 0.2";
+          const expectedCandidate = operation === 7 ? "正式版 1" : "研發版 0.2";
           if (started.label !== expectedCandidate) throw new Error(`INITIAL_DRAWING_NEXT_TARGET_MISMATCH:${started.label}/${expectedCandidate}`);
           actions.push({ kind: "create-next", candidate: started.label, candidateKind });
           await uploadDrawingFiles(page, [drawingResubmit2d, drawingResubmit3d]);
@@ -1775,7 +1775,7 @@ async function readOnlyDbSnapshot(entity) {
 }
 
 function layerLabel(entity, dataLayer, revision) {
-  if (entity === "drawing") return dataLayer === "drawing_production" ? `量產版 ${revision ?? "-"}` : `研發版 ${revision ?? "-"}`;
+  if (entity === "drawing") return dataLayer === "drawing_production" ? `正式版 ${revision ?? "-"}` : `研發版 ${revision ?? "-"}`;
   if (entity === "part") return dataLayer === "part_formal" ? "正式資料" : "修改中";
   return dataLayer === "relation_formal" ? "正式關聯" : "調整中";
 }

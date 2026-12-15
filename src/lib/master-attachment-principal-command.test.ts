@@ -66,8 +66,8 @@ const metadata = {
 describe("attachment commands retain the established transaction/outbox owner", () => {
   it("binds a released Part upload to its work and emits the proposal inside the receipt transaction", async () => {
     const { client } = fixture();
-    const work = { companyId: context.companyId, actorId: context.profileId, workId: "work-one" };
-    const prepare = vi.spyOn(PartChangeWorkService.prototype, "prepareReleasedPartAttachmentWork").mockResolvedValue(work);
+    const work = { companyId: context.companyId, actorId: context.profileId, workId: "work-one", canEditNonOwned: true };
+    const prepare = vi.spyOn(PartChangeWorkService.prototype, "preparePartWorkForEdit").mockResolvedValue(work);
     const row = { id: "stored", documentCategory: "other", fileExt: "txt" };
     const save = vi.spyOn(AsyncMasterAttachmentRepository.prototype, "createMasterAttachment")
       .mockResolvedValue(row as Awaited<ReturnType<AsyncMasterAttachmentRepository["createMasterAttachment"]>>);
@@ -82,12 +82,13 @@ describe("attachment commands retain the established transaction/outbox owner", 
         expect(command.event(result).eventType).toBe("pdm.master_attachment.addition_proposed");
         return { result };
       });
+      const edit = { workId: work.workId, proof: { token: "p".repeat(32), generation: 3 } };
       const file = new File(["sizing"], "spec.txt");
-      const result = await executeMasterAttachmentUploadAsync({ entityType: "part_number", entityCode: "P01", file, documentCategory: "other" }, metadata);
+      const result = await executeMasterAttachmentUploadAsync({ entityType: "part_number", entityCode: "P01", file, documentCategory: "other" }, metadata, edit);
       expect(result).toMatchObject({ workId: work.workId, staged: true });
       const stored = save.mock.calls[0][0];
       expect(stored).toMatchObject({ workId: work.workId, deferDriveSync: true, uploadedBy: context.profileId });
-      expect(prepare).toHaveBeenCalledWith(expect.anything(), "P01", stored.attachmentId);
+      expect(prepare).toHaveBeenCalledWith(expect.anything(), "P01", stored.attachmentId, edit);
       expect(stage).toHaveBeenCalledWith(client, { ...work, attachmentId: stored.attachmentId, reason: "", kind: "add" });
     } finally {
       prepare.mockRestore();

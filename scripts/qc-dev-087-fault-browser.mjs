@@ -224,7 +224,7 @@ try {
   await login(ownerContext, "系統管理員");
   const owner = await openDrawing(ownerContext, "owner drawing workbench");
   diagnosticPage = owner;
-  const productionRow = owner.locator(".canonical-table-wrap tbody tr").filter({ hasText: "量產版 1" }).first();
+  const productionRow = owner.locator(".canonical-table-wrap tbody tr").filter({ hasText: "正式版 1" }).first();
   check("production row visible for UI fault journey", await productionRow.count() === 1);
   await productionRow.locator(".drawing-workbench-row-action, .canonical-row-open").first().click().catch(async () => { await productionRow.click(); });
   await owner.locator('[role="complementary"][data-detail-code="A0002-M01"]').waitFor({ state: "visible", timeout: 30_000 });

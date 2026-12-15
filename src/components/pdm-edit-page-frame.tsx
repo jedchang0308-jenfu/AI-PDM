@@ -22,6 +22,7 @@ export function PdmEditPageFrame({
   error,
   isDirty = false,
   onRetry,
+  onReturn,
   embedded = false,
   className = ""
 }: {
@@ -38,18 +39,19 @@ export function PdmEditPageFrame({
   error?: ReactNode;
   isDirty?: boolean;
   onRetry?: () => void;
+  onReturn?: () => void;
   embedded?: boolean;
   className?: string;
 }) {
   const router = useRouter();
   const canLeave = useUnsavedChangesGuard(isDirty);
-  const goBack = () => { if (canLeave()) router.push(returnHref); };
+  const goBack = () => { if (onReturn) onReturn(); else if (canLeave()) router.push(returnHref); };
   const stateMessage = status === "loading" ? null : status === "restricted" ? "你目前只能查看這筆資料。" : status === "not_found" ? "找不到這筆資料或已被移轉。" : status === "conflict" ? "資料已更新，請重新載入後確認差異。" : status === "error" ? "工作區目前無法載入。" : null;
   const frameError = error || stateMessage;
   return (
     <div className={`pdm-edit-page${embedded ? " is-embedded" : ""}${className ? ` ${className}` : ""}`} data-pdm-edit-page="true">
       {embedded ? null : <header className="pdm-edit-page-header">
-        <button className="icon-button" type="button" onClick={goBack} aria-label="返回上一個工作清單"><ArrowLeft size={18} /></button>
+        <button className="icon-button" type="button" onClick={goBack} data-workbench-return aria-label="返回上一個工作清單"><ArrowLeft size={18} /></button>
         <div className={`pdm-edit-page-heading${headingLayout === "inline" ? " is-inline" : headingLayout === "breadcrumb" ? " is-breadcrumb" : ""}`}>
           {headingLayout === "breadcrumb" ? (
             <nav className="pdm-edit-page-breadcrumb" aria-label="目前位置">

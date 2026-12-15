@@ -9,7 +9,8 @@
 - [DEV-121 工作台、權限快照與 Windows 服務驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-and-worker-health) · [6 小時耐久與三站 v2 聯測結果](specs/DEV-121-login-session-permissions-and-background-jobs.md#workbench-health-results) · [組立回歸分版結果及未驗範圍](specs/DEV-121-login-session-permissions-and-background-jobs.md#assembly-regression)。
 - [DEV-121 共用 SSO 的 PDM 端到端驗收](specs/DEV-121-login-session-permissions-and-background-jobs.md#shared-target-sso)。
 - 單一角色與能力矩陣及共用待審：[任務入口](dev_task.md#role-matrix-shared-review) · [開發契約](specs/DEV-121-target-authorization-boundary.md#role-matrix-shared-review)
-- 組立包上傳與自動 BOM 草稿（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
+- DEV-135 三工作台流程精簡與批次送審　[任務入口](dev_task.md#dev-135-pdm-lifecycle) · [開發與驗收](specs/DEV-135-pdm-lifecycle-simplification.md) · [管理辦法頁面與內容](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-05) · [退役拆除與保全](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-06)
+- 組立包上傳與 CAD 用料候選（DEV-129） [任務入口](dev_task.md#dev-129-assembly-package-cad-bom-draft) · [開發契約](specs/DEV-129-assembly-package-cad-bom-draft.md)
 - DEV-129 圖檔結構與用料 BOM 草稿：[雙檢視開發契約、RD 交接與驗收案例](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#assembly-dual-view) · [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection)。
 - DEV-129-01～08 獨立 BOM 子任務：[任務拆分、相依與驗收對照](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#5-開發順序) · [任務現況](dev_task.md#dev-129-assembly-package-cad-bom-draft)。
 - DEV-134 三工作台共用編輯、儲存及返回：[開發文件](specs/DEV-134-shared-workbench-edit-save-return.md) · [共用行為契約](specs/SPEC-PDM-WORKBENCH-CORE-001-shared-read-and-controller-contract.md) · [任務現況](dev_task.md#dev-134-shared-workbench-edit-save-return)。

@@ -45,7 +45,7 @@ const diagnostics:Record<string,string>={
   assembly_child_configuration_missing:"缺少子件引用的組態",
   assembly_external_reference_configuration_unknown:"無法確認外部參照使用的組態"
 };
-type Props={base:string; frozen?:boolean; editable?:boolean; onChange?:(blocked:boolean,binding:string|null)=>void;
+type Props={base:string; editHeaders?:()=>Record<string,string>; frozen?:boolean; editable?:boolean; onChange?:(blocked:boolean,binding:string|null)=>void;
   relationTarget?: HTMLElement | null;
   downloadTarget?: HTMLElement | null;
   renderFileDownload?: (archive: { href: string; fileName: string } | null) => ReactNode;
@@ -55,7 +55,7 @@ type Props={base:string; frozen?:boolean; editable?:boolean; onChange?:(blocked:
   showViewSwitch?: boolean;
   uploadControl?:(context:{activePackageId:string|null;downloadHref:string|null;archiveName?:string;ready:boolean;setBusy:(value:boolean)=>void})=>ReactNode};
 
-export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange,showViewSwitch=true}:Props) {
+export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange,showViewSwitch=true}:Props) {
   const [collection,setCollection]=useState<Collection>({data:null});
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -123,7 +123,7 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
   }
   function select(change:Record<string,unknown>) {
     if (!pkg) return;
-    void run(()=>assemblyRequest(url(pkg),{method:"PATCH",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},
+    void run(()=>assemblyRequest(url(pkg),{method:"PATCH",headers:{...editHeaders?.(),"content-type":"application/json","idempotency-key":crypto.randomUUID()},
       body:JSON.stringify({...change,selectionVersion:pkg.selectionVersion})}));
   }
   const archive = downloadable ? { href: url(downloadable)+"/download", fileName: downloadable.fileName } : null;
@@ -146,15 +146,16 @@ export function DrawingAssemblyPackagePanel({base,frozen=false,editable=false,on
       {pkg.status==="blocked" && editable && <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>select({retryAnalysis:true})}>重新解析</button>}
       {pkg.status==="uploading" && editable && !busy && <button type="button" className="ghost-button"
-        onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE"}))}>取消未完成的上傳</button>}
+        onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE",headers:editHeaders?.()}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
         <select defaultValue="" disabled={busy} onChange={e=>select({mainEntryKey:e.target.value})}><option value="" disabled>選擇主組立</option>
           {pkg.mainCandidates?.filter(item=>!pkg.result?.mainCandidates?.length || pkg.result.mainCandidates.includes(item.entryKey)).map(item=><option key={item.entryKey} value={item.entryKey}>{item.relativePath}</option>)}</select></label>}
       {pkg.primaryConflict && editable && <p role="status">現有 3D 主檔與 {mainPath} 內容不同。 <button type="button" disabled={busy}
         onClick={()=>select({acceptPrimaryReplacement:true,conflictingPrimaryBindingId:pkg.conflictingPrimaryBindingId})}>改用包內主檔</button></p>}
-      {configs.length>0 && <AssemblyBomDraft key={pkg.packageId+":"+pkg.selectionVersion}
+      {configs.length>0 && <AssemblyBomDraft editHeaders={editHeaders} key={pkg.packageId+":"+pkg.selectionVersion}
         url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation}
         mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph initialView="files"
+        independentPackageId={frozen ? undefined : pkg.packageId}
         view={view} onViewChange={onViewChange} showViewSwitch={showViewSwitch}
         onSaved={()=>setDraftRevision(value=>value+1)}/>}
       {choices.length>0 && editable ? <section className="dev129-delivery-configurations" aria-label="要交付的 SOLIDWORKS 組態"><p><strong>要交付的 SOLIDWORKS 組態</strong></p>

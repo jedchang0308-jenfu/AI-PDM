@@ -18,7 +18,11 @@ import { reconcileSldasmAssemblyEvidence } from "@/lib/sldasm-assembly-evidence"
 import { principalJobInitiatorFromVerifiedRequest, type PrincipalJobInitiator } from "@/lib/principal-job-authority";
 import { assertAssemblyPrimaryUpload, recordAssemblyPrimaryBinding, type AssemblyPrimaryBinding } from "@/lib/drawing-assembly-primary";
 
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
+import type { WorkbenchEditProof } from "@/lib/workbench-edit-contract";
+
 type CommandContext = {
+  proof?: WorkbenchEditProof | null;
   idempotencyKey: string;
   contractToken: string;
   expectedRowVersion: number;
@@ -60,8 +64,13 @@ export async function uploadDrawingRevisionWorkFilePrincipal(input: {
 }) {
   const actor = await withVerifiedJenfuPrincipalRequest(
     { ...(await principalRequestInput(input.token, input.request)), database: input.client },
-    (tx, verified) => requirePrincipalFileUpdate(tx, verified,
-      input.workId, input.context.contractToken),
+    async (tx, verified) => {
+      const actor = await requirePrincipalFileUpdate(tx, verified, input.workId, input.context.contractToken);
+      const lease = await new WorkbenchEditLease(tx).read({ companyId: actor.companyId, kind: "drawing",
+        workId: input.workId }, verified, input.context.proof);
+      if (!lease.owned) throw new CanonicalWorkbenchError("WORKBENCH_EDIT_LOCK_REQUIRED", "請重新取得編輯權後再上傳。", 409);
+      return actor;
+    },
     { readOnly: true, isolationLevel: "repeatable_read" });
   return executeDrawingRevisionWorkFileUpload({
     ...input, actor, principalToken: input.token
@@ -264,6 +273,8 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
       if (locked.owner_user_id !== input.actor.id && !input.actor.canEditNonOwned) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403, commandCorrelation);
       }
+      if (verified) await new WorkbenchEditLease(tx).assert({ companyId: input.actor.companyId, kind: "drawing",
+        workId: input.workId }, verified, input.context.proof);
       await repository.assertWorkMutationBasis(tx, locked);
       if(role==="cad_3d") {
         await input.validatePackageAuthority?.(tx);

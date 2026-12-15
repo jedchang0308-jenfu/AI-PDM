@@ -720,7 +720,8 @@
     "local:shared-daily:system-test-admin": "node scripts/configure-shared-daily-system-test-admin.mjs --enable",
     "local:shared-daily:system-test-admin:status": "node scripts/configure-shared-daily-system-test-admin.mjs --status",
     "local:shared-daily:system-test-admin:verify": "node scripts/configure-shared-daily-system-test-admin.mjs --verify",
-    "verify:local-daily:pdm-parallel": "node scripts/verify-local-daily-pdm-parallel.mjs"
+    "verify:local-daily:pdm-parallel": "node scripts/verify-local-daily-pdm-parallel.mjs",
+    "test:dev134:foundation": "node --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/dev134-edit-lease-postgres.mjs"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.1",

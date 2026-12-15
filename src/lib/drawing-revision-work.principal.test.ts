@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  evaluate: vi.fn(), readWork: vi.fn(), resolveWorkBasis: vi.fn(),
+  evaluate: vi.fn(), readWork: vi.fn(), readInspectionWorks: vi.fn(), resolveWorkBasis: vi.fn(),
   readSourceState: vi.fn(), listCandidates: vi.fn(), create: vi.fn(),
   update: vi.fn(), cancel: vi.fn(), assertWorkMutationBasis: vi.fn(),
   readMasterLifecycleBasis: vi.fn(),
@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   buildReviewPackage: vi.fn(), reviewCreate: vi.fn(), reviewGet: vi.fn(),
   recordTerminalReceipt: vi.fn(), appendTrace: vi.fn(),
   parsePackage: vi.fn(), verifyPackage: vi.fn(),
-  sealBatch: vi.fn(),
+  sealBatch: vi.fn(), publishBatch: vi.fn(), validateBatch: vi.fn(),
   assertPackageRecognition: vi.fn(), assertFormalizationAllowed: vi.fn(),
   formalize: vi.fn(), beginApproval: vi.fn(), assertPrimaryRoot: vi.fn(),
   withVerified: vi.fn(), deleteObject: vi.fn(), readObject: vi.fn(), assertWorkFileSnapshot: vi.fn(),
@@ -38,6 +38,7 @@ vi.mock("@/lib/repositories/drawing-revision-work-async-repository", async (impo
   ...await importOriginal<typeof import("@/lib/repositories/drawing-revision-work-async-repository")>(),
   DrawingRevisionWorkAsyncRepository: class {
     readWork = mocks.readWork;
+    readInspectionWorks = mocks.readInspectionWorks;
     resolveWorkBasis = mocks.resolveWorkBasis;
     readSourceState = mocks.readSourceState;
     listCandidates = mocks.listCandidates;
@@ -71,6 +72,11 @@ vi.mock("@/lib/pdm-file-ownership", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/pdm-file-ownership")>(),
   assertDrawingRevisionFileReadiness: mocks.requiredFiles,
   evaluateDrawingRevisionFileReadiness: mocks.evaluateFileReadiness
+}));
+vi.mock("@/lib/drawing-formal-release-work", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/drawing-formal-release-work")>(),
+  publishFormalReleaseWorks: mocks.publishBatch,
+  validateFormalReleaseWorks: mocks.validateBatch
 }));
 vi.mock("@/lib/pdm-review-package", async (importOriginal) => ({
   // The native transaction suite exercises the real sealed envelope.
@@ -115,12 +121,34 @@ import { reviewDecisionBasisHash } from "@/lib/pdm-review-package";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 
+const proof = { token: "d".repeat(32), generation: 4 };
+const proofHash = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
 const verified = {
-  session: { contractVersion: "jenfu.ai-pdm-session.v2", assuranceLevel: "aal1" },
+  session: { sessionId: "drawing-session-test", contractVersion: "jenfu.ai-pdm-session.v2", assuranceLevel: "aal1" },
   profile: { pdmUserId: "profile-one", companyId: "company-one" }
 } as VerifiedPrincipalRequest;
+
+it("checks a batch in one snapshot without writing, locking or building a review package", async () => {
+  const work = await mocks.readWork();
+  mocks.readInspectionWorks.mockResolvedValueOnce(new Map([["work-one", work]]));
+  mocks.evaluateFileReadiness.mockReturnValueOnce({ warnings: [] });
+  const ids = ["missing", "work-one"];
+  const results = await new DrawingRevisionWorkService(client).checkSubmissions(ids, verified,
+    vi.fn().mockReturnValue({ allowed: true }));
+  expect(mocks.readInspectionWorks).toHaveBeenCalledExactlyOnceWith(client, "company-one", ids);
+  expect(results[0].error?.status).toBe(404);
+  expect(results[1].check?.rowVersion).toBe(2);
+  expect(mocks.assertWorkFileSnapshot).toHaveBeenCalledWith(client, work);
+  expect(client.execute).not.toHaveBeenCalled();
+  expect(mocks.buildReviewPackage).not.toHaveBeenCalled();
+  for (const [sql] of [...vi.mocked(client.query).mock.calls, ...vi.mocked(client.queryOne).mock.calls])
+    expect(sql).not.toMatch(/FOR (UPDATE|SHARE)|INSERT INTO|SAVEPOINT/i);
+  expect(mocks.reviewCreate).not.toHaveBeenCalled();
+});
 const client = { kind: "postgres", transactionScope: "postgres",
-  queryOne: vi.fn(async (sql:unknown) => String(sql).includes("drawing_assembly_") ? null : ({ code: "DRAWING-ONE" })),
+  queryOne: vi.fn(async (sql:unknown) => String(sql).includes("ai_pdm_core.workbench_edit_leases")
+    ? { holder_user_id:"profile-one", session_hash:proofHash("drawing-session-test"), token_hash:proofHash(proof.token), generation:4, active:true, expires_at:"2099-01-01T00:00:00Z" }
+    : String(sql).includes("drawing_assembly_") ? null : ({ code: "DRAWING-ONE" })),
   query: vi.fn(async (sql: string) => sql.includes("link.link_type = 'primary_manufacturing'")
     ? [{ id: "part-one", number: "A0001-P01", record_status: "Released" }] : []), execute: vi.fn(async () => undefined)
 } as unknown as AsyncDatabaseClient;
@@ -338,11 +366,19 @@ describe("principal drawing revision work read", () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it.each([null, { ...proof, generation: 3 }])("rejects a missing or stale page lease before saving drawing content", async invalidProof => {
+    mocks.evaluate.mockResolvedValueOnce([{ allowed:true }]);
+    await expect(new DrawingRevisionWorkService(client).updatePrincipal("work-one", {}, verified, {
+      proof:invalidProof, contractToken:"contract-one", expectedRowVersion:2, idempotencyKey:"stale-page"
+    })).rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED",status:409});
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("updates only a locked work owned by the verified principal profile", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     const result = await new DrawingRevisionWorkService(client).updatePrincipal(
       "work-one", { purposeCode: "RD" }, verified,
-      { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "update-one" });
+      { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "update-one", proof });
     expect(result).toEqual({ workId: "work-one", rowVersion: 3 });
     expect(mocks.readWork).toHaveBeenCalledWith(client, "company-one", "work-one", true);
     expect(mocks.runPrincipal).toHaveBeenCalledWith(client, verified,
@@ -358,7 +394,7 @@ describe("principal drawing revision work read", () => {
       proposed_payload:{recognitionPartSelection:{partId}}});
     await new DrawingRevisionWorkService(client).updatePrincipal("work-one",
       {purposeCode:"RD", recognitionPartSelection:{partId:"other-part"}}, verified,
-      {contractToken:"contract-one",expectedRowVersion:2,idempotencyKey:"save-fields"});
+      {contractToken:"contract-one",expectedRowVersion:2,idempotencyKey:"save-fields",proof});
     expect(mocks.update).toHaveBeenCalledWith(client,expect.objectContaining({
       payload:{purposeCode:"RD",recognitionPartSelection:{partId}}
     }));
@@ -370,7 +406,7 @@ describe("principal drawing revision work read", () => {
     mocks.readWork.mockResolvedValue({ ...work, owner_user_id: "profile-other" });
     const service = new DrawingRevisionWorkService(client);
     const context = { contractToken: "contract-one", expectedRowVersion: 2,
-      idempotencyKey: `${command}-one` };
+      proof, idempotencyKey: `${command}-one` };
     const action = command === "update"
       ? service.updatePrincipal("work-one", {}, verified, context)
       : service.cancelPrincipal("work-one", verified, context);
@@ -389,11 +425,18 @@ describe("principal drawing revision work read", () => {
     expect(mocks.runPrincipal).not.toHaveBeenCalled();
   });
 
+  it("keeps a saved drawing when a stale editor tries to cancel it", async () => {
+    await expect(new DrawingRevisionWorkService(client).cancelPrincipal("work-one", verified,
+      { proof:{...proof,generation:proof.generation+1}, contractToken:"contract-one",expectedRowVersion:2,idempotencyKey:"stale-cancel" }))
+      .rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED"});
+    expect(mocks.cancel).not.toHaveBeenCalled();
+  });
+
   it("cancels a locked owned work with a principal-bound receipt", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     const result = await new DrawingRevisionWorkService(client).cancelPrincipal(
       "work-one", verified, { contractToken: "contract-one", expectedRowVersion: 2,
-        idempotencyKey: "cancel-one" });
+        proof, idempotencyKey: "cancel-one" });
     expect(result).toEqual({ workId: "work-one", cancelled: true });
     expect(mocks.runPrincipal).toHaveBeenCalledWith(client, verified,
       expect.objectContaining({ command: "drawing.cancel", idempotencyKey: "cancel-one" }),
@@ -402,11 +445,49 @@ describe("principal drawing revision work read", () => {
       { companyId: "company-one", workId: "work-one", expectedRowVersion: 2 });
   });
 
+  it("keeps a saved-work drawer from submitting while a page holds the edit lease", async () => {
+    await expect(new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified,
+      { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "drawer-submit", fromSavedWork: true }))
+      .rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+    expect(mocks.reviewCreate).not.toHaveBeenCalled();
+  });
+
+  it("accepts a saved-work drawer submission on an idle drawing and releases its lease", async () => {
+    const queryOne = vi.mocked(client.queryOne);
+    const normal = queryOne.getMockImplementation()!;
+    let acquiredTokenHash: unknown;
+    queryOne.mockImplementation(async (sql, params) => {
+      if (sql.includes("INSERT INTO ai_pdm_core.workbench_edit_leases")) {
+        acquiredTokenHash = (params as Record<string, unknown>).tokenHash;
+        return { generation: 5 } as never;
+      }
+      if (sql.includes("FROM ai_pdm_core.workbench_edit_leases")) return {
+        holder_user_id: "profile-one", session_hash: proofHash("drawing-session-test"), token_hash: acquiredTokenHash,
+        generation: 5, expires_at: "2099-01-01T00:00:00Z", active: true
+      } as never;
+      return normal(sql, params);
+    });
+    try {
+      await expect(new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified,
+        { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "drawer-idle", fromSavedWork: true }))
+        .resolves.toMatchObject({ requestId: "request-one" });
+      expect(client.execute).toHaveBeenCalledWith(expect.stringContaining("SET expires_at=clock_timestamp()"),
+        expect.objectContaining({ generation: 5, tokenHash: acquiredTokenHash }));
+    } finally { queryOne.mockImplementation(normal); }
+  });
+
+  it.each([null, { ...proof, generation: 2 }])("refuses a workspace submission with a missing or stale lease", async pageProof => {
+    await expect(new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified,
+      { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "workspace-submit", proof: pageProof }))
+      .rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+    expect(mocks.reviewCreate).not.toHaveBeenCalled();
+  });
+
   it("allows AAL1 drawing submission only after the published permission decision", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     const result = await new DrawingRevisionWorkService(client).submitPrincipal(
       "work-one", verified, { contractToken: "contract-one",
-        expectedRowVersion: 2, idempotencyKey: "submit-one" });
+        expectedRowVersion: 2, proof, idempotencyKey: "submit-one" });
     expect(result.requestId).toBe("request-one");
     expect(mocks.evaluate).toHaveBeenCalledWith(client, verified, [
       { permissionKind: "action", permissionCode: "numbering.candidate.review.submit", resourceGroup: "drawing" }
@@ -420,7 +501,7 @@ describe("principal drawing revision work read", () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     const result = await new DrawingRevisionWorkService(client).submitPrincipal(
       "work-one", verified, { contractToken: "contract-one",
-        expectedRowVersion: 2, idempotencyKey: "submit-one" });
+        expectedRowVersion: 2, proof, idempotencyKey: "submit-one" });
     expect(result).toEqual({ requestId: "request-one", reviewCycleId: "cycle-one",
       rowVersion: 1 });
     expect(mocks.readWork).toHaveBeenCalledWith(client, "company-one", "work-one", true);
@@ -445,11 +526,32 @@ describe("principal drawing revision work read", () => {
     try {
       mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
       await new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified,
-        { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "submit-postgres-date" });
+        { contractToken: "contract-one", expectedRowVersion: 2, proof, idempotencyKey: "submit-postgres-date" });
       const basis = mocks.buildReviewPackage.mock.calls.at(-1)![1].decisionBasis;
       expect(basis.payload.dev130RecognitionSnapshot.adapters[0].completed_at).toBe("2026-12-08T00:00:00.000Z");
       expect(reviewDecisionBasisHash(basis)).toBe(reviewDecisionBasisHash(JSON.parse(JSON.stringify(basis))));
     } finally { vi.mocked(client.query).mockImplementation(original); }
+  });
+
+  it("rejects a manufacturing transfer after inspection even if the drawing version did not change", async () => {
+    const work = { ...await mocks.readWork(), target_label: "1", target_minor: 0 };
+    mocks.readInspectionWorks.mockResolvedValueOnce(new Map([["work-one", work]]));
+    const service = new DrawingRevisionWorkService(client);
+    const [result] = await service.checkSubmissions(["work-one"], verified, vi.fn().mockReturnValue({ allowed: true }));
+    expect(result.check?.formal).toBe(true);
+    expect(result.check?.basis).toBeTruthy();
+    const query = vi.mocked(client.query);
+    const normal = query.getMockImplementation()!;
+    query.mockImplementation(async (sql, params) => sql.includes("link.link_type = 'primary_manufacturing'")
+      ? [{ id: "part-two", number: "A0001-P02", record_status: "Released" }] as never : normal(sql, params));
+    try {
+      mocks.readWork.mockResolvedValueOnce(work);
+      await expect(service.submitPrincipal("work-one", verified, { proof, expectedRowVersion: 2,
+        contractToken: "contract-one", idempotencyKey: "changed-member", checkedBasis: result.check?.basis }))
+        .rejects.toMatchObject({ status: 409, message: "送審內容已變更，請重新檢查" });
+      expect(mocks.reviewCreate).not.toHaveBeenCalled();
+      expect(mocks.buildReviewPackage).not.toHaveBeenCalled();
+    } finally { query.mockImplementation(normal); }
   });
 
   it("freezes the mapped master and requires a publish-capable reviewer for major submission", async () => {
@@ -465,7 +567,7 @@ describe("principal drawing revision work read", () => {
     mocks.readMasterLifecycleBasis.mockResolvedValueOnce(lifecycle);
     await new DrawingRevisionWorkService(client).submitPrincipal(
       "work-one", verified, { contractToken: "contract-one",
-        expectedRowVersion: 2, idempotencyKey: "submit-major" });
+        expectedRowVersion: 2, proof, idempotencyKey: "submit-major" });
     expect(mocks.readMasterLifecycleBasis).toHaveBeenCalledWith(client, {
       companyId: "company-one", drawingId: "drawing-one", targetMinor: 0,
       required: true
@@ -569,6 +671,28 @@ describe("principal drawing revision work read", () => {
     expect(mocks.formalize).not.toHaveBeenCalled();
   });
 
+  it("returns the assigned v1 drawing without approving any context part", async () => {
+    const snapshotPayload = { payload: { note: "original" }, revisionId: "revision-one", claimId: "claim-one" };
+    mocks.reviewGet.mockResolvedValueOnce({ id: "request-one", requestKind: "drawing_revision",
+      reviewerUserId: "profile-one", requestStatus: "pending", rowVersion: 1, entityType: "drawing",
+      companyId: "company-one", canonicalEntityId: "drawing-one", branchId: "branch-one",
+      workId: "work-one", snapshotPayload, snapshotHash: dev087RequestHash(snapshotPayload) });
+    mocks.parsePackage.mockReturnValueOnce({ kind: "legacy", value: snapshotPayload });
+    mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]).mockResolvedValueOnce(
+      ["approval.inbox.view", "approval.request.decide", "pdm.model.review"].map(permissionCode =>
+        ({ permissionCode, principalId: "principal-one", allowed: true })));
+    vi.mocked(client.query).mockResolvedValueOnce([{ code: "A0001-M01", revision_id: "revision-one" }]);
+    const actor = { ...verified, session: { ...verified.session, principalId: "principal-one" } };
+    const result = await new DrawingRevisionWorkService(client).decidePrincipal(
+      "request-one", "return_for_correction", actor, { contractToken: "contract-one",
+        expectedRowVersion: 1, idempotencyKey: "return-legacy" });
+    expect(result).toEqual({ acknowledged: true });
+    expect(mocks.appendTrace).toHaveBeenCalledOnce();
+    expect(mocks.recordTerminalReceipt).toHaveBeenCalledOnce();
+    expect(mocks.formalize).not.toHaveBeenCalled();
+    expect(mocks.publishBatch).not.toHaveBeenCalled();
+  });
+
   it("requires a v2 review package before drawing approval", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     mocks.parsePackage.mockReturnValueOnce({ kind: "legacy" });
@@ -580,9 +704,15 @@ describe("principal drawing revision work read", () => {
     expect(mocks.formalize).not.toHaveBeenCalled();
   });
 
-  it("approves a verified principal minor review with the exact legacy basis snapshot", async () => {
+  it("approves the exact legacy v2 minor basis without publishing its context parts", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     mocks.verifyPackage.mockReturnValueOnce({
+      schemaVersion: "pdm-review-package-v2",
+      targets: [
+        { targetKey: "drawing:drawing-one", scope: "submitted" },
+        { targetKey: "part:part-one", scope: "context_only" },
+        { targetKey: "part:part-two", scope: "context_only" }
+      ],
       requestKind: "drawing_revision", primaryTargetKey: "drawing:drawing-one",
       decisionBasis: { kind: "drawing_revision_work",
         hash: dev087RequestHash({ payload: {}, revisionId: "revision-one", claimId: null }) }
@@ -599,6 +729,8 @@ describe("principal drawing revision work read", () => {
     expect(mocks.recordTerminalReceipt).toHaveBeenCalled();
     expect(mocks.selectLegacyReviewer).not.toHaveBeenCalled();
     expect(mocks.readMasterLifecycleBasis).not.toHaveBeenCalled();
+    expect(mocks.validateBatch).not.toHaveBeenCalled();
+    expect(mocks.publishBatch).not.toHaveBeenCalled();
     expect(mocks.evaluate).toHaveBeenCalledTimes(1);
   });
 
@@ -608,7 +740,7 @@ describe("principal drawing revision work read", () => {
       target_label: "1.1", target_major: 1, target_minor: 1, row_version: 2, handling: "owner" });
     mocks.readMasterLifecycleBasis.mockResolvedValueOnce(null);
     await new DrawingRevisionWorkService(client).submitPrincipal("work-one", verified, {
-      contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: "submit-unmapped-minor" });
+      contractToken: "contract-one", expectedRowVersion: 2, proof, idempotencyKey: "submit-unmapped-minor" });
     const input = mocks.buildReviewPackage.mock.calls[0]?.[1];
     expect(input.decisionBasis).toMatchObject({ workRowVersion: 2 });
     expect(input.decisionBasis.lifecycle).toBeUndefined();
@@ -855,11 +987,30 @@ describe("principal drawing revision work read", () => {
       sql.includes("UPDATE drawing_rd_branches"))).toBe(false);
   });
 
+  it("rejects file removal by a previous editor before changing bindings or deleting bytes", async () => {
+    mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
+    mocks.readWork.mockResolvedValueOnce({ owner_user_id: "profile-one",
+      row_version: 2, handling: "owner", revision_id: "revision-one" });
+    vi.mocked(client.queryOne).mockResolvedValueOnce({
+      holder_user_id: "profile-one", session_hash: proofHash("drawing-session-test"),
+      token_hash: proofHash(proof.token), active: true, generation: proof.generation + 1
+    });
+    await expect(new DrawingRevisionWorkService(client).removeFilePrincipal(
+      "work-one", "binding-one", "v2-token", new Request("http://127.0.0.1/api/pdm/drawing-revision-works/work-one/files/binding-one", { method: "DELETE" }),
+      { contractToken: "contract-one", expectedRowVersion: 2, proof, idempotencyKey: "remove-stale" }
+    )).rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+    expect(client.execute).not.toHaveBeenCalled();
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+  });
+
   it("commits a principal file tombstone before deleting owned storage bytes", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]);
     mocks.readWork.mockResolvedValueOnce({ owner_user_id: "profile-one",
       row_version: 2, handling: "owner", revision_id: "revision-one" });
     vi.mocked(client.queryOne).mockResolvedValueOnce({
+      holder_user_id:"profile-one", session_hash:proofHash("drawing-session-test"), token_hash:proofHash(proof.token),
+      active:true, generation:proof.generation
+    }).mockResolvedValueOnce({
       file_binding_id: "binding-one", drawing_revision_id: "revision-one",
       source_file_asset_id: "asset-one", storage_key: "owned-file-key",
       linked_entity_type: "drawing_revision", linked_entity_id: "revision-one"
@@ -876,7 +1027,7 @@ describe("principal drawing revision work read", () => {
     const result = await new DrawingRevisionWorkService(client).removeFilePrincipal(
       "work-one", "binding-one", "v2-token", new Request("http://127.0.0.1:12000/api/pdm/drawing-revision-works/work-one/files/binding-one", { method: "DELETE" }), {
         contractToken: "contract-one", expectedRowVersion: 2,
-        idempotencyKey: "remove-one" });
+        proof, idempotencyKey: "remove-one" });
     expect(result).toMatchObject({ removed: true, rowVersion: 3 });
     expect(mocks.runPrincipal).toHaveBeenCalledWith(client, verified,
       expect.objectContaining({ command: "drawing.file.remove" }), expect.any(Function));

@@ -1,3 +1,4 @@
+import type { PartWorkEdit } from "@/lib/workbench-edit-contract";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
@@ -15,7 +16,7 @@ import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract"
 
 export async function changePartPreview(tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, input: {
   partNumber: string; expectedRowVersion: number; expectedWorkVersion: number | null;
-  idempotencyKey: string; file?: File;
+  idempotencyKey: string; file?: File; edit?: PartWorkEdit | null;
 }): Promise<PartPreviewMutationResult> {
   const companyId = verified.profile.companyId;
   const actorId = verified.profile.pdmUserId;
@@ -36,14 +37,14 @@ export async function changePartPreview(tx: AsyncDatabaseClient, verified: Verif
   if (!part) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "料號不存在", 404);
   return runPrincipalDev087Command(tx, verified, {
     command: "part.preview", idempotencyKey: input.idempotencyKey,
-    request: { partId: part.id, expectedRowVersion: input.expectedRowVersion, expectedWorkVersion: input.expectedWorkVersion,
+    request: { partId: part.id, ...(input.edit ? {workId: input.edit.workId} : {}), expectedRowVersion: input.expectedRowVersion, expectedWorkVersion: input.expectedWorkVersion,
       fileName: input.file?.name ?? null, imageHash: image?.sha256 ?? null },
     effectKey: `part-preview:${part.id}`, correlationId: crypto.randomUUID()
   }, async () => {
     await assertPdmEntityWriteAllowedAsync(tx, { companyId, targetIds: [part.id], targetRefs: [{ type: "part_number", id: part.id }] });
     await assertPartPreviewVersion(tx, companyId, part.id, input.expectedRowVersion);
     const id = crypto.randomUUID();
-    const work = await new PartChangeWorkService(tx).prepareReleasedPartAttachmentWork(verified, input.partNumber, id);
+    const work = await new PartChangeWorkService(tx).preparePartWorkForEdit(verified, input.partNumber, id, input.edit ?? null);
     let fileAssetId: string | null = null;
     if (image) {
       const storage = createFileStorageService();

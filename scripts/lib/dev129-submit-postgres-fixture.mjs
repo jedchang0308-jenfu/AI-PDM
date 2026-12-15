@@ -10,7 +10,7 @@ export async function installDev129SubmitFixture(client, prefix="submit") {
       ADD COLUMN purpose_code text DEFAULT 'M',ADD COLUMN purpose_description text DEFAULT 'Fixture drawing',
       ADD COLUMN workspace_id text,ADD COLUMN updated_at timestamptz DEFAULT CURRENT_TIMESTAMP;
     ALTER TABLE drawing_revisions ADD COLUMN IF NOT EXISTS revision text DEFAULT '0.1',ADD COLUMN lifecycle_state text DEFAULT 'preparing',
-      ADD COLUMN policy_snapshot_json text DEFAULT '{}',ADD COLUMN row_version integer DEFAULT 1,ADD COLUMN created_by text,
+      ADD COLUMN IF NOT EXISTS policy_snapshot_json text DEFAULT '{}',ADD COLUMN row_version integer DEFAULT 1,ADD COLUMN created_by text,
       ADD COLUMN updated_by text,ADD COLUMN updated_at timestamptz DEFAULT CURRENT_TIMESTAMP;
     ALTER TABLE drawing_revision_works ADD COLUMN branch_id text,ADD COLUMN target_claim_id text,
       ADD COLUMN proposed_payload text DEFAULT '{}',ADD COLUMN base_hash text DEFAULT 'fixture-base';

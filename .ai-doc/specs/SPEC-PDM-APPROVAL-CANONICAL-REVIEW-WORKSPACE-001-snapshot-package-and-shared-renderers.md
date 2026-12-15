@@ -1,5 +1,7 @@
 # SPEC-PDM-APPROVAL-CANONICAL-REVIEW-WORKSPACE-001：審核套件快照與共用 Drawing／Part Renderer
 
+> 2026-12-15 目標修訂，待實作。依 [DEV-135](DEV-135-pdm-lifecycle-simplification.md#dev-135-01)，新案僅將本版有效檔案列入送審，保留必要的組立參照證據，移除圖號對獨立 BOM 的投影依賴。核准按最後有效快照發行，不從工作或當下關聯擴大範圍。進行案依[同物件互斥](SPEC-PDM-WORKBENCH-CORE-001-shared-read-and-controller-contract.md#one-active-review)判定。歷史及既有待審包沿原格式驗證，保留各次快照與權限。
+
 > 2026-12-02 **DEV-132 目標契約修訂（文件定案，尚未實作／啟用）**：新正式圖料批次依 DEV-132 保存多個 submitted target 的獨立核准基準，取代新流程僅 primary 可發布的限制；本文件 §15 對 multi-target authoring 的停止條件，在此已確認範圍由 DEV-132 承接。舊 v1／v2 pending、快照完整性、唯讀 renderer 與 context_only 不自動發布仍保留。 詳見[開發文件](DEV-132-rd-part-number-batch-formal-release.md)；本註不改寫既有歷史驗收結果。
 
 Status：`Independent Local QA/QC Completion Candidate / Fixed QA 48 of 48 PASS / Human Release Sign-off and Production Release Gated`

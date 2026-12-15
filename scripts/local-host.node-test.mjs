@@ -11,9 +11,13 @@ import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 
 const execute=promisify(execFile)
-test('development entry retention is bounded to branded integrated loopback only',()=>{
+test('development entry retention is bounded to branded local loopback only',()=>{
  const env={NODE_ENV:'development',PDM_LOCAL_HOST_MODE:'integrated',JENFU_LOCAL_HOST_MODE:'integrated',PDM_PUBLIC_BASE_URL:'http://localhost:12020'}
  assert.deepEqual(localHostDevelopmentEntries(env),{maxInactiveAge:300000,pagesBufferLength:4})
+ const solo={...env,PDM_LOCAL_HOST_MODE:'standalone',JENFU_LOCAL_HOST_MODE:'standalone',PDM_PUBLIC_BASE_URL:'http://localhost:1021'}
+ assert.deepEqual(localHostDevelopmentEntries(solo),{maxInactiveAge:300000,pagesBufferLength:8})
+ assert.equal(localHostDevelopmentEntries({...solo,NODE_ENV:'production'}),undefined)
+ assert.equal(localHostDevelopmentEntries({...solo,K_SERVICE:'cloud'}),undefined)
  for(const overrides of [{NODE_ENV:'production'},{PDM_LOCAL_HOST_MODE:'standalone'},{JENFU_LOCAL_HOST_MODE:''},
   {PDM_PUBLIC_BASE_URL:'https://example.invalid'},{K_SERVICE:'cloud'},{K_REVISION:'cloud'},{FUNCTION_TARGET:'cloud'},{FIREBASE_CONFIG:'cloud'}]) {
   assert.equal(localHostDevelopmentEntries({...env,...overrides}),undefined)

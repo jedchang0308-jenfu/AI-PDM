@@ -49,6 +49,7 @@ vi.mock("@/lib/pdm-canonical-command", async (importOriginal) => ({
   runDev087IdempotentCommand: mocks.runLegacy
 }));
 
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import { uploadDrawingRevisionWorkFilePrincipal } from "@/lib/drawing-revision-work-file";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -68,16 +69,23 @@ const verified: VerifiedPrincipalRequest = {
     issuedAt: "2026-12-11T00:00:00.000Z", expiresAt: "2026-12-11T01:00:00.000Z"
   }
 };
+const pageProof = {token: "f".repeat(32), generation: 3};
 const payload = Buffer.from("%PDF-1.7 drawing-pdf");
 function input() {
   return { client, token: "v2-token", request: new Request("http://127.0.0.1:12000/api/pdm/drawing-revision-works/work-one/files", { method: "POST" }), workId: "work-one",
     file: new File([payload], "drawing.pdf", { type: "application/pdf" }),
-    context: { contractToken: "contract-one", expectedRowVersion: 2,
+    context: { proof: pageProof, contractToken: "contract-one", expectedRowVersion: 2,
       idempotencyKey: "file-one" } };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // These file-lifecycle fixtures include SQLite rollback cases. Lease storage
+  // has its own PostgreSQL suite; here control when the page loses ownership.
+  vi.spyOn(WorkbenchEditLease.prototype, "read").mockResolvedValue({
+    owned:true, generation:pageProof.generation, editor:{id:"profile-one",name:"工程師"}, expiresAt:null
+  });
+  vi.spyOn(WorkbenchEditLease.prototype, "assert").mockResolvedValue(undefined);
   vi.mocked(client.queryOne).mockResolvedValue(null);
   mocks.withVerified.mockImplementation(async (_input, evaluate) => evaluate(client, verified));
   mocks.evaluate.mockResolvedValue([{ allowed: true }]);
@@ -148,6 +156,24 @@ describe("principal drawing file staging boundary", () => {
     await expect(uploadDrawingRevisionWorkFilePrincipal({ ...input(), file: invalid }))
       .rejects.toMatchObject({ code: "FORMAL_PDF_REQUIRED", status: 422 });
     expect(mocks.putObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects the upload before staging when the page no longer holds the lease", async () => {
+    vi.mocked(WorkbenchEditLease.prototype.read).mockResolvedValueOnce({owned:false, generation:4, editor:null, expiresAt:null});
+    await expect(uploadDrawingRevisionWorkFilePrincipal(input())).rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED"});
+    expect(mocks.putObject).not.toHaveBeenCalled();
+    expect(mocks.runPrincipal).not.toHaveBeenCalled();
+  });
+
+  it("rechecks ownership after staging and before modifying file bindings", async () => {
+    mocks.runPrincipal.mockImplementationOnce(async (_tx, _actor, _command, action) => action(client));
+    vi.mocked(WorkbenchEditLease.prototype.assert).mockRejectedValueOnce(new Error("lease changed"));
+    await expect(uploadDrawingRevisionWorkFilePrincipal(input())).rejects.toThrow("lease changed");
+    expect(mocks.putObject).toHaveBeenCalledOnce();
+    expect(WorkbenchEditLease.prototype.assert).toHaveBeenCalledWith(
+      {companyId:"company-one",kind:"drawing",workId:"work-one"}, verified, pageProof);
+    expect(mocks.assertWorkMutationBasis).not.toHaveBeenCalled();
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
   });
 
   it("rejects missing principal capability before staging file bytes", async () => {

@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => ({
   evaluateJob: vi.fn(), admitJob: vi.fn(), query:vi.fn(), issuer:"real", dynamic:vi.fn(), legacy:vi.fn(),
 }));
 const client = { kind: "postgres", transactionScope: "postgres", queryOne: fixture.queryOne,query:fixture.query } as unknown as AsyncDatabaseClient;
-const verified = { session: { contractVersion: "jenfu.ai-pdm-session.v2", principalId: "principal" },
+const verified = { session: { sessionId:"assembly-editor", contractVersion: "jenfu.ai-pdm-session.v2", principalId: "principal" },
   profile: { pdmUserId: "reader", companyId: "company" } } as VerifiedPrincipalRequest;
 vi.mock("./db-async-provider", () => ({ getAsyncDatabaseClient: () => client }));
 vi.mock("./jenfu-principal-http", () => ({ principalRequestInput: async () => ({}) }));
@@ -115,6 +115,13 @@ it("does not turn read scope into write permission", async () => {
   expect(fixture.assertBasis).not.toHaveBeenCalled();
   expect(fixture.queryOne).not.toHaveBeenCalled();
 });
+it("checks the current edit lease before a permitted editor can create an upload", async () => {
+  await expect(new DrawingAssemblyPackageService(client).start("fixture", request, "work",
+    { fileName: "assembly.zip", byteSize: 22 }, "new-package"))
+    .rejects.toMatchObject({ status: 409, code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+  expect(fixture.queryOne).toHaveBeenCalledTimes(1);
+  expect(fixture.queryOne.mock.calls[0][0]).toContain("workbench_edit_leases");
+});
 it.each(["view", "download"])("still requires the separate %s byte capability before reading package storage", async denied => {
   fixture.bytes.mockImplementation(async (_tx, _actor, _groups, action) => action === denied ? new Response(null, { status: 403 }) : null);
   await expect(new DrawingAssemblyPackageService(client).download("fixture", request, "work", "package"))
@@ -182,26 +189,10 @@ it.each([true,false])("refreshes work BOM publication status only with Part view
   const summary=await new DrawingAssemblyPackageService(client).get("fixture",request,"work","package");
   expect(summary.data?.result?.configurations[0].bom.exceptionCount).toBe(allowed?0:null);
 });
-it("saves inclusion separately from mapping and preserves it through quantity edits",async()=>{
-  const rows=[{rowKey:"row",parentKey:null,configuration:"Default",cadPartNumber:"A0033-P01",partId:"part",
-    partNumber:"A0033-P01",quantity:"2",unit:"EA",disposition:"matched",excludeFromBom:0}];
-  const analysis={id:"analysis",status:"complete",draft_version:1,overrides_json:"{}",comparison_json:null,
-    result_json:JSON.stringify({configurations:[{name:"Default",references:{status:"passed",issues:[]},bom:{rows}}]})};
-  fixture.queryOne.mockImplementation(async(sql:string,params:Record<string,unknown>)=>{
-    if(sql.startsWith("UPDATE drawing_assembly_analysis")){
-      expect(params.version).toBe(analysis.draft_version);
-      analysis.overrides_json=String(params.overrides);
-      return {draft_version:++analysis.draft_version};
-    }
-    return sql.includes("drawing_assembly_analysis")?analysis:{id:"package",work_id:"work",revision_id:"revision",
-      company_id:"company",active_at:"now",selection_version:1,configurations_json:'["Default"]'};
-  });
+it("rejects writes through the retired drawing-owned BOM endpoint before reading or changing legacy edits",async()=>{
+  fixture.queryOne.mockResolvedValue({id:"package",work_id:"work",revision_id:"revision",company_id:"company",active_at:"now",selection_version:1});
   const service=new DrawingAssemblyPackageService(client);
-  const edit=(patch:Record<string,unknown>)=>service.bom("fixture",request,"work","package","Default",
-    {rowKey:"row",selectionVersion:1,draftVersion:analysis.draft_version,...patch});
-  expect((await edit({includedInBom:false})).data.rows[0]).toMatchObject({includedInBom:false,disposition:"excluded",partId:"part",quantity:"2"});
-  expect(JSON.parse(analysis.overrides_json).Default.row).toEqual({includedInBom:false});
-  expect((await edit({quantity:null})).data.rows[0].includedInBom).toBe(false);
-  expect((await edit({includedInBom:true})).data.rows[0]).toMatchObject({includedInBom:true,partId:"part",quantity:null,disposition:"quantity_unknown"});
-  expect(rows[0]).toMatchObject({quantity:"2",disposition:"matched"});
+  await expect(service.bom("fixture",request,"work","package","Default",{rowKey:"row",selectionVersion:1,draftVersion:1,includedInBom:false}))
+    .rejects.toMatchObject({status:410});
+  expect(fixture.queryOne.mock.calls.flat().join(" ")).not.toContain("UPDATE drawing_assembly_analysis");
 });

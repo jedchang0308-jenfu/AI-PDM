@@ -329,7 +329,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
   monitor(page, "owner-main");
   try {
     const initial = fixtureSnapshot();
-    const opened = await openAdvance(page, "量產版 1");
+    const opened = await openAdvance(page, "正式版 1");
     const defaultMode = await opened.modal.getByRole("radio", { name: /使用系統建議/u }).isChecked();
     const primaryCount = await opened.modal.locator(".primary-button").count();
     const beforeRadio = fixtureSnapshot();
@@ -418,7 +418,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "進版", null, { timeout: 10_000 });
     assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "進版");
 
-    const manual = await openAdvance(page, "量產版 1");
+    const manual = await openAdvance(page, "正式版 1");
     await chooseManual(manual.modal, "7");
     const created = await createSelectedWork(page, manual.modal);
     assert.deepEqual(Object.keys(created.body).sort(), ["requestedMinor", "selectionMode", "sourceRowKey"]);
@@ -434,7 +434,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
     monitor(viewerPage, "viewer");
     try {
       await openList(viewerPage);
-      const viewerDrawer = await openRow(viewerPage, "量產版 1");
+      const viewerDrawer = await openRow(viewerPage, "正式版 1");
       assert.equal(await viewerDrawer.getByRole("button", { name: "進版", exact: true }).count(), 0);
       expectedHttp.push({ method: "POST", pathSuffix: "/revision-works", status: 403, reason: "viewer direct mutation" });
       const viewerDirect = await viewerPage.evaluate(async ({ drawingId, rowKey }) => {
@@ -483,8 +483,8 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
       return { box: box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null, scrollX, scrollY };
     });
 
-    const promotion = await openAdvance(page, "量產版 1");
-    const productionTarget = promotion.modal.locator(".canonical-revision-targets label:not(.is-disabled)").filter({ hasText: "量產版 2" }).first();
+    const promotion = await openAdvance(page, "正式版 1");
+    const productionTarget = promotion.modal.locator(".canonical-revision-targets label:not(.is-disabled)").filter({ hasText: "正式版 2" }).first();
     await productionTarget.waitFor({ state: "visible", timeout: 30_000 });
     assert.ok((await productionTarget.innerText()).includes("採用為量產版"));
     await productionTarget.click();
@@ -515,7 +515,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
     const raceRecoveryText = (await raceRecovery.innerText()).trim();
     assert.ok(raceRecoveryText.includes("量產基準已更新"));
     const raceRecoveryGet = racePage.waitForRequest((request) => request.method() === "GET" && request.url().includes("revision-targets") && raceTargetsRequests.length >= 1, { timeout: 30_000 });
-    await raceRecovery.getByRole("button", { name: "從目前量產版建立新工作", exact: true }).click();
+    await raceRecovery.getByRole("button", { name: "從目前正式版建立新工作", exact: true }).click();
     await raceRecoveryGet;
     const raceRecoveredTarget = raceModal.locator(".canonical-revision-targets label:not(.is-disabled)").filter({ hasText: "研發版 2.1" }).first();
     await raceRecoveredTarget.waitFor({ state: "visible", timeout: 30_000 });
@@ -547,7 +547,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
     await staleDrawer.waitFor({ state: "visible", timeout: 30_000 });
     assert.equal((await staleDetailResponse).status(), 200);
     assert.equal(await staleDrawer.getByRole("button", { name: "進版", exact: true }).count(), 0);
-    const staleRestart = staleDrawer.getByRole("button", { name: "從目前量產版建立新工作", exact: true }).first();
+    const staleRestart = staleDrawer.getByRole("button", { name: "從目前正式版建立新工作", exact: true }).first();
     await staleRestart.waitFor({ state: "visible", timeout: 30_000 });
     const targetsRequests = [];
     const trackTargets = (request) => { if (request.method() === "GET" && request.url().includes("revision-targets")) targetsRequests.push(request.url()); };
@@ -575,7 +575,7 @@ async function runBrowserCases(ownerContext, raceOwnerContext, reviewerContext, 
     assert.deepEqual({ x: previewAfter.scrollX, y: previewAfter.scrollY }, { x: previewBefore.scrollX, y: previewBefore.scrollY });
     assert.equal(targetsRequests.length, 1);
     assert.equal(await staleModal.locator(".canonical-revision-recovery").count(), 0);
-    recordCase("QA-098-020", "initially stale row exposes proactive restart and loads current-production targets directly", { action: "從目前量產版建立新工作", targetsGets: targetsRequests.length, previewBefore, previewAfter });
+    recordCase("QA-098-020", "initially stale row exposes proactive restart and loads current-production targets directly", { action: "從目前正式版建立新工作", targetsGets: targetsRequests.length, previewBefore, previewAfter });
 
     await recoveredTarget.click();
     const recoveredCreate = await createSelectedWork(page, staleModal);

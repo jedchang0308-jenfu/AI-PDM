@@ -22,11 +22,12 @@ export function searchPdmPolicy(query: string) {
   const policyChunks = loadPolicyChunks();
   const ranked = policyChunks.map((chunk) => {
     const haystack = `${chunk.title}\n${chunk.content}`.toLowerCase();
+    const exact = query.trim().toLowerCase();
     const score = terms.reduce((total, term) => total + countMatches(haystack, term), 0);
-    return { chunk, score };
+    return { chunk, score, exact: Boolean(exact && haystack.includes(exact)) };
   })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score)
+    .filter((entry) => entry.exact || entry.score > 0)
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score)
     .slice(0, 3);
 
   const selected = ranked.length > 0 ? ranked.map((entry) => entry.chunk) : policyChunks.slice(0, 3);

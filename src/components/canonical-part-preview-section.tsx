@@ -19,6 +19,7 @@ export function CanonicalPartPreviewSection({
   preview,
   control,
   mode = "readonly",
+  editHeaders,
   onCommitted,
   className = ""
 }: {
@@ -26,6 +27,7 @@ export function CanonicalPartPreviewSection({
   preview: CanonicalPreviewProjection;
   control?: PreviewControl;
   mode?: "readonly" | "manage";
+  editHeaders?: () => Record<string, string>;
   onCommitted?: (result: PartPreviewMutationResult) => void;
   className?: string;
 }) {
@@ -73,7 +75,7 @@ export function CanonicalPartPreviewSection({
       stateText,
       visual: "image",
       media: preview.media ? { ...preview.media, title: "料號預覽", alt: preview.alt } : undefined,
-      actions: manage ? <PartPreviewSourceControl partNumber={partNumber} preview={preview} control={control} onCommitted={onCommitted} /> : undefined
+      actions: manage ? <PartPreviewSourceControl editHeaders={editHeaders} partNumber={partNumber} preview={preview} control={control} onCommitted={onCommitted} /> : undefined
     }]}
     title="料號預覽"
     meta={sourceMeta}

@@ -15,6 +15,14 @@ beforeEach(() => {
 })
 
 describe('DEV-123 canonical resource capability supplement', () => {
+  it('uses the verified login publication for resource actions without a catalog reread', async () => {
+    const cached = { profile: { companyId: 'company-a' }, session: { principalId: 'principal-a' },
+      permissions: { catalogVersion: 'ai-pdm.role-policy.cached' } } as never
+    mocks.catalog.mockRejectedValue(new Error('must-not-read-catalog'))
+    expect(await authorizeDynamicResourceCapabilityInSnapshot(client, cached, ['part'], 'edit')).toBeNull()
+    expect(mocks.catalog).not.toHaveBeenCalled()
+    expect(mocks.evaluate).toHaveBeenCalledWith(client, cached, [{ permissionKind: 'action', permissionCode: 'pdm.part.edit' }], { workspaceCode: 'company-a' })
+  })
   it('requires each canonical package group and relies on download requiring view too', async () => {
     expect(await authorizeDynamicResourceCapabilityInSnapshot(client, verified,
       ['drawing', 'model', 'drawing'], 'download', { projectCode: 'P1' })).toBeNull()

@@ -13,6 +13,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ wor
   }, async (tx, verified) => {
     const { workId } = await params;
     return dev087Success(await new DrawingRevisionWorkService(tx)
-      .cancelPrincipal(workId, verified, dev087CommandContext(request)));
+      .cancelPrincipal(workId, verified, { ...dev087CommandContext(request),
+        fromSavedWork: request.headers.get("x-pdm-cancel-source") === "saved-work" }));
   });
 }

@@ -1,4 +1,6 @@
 import { assemblyJson, readAssemblyPackage, readAssemblyAnalysis, type AssemblyPackageRow, type AssemblyAnalysisRow } from "@/lib/drawing-assembly-records";
+import { workbenchEditProof } from "@/lib/workbench-edit-contract";
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -16,7 +18,7 @@ import { createFileStorageService, buildStorageKey, createFileStorageServiceForP
 import { getStorageUploadPolicy } from "@/lib/storage-upload-policy";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
-import { assemblyBomProjection, normalizeAssemblyQuantity, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
+import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
 import { deriveAssemblySelectionFromCache } from "@/lib/drawing-assembly-cache";
 import { readCompanyParserWorkStatus } from "@/lib/windows-service-company-dispatch";
 import { captureAssemblyBomSource, type BomComparison } from "@/lib/assembly-bom-comparison";
@@ -181,7 +183,12 @@ export class DrawingAssemblyPackageService {
   private scope<T>(token: string, request: Request, workId: string, write: boolean,
     execute: (tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, work: DrawingWorkRow) => Promise<T>, bytes = false) {
     return principalRequestInput(token, request).then(input => withVerifiedJenfuPrincipalRequest({ ...input, database: this.client },
-      async (tx, verified) => execute(tx, verified, await authorize(tx, verified, workId, write, bytes)),
+      async (tx, verified) => {
+        const work = await authorize(tx, verified, workId, write, bytes);
+        if (write) await new WorkbenchEditLease(tx).assert({ companyId: work.company_id, kind: "drawing", workId },
+          verified, workbenchEditProof(request));
+        return execute(tx, verified, work);
+      },
       { readOnly: !write, isolationLevel: write ? "serializable" : "repeatable_read" }));
   }
   private owned(tx: AsyncDatabaseClient, work: DrawingWorkRow, id: string) {
@@ -395,9 +402,9 @@ export class DrawingAssemblyPackageService {
     }
   }
   async cancel(token: string, request: Request, workId: string, id: string) {
-    return this.scope(token, request, workId, true, async (tx, verified, work) => {
+    return this.scope(token, request, workId, true, async (tx, _verified, work) => {
       const pkg = await this.owned(tx, work, id);
-      if (pkg.initiator_principal_id !== verified.session.principalId) assemblyError("只有發起者可取消", 403);
+      // The current drawing editor can abandon an idle upload. Only its initiator may append bytes.
       if (pkg.status !== "uploading" || (pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now())) assemblyError("此上傳目前不能取消");
       await tx.execute(`UPDATE drawing_assembly_packages SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id });
       return { packageId: id, status: "cancelled" };
@@ -448,79 +455,30 @@ export class DrawingAssemblyPackageService {
         await deriveAssemblySelectionFromCache(tx,next,previousAnalysis,retry);
       }
       return {selectionVersion:Number(pkg.selection_version)+(changed?1:0),mainEntryKey:main,acceptPrimaryReplacement:input.acceptPrimaryReplacement===true,observedBindingId:pkg.primary_conflict_binding_id};
-    }));
-    if (selected.mainEntryKey) await bindAssemblyPackageMain({client:this.client,companyId:(await this.scope(token,request,workId,false,async(_tx,_v,w)=>w.company_id)),packageId:id,selectionVersion:selected.selectionVersion,mainEntryKey:String(selected.mainEntryKey),confirmPrimaryReplacement:selected.acceptPrimaryReplacement,observedBindingId:selected.observedBindingId});
+    }).then(selection => ({ ...selection, editor: verified })));
+    if (selected.mainEntryKey) {
+      const companyId = selected.editor.profile.companyId;
+      const proof = workbenchEditProof(request);
+      await bindAssemblyPackageMain({
+        client: this.client, companyId, packageId: id, selectionVersion: selected.selectionVersion,
+        mainEntryKey: String(selected.mainEntryKey), confirmPrimaryReplacement: selected.acceptPrimaryReplacement,
+        observedBindingId: selected.observedBindingId,
+        requireCurrentLease: tx => new WorkbenchEditLease(tx).assert({ companyId, kind: "drawing", workId }, selected.editor, proof)
+      });
+    }
     return this.get(token,request,workId,id);
   }
   async bom(token:string,request:Request,workId:string,id:string,configuration:string,input?:Record<string,unknown>) {
-    return this.scope(token,request,workId,Boolean(input),async(tx,verified,work)=>{
+    return this.scope(token,request,workId,false,async(tx,verified,work)=>{
       const pkg=await this.owned(tx,work,id);
+      if (input) assemblyError("請從用料 BOM 工作區編輯，此組立來源僅供查閱",410);
       const analysis=await readAssemblyAnalysis(tx,pkg);
       if (!analysis) assemblyError("BOM 草稿尚未產生");
       const result=assemblyJson<AssemblyAnalysisResult|null>(analysis.result_json,null);
       const overrides=assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis.overrides_json,{});
       const comparison=assemblyJson<BomComparison|null>(analysis.comparison_json,null);
-      const bom=assemblyBomProjection(result,overrides,configuration,comparison,true);
-      if (!bom) assemblyError("指定組態的草稿尚未產生",404);
-      if (input) {
-        if (!pkg.active_at || pkg.superseded_at || work.handling!=="owner" ||
-          Number(input.selectionVersion)!==Number(pkg.selection_version) ||
-          Number(input.draftVersion)!==Number(analysis.draft_version)) assemblyError("BOM 草稿已更新，請重新讀取");
-        if (typeof input.rowKey!=="string" || (input.rowKey!=="$mother" && !bom.rows.some(row=>row.rowKey===input.rowKey))) assemblyError("草稿列不存在",404);
-        if (input.rowKey==="$mother" && (Object.keys(input).some(key=>!["rowKey","configuration","selectionVersion","draftVersion","partId","action"].includes(key)) || !("partId" in input))) assemblyError("母件只接受料號指定",422);
-        if (input.action==="adopt_mother_suggestion") {
-          if (input.rowKey!=="$mother") assemblyError("建議採用只適用母件",422);
-          const denied=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
-          if (denied) assemblyError("沒有料號查看權限",denied.status);
-          const candidates=await readAssemblyMotherCandidates(tx,work);
-          if (candidates.length!==1 || candidates[0].partId!==input.partId) assemblyError("母件建議已更新，請重新讀取");
-        } else if (input.rowKey==="$mother" && input.action!==undefined) assemblyError("母件操作無效",422);
-        const patch:Partial<AssemblyBomRow>={};
-        if("includedInBom" in input){
-          if(typeof input.includedInBom!=="boolean")assemblyError("請選擇是否納入用料 BOM",422);
-          patch.includedInBom=input.includedInBom;
-        }
-        if (input.action==="restore_previous_quantity") {
-          const change=comparison?.changes[configuration]?.[input.rowKey];
-          const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
-          if (!change || change.previousQuantity===null || change.previousUnit!==row.unit) assemblyError("前次用量無法套用，請核對用量與單位",422);
-          patch.quantity=normalizeAssemblyQuantity(change.previousQuantity);
-          patch.unit=change.previousUnit;
-        }
-        if ("quantity" in input) {try {patch.quantity=normalizeAssemblyQuantity(input.quantity);} catch {assemblyError("用量需為正十進位字串或未知值",422);}}
-        if ("unit" in input) {if(input.unit!==null && (typeof input.unit!=="string" || !input.unit.trim() || input.unit.length>40)) assemblyError("單位無效",422);patch.unit=typeof input.unit==='string'?input.unit.trim():null;}
-        if ("disposition" in input) {if(typeof input.disposition!=="string" || !["matched","excluded","needs_record","needs_number","needs_purpose","needs_mapping","quantity_unknown","conflict","material"].includes(input.disposition)) assemblyError("用途分類無效",422);patch.disposition=input.disposition;
-          if(!("includedInBom" in input)){
-            if(input.disposition==="excluded")patch.includedInBom=false;
-            else if(["material","needs_number"].includes(input.disposition))patch.includedInBom=true;
-          }
-          const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
-          if(input.disposition==="material" && !row.partId && !row.cadPartNumber && !row.drawingNumber)patch.disposition="needs_number";
-        }
-        if ("partId" in input) {
-          patch.partId=null;
-          if(input.partId!==null) {
-            const denied=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");if(denied) assemblyError("沒有料號查看權限",denied.status);
-            if(typeof input.partId!=="string") assemblyError("料號無效",422);
-            const part=await tx.queryOne<{id:string;part_number:string;record_status:string}>(`SELECT id,part_number,record_status FROM part_numbers WHERE company_id=:companyId AND id=:id AND record_status NOT IN ('Obsolete','Merged','Cancelled')`,{companyId:work.company_id,id:input.partId});
-            if(!part) assemblyError("料號不存在",404);patch.partId=part.id;patch.partNumber=part.part_number;patch.partRecordStatus=part.record_status;if(!("disposition" in input))patch.disposition="matched";
-          } else {patch.partNumber=null;patch.partRecordStatus=null;if(!('disposition' in input)){const row=bom.rows.find(row=>row.rowKey===input.rowKey);patch.disposition=row?.cadPartNumber||row?.drawingNumber?'needs_record':'needs_purpose';}}
-        }
-        if('quantity' in patch && !('disposition' in input)) {
-          const row=bom.rows.find(row=>row.rowKey===input.rowKey)!;
-          if(patch.quantity===null && row.disposition!=='excluded')patch.disposition='quantity_unknown';
-          else if(row.disposition==='quantity_unknown')patch.disposition=(patch.partId??row.partId)?'matched':row.cadPartNumber||row.drawingNumber?'needs_record':'needs_purpose';
-        }
-        if(patch.disposition==='matched' && !(Object.hasOwn(patch,'partId')?patch.partId:bom.rows.find(row=>row.rowKey===input.rowKey)?.partId))assemblyError("請先關聯有效料號",422);
-        if(!Object.keys(patch).length) assemblyError("沒有可保存的草稿欄位",422);
-        if(!Object.hasOwn(overrides,configuration)) Object.defineProperty(overrides,configuration,{value:Object.create(null),enumerable:true,writable:true,configurable:true});
-        overrides[configuration][input.rowKey]={...(Object.hasOwn(overrides[configuration],input.rowKey)?overrides[configuration][input.rowKey]:{}),...patch};
-        const difference=comparison?.changes[configuration]?.[input.rowKey];
-        if (difference && ("quantity" in patch || "unit" in patch)) difference.resolved=true;
-        const updated=await tx.queryOne<{draft_version:number}>(`UPDATE drawing_assembly_analysis SET overrides_json=:overrides,comparison_json=:comparison,draft_version=draft_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=:id AND draft_version=:version RETURNING draft_version`,{id:analysis.id,version:Number(analysis.draft_version),overrides:JSON.stringify(overrides),comparison:comparison?JSON.stringify(comparison):null});
-        if (!updated) assemblyError("BOM 草稿已更新，請重新讀取");
-      }
-      const projected=assemblyBomProjection(result,overrides,configuration,comparison,true)!;
+      const projected=assemblyBomProjection(result,overrides,configuration,comparison,true);
+      if (!projected) assemblyError("指定組態的資料尚未產生",404);
       const denial=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
       const motherCandidates=denial?[]:await readAssemblyMotherCandidates(tx,work);
       if(denial) {
@@ -553,7 +511,7 @@ export class DrawingAssemblyPackageService {
         referenceImports:assemblyJson<ReferenceManifest>(pkg.manifest_json,null!)?.referenceImports??[],
         structure:result?.configurations.find(config=>config.name===configuration)?.structure??null,
         references:result?.configurations.find(config=>config.name===configuration)?.references??null,
-        draftVersion:Number(analysis.draft_version)+(input?1:0),...projected}};
+        draftVersion:Number(analysis.draft_version),...projected}};
     });
   }
 }

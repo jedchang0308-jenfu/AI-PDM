@@ -1,3 +1,5 @@
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
+import { partAttachmentEdit } from "@/lib/workbench-edit-contract";
 import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-read";
 import { NextResponse } from "next/server";
 import { executeMasterAttachmentUploadAsync, listMasterAttachmentsInCompanyAsync } from "@/lib/master-attachments-async";
@@ -23,12 +25,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
     });
     if (!result) return NextResponse.json({ error: "PART_NUMBER_NOT_FOUND" }, { status: 404, headers: noStoreHeaders });
     if (surface === "work" || deleted) {
-      const [view] = await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified, [
-        { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }
+      const [view, update] = await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified, [
+        { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" },
+        { permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "part" }
       ]);
       const work = view?.allowed ? await snapshot.queryOne<{ proposed_payload: unknown }>(
-        "SELECT proposed_payload FROM part_change_works WHERE company_id = :companyId AND part_id = :partId AND owner_user_id = :actorId",
-        { companyId: company.companyId, partId: result.entity.id, actorId: verified.profile.pdmUserId }) : null;
+        "SELECT proposed_payload FROM part_change_works WHERE company_id = :companyId AND part_id = :partId AND (owner_user_id = :actorId OR :canEditNonOwned)",
+        { companyId: company.companyId, partId: result.entity.id, actorId: verified.profile.pdmUserId, canEditNonOwned: allowsPartWorkHandoff(update) }) : null;
       const changes = work && splitPartWorkPayload(work.proposed_payload);
       return NextResponse.json({ ...result, pendingAdditions: changes?.additions.map(({ id, name }) => ({ id, name })) ?? [], ...(deleted
         ? { surface: "deleted_data", pendingRestorationIds: changes?.restorations.map(file => file.id) ?? [] }
@@ -55,7 +58,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ par
       documentCategory:String(form.get("document_category") ?? "other"),
       displayName:String(form.get("display_name") ?? ""),description:String(form.get("description") ?? ""),
       revision:String(form.get("revision") ?? "")
-    },access.metadata);
+    }, access.metadata, partAttachmentEdit(request));
     return NextResponse.json({attachment},{status:201,headers:noStoreHeaders});
   } catch (error) {
     return masterAttachmentCommandFailureResponse(error);

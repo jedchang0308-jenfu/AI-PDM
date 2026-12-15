@@ -34,7 +34,13 @@ describe("Principal-only attachment listing callers", () => {
     mocks.snapshot.queryOne.mockResolvedValue({proposed_payload:{attachmentRestorations:[{id:"restore-one",name:"file",hash:"a".repeat(64),reason:"restore",deletedAt:"2026-12-01T00:00:00Z",category:"other"}]}});
     const response=await partGET(new Request("https://pdm.test/api/parts/A0060-P01/attachments?surface=deleted_data"),{params:Promise.resolve({partNumber:"A0060-P01"})});
     expect(response.status).toBe(200);expect((await response.json()).pendingRestorationIds).toEqual(["restore-one"]);
-    expect(mocks.snapshot.queryOne).toHaveBeenCalledWith(expect.stringContaining("owner_user_id = :actorId"),{companyId:"company-one",partId:"entity-one",actorId:"profile-one"});
+    expect(mocks.snapshot.queryOne).toHaveBeenCalledWith(expect.stringContaining("owner_user_id = :actorId"),{companyId:"company-one",partId:"entity-one",actorId:"profile-one",canEditNonOwned:false});
+  });
+  it("uses the part update decision for a shared work handoff", async () => {
+    mocks.evaluate.mockResolvedValue([{ allowed: true }, { allowed: true, roleCode: "rd" }]);
+    await partGET(new Request("https://pdm.test/api/parts/A0060-P01/attachments?surface=work"), { params: Promise.resolve({partNumber: "A0060-P01"}) });
+    expect(mocks.snapshot.queryOne).toHaveBeenCalledWith(expect.stringContaining("owner_user_id = :actorId OR :canEditNonOwned"),
+      { companyId: "company-one", partId: "entity-one", actorId: "profile-one", canEditNonOwned: true });
   });
   it("applies the same boundary to Drawing reads", async () => {
     const response = await drawingGET(new Request("https://pdm.test/api/numbering/drawings/A0060-M01/attachments"), { params: Promise.resolve({ drawingNumber: "A0060-M01" }) });

@@ -2025,6 +2025,18 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 
 以下保留每個 DEV 的摘要、來源 ID、證據、歸檔位置、批次發版指向與計入交付判定；使用者可直接用 `DEV-005` 這類短碼指定任務。
 
+<a id="dev-135-pdm-lifecycle"></a>
+
+- ◇ DEV-135 [交付點] [P0／已實作，1021 主流程與隔離建置通過，未發布] 三工作台流程精簡、管理辦法與舊架構退役
+  - [發布前核對與驗證界線](specs/DEV-135-pdm-lifecycle-simplification.md#發布前核對)　FULL 32 組通過。非預設組態、v1 舊案與角色撤權的驗證環境分列，不視為 1021 全覆蓋。
+  - 2026-12-15　[開發契約與驗收](specs/DEV-135-pdm-lifecycle-simplification.md)。[1021 實測與缺口](specs/DEV-135-pdm-lifecycle-simplification.md#dev135-evidence)。單一有效檔案清單、同物件一稿一案、唯讀預檢、獨立 BOM。沿用 DEV-129、130、132、134 共用編輯的原交付與驗收，以下為同一交付點的工作拆分。
+  - **DEV-135-01 [P0] [進版與發行檔案](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-01)**　RD 先重現 1021 A0001-M01 0.2 → 1 三檔六筆綁定，驗重開、缺 DWG、替換、組立包及核准內容。
+  - **DEV-135-02 [P0] [共用狀態與審核互斥](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-02)**　跨入口單人編輯、同物件單一審核、退回與衝突提示。可與 01 並行。
+  - **DEV-135-03 [P1] [唯讀預檢與批次送審](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-03)**　既有工作樹有部分實作。依 01、02 完成真實正式圖料、跨頁、共用料號衝突與效能對照。先前研發測試不替代正式圖料驗收。
+  - **DEV-135-04 [P1] [圖號與 BOM 解耦](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-04)**　銜接 DEV-129-01～08。取消新圖號審核包的用料投影，CAD 差異僅提醒，保留舊案與人工決定。
+  - **DEV-135-05 [P1] [管理辦法頁面與內容](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-05)**　RD 與文件負責人依任務重排查閱、改寫互斥條文，同步全文、搜尋及 AI 引用，隨功能生效驗收。
+  - **DEV-135-06 [隨各項] [退役架構拆除](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-06)**　逐項盤點、驗證替代路徑及歷史讀回、移除舊寫入與重複判定。需留的相容入口記錄原因、責任及解除條件。
+
 <a id="dev-134-shared-workbench-edit-save-return"></a>
 
 - ◇ DEV-134 [交付點] [規格定案／待開發與驗收] 圖號、料號與 BOM 共用編輯、儲存及返回
@@ -2080,9 +2092,9 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
   - **DEV-129-01 [待開發] 獨立資料與遷移**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-01)。承接舊草稿及人工修改，建立獨立 BOM 身分，解除圖號送審相依。下一步盤點來源與遷移對照。
   - **DEV-129-02 [待開發] 工作台與組立入口**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-02)。依 DEV-129-01 與 DEV-134 接清單、搜尋建單、同頁開啟與返回。
   - **DEV-129-03 [待開發] 用料編輯與未建模用料**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-03)。依 DEV-129-01、02 實作配號、人工加入、用量單位、排除與缺漏定位。
-  - **DEV-129-04 [待開發] CAD 匯入與用料差異**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-04)。依 DEV-129-01、03 固定來源、匯入候選，逐項採用或保留差異並承接人工更正。
+  - **DEV-129-04 [待開發] CAD 匯入與用料差異**　[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-04)。依 DEV-129-01、03 固定來源及匯入候選。按需採用或保留差異，承接人工更正。未採用只提醒。
   - **DEV-129-05 [待開發] 版本與草稿生命週期**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-05)。依 DEV-129-01 與 DEV-134 實作共用草稿、保版、修訂、取消與版號管理。
-  - **DEV-129-06 [待開發] 審核與發行**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-06)。依 DEV-129-03～05 與 DEV-134 接研發／正式審核、退回重送、撤回、核准發行與並行控制。
+  - **DEV-129-06 [待開發] 審核與發行**　[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-06)。依 DEV-129-03、05 與 DEV-134 接研發／正式審核、退回重送、撤回與核准發行。同母件一次只審一案。CAD 情境另接 04。
   - **DEV-129-07 [待開發] 審核比較與歷史查閱**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-07)。依 DEV-129-05、06 接比較基準、歷史下載及子 BOM 當時版本。
   - **DEV-129-08 [待驗收] 整合驗收**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-08)。依 DEV-129-01～07 與 DEV-134 完成工作台／組立入口、遷移、授權及 B01～B14 全部情境，沿用仍有效的來源證據。
   - 2026-12-10 [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection) 首版 RD 開發與本機自查完成。唯一有效製造關聯可在樹根一鍵採用，候選附品名。6A 允許人工選有效且有權查看的既有料號。39 個不同聚焦／授權案例、隔離 PostgreSQL／Edge 11 案、型別、lint、DB 邊界及隔離建置通過；6 個原生或專用模式案例本輪未執行，依既有來源證據引用。1021 A0054 樹根建議已唯讀查核。測試環境與建置暫存已清理、容量預留已釋放。成果保留於本機既有未提交工作樹。

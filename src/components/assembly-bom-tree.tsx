@@ -24,6 +24,7 @@ type Props = {
   attentionAvailable?: boolean;
   dependencies?: AssemblyFileDependency[];
   previewHref?: (entryKey: string | null | undefined, configuration: string) => string | undefined;
+  renderAnnotation?: (row: BomTreeRow) => ReactNode;
 };
 
 const solidWorksExtension = /\.(sldasm|sldprt)$/iu;
@@ -56,7 +57,7 @@ function FileNodeLabel({ name }: { name: string }) {
 }
 
 export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, configuration, configurations=[], onConfigurationChange,
-  selected, onSelect, onToggleSelect, issues=[], kind="bom",attentionAvailable=true,dependencies=[],previewHref,toolbarExtra }: Props) {
+  selected, onSelect, onToggleSelect, issues=[], kind="bom",attentionAvailable=true,dependencies=[],previewHref,toolbarExtra,renderAnnotation }: Props) {
   const tree = useMemo(() => buildBomTree(rows, mainEntryKey), [rows, mainEntryKey]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     const ancestors=new Set<string>();
@@ -131,6 +132,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
     const expanded = !collapsed.has(row.rowKey);
     const title = bomRowLabel(row);
     const excluded = kind === "bom" && (row.includedInBom === false || row.disposition === "excluded");
+    const needsNumber = kind === "bom" && !excluded && row.disposition === "needs_number";
     const imageHref=row.virtual || row.fileStatus==="embedded"?undefined:previewHref?.(row.entryKey,row.configuration);
     const fileStatus = row.fileStatus && { found: "", missing: "缺檔", embedded: "內嵌", suppressed: "已抑制" }[row.fileStatus];
     return <li key={row.rowKey} data-bom-key={row.rowKey}>
@@ -140,7 +142,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>}
         <button data-select type="button" className={styles.select} aria-pressed={selected === row.rowKey}
-          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}${excluded ? "（未納入 BOM）" : ""}${missingOwners.has(row.rowKey)?"，缺少外部參照":""}`}
+          aria-label={`${selected === row.rowKey ? "關閉明細" : "開啟明細"} ${title}${excluded ? "（未納入 BOM）" : ""}${needsNumber ? "，待指定料號" : ""}${missingOwners.has(row.rowKey)?"，缺少外部參照":""}`}
           title={`${selected === row.rowKey ? "關閉明細" : "開啟明細"}：${title}${excluded ? "（未納入 BOM）" : ""}`} onClick={() => onToggleSelect(row.rowKey)}>
           {imageHref && <AssemblyModelPreview href={imageHref} name={title}/>}
           <span className={styles.identity}>
@@ -149,7 +151,9 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
             aria-label={`${row.instanceCount} 個實例`} title={`${row.instanceCount} 個實例`}>{row.instanceCount}</span>}
           {kind === "files" ? fileStatus && <span className={styles.quantity}>{fileStatus}</span> :
             <span className={styles.quantity}>{row.quantity ?? "?"} {bomUnitLabel(row.unit)}</span>}
-          {missingOwners.has(row.rowKey)?externalWarning:(bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
+          {missingOwners.has(row.rowKey) ? externalWarning : needsNumber ? <small className={styles.issue}>待指定料號</small>
+            : (bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
+          {renderAnnotation?.(row)}
           </span>
         </button>
       </div>
@@ -202,7 +206,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
       </>}
     </div>
     <div className={styles.viewport} ref={viewport} onPointerDown={event => {
-      if (event.button !== 0 || (event.target as HTMLElement).closest("button,input,select,summary,[role='button']")) return;
+      if (event.button !== 0 || (event.target as HTMLElement).closest("a[href],button,input,select,summary,[role='button']")) return;
       const element = event.currentTarget;
       drag.current = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
       element.setPointerCapture(event.pointerId);

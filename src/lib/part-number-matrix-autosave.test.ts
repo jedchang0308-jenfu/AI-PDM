@@ -1,8 +1,19 @@
 
 import { expect, it } from "vitest";
-import { matrixDraftAfterSave, matrixPayloadNeedsSave, type PartMatrixPayload } from "@/lib/part-number-matrix-contract";
+import { mergeMatrixDraft, matrixFieldPatch, matrixDraftAfterSave, matrixPayloadNeedsSave, type PartMatrixPayload } from "@/lib/part-number-matrix-contract";
 const formal:PartMatrixPayload={partName:"Part",itemKind:"purchased",customSpecification:null,isUniversal:false,
  materialCode:null,materialLabel:null,colorCode:null,colorLabel:null,surfaceTreatment:null,variantNote:null};
+it("resolves a material code and label together while retaining unrelated changes", () => {
+  const base = { ...formal, materialCode: "A", materialLabel: "鋁" };
+  const latest = { ...base, materialCode: "A2", surfaceTreatment: "刷紋" };
+  const mine = { ...base, materialCode: null, materialLabel: "銅", variantNote: "局部加工" };
+  const merged = mergeMatrixDraft(base, latest, mine);
+  expect(merged.conflicts).toEqual(["materialLabel"]);
+  expect(merged.payload).toMatchObject({ materialCode: null, materialLabel: "銅", surfaceTreatment: "刷紋", variantNote: "局部加工" });
+  expect({ ...merged.payload, ...matrixFieldPatch(latest, "materialLabel") })
+    .toMatchObject({ materialCode: "A2", materialLabel: "鋁", surfaceTreatment: "刷紋", variantNote: "局部加工" });
+});
+
 it("persists an edit and a revert against the last saved work without a duplicate write",()=>{
  const edit={...formal,variantNote:"temporary"};
  expect(matrixPayloadNeedsSave(edit,formal)).toBe(true);

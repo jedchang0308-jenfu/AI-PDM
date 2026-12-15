@@ -636,7 +636,7 @@ async function createFormalDrawingRevisionWorkspace(context) {
   await page.waitForFunction(() => document.querySelector(".canonical-list")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
   const row = page.locator("[data-canonical-workbench-row='true']")
     .filter({ hasText: fffDrawingNumber })
-    .filter({ has: page.locator(".canonical-layer").filter({ hasText: /^量產版(?:\s|$)/u }) })
+    .filter({ has: page.locator(".canonical-layer").filter({ hasText: /^正式版(?:\s|$)/u }) })
     .first();
   await row.locator(".canonical-row-open").click();
   const drawer = page.getByRole("complementary").last();
@@ -825,7 +825,7 @@ async function runFormalObsolete(ownerContext, { entityType, code, route, headin
   await owner.goto(`${baseUrl}${route}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
   await owner.getByRole("heading", { name: heading, exact: true }).waitFor({ state: "visible", timeout: 30_000 });
   await owner.waitForFunction(() => document.querySelector(".canonical-list")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
-  const layerPattern = entityType === "drawing" ? /^量產版(?:\s|$)/u : /^正式資料$/u;
+  const layerPattern = entityType === "drawing" ? /^正式版(?:\s|$)/u : /^正式資料$/u;
   const row = owner.locator("[data-canonical-workbench-row='true']").filter({ hasText: code }).filter({ has: owner.locator(".canonical-layer").filter({ hasText: layerPattern }) }).first();
   if (await row.count() !== 1) throw new Error(`${caseId}_FORMAL_ROW_MISSING:${code}`);
   await row.locator(".canonical-row-open").click();
@@ -924,7 +924,7 @@ async function runNegativeMatrix(context) {
     await history.goto(`${baseUrl}/numbering/drawings?query=${encodeURIComponent(formalDrawingNumber)}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
     await history.getByRole("heading", { name: "圖號工作台", exact: true }).waitFor({ state: "visible", timeout: 30_000 });
     await history.waitForFunction(() => document.querySelector(".canonical-list")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
-    const formal = history.locator("[data-canonical-workbench-row='true']").filter({ hasText: formalDrawingNumber }).filter({ has: history.locator(".canonical-layer").filter({ hasText: /^量產版(?:\s|$)/u }) }).first();
+    const formal = history.locator("[data-canonical-workbench-row='true']").filter({ hasText: formalDrawingNumber }).filter({ has: history.locator(".canonical-layer").filter({ hasText: /^正式版(?:\s|$)/u }) }).first();
     await formal.locator(".canonical-row-open").click();
     await history.getByRole("heading", { name: "歷史版次清單", exact: true }).waitFor({ state: "visible", timeout: 30_000 });
     const selected = new URL(history.url());
@@ -978,7 +978,7 @@ async function captureVisibleEvidence(context, family, viewport, headed) {
     await page.locator(".canonical-list").waitFor({ state: "visible", timeout: 30_000 });
     await page.waitForFunction(() => document.querySelector(".canonical-list")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
     if (family !== "workbench_discovery") {
-      const formal = page.locator("[data-canonical-workbench-row='true']").filter({ hasText: formalDrawingNumber }).filter({ has: page.locator(".canonical-layer").filter({ hasText: /^量產版(?:\s|$)/u }) }).first();
+      const formal = page.locator("[data-canonical-workbench-row='true']").filter({ hasText: formalDrawingNumber }).filter({ has: page.locator(".canonical-layer").filter({ hasText: /^正式版(?:\s|$)/u }) }).first();
       await formal.locator(".canonical-row-open").click();
       await page.getByRole("complementary").last().waitFor({ state: "visible", timeout: 30_000 });
       await page.locator(".canonical-drawer-message").waitFor({ state: "hidden", timeout: 30_000 }).catch(() => {});

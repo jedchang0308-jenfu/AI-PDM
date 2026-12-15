@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
+import { WorkbenchEditLease } from '../../src/lib/workbench-edit-lease.ts'
 import { changePartPreview } from '../../src/lib/part-preview-change.ts'
 import { RelationFormalAuthorityRepository } from '../../src/lib/repositories/relation-formal-authority-async-repository.ts'
 import { readPartRelationLinks } from '../../src/lib/part-work-relation-changes.ts'
@@ -72,7 +73,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     (principal_id,pdm_user_id,company_id,employee_id,account_type,account_status,lifecycle_version,profile_version,system_role_enabled,minimum_assurance)
     VALUES ('qc-dev132-review-principal',:id,:companyId,'qc-dev132-review-employee','human_personal','active',1,1,true,'aal1')`,{id:reviewerId,companyId})
   function actor(id, principalId, actions) {
-    return {profile:{companyId,pdmUserId:id},session:{appId:'ai-pdm',contractVersion:'jenfu.ai-pdm-session.v2',principalId},
+    return {profile:{companyId,pdmUserId:id},session:{appId:'ai-pdm',contractVersion:'jenfu.ai-pdm-session.v2',principalId,sessionId:'dev132-'+id},
       permissions:{catalogVersion:'ai-pdm.role-policy.dev132-test',scopes:[['global',null]],
         permissions:Object.fromEntries(actions.map(action=>['action:'+action+':2',[[0,true,'role','dev132-fixture']]]))}}
   }
@@ -82,6 +83,15 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
   const token = await issueCanonicalWorkbenchContract(database,{companyId,actorId:userId})
   const reviewToken = await issueCanonicalWorkbenchContract(database,{companyId,actorId:reviewerId})
   const command = (key,expectedRowVersion,contractToken=token) => ({idempotencyKey:'dev132-fields-'+key,expectedRowVersion,contractToken})
+  const edit = (workId, fn) => database.transaction(async tx => {
+    const scope = {companyId,kind:'part',workId}
+    const lease = new WorkbenchEditLease(tx)
+    const proof = await lease.forTerminalCommand(scope, editor, null, true)
+    const result = await fn(new PartChangeWorkService(tx), (key,version) => ({...command(key,version),proof}))
+    // A save retains ownership until leaving the editor. Terminal commands already release it.
+    if ((await lease.read(scope, editor, proof)).owned) await lease.release(scope, editor, proof)
+    return result
+  },{isolationLevel:'serializable'})
   const {row_version:formalVersion} = await database.queryOne("SELECT row_version FROM canonical_workbench_states WHERE company_id=:companyId AND canonical_entity_id=:partId AND data_layer='part_formal'", {companyId,partId})
   const currentValues = async () => {
     const [row] = await numbering.listPartModuleRecordsByIds([partId],companyId)
@@ -93,9 +103,9 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
   await assert.rejects(transact(service=>service.createPrincipal(partId,editor,command('duplicate-open',Number(formalVersion)))),
     {code:'WORKBENCH_ACTIVE_WORK_EXISTS'})
   const revised = {...initial.payload,partName:'Reviewed part name',customSpecification:'Revision tolerance 0.02'}
-  const first = await transact(service=>service.updatePrincipal(initial.workId,revised,editor,command('first',initial.rowVersion)))
+  const first = await edit(initial.workId, (service, editCommand) => service.updatePrincipal(initial.workId,revised,editor,editCommand('first',initial.rowVersion)))
   const updateNote = {...revised,variantNote:'Awaiting review'}
-  const second = await transact(service=>service.updatePrincipal(initial.workId,updateNote,editor,command('second',first.rowVersion)))
+  const second = await edit(initial.workId, (service, editCommand) => service.updatePrincipal(initial.workId,updateNote,editor,editCommand('second',first.rowVersion)))
   assert.equal(first.workId,second.workId)
   const attachmentId = 'dev132-approved-part-attachment'
   await database.execute(`INSERT INTO file_assets
@@ -106,13 +116,13 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
   const removal = await transact(service => service.changeReleasedPartAttachment(editor, 'delete', partNumber, attachmentId, 'Superseded'))
   assert.equal(removal.workId, initial.workId)
   assert.equal((await attachmentState()).deleted_at, null)
-  await assert.rejects(transact(service => service.updatePrincipal(initial.workId,
-    {...updateNote, attachmentRemovals: []}, editor, command('forged-removal-list', removal.rowVersion))), {status: 422})
+  await assert.rejects(edit(initial.workId, (service, editCommand) =>  service.updatePrincipal(initial.workId,
+    {...updateNote, attachmentRemovals: []}, editor, editCommand('forged-removal-list', removal.rowVersion))), {status: 422})
   await before()
   const previousShared = process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
   process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED='1'
   try {
-    const submit = (key,version) => transact(service=>service.submitPrincipal(initial.workId,editor,command(key,version)))
+    const submit = (key,version) => edit(initial.workId, (service, editCommand) => service.submitPrincipal(initial.workId,editor,editCommand(key,version)))
     const firstReview = await submit('submit',removal.rowVersion)
     await before()
     await assert.rejects(transact(service=>service.decidePrincipal(firstReview.requestId,'approve',editor,
@@ -125,7 +135,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.deepEqual(returnedFields,updateNote)
     assert.deepEqual(attachmentRemovals, [{id: attachmentId, name: 'instructions.pdf', hash: 'e'.repeat(64), reason: 'Superseded'}])
     const corrected = {...updateNote,variantNote:'Reviewed note'}
-    const ready = await transact(service=>service.updatePrincipal(initial.workId,corrected,editor,command('correct',Number(returned.row_version))))
+    const ready = await edit(initial.workId, (service, editCommand) => service.updatePrincipal(initial.workId,corrected,editor,editCommand('correct',Number(returned.row_version))))
     const finalReview = await submit('resubmit',ready.rowVersion)
     const {snapshot_payload: reviewPackage} = await database.queryOne(
       'SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id', {id: finalReview.requestId})
@@ -154,7 +164,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.equal((await attachmentState()).deleted_reason, 'Superseded')
     const next = await transact(service=>service.createPrincipal(partId,editor,command('cancel-open',Number(formalVersion)+1),
       {...corrected,variantNote:'Cancel this edit'}))
-    await transact(service=>service.cancelPrincipal(next.workId,editor,command('cancel',next.rowVersion)))
+    await edit(next.workId, (service, editCommand) => service.cancelPrincipal(next.workId,editor,editCommand('cancel',next.rowVersion)))
     assert.equal(await parts.readWork(database,companyId,next.workId),null)
     assert.deepEqual(await currentValues(),[corrected.partName,corrected.customSpecification,corrected.variantNote,'Released'])
     await assert.rejects(transact(service => service.changeReleasedPartAttachment(editor, 'delete', partNumber, 'missing-attachment', '')),
@@ -177,8 +187,8 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
       {partId, hash:'d'.repeat(64)})
     await assert.rejects(transact(service => service.changeReleasedPartAttachment(editor, 'restore', partNumber,
       'dev132-conflicting-attachment', 'collision')), /待還原附件/)
-    const submitRestoration = (key, version) => transact(service =>
-      service.submitPrincipal(proposed.workId, editor, command(key, version)))
+    const submitRestoration = (key, version) => edit(proposed.workId, (service, editCommand) =>
+      service.submitPrincipal(proposed.workId, editor, editCommand(key, version)))
     const pending = await submitRestoration('restore-submit', proposed.rowVersion)
     const frozen = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id', {id: pending.requestId})
     const target = frozen.snapshot_payload.targets.find(item => item.targetKey === frozen.snapshot_payload.primaryTargetKey)
@@ -204,7 +214,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.equal(await parts.readWork(database, companyId, proposed.workId), null)
     assert.deepEqual((await readCurrentReviewTarget(database, partView)).attachments.map(file => file.id), [attachmentId])
     const upload = (attachmentId, fileName, prepare = true) => database.transaction(async tx => {
-      const work = prepare && await new PartChangeWorkService(tx).prepareReleasedPartAttachmentWork(editor, partNumber, attachmentId)
+      const work = prepare && await new PartChangeWorkService(tx).preparePartWorkForEdit(editor, partNumber, attachmentId)
       const attachments = new AsyncMasterAttachmentRepository(tx, undefined, undefined, {
         companyId, principalId: editor.session.principalId, profileId: userId, profileVersion: 1
       })
@@ -221,7 +231,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     await assert.rejects(upload('dev132-upload-duplicate','Tolerance.txt'),{code:'WORKBENCH_SNAPSHOT_DRIFT'})
     assert.deepEqual(await currentIds(null),[attachmentId])
     assert.deepEqual(await currentIds(added.workId),[attachmentId,uploadId].sort())
-    const submitAddition = (key,version) => transact(service=>service.submitPrincipal(added.workId,editor,command(key,version)))
+    const submitAddition = (key,version) => edit(added.workId, (service, editCommand) => service.submitPrincipal(added.workId,editor,editCommand(key,version)))
     const queued = await submitAddition('upload-submit',added.rowVersion)
     const uploadReview = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id',{id:queued.requestId})
     const uploadTarget = uploadReview.snapshot_payload.targets.find(t=>t.targetKey===uploadReview.snapshot_payload.primaryTargetKey)
@@ -251,7 +261,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.equal(await setting(),null)
     assert.deepEqual(await preview('upload',0,null,image),proposal)
     await assert.rejects(preview('stale-work',0,null,image),{code:'WORKBENCH_ROW_VERSION_CONFLICT'})
-    const previewSubmit = await transact(service=>service.submitPrincipal(proposal.workId,editor,command('preview-submit',proposal.workRowVersion)))
+    const previewSubmit = await edit(proposal.workId, (service, editCommand) => service.submitPrincipal(proposal.workId,editor,editCommand('preview-submit',proposal.workRowVersion)))
     await transact(service=>service.decidePrincipal(previewSubmit.requestId,'return_for_correction',reviewer,
       command('preview-return',previewSubmit.rowVersion,reviewToken)))
     assert.equal(await setting(),null)
@@ -260,13 +270,13 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     const replaced = await parts.readWork(database,companyId,proposal.workId)
     assert.equal(replaced.proposed_payload.attachmentAdditions.length,1)
     assert.equal(Number(replacement.workRowVersion),Number(replaced.row_version))
-    const previewResent = await transact(service=>service.submitPrincipal(proposal.workId,editor,command('preview-resubmit',Number(replaced.row_version))))
+    const previewResent = await edit(proposal.workId, (service, editCommand) => service.submitPrincipal(proposal.workId,editor,editCommand('preview-resubmit',Number(replaced.row_version))))
     await transact(service=>service.decidePrincipal(previewResent.requestId,'approve',reviewer,command('preview-approve',previewResent.rowVersion,reviewToken)))
     const effectiveCustom = await setting()
     assert.equal(effectiveCustom.source_mode,'custom_image')
     const reset = await preview('reset',Number(effectiveCustom.row_version),null)
     assert.deepEqual(await setting(),effectiveCustom)
-    const resetSubmit = await transact(service=>service.submitPrincipal(reset.workId,editor,command('reset-submit',reset.workRowVersion)))
+    const resetSubmit = await edit(reset.workId, (service, editCommand) => service.submitPrincipal(reset.workId,editor,editCommand('reset-submit',reset.workRowVersion)))
     await database.execute('UPDATE part_preview_settings SET row_version=row_version+1 WHERE company_id=:companyId AND part_number_id=:partId',{companyId,partId})
     await assert.rejects(transact(service=>service.decidePrincipal(resetSubmit.requestId,'approve',reviewer,
       command('reset-approve',resetSubmit.rowVersion,reviewToken))),{code:'WORKBENCH_ROW_VERSION_CONFLICT'})
@@ -276,7 +286,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.equal((await setting()).source_mode,'auto')
     assert.equal((await setting()).file_asset_id,null)
     const abandoned = await upload('dev132-cancelled-upload','cancel.txt')
-    await transact(service=>service.cancelPrincipal(abandoned.workId,editor,command('upload-cancel',abandoned.rowVersion)))
+    await edit(abandoned.workId, (service, editCommand) => service.cancelPrincipal(abandoned.workId,editor,editCommand('upload-cancel',abandoned.rowVersion)))
     assert.deepEqual(await currentIds(null),[attachmentId,uploadId,effectiveCustom.file_asset_id].sort())
     const { part_root_id: rootId } = await database.queryOne('SELECT part_root_id FROM part_numbers WHERE id=:partId',{partId})
     const links = () => readPartRelationLinks(database,companyId,partId)
@@ -300,7 +310,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     assert.ok(relationSaved.matrix.pendingPartIds.includes(partId))
     assert.equal(relationSaved.matrix.cells.some(cell=>cell.partNumberId===partId && cell.drawingNumberId===drawingNumberId),false)
     const relationWork = await database.queryOne('SELECT id,row_version FROM part_change_works WHERE company_id=:companyId AND part_id=:partId',{companyId,partId})
-    const relationSubmitted = await transact(service=>service.submitPrincipal(relationWork.id,editor,command('relation-submit',Number(relationWork.row_version))))
+    const relationSubmitted = await edit(relationWork.id, (service, editCommand) => service.submitPrincipal(relationWork.id,editor,editCommand('relation-submit',Number(relationWork.row_version))))
     const relationFrozen = await database.queryOne('SELECT snapshot_payload FROM pdm_work_review_requests WHERE id=:id',{id:relationSubmitted.requestId})
     assert.ok(relationFrozen.snapshot_payload.targets.some(target=>target.workspace.payload.relationChange))
     assert.equal(relationFrozen.snapshot_payload.matrix.cells.some(cell=>cell.partNumberId===partId && cell.drawingNumberId===drawingNumberId),false)
@@ -308,7 +318,7 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
       command('relation-return',relationSubmitted.rowVersion,reviewToken)))
     assert.deepEqual(await links(),beforeLinks)
     const relationReturned = await parts.readWork(database,companyId,relationWork.id)
-    const relationResent = await transact(service=>service.submitPrincipal(relationWork.id,editor,command('relation-resubmit',Number(relationReturned.row_version))))
+    const relationResent = await edit(relationWork.id, (service, editCommand) => service.submitPrincipal(relationWork.id,editor,editCommand('relation-resubmit',Number(relationReturned.row_version))))
     const approveRelation = () => transact(service=>service.decidePrincipal(relationResent.requestId,'approve',reviewer,
       command('relation-approve',relationResent.rowVersion,reviewToken)))
     const originalLinkType = beforeLinks[0].relationType === 'manufacturing_basis' ? 'primary_manufacturing' : 'reference'

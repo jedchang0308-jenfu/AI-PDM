@@ -62,5 +62,6 @@ try {
   } else if (persistence.rows[0].columns !== 2) throw new Error('LOCAL_HOST_SESSION_SCHEMA_INCOMPLETE')
   await client.query(readFileSync(new URL('../db/postgres/local/115_dev021_local_unbounded_application_administrator.sql',import.meta.url),'utf8'))
   await client.query(readFileSync(new URL('../db/postgres/local/116_dev121_login_snapshot_lifetime.sql',import.meta.url),'utf8'))
+  await client.query(readFileSync(new URL('../db/postgres/local/120_dev135_local_assignment_revocation.sql',import.meta.url),'utf8'))
   console.log('LOCAL_HOST_PEOPLE_INSTALLED')
 } finally { await client.end() }

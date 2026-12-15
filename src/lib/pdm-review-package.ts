@@ -314,8 +314,9 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
       FROM drawing_revision_work_files binding
       JOIN drawing_revision_files file ON file.id = binding.file_binding_id AND file.company_id = :companyId
       JOIN file_assets asset ON asset.id = file.source_file_asset_id
-      WHERE binding.work_id = :workId AND file.removed_at IS NULL AND asset.deleted_at IS NULL
-      ORDER BY binding.ordinal, binding.file_binding_id`, { companyId: input.companyId, workId: input.primary.workId })
+      WHERE binding.work_id = :workId AND file.drawing_revision_id = :revisionId
+        AND file.removed_at IS NULL AND asset.deleted_at IS NULL
+      ORDER BY binding.ordinal, binding.file_binding_id`, { companyId: input.companyId, workId: input.primary.workId, revisionId: work.revision_id })
     : [];
   const recognitionRevisionByDrawing = new Map(ids.flatMap((id) => {
     const isPrimary = input.primary.entityType === "drawing" && input.primary.canonicalEntityId === id;

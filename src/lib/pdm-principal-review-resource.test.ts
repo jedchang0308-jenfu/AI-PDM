@@ -100,6 +100,16 @@ describe("canonical Principal review resources", () => {
     }));
   });
 
+  it("keeps model permission for a current binding backed by an attested research asset", async () => {
+    const fixture = input();
+    Object.assign(fixture.canonical, { binding_entity_id: "revision-new", carried_from: "revision-source" });
+    await expect(resolvePrincipalReviewResourceGroupsInSnapshot(fixture.tx, fixture.reviewInput))
+      .resolves.toEqual(["drawing", "model"]);
+    Object.assign(fixture.canonical, { carried_from: "another-revision" });
+    await expect(resolvePrincipalReviewResourceGroupsInSnapshot(fixture.tx, fixture.reviewInput))
+      .rejects.toMatchObject({ status: 409 });
+  });
+
   it("requires only the parent review action for a canonical non-CAD attachment", async () => {
     const fixture = input({ entityType: "part", category: "spec_sheet" });
     await expect(resolvePrincipalReviewResourceGroupsInSnapshot(fixture.tx, fixture.reviewInput))
