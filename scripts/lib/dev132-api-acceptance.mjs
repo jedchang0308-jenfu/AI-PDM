@@ -47,6 +47,8 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     WHERE table_schema='ai_pdm_core' AND table_name='principal_session_records'
       AND column_name IN ('identity_issuer','identity_subject','account_type')`)).rowCount,3);
   await admin.query(sql('109_dev129_assembly_packages.sql'));
+  await admin.query(sql('112_dev129_bom_source_comparison.sql'));
+  await admin.query(sql('119_dev129_independent_bom.sql'));
   const appPort=await freePort(), platformPort=await freePort();
   const origin=`http://127.0.0.1:${appPort}`, generation=randomUUID();
   const sandboxRoot=path.join(taskRoot,'http-sandbox');
@@ -166,6 +168,10 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     assert.equal(permissions.result.actions['numbering.link_variant'],true);
     // Compile the lease route before the client's 10s deadline. GET takes no lock.
     const leasePath='/api/pdm/edit-sessions/drawing/'+encodeURIComponent(work.workId);
+    // Compile the parallel workspace reads before opening the timed browser session.
+    await request('/api/pdm/drawing-revision-works/'+encodeURIComponent(work.workId)+'/assembly-packages');
+    await request('/api/numbering/drawings/A0001-M01/recognition-session');
+    await request('/api/approvals/inbox?view=count&status=pending&limit=1');
     const initialLease=await request(leasePath);
     assert.equal(initialLease.result.data.editable,true);
     browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
