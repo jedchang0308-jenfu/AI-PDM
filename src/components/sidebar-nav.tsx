@@ -1,5 +1,6 @@
 "use client";
 
+import { isLinkedPortal, watchSignedOut } from '../lib/platformLogout'
 import { requestPlatformLogout } from '../lib/platformLogout'
 import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
 
@@ -136,6 +137,11 @@ export function SidebarNav() {
   const [pendingApprovalCount, setPendingApprovalCount] = useState<number | null>(null);
   const [productionSlice, setProductionSlice] = useState<ProductionSliceClientStatus | null>(null);
   const [currentUser, setCurrentUser] = useState<SidebarUser | null>(null);
+  useEffect(() => {
+    if (isLinkedPortal() && !!currentUser) {
+      return watchSignedOut('/api/auth/me')
+    }
+  }, [currentUser])
   const [logoutState, setLogoutState] = useState<SidebarLogoutState>("idle");
 
   useEffect(() => {
