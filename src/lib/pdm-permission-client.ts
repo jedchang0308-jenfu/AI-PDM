@@ -19,9 +19,13 @@ export function subscribePdmPermissionInvalidation(listener: (reason: PdmPermiss
 }
 
 /** Notify the shell without replaying the original request or consuming its body. */
-export async function pdmPermissionFetch(input: RequestInfo | URL, init?: RequestInit) {
+export async function pdmPermissionFetch(input: RequestInfo | URL, init?: RequestInit,
+  options: { businessMutation?: boolean } = {}) {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  const mutating = method !== "GET" && method !== "HEAD";
+  const url = typeof input === "string" ? input : "";
+  // Exact same-origin preview endpoint only. Real commands still invalidate twice.
+  const inspection = method === "POST" && /^\/api\/pdm\/drawing-revision-works\/[\w-]+\/submit\?batch=check-many$/.test(url);
+  const mutating = options.businessMutation !== false && method !== "GET" && method !== "HEAD" && !inspection;
   // Invalidate before a write, including failures with an unknown server outcome.
   if (mutating) mutationListeners.forEach(listener => listener());
   try {

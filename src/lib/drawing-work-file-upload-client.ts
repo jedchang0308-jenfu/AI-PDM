@@ -3,10 +3,12 @@ import { errorMessage, readJson } from "./pdm-workbench-response";
 
 /** A lost acknowledgement retries the original command/version, never a fresh
  * upload. A definite version conflict may re-read and start a new command. */
-export function createDrawingWorkFileUploader(workId: string, fetcher: typeof fetch = pdmPermissionFetch) {
+export function createDrawingWorkFileUploader(workId: string, fetcher: typeof fetch = pdmPermissionFetch,
+  editHeaders: () => Record<string, string> = () => ({})) {
   const attempts = new Map<string, { version: number; key: string }>();
   const base = `/api/pdm/drawing-revision-works/${encodeURIComponent(workId)}`;
   return async (file: File, taskId: string) => {
+    const pageHeaders = editHeaders();
     for (let retry = 0; retry < 3; retry++) {
       const read = await fetcher(base, { cache: "no-store" });
       const snapshot = await readJson(read) as { data?: { workId?: string; rowVersion?: number; interaction?: { canMutateContent?: boolean } }; meta?: { contractToken?: string } };
@@ -17,7 +19,7 @@ export function createDrawingWorkFileUploader(workId: string, fetcher: typeof fe
       attempts.set(taskId, attempt);
       const body = new FormData(); body.set("file", file); body.set("display_name", file.name);
       const response = await fetcher(base + "/files", { method: "POST", body,
-        headers: { "if-match": `"${attempt.version}"`, "idempotency-key": attempt.key, "x-pdm-workbench-contract": snapshot.meta.contractToken } });
+        headers: { ...pageHeaders, "if-match": `"${attempt.version}"`, "idempotency-key": attempt.key, "x-pdm-workbench-contract": snapshot.meta.contractToken } });
       const result = await readJson(response);
       if (response.ok) { attempts.delete(taskId); return; }
       const code = (result as { error?: { code?: string } } | null)?.error?.code;

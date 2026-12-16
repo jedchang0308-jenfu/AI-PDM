@@ -75,7 +75,7 @@ assertIncludes(
 assertIncludes(
   "DRS-QC-004",
   canonicalDrawingWorkspace + principalSubmitRoute,
-  ["送出審核", "drawing-revision-works", "withPrincipalDev087Route", "submitPrincipal"],
+  ['onClick={submitFromWorkspace}', 'ownerCommand("submit")', "drawing-revision-works", "withPrincipalDev087Route", "submitPrincipal"],
   "current drawing work uses the Principal submit command"
 );
 record("DRS-QC-004B",

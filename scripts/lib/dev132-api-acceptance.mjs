@@ -31,6 +31,12 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
   await admin.query(consumer.slice(viewStart,consumer.indexOf('-- Source-protected installation command:',viewStart)));
   const upgradeStart=consumer.indexOf('CREATE FUNCTION ai_pdm_core.role_policy_upgrade_v2(');
   await admin.query(consumer.slice(upgradeStart,consumer.indexOf('$upgrade$;',upgradeStart)+'$upgrade$;'.length));
+  // Install the same published-catalog read boundary as migration 096.
+  for(const verb of ['REVOKE ALL ON','GRANT SELECT ON']) {
+    const start=consumer.indexOf(verb+' ai_pdm_contract.v_application_role_catalog_v3 ');
+    assert.ok(start>=0,'published catalog ACL required');
+    await admin.query(consumer.slice(start,consumer.indexOf(';',start)+1));
+  }
   await admin.query('RESET ROLE');
   await fixture.upgrade();
   await admin.query(sql('091_dev126_local_principal_sandbox.sql'));
@@ -41,6 +47,8 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     WHERE table_schema='ai_pdm_core' AND table_name='principal_session_records'
       AND column_name IN ('identity_issuer','identity_subject','account_type')`)).rowCount,3);
   await admin.query(sql('109_dev129_assembly_packages.sql'));
+  await admin.query(sql('112_dev129_bom_source_comparison.sql'));
+  await admin.query(sql('119_dev129_independent_bom.sql'));
   const appPort=await freePort(), platformPort=await freePort();
   const origin=`http://127.0.0.1:${appPort}`, generation=randomUUID();
   const sandboxRoot=path.join(taskRoot,'http-sandbox');
@@ -158,6 +166,14 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     const permissions=await request('/api/numbering/permissions');
     assert.equal(permissions.result.actions['numbering.create'],true);
     assert.equal(permissions.result.actions['numbering.link_variant'],true);
+    // Compile the lease route before the client's 10s deadline. GET takes no lock.
+    const leasePath='/api/pdm/edit-sessions/drawing/'+encodeURIComponent(work.workId);
+    // Compile the parallel workspace reads before opening the timed browser session.
+    await request('/api/pdm/drawing-revision-works/'+encodeURIComponent(work.workId)+'/assembly-packages');
+    await request('/api/numbering/drawings/A0001-M01/recognition-session');
+    await request('/api/approvals/inbox?view=count&status=pending&limit=1');
+    const initialLease=await request(leasePath);
+    assert.equal(initialLease.result.data.editable,true);
     browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
     if(process.env.DEV133_API_ACCEPTANCE==='1') {
       const {checkDev133NumberingBrowser}=await import('./dev133-numbering-browser.mjs');
@@ -189,6 +205,11 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
         const dimensions=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:innerWidth}));
         assert.ok(dimensions.scroll<=dimensions.width+1,'actual workspace must fit the viewport');
         await page.screenshot({path:path.join(screenshots,`drawing-part-${width}.png`)});
+        // Hand the work back through the UI before closing this viewport.
+        const releasedLease=page.waitForResponse(response=>new URL(response.url()).pathname===leasePath &&
+          response.request().method()==='DELETE');
+        await page.getByRole('button',{name:'返回圖號清單',exact:true}).click();
+        assert.equal((await releasedLease).status(),200,'editor releases the lease before the next viewport');
       } finally {await context.close();}
     }
     // Extraction output is a fixture; admission, route, planning, command,

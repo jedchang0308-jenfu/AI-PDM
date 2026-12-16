@@ -9,7 +9,7 @@ import {build} from "vite";
 
 /** Render actual owner components. Browser permission projection and Next
  * navigation use fixture adapters; selected requests dispatch real owner routes. */
-export async function verifyAssemblySubmitBrowser({dispatch,workId,exercise,outputDirectory,createContext=null}) {
+export async function verifyAssemblySubmitBrowser({dispatch,workId,drawingId,exercise,outputDirectory,createContext=null}) {
   assert.match(workId,/^[a-zA-Z0-9-]+$/u);
   const root=process.cwd(),temporaryBase=path.join(root,".tmp");await fs.mkdir(temporaryBase,{recursive:true});
   const temporary=await fs.mkdtemp(path.join(temporaryBase,"dev129-submit-browser-"));
@@ -20,8 +20,21 @@ export async function verifyAssemblySubmitBrowser({dispatch,workId,exercise,outp
     const permissions=path.join(temporary,"permissions.ts");
     await fs.writeFile(permissions,'export const usePdmPermissions=()=>({state:{kind:"ready"},allowsAction:(code:string)=>!(new URLSearchParams(location.search).get("fixtureReadOnly")==="1"&&code==="numbering.workspace.update"),retry:()=>{}});');
     const entry=path.join(temporary,"entry.tsx");
-    await fs.writeFile(entry,createContext?`import React from "react";import{createRoot}from"react-dom/client";import{AssemblyBomWorkspace}from"@/components/assembly-bom-workspace";import{CanonicalNumberingCreateForm}from"@/components/canonical-numbering-create-form";import "@/app/styles/tokens.css";import "@/app/globals.css";const q=new URLSearchParams(location.search);createRoot(document.getElementById("app")).render(location.pathname==="/numbering/create"?<CanonicalNumberingCreateForm initialFrom="part" initialGoal="part" returnTo={q.get("returnTo")||""}/>:<AssemblyBomWorkspace workId="${workId}" packageId={q.get("packageId")||""} initialConfiguration={q.get("configuration")||""} initialSelected={q.get("node")||""} createdPart={q.get("createdPart")||""} createdPartCode={q.get("createdPartCode")||""} focusAttention={false} returnTo="/"/>);`:
-      `import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace workId="${workId}" returnTo="/done"/>);`);
+    await fs.writeFile(entry,createContext?`
+      import React from "react";
+      import {createRoot} from "react-dom/client";
+      import {IndependentBomWorkspace} from "@/components/independent-bom-workspace";
+      import {AssemblyBomDraft} from "@/components/drawing-assembly-bom-draft";
+      import {CanonicalNumberingCreateForm} from "@/components/canonical-numbering-create-form";
+      import "@/app/styles/tokens.css";
+      import "@/app/globals.css";
+      const q=new URLSearchParams(location.search);
+      createRoot(document.getElementById("app")).render(location.pathname==="/numbering/create"?
+        <CanonicalNumberingCreateForm initialFrom="part" initialGoal="guided" returnTo={q.get("returnTo")||""}/> :
+        q.has("files") ? <AssemblyBomDraft url={q.get("files")!} configurations={["標準","維修"]} editable graph
+          initialView="files" initialConfiguration="維修" mainEntryKey={q.get("main")} independentPackageId={q.get("packageId")!}/> :
+        <IndependentBomWorkspace bomId={q.get("bomId")!} selector={{kind:"work",id:q.get("id")!}}/>);`:
+      `import React from "react";import{createRoot}from"react-dom/client";import{CanonicalDrawingChangeWorkspace}from"@/components/canonical-drawing-change-workspace";createRoot(document.getElementById("app")).render(<CanonicalDrawingChangeWorkspace drawingId={${JSON.stringify(drawingId)}} workId="${workId}" returnTo="/done"/>);`);
     const bundle=path.join(temporary,"bundle");
     await build({configFile:false,root,logLevel:"error",define:{process:JSON.stringify({env:{NODE_ENV:"development"},browser:true})},oxc:{jsx:{runtime:"automatic"}},
       resolve:{alias:[{find:/^(?:\.\/|@\/components\/)pdm-permission-provider$/u,replacement:permissions},{find:"@",replacement:path.join(root,"src")},{find:"next/navigation",replacement:navigation}]},
@@ -30,12 +43,14 @@ export async function verifyAssemblySubmitBrowser({dispatch,workId,exercise,outp
     server=createServer(async(req,res)=>{
       try {
         const url=new URL(req.url,"http://127.0.0.1:"+server.address().port);
-        if(url.pathname==="/" || createContext && ["/numbering/create","/numbering/assembly-boms/workspace"].includes(url.pathname)) {res.writeHead(200,{"content-type":"text/html; charset=utf-8"});return res.end(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">${styles.map(name=>`<link rel="stylesheet" href="/${name}">`).join("")}<div id="app"></div><script>globalThis.process={env:{NODE_ENV:"development"},browser:true};</script><script src="/workspace.js"></script></html>`);}
+        if(url.pathname==="/" || createContext && ["/numbering/create","/numbering/assembly-boms/workspace","/parts"].includes(url.pathname)) {res.writeHead(200,{"content-type":"text/html; charset=utf-8"});return res.end(`<!doctype html><html lang="zh-Hant"><meta charset="utf-8">${styles.map(name=>`<link rel="stylesheet" href="/${name}">`).join("")}<div id="app"></div><script>globalThis.process={env:{NODE_ENV:"development"},browser:true};</script><script src="/workspace.js"></script></html>`);}
         const name=url.pathname.slice(1);
         if(names.includes(name)) {res.writeHead(200,{"content-type":name.endsWith(".css")?"text/css":"application/javascript"});return res.end(await fs.readFile(path.join(bundle,name)));}
         const method=req.method,init={method,headers:{...req.headers,"x-fixture-principal":req.headers["x-fixture-principal"]??"fixture"}};
         if(method!=="GET"&&method!=="HEAD"){init.body=Readable.toWeb(req);init.duplex="half";}
         const response=await dispatch(new Request(url,init));calls.push({method,path:url.pathname,status:response.status});
+        // A configuration switch can abort a stale read before the route returns.
+        if(method==="GET" && res.destroyed && response.ok){await response.body?.cancel();return;}
         res.writeHead(response.status,Object.fromEntries(response.headers));if(response.body)await pipeline(Readable.fromWeb(response.body),res);else res.end();
       }catch(error){errors.push(error.message);if(!res.headersSent)res.writeHead(500);res.end();}
     });

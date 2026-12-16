@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
+import type { PartWorkEdit, WorkbenchEditProof } from "@/lib/workbench-edit-contract";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { canonicalRowKey, CanonicalWorkbenchError, type CanonicalRelationMatrixCell, type CanonicalRelationMatrixProjection, type DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
 import { DrawingRevisionWorkAsyncRepository } from "@/lib/repositories/drawing-revision-work-async-repository";
@@ -73,16 +76,16 @@ export class RelationFormalAuthorityRepository {
     return row?.root_id ?? null;
   }
 
-  async getMatrix(input: { companyId: string; rootId: string; actorId?: string; workId?: string }): Promise<CanonicalRelationMatrixProjection> {
+  async getMatrix(input: { companyId: string; rootId: string; actorId?: string; workId?: string; sharedWorkId?: string }): Promise<CanonicalRelationMatrixProjection> {
     const matrix = await this.readMatrix(this.client, input);
     return (input.actorId || input.workId) && this.client.kind === "postgres" ? this.overlayWorkRelations(this.client, input, matrix) : matrix;
   }
 
-  private async overlayWorkRelations(client: RelationAuthorityClient, input: { companyId: string; rootId: string; actorId?: string; workId?: string }, matrix: CanonicalRelationMatrixProjection) {
+  private async overlayWorkRelations(client: RelationAuthorityClient, input: { companyId: string; rootId: string; actorId?: string; workId?: string; sharedWorkId?: string }, matrix: CanonicalRelationMatrixProjection) {
     const works = await client.query<{ part_id: string; proposed_payload: unknown }>(
       `SELECT work.part_id, work.proposed_payload FROM part_change_works work JOIN part_numbers part ON part.id = work.part_id
        WHERE work.company_id = :companyId AND part.company_id = work.company_id AND part.part_root_id = :rootId
-         AND ${input.workId ? "work.id = :workId" : "work.owner_user_id = :actorId"} AND work.proposed_payload ? 'relationChange'`, input);
+         AND ${input.workId ? "work.id = :workId" : input.sharedWorkId ? "(work.owner_user_id = :actorId OR work.id = :sharedWorkId)" : "work.owner_user_id = :actorId"} AND work.proposed_payload ? 'relationChange'`, input);
     const next = { ...matrix, cells: [...matrix.cells], pendingPartIds: [] as string[] };
     for (const work of works) {
       const change = splitPartWorkPayload(work.proposed_payload).relationChange;
@@ -241,6 +244,9 @@ export class RelationFormalAuthorityRepository {
   }
 
   async applyMatrixPrincipal(input: {
+    drawingProof?: WorkbenchEditProof | null;
+    partEditors?: Record<string, PartWorkEdit>;
+    sourcePartWorkId?: string;
     selection?: DrawingWorkPartSelection;
     companyId: string;
     rootId: string;
@@ -264,19 +270,26 @@ export class RelationFormalAuthorityRepository {
     return runPrincipalDev087Command(this.client as AsyncDatabaseClient, verified, {
       command: "pdm.relation_matrix.update.v2",
       idempotencyKey: input.idempotencyKey,
-      request: { rootId: input.rootId, changes, ifMatch: expectedEtag, ...(selection ? { selection } : {}) },
+      request: { rootId: input.rootId, changes, ifMatch: expectedEtag, ...(selection ? { selection } : {}),
+        ...(input.sourcePartWorkId && { sourcePartWorkId: input.sourcePartWorkId }) },
       effectKey: `pdm.relation_matrix.update.v2:${input.rootId}:${expectedEtag}`,
       correlationId: crypto.randomUUID()
     }, async tx => {
-      const actor = { companyId: input.companyId, rootId: input.rootId, actorId: verified.profile.pdmUserId };
-      return this.applyMatrixForWork(tx, { ...actor, canEditNonOwned: true }, changes, expectedEtag, selection, verified);
+      const [partView, partUpdate] = input.sourcePartWorkId ? await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified, [
+        { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" },
+        { permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "part" }
+      ]) : [];
+      const actor = { companyId: input.companyId, rootId: input.rootId, actorId: verified.profile.pdmUserId,
+        ...(partView?.allowed && allowsPartWorkHandoff(partUpdate) && { sharedWorkId: input.sourcePartWorkId }) };
+      return this.applyMatrixForWork(tx, { ...actor, canEditNonOwned: true }, changes, expectedEtag, selection, verified, input.drawingProof, input.partEditors);
     });
   }
 
   private async applyMatrixForWork(tx: AsyncDatabaseClient,
-    actor: { companyId: string; actorId: string; rootId: string; canEditNonOwned?: boolean },
-    changes: RelationMatrixChange[], expectedEtag: string, selection?: DrawingWorkPartSelection, verified?: VerifiedPrincipalRequest) {
-      if (!selection) return this.applyMatrixLocked(tx, actor, changes, expectedEtag, verified);
+    actor: { companyId: string; actorId: string; rootId: string; canEditNonOwned?: boolean; sharedWorkId?: string },
+    changes: RelationMatrixChange[], expectedEtag: string, selection?: DrawingWorkPartSelection, verified?: VerifiedPrincipalRequest,
+    drawingProof?: WorkbenchEditProof | null, partEditors?: Record<string, PartWorkEdit>) {
+      if (!selection) return this.applyMatrixLocked(tx, actor, changes, expectedEtag, verified, partEditors);
       const works = new DrawingRevisionWorkAsyncRepository(tx);
       const work = await works.readWork(tx, actor.companyId, selection.workId, true);
       const drawing = work && await tx.queryOne<{ id: string }>(`SELECT d.id FROM drawings d JOIN drawing_numbers n
@@ -287,7 +300,8 @@ export class RelationFormalAuthorityRepository {
       if (!actor.canEditNonOwned && work.owner_user_id !== actor.actorId) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "沒有此圖面工作的編輯權限", 403);
       }
-      const result = await this.applyMatrixLocked(tx, actor, changes, expectedEtag, verified);
+      if (verified) await new WorkbenchEditLease(tx).assert({ kind: "drawing", companyId: actor.companyId, workId: work.id }, verified, drawingProof);
+      const result = await this.applyMatrixLocked(tx, actor, changes, expectedEtag, verified, partEditors);
       if (selection.partId !== null && !result.matrix.cells.some(cell =>
         cell.drawingNumberId === selection.drawingNumberId && cell.partNumberId === selection.partId)) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "選取的料號未關聯至目前圖面", 422);
@@ -299,8 +313,8 @@ export class RelationFormalAuthorityRepository {
   }
 
   private async applyMatrixLocked(tx: AsyncDatabaseClient,
-    input: { companyId: string; rootId: string; actorId: string },
-    changes: RelationMatrixChange[], expectedEtag: string, verified?: VerifiedPrincipalRequest) {
+    input: { companyId: string; rootId: string; actorId: string; sharedWorkId?: string },
+    changes: RelationMatrixChange[], expectedEtag: string, verified?: VerifiedPrincipalRequest, partEditors?: Record<string, PartWorkEdit>) {
       // PostgreSQL takes a row lock; SQLite's BEGIN IMMEDIATE gives the same
       // root-first serialization guarantee for the single local connection.
       const root = await tx.queryOne<{ id: string; root_code: string }>(`SELECT id, root_code FROM part_roots WHERE company_id = :companyId AND id = :rootId${tx.kind === "postgres" ? " FOR UPDATE" : ""}`, { companyId: input.companyId, rootId: input.rootId });
@@ -325,11 +339,19 @@ export class RelationFormalAuthorityRepository {
       assertFinalPrimaryUniqueness(current.cells, changes);
       const changedCount = changes.length;
       if (verified && changes.length) {
-        const released = await tx.query<{ id: string; part_number: string }>(
-          "SELECT id, part_number FROM part_numbers WHERE company_id = :companyId AND part_root_id = :rootId AND record_status IN ('Released','Active') ORDER BY id FOR UPDATE", input);
-        for (const part of released) {
+        const changedParts = [...new Set(changes.map(change => change.partNumberId))];
+        const affected = await tx.query<{ id: string; part_number: string }>(
+          `SELECT id, part_number FROM part_numbers WHERE company_id = :companyId AND part_root_id = :rootId
+             AND id IN (SELECT jsonb_array_elements_text(CAST(:partIds AS jsonb))) ORDER BY id FOR UPDATE`,
+          { ...input, partIds: JSON.stringify(changedParts) });
+        if (affected.length !== changedParts.length) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號已變更，請重新整理關聯矩陣。", 409);
+        const staged = new Set<string>();
+        const service = new PartChangeWorkService(tx);
+        for (const part of affected) {
+          const editor = partEditors && Object.hasOwn(partEditors, part.id) ? partEditors[part.id] : null;
+          const work = await service.preparePartWorkForEdit(verified, part.part_number, undefined, editor);
+          if (!work) continue;
           const selected = changes.filter(change => change.partNumberId === part.id);
-          if (!selected.length) continue;
           const baseline = await readPartRelationLinks(tx, input.companyId, part.id);
           const links = new Map<string, PartRelationLink>(current.cells.filter(cell => cell.partNumberId === part.id)
             .map(cell => [cell.drawingNumberId, { drawingNumberId: cell.drawingNumberId, relationType: cell.relationType }]));
@@ -340,12 +362,11 @@ export class RelationFormalAuthorityRepository {
             if (change.relationType) links.set(change.drawingNumberId, { drawingNumberId: change.drawingNumberId, relationType: change.relationType });
             else links.delete(change.drawingNumberId);
           }
-          const work = await new PartChangeWorkService(tx).prepareReleasedPartAttachmentWork(verified, part.part_number);
-          if (!work) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號狀態已變更", 409);
-          await new PartChangeWorkAsyncRepository(tx).stageRelationChange(tx, { ...work, change: { baseline, proposed: [...links.values()] } });
+          await new PartChangeWorkAsyncRepository(tx).stageRelationChange(tx, { ...work,
+            sharedWorkId: input.sharedWorkId, change: { baseline, proposed: [...links.values()] } });
+          staged.add(part.id);
         }
-        const releasedIds = new Set(released.map(part => part.id));
-        changes = changes.filter(change => !releasedIds.has(change.partNumberId));
+        changes = changes.filter(change => !staged.has(change.partNumberId));
       }
       const changesJson = JSON.stringify(changes);
       if (tx.kind === "postgres") {
@@ -489,7 +510,7 @@ export class RelationFormalAuthorityRepository {
     const parts = await client.query<{ id: string }>(`SELECT id FROM part_numbers WHERE company_id = :companyId AND part_root_id = :rootId AND id IN (${partIds.map((_, index) => `:part${index}`).join(",")})`, params);
     if (drawings.length !== drawingIds.length || parts.length !== partIds.length) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "關聯目標已改變，請重新載入", 409);
     const primaryParts = links.filter((link) => link.relationType === "manufacturing_basis").map((link) => link.partNumberId);
-    if (new Set(primaryParts).size !== primaryParts.length) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "同一料號只能有一張主要製造圖", 422);
+    if (new Set(primaryParts).size !== primaryParts.length) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "此料號已有主要製造圖", 422);
   }
 }
 
@@ -531,7 +552,7 @@ function assertFinalPrimaryUniqueness(current: CanonicalRelationMatrixCell[], ch
   for (const [key, relationType] of finalByPair) {
     if (relationType !== "manufacturing_basis") continue;
     const partNumberId = key.slice(key.indexOf(":") + 1);
-    if (manufacturingByPart.has(partNumberId)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "同一料號只能有一張主要製造圖", 409);
+    if (manufacturingByPart.has(partNumberId)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "此料號已有主要製造圖", 409);
     manufacturingByPart.add(partNumberId);
   }
 }

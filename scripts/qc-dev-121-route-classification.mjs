@@ -68,6 +68,14 @@ function functionGraph(sourceFile, rootName) {
   return fragments.join("\n");
 }
 
+const aiWorkloadRoutes = new Map([
+  ["POST /api/ai/v1/sessions", "sessions"],
+  ["GET /api/ai/v1/describe", "describe"],
+  ["POST /api/ai/v1/invoke", "invoke"],
+  ["POST /api/ai/v1/operations/readback", "readback"],
+  ["POST /api/ai/v1/connections/revoke", "revoke"],
+]);
+
 const identityProtocolRoutes = new Map([
   ["POST /api/account-invitations/accept", "acceptAccountInvitationAsync"],
   ["GET /api/account-invitations/lookup", "lookupAccountInvitationAsync"],
@@ -491,6 +499,16 @@ function main() {
       }
       if (sessionGuard.test(graph)) { assign(key, "authenticated_domain"); continue; }
       if (workerCapabilityGuard.test(graph)) { assign(key, "worker_capability"); continue; }
+      const aiAction = aiWorkloadRoutes.get(key);
+      if (aiAction) {
+        containsAll(text, ['import { handleAiApp } from "@/lib/ai-app-http"', `return handleAiApp(request, "${aiAction}")`], key);
+        containsAll(readFileSync(join(appRoot, "src/lib/ai-app-http.ts"), "utf8"), [
+          "await authenticateAiWorkload(request,", "await exchangeAiHandoff(", "await establishAiSession(",
+          "await revokeAiConnection(", "await invokeAiSession(", "await withAiSession(",
+        ], key);
+        assign(key, "authenticated_domain");
+        continue;
+      }
       const identityMarker = identityProtocolRoutes.get(key);
       if (identityMarker) {
         if (!graph.includes(identityMarker)) throw new Error(`${key}: identity protocol handler lost ${identityMarker}`);
@@ -526,7 +544,7 @@ function main() {
     const key = `${routeMapEntry.method} ${routePath}`;
     if (!observedMethods.has(key)) throw new Error(`DEV-121 permission manifest points to a missing API handler: ${key}`);
   }
-  for (const expected of [identityProtocolRoutes, principalSessionRoutes, principalCompanyReadRoutes, publicStatusRoutes, windowsServiceRoutes, retiredRoutes]) {
+  for (const expected of [aiWorkloadRoutes, identityProtocolRoutes, principalSessionRoutes, principalCompanyReadRoutes, publicStatusRoutes, windowsServiceRoutes, retiredRoutes]) {
     for (const key of expected.keys()) if (!observedMethods.has(key)) throw new Error(`DEV-121 public/retired route allowlist is stale: ${key}`);
   }
   for (const key of explicitPermissionCalls.keys()) if (!observedMethods.has(key)) throw new Error(`DEV-121 permission route assertion is stale: ${key}`);

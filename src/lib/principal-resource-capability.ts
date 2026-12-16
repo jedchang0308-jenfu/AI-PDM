@@ -7,8 +7,11 @@ import type { VerifiedPrincipalRequest } from '@/lib/jenfu-principal-request-gua
 
 export type PrincipalCapabilityGroup = 'drawing' | 'part' | 'model' | 'transfer'
 
-/** Only a decoded owner publication selects the compatibility path. */
-export async function isDynamicRolePolicyInSnapshot(snapshot: AsyncDatabaseClient) {
+/** Only the verified login publication or a decoded owner catalog selects compatibility. */
+export async function isDynamicRolePolicyInSnapshot(snapshot: AsyncDatabaseClient, verified?: VerifiedPrincipalRequest) {
+  // The verified login snapshot already binds the publication and is fenced by
+  // the Principal request guard. Resource actions must not reread its catalog.
+  if (verified?.permissions) return verified.permissions.catalogVersion.startsWith('ai-pdm.role-policy.')
   // The owner publication contract exists only on the governed PostgreSQL path.
   // Local SQLite callers retain their existing authorization and fixtures.
   if (snapshot.kind !== 'postgres') return false
@@ -33,7 +36,7 @@ export function canonicalCapabilityGroups(entityType: string, category?: string 
 export async function authorizeDynamicResourceCapabilityInSnapshot(snapshot: AsyncDatabaseClient,
   verified: VerifiedPrincipalRequest, groups: readonly PrincipalCapabilityGroup[],
   action: 'view' | 'download' | 'edit' | 'review' | 'publish', resource: PrincipalResourceScope = {}) {
-  if (!await isDynamicRolePolicyInSnapshot(snapshot)) return null
+  if (!await isDynamicRolePolicyInSnapshot(snapshot, verified)) return null
   const unique = [...new Set(groups)]
   if (!unique.length || unique.some(group => !['drawing', 'part', 'model', 'transfer'].includes(group))) {
     return Response.json({ code: 'principal_resource_group_unavailable' },

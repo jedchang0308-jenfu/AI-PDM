@@ -5,6 +5,7 @@ import { SHARED_REVIEW_ENTRY_PERMISSIONS } from "@/lib/approval-workbench-contra
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { issueCanonicalWorkbenchContract } from "@/lib/pdm-workbench-authority-control";
+import { legacyReturnTarget } from "@/lib/legacy-review-return";
 import { dev087RouteError } from "@/lib/pdm-dev087-route";
 import { PdmWorkReviewAsyncRepository } from "@/lib/repositories/pdm-work-review-async-repository";
 import { DrawingRevisionWorkAsyncRepository } from "@/lib/repositories/drawing-revision-work-async-repository";
@@ -63,6 +64,14 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
       }
     }
     const parsedSnapshot = parseReviewPackageSnapshot(item.snapshotPayload);
+    if (parsedSnapshot.kind === "legacy") {
+      const target = await legacyReturnTarget(client, verified, item);
+      const contractToken = await issueCanonicalWorkbenchContract(client, { companyId: actor.companyId, actorId: actor.id });
+      return Response.json({ data: { schemaVersion: "legacy-v1", requestId: item.id, rowVersion: item.rowVersion,
+        entityType: item.entityType, requestKind: item.requestKind, code: target.code, readonly: true,
+        actions: [{ key: "return_for_correction", label: "退回修改" }] }, meta: { contractToken, correlationId: crypto.randomUUID() } },
+        { headers: { "cache-control": "private, no-store" } });
+    }
     if (parsedSnapshot.kind === "invalid") throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
     if (parsedSnapshot.kind !== "v2" && parsedSnapshot.kind !== "v3") {
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);

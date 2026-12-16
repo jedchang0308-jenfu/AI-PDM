@@ -1,7 +1,7 @@
-import type { AsyncDatabaseClient } from "./db-async-provider";
-import type { VerifiedPrincipalRequest } from "./jenfu-principal-request-guard";
-import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "./jenfu-principal-permission-service";
-import { CanonicalWorkbenchError } from "./pdm-canonical-workbench-contract";
+import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
+import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
+import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 
 /** The drawing editor and its package metadata share one read scope. */
 export async function drawingWorkReadPermissions(client: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {

@@ -26,7 +26,7 @@ type PartRow = {
   updated_at: string | Date; record_status: string;
   material_code: string | null; material_label: string | null; color_code: string | null; color_label: string | null; surface_treatment: string | null; variant_note: string | null;
 };
-type WorkRow = { id: string; company_id: string; part_id: string; owner_user_id: string; proposed_payload: string | PartChangePayload; base_hash: string; base_formal_row_version: number; lifecycle_intent: "edit" | "first_release"; row_version: number };
+type WorkRow = { id: string; company_id: string; part_id: string; owner_user_id: string; proposed_payload: string | PartChangePayload; base_hash: string; base_formal_row_version: number | null; lifecycle_intent: "edit" | "first_release"; row_version: number };
 
 export type PartWorkBatchMutation =
   | { kind: "create"; companyId: string; partId: string; ownerUserId: string; expectedFormalRowVersion: number; initialPayload: PartChangePayload }
@@ -71,13 +71,23 @@ export function normalizePartChangePayload(value: unknown, formalBaseline?: Part
   return { ...payload, materialCode: material.code, materialLabel: material.label, colorCode: color.code, colorLabel: color.label };
 }
 
-function rowPayload(row: PartRow): PartChangePayload {
+export function rowPayload(row: PartRow): PartChangePayload {
   return {
     partName: row.part_name, itemKind: row.item_kind, customSpecification: row.custom_specification,
     isUniversal: Boolean(row.is_universal),
     materialCode: row.material_code, materialLabel: row.material_label, colorCode: row.color_code,
     colorLabel: row.color_label, surfaceTreatment: row.surface_treatment, variantNote: row.variant_note
   };
+}
+
+// DEV-087 hashed the original master before variant attributes existed. Migration
+// 052 removed the retired key from proposals only. Never replay it into a payload.
+function matchesMigratedMaster(part: PartRow, hash: string) {
+  const { partName, itemKind, customSpecification, isUniversal, ...attributes } = rowPayload(part);
+  if (Object.values(attributes).some(value => value !== null)) return false;
+  const original = { partName, itemKind, customSpecification, isUniversal };
+  return hash === dev087RequestHash(original)
+    || hash === dev087RequestHash({ ...original, bomUsagePolicy: "undecided" });
 }
 
 export class PartChangeWorkAsyncRepository {
@@ -190,9 +200,9 @@ export class PartChangeWorkAsyncRepository {
     return { workId, rowId: stateId, rowVersion: 1, payload };
   }
 
-  async stageAttachmentChange(tx: AsyncDatabaseClient, input: { companyId: string; workId: string; actorId: string; attachmentId: string; reason: string; kind: "delete" | "restore" | "add" }) {
+  async stageAttachmentChange(tx: AsyncDatabaseClient, input: { companyId: string; workId: string; actorId: string; canEditNonOwned?: boolean; attachmentId: string; reason: string; kind: "delete" | "restore" | "add" }) {
     const work = await this.readWork(tx, input.companyId, input.workId, true);
-    if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
+    if (!work || (work.owner_user_id !== input.actorId && !input.canEditNonOwned)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改附件", 403);
     const part = await this.readPart(tx, input.companyId, work.part_id, true);
     if (!part || !["Active", "Released"].includes(part.record_status)) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號狀態已變更", 409);
     const { fields, removals, restorations, additions, previewChange, relationChange } = splitPartWorkPayload(work.proposed_payload);
@@ -212,9 +222,9 @@ export class PartChangeWorkAsyncRepository {
     return { staged: true as const, workId: work.id, rowVersion: result.rowVersion };
   }
 
-  async stagePreviewChange(tx: AsyncDatabaseClient, input: {companyId: string; actorId: string; workId: string; expectedWorkVersion: number | null; change: PartPreviewChange}) {
+  async stagePreviewChange(tx: AsyncDatabaseClient, input: {companyId: string; actorId: string; canEditNonOwned?: boolean; workId: string; expectedWorkVersion: number | null; change: PartPreviewChange}) {
     const work = await this.readWork(tx, input.companyId, input.workId, true);
-    if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改預覽圖", 403);
+    if (!work || (work.owner_user_id !== input.actorId && !input.canEditNonOwned)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改預覽圖", 403);
     const current = splitPartWorkPayload(work.proposed_payload);
     if ((current.previewChange || input.expectedWorkVersion !== null) && Number(work.row_version) !== input.expectedWorkVersion) {
       throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "待核准預覽已變更，請重新載入", 409);
@@ -234,10 +244,13 @@ export class PartChangeWorkAsyncRepository {
     return { workId: work.id, rowVersion: result.rowVersion };
   }
 
-  async stageRelationChange(tx: AsyncDatabaseClient, input: { companyId: string; actorId: string; workId: string; change: PartRelationChange }) {
+  async stageRelationChange(tx: AsyncDatabaseClient, input: { companyId: string; actorId: string; workId: string; canEditNonOwned?: boolean; sharedWorkId?: string; change: PartRelationChange }) {
     const work = await this.readWork(tx, input.companyId, input.workId, true);
-    if (!work || work.owner_user_id !== input.actorId) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "只有工作負責人可以修改料號關聯", 403);
+    if (!work || (work.owner_user_id !== input.actorId && !input.canEditNonOwned)) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "沒有修改料號關聯的權限", 403);
     const current = splitPartWorkPayload(work.proposed_payload);
+    if (current.relationChange && work.owner_user_id !== input.actorId && work.id !== input.sharedWorkId) {
+      throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "此料號已有待發行的關聯修改，請從該料號的編輯頁核對。", 409);
+    }
     const change = { ...input.change, baseline: current.relationChange?.baseline ?? input.change.baseline };
     await validatePartRelationBasis(tx, input.companyId, work.part_id, change);
     return this.update(tx, { companyId: input.companyId, workId: work.id, expectedRowVersion: Number(work.row_version),
@@ -286,24 +299,44 @@ export class PartChangeWorkAsyncRepository {
   }
 
   /** Freeze the actual formal/master source; a navigation anchor alone is never a release. */
-  async readLifecycleBasis(tx: AsyncDatabaseClient, companyId: string, work: WorkRow): Promise<ReviewPackageLifecycleBasis> {
-    const part = await this.readPart(tx, companyId, work.part_id, true);
+  async readLifecycleBasis(tx: AsyncDatabaseClient, companyId: string, work: WorkRow,
+    phase: "inspect" | "submit" | "verify" = "verify"): Promise<ReviewPackageLifecycleBasis> {
+    const lock = phase !== "inspect";
+    const part = await this.readPart(tx, companyId, work.part_id, lock);
     const formal = await tx.queryOne<{ row_version: number }>(
       `SELECT row_version FROM canonical_workbench_states WHERE company_id = :companyId
-       AND entity_type = 'part' AND canonical_entity_id = :partId AND data_layer = 'part_formal'${tx.kind === "postgres" ? " FOR UPDATE" : ""}`,
+       AND entity_type = 'part' AND canonical_entity_id = :partId AND data_layer = 'part_formal'${lock && tx.kind === "postgres" ? " FOR UPDATE" : ""}`,
       { companyId, partId: work.part_id });
-    if (!part || !formal || Number(formal.row_version) !== Number(work.base_formal_row_version)
-      || dev087RequestHash(rowPayload(part)) !== work.base_hash) {
-      throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "正式資料已改變，請重新核對後送審", 409);
-    }
+    const drift = () => new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "正式資料已改變，請重新核對後送審", 409);
+    if (!part || work.company_id !== companyId) throw drift();
     const intent = work.lifecycle_intent ?? "edit";
     if (!["edit", "first_release"].includes(intent)
       || intent === "first_release" && part.record_status !== "Draft") {
       throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "目前料號狀態不可發行或修改", 409);
     }
+    const hash = dev087RequestHash(rowPayload(part));
+    if (!formal) {
+      if (phase === "verify" || tx.kind !== "postgres" || work.base_formal_row_version !== null
+        || part.record_status !== "Draft" || !matchesMigratedMaster(part, work.base_hash)) throw drift();
+      // Only bind a navigation anchor inside the review transaction. Inspection
+      // predicts the same starting version without publishing or writing anything.
+      if (phase === "submit") {
+        if (tx.transactionScope !== "postgres") throw drift();
+        const anchor = await tx.queryOne(`INSERT INTO canonical_workbench_states
+          (id, company_id, entity_type, canonical_entity_id, data_layer, handling, row_version)
+          VALUES (:id, :companyId, 'part', :partId, 'part_formal', 'none', 1)
+          ON CONFLICT DO NOTHING RETURNING id`, { id: crypto.randomUUID(), companyId, partId: work.part_id });
+        if (!anchor) throw drift();
+        const bound = await tx.queryOne(`UPDATE part_change_works SET base_formal_row_version=1, base_hash=:hash
+          WHERE company_id=:companyId AND id=:id AND part_id=:partId AND row_version=:version
+          AND base_formal_row_version IS NULL AND base_hash=:previous RETURNING id`,
+          { hash, companyId, id: work.id, partId: work.part_id, version: work.row_version, previous: work.base_hash });
+        if (!bound) throw drift();
+      }
+    } else if (Number(formal.row_version) !== Number(work.base_formal_row_version) || hash !== work.base_hash) throw drift();
     return { intent, masterId: work.part_id, masterStatus: part.record_status,
       masterHash: dev087RequestHash({ partId: work.part_id, recordStatus: part.record_status, payload: rowPayload(part) }),
-      formalRowVersion: Number(formal.row_version) };
+      formalRowVersion: formal ? Number(formal.row_version) : 1 };
   }
 
   async formalize(tx: AsyncDatabaseClient, input: { companyId: string; work: WorkRow; reviewCycleId: string;

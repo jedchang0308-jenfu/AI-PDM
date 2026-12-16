@@ -43,6 +43,10 @@ describe("DEV-130 formal work carry-forward", () => {
     });
     const carriedInsert = execute.mock.calls.find(([sql]) => String(sql).includes("INSERT INTO drawing_revision_files ("));
     expect(carriedInsert?.[1]).toMatchObject({ revisionId: result.revisionId, fileAssetId: "asset-pdf", role: "pdf" });
+    const bindings = execute.mock.calls.filter(([sql]) => sql.includes("INSERT INTO drawing_revision_work_files"));
+    expect(bindings).toHaveLength(1);
+    expect(bindings[0][1]).toMatchObject({ fileBindingId: carriedInsert?.[1]?.id, ordinal: 2 });
+    expect(query.mock.calls.some(([sql]) => sql.includes("WHERE binding.work_id = :workId"))).toBe(true);
     expect(execute.mock.calls.some(([sql]) => String(sql).includes("INSERT INTO file_assets"))).toBe(false);
   });
 

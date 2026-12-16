@@ -6,6 +6,7 @@ import { withPrincipalNumberingCompanyRead } from "@/lib/principal-numbering-rea
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { JenfuPrincipalRequestError } from "@/lib/jenfu-principal-request-guard";
 import { resolveJenfuRoutePolicyFromRequest } from "@/lib/jenfu-route-permission-map";
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
 import type { PartChangeActor } from "@/lib/part-change-work";
 
 export const runtime = "nodejs";
@@ -23,7 +24,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
     const permissions = ["numbering.workspace.create", "numbering.workspace.update",
       "numbering.candidate.review.submit"] as const;
     const decisions = await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified,
-      permissions.map((permissionCode) => ({ permissionKind: "action" as const, permissionCode })));
+      permissions.map((permissionCode) => ({ permissionKind: "action" as const, permissionCode, resourceGroup: "part" as const })));
     if (decisions.length !== permissions.length || decisions.some((decision, index) =>
       !decision || decision.principalId !== verified.session.principalId ||
       decision.permissionCode !== permissions[index])) {
@@ -31,7 +32,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
     }
     const actor: PartChangeActor = {
       id: verified.profile.pdmUserId, companyId: company.companyId,
-      canEditNonOwned: false,
+      canEditNonOwned: allowsPartWorkHandoff(decisions[1]),
       permissions: { create: decisions[0].allowed, update: decisions[1].allowed,
         submit: decisions[2].allowed, cancel: false, decide: false }
     };

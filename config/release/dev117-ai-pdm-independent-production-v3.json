@@ -602,6 +602,16 @@
         "order": 57,
         "path": "db/postgres/113_dev134_native_catalog_consumer_acl.sql",
         "sha256": "49a5ab87df82307374a00530b90056b9165a7ce5e065f4fb3683b96256b95bef"
+      },
+      {
+        "order": 58,
+        "path": "db/postgres/118_dev134_workbench_edit_leases.sql",
+        "sha256": "363aa98d3cf87d1339f0fd6c327a1d3c17e0ebfc8c110d18a8e263fc88acb0ca"
+      },
+      {
+        "order": 59,
+        "path": "db/postgres/119_dev129_independent_bom.sql",
+        "sha256": "dc3d3ab9801b759a33bcc68b196287d8aa4e0a86b7cf704238c0d8596f808499"
       }
     ]
   },

@@ -687,7 +687,7 @@ function formalObsoleteDbReadback(entityType, code, requestId) {
 async function verifyFormalObsoleteDecision(ownerContext, input) {
   const ownerPage = await openWorkbench(ownerContext, input.route, input.heading);
   const rowCandidates = ownerPage.locator("[data-canonical-workbench-row='true']").filter({ hasText: input.code });
-  const formalLayer = ownerPage.locator(".canonical-layer").filter({ hasText: input.entityType === "drawing" ? /^量產版(?:\s|$)/u : /^正式資料$/u });
+  const formalLayer = ownerPage.locator(".canonical-layer").filter({ hasText: input.entityType === "drawing" ? /^正式版(?:\s|$)/u : /^正式資料$/u });
   const formalRow = rowCandidates.filter({ has: formalLayer }).first();
   check(`${input.caseId} exact formal row is visible`, await formalRow.count() === 1, input.code);
   await formalRow.locator(".canonical-row-open").click();
@@ -771,7 +771,7 @@ async function verifyInlineMatrixCases(context) {
   await drawing.close();
 
   const layerPage = await openWorkbench(context, drawingRoute, "圖號工作台");
-  const productionRow = layerPage.locator("[data-canonical-workbench-row='true']").filter({ hasText: "量產版 1" }).first();
+  const productionRow = layerPage.locator("[data-canonical-workbench-row='true']").filter({ hasText: "正式版 1" }).first();
   const rdRow = layerPage.locator("[data-canonical-workbench-row='true']").filter({ hasText: "研發版 1.1" }).first();
   check("I02 production and RD rows exist", await productionRow.count() === 1 && await rdRow.count() === 1);
   await productionRow.locator(".canonical-row-open").click();
@@ -1248,7 +1248,7 @@ try {
     }
     await verifyWorkbench(drawing, `drawing/${viewport.name}`);
     const drawingRows = await drawing.locator(".canonical-table-wrap tbody tr").allTextContents();
-    check(`drawing/${viewport.name} production and RD visible together`, drawingRows.some((row) => row.includes("量產版 1")) && drawingRows.some((row) => row.includes("研發版 1.1")), JSON.stringify(drawingRows));
+    check(`drawing/${viewport.name} production and RD visible together`, drawingRows.some((row) => row.includes("正式版 1")) && drawingRows.some((row) => row.includes("研發版 1.1")), JSON.stringify(drawingRows));
     await drawing.screenshot({ path: path.join(screenshotDir, `drawing-${viewport.name}.png`), fullPage: true, caret: "initial" });
     if (viewport.name === "small-mobile") {
       const smallViewportMetrics = await drawing.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth, activeElement: document.activeElement?.tagName ?? null }));
@@ -1347,7 +1347,7 @@ try {
       await drawing.goto(`${baseUrl}/numbering/drawings?query=A0002-M01`, { waitUntil: "domcontentloaded", timeout: 45_000 });
       await drawing.getByRole("heading", { name: "圖號工作台", exact: true }).waitFor({ state: "visible", timeout: 30_000 });
       await drawing.waitForFunction(() => document.querySelector(".canonical-list")?.getAttribute("aria-busy") === "false", null, { timeout: 30_000 });
-      const productionRow = drawing.locator(".canonical-table-wrap tbody tr").filter({ hasText: "量產版 1" }).first();
+      const productionRow = drawing.locator(".canonical-table-wrap tbody tr").filter({ hasText: "正式版 1" }).first();
       await productionRow.getByRole("button").click();
       await drawing.getByRole("complementary", { name: /A0002-M01/u }).waitFor({ state: "visible" });
       await drawing.getByRole("button", { name: "進版", exact: true }).click();

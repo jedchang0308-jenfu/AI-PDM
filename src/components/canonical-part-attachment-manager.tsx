@@ -3,7 +3,7 @@
 import { usePdmPermissions } from "@/components/pdm-permission-provider";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { Download, Eye, RotateCcw, Trash2, Upload } from "lucide-react";
 import { FileDropzone } from "@/components/file-dropzone";
 import { PdmEditPageFrame, type PdmEditPageStatus } from "@/components/pdm-edit-page-frame";
@@ -83,7 +83,7 @@ function previewable(attachment: PartAttachment) {
   return extension === "pdf" || extension === "png" || extension === "jpg" || extension === "jpeg" || attachment.mimeType?.startsWith("image/") === true;
 }
 
-export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded = false, onDirtyChange }: { partNumber: string; returnTo: string; embedded?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded = false, onDirtyChange, saveRef, readonly = false, editHeaders }: { readonly?: boolean; editHeaders?: () => Record<string, string>; saveRef?: Ref<() => Promise<boolean>>; partNumber: string; returnTo: string; embedded?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const [status, setStatus] = useState<PdmEditPageStatus>("loading");
   const [attachments, setAttachments] = useState<PartAttachment[]>([]);
   const [pendingRemovalIds, setPendingRemovalIds] = useState<string[]>([]);
@@ -93,7 +93,8 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const { state: permissionState, allowsAction, allowsPage, retry } = usePdmPermissions();
-  const canManageAttachments = allowsAction("numbering.attachments.manage");
+  const hasManagePermission = allowsAction("numbering.attachments.manage");
+  const canManageAttachments = hasManagePermission && !readonly;
   const canReadAttachments = allowsPage("numbering.search");
   const uploadKeys = useRef(new WeakMap<File, string>());
   const mutationKeys = useRef(new Map<string, string>());
@@ -132,7 +133,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
     setStatus("loading");
     setError("");
     try {
-      await refreshAttachments(canManageAttachments, canReadAttachments);
+      await refreshAttachments(hasManagePermission, canReadAttachments);
       if (requestId !== loadRequestRef.current) return;
       setStatus("ready");
     } catch (loadError) {
@@ -143,15 +144,17 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
         setStatus("error");
       }
     }
-  }, [refreshAttachments, permissionState.kind, canManageAttachments, canReadAttachments]);
+  }, [refreshAttachments, permissionState.kind, hasManagePermission, canReadAttachments]);
 
   useEffect(() => { void load(); }, [load]);
 
   async function uploadSelectedFiles() {
-    if (busy || !selectedFiles.length) return;
+    if (busy || !selectedFiles.length || !canManageAttachments) return false;
+    const headers = editHeaders?.();
     const pendingFiles = [...selectedFiles];
     let uploadedCount = 0;
     let stagedCount = 0;
+    let refreshed = false;
     setBusy(true);
     setError("");
     setNotice("");
@@ -163,7 +166,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
         form.set("file", file);
         const key = uploadKeys.current.get(file) ?? crypto.randomUUID();
         uploadKeys.current.set(file, key);
-        const response = await fetch(endpoint, { method: "POST", headers: { "idempotency-key": key }, body: form });
+        const response = await fetch(endpoint, { method: "POST", headers: { ...headers, "idempotency-key": key }, body: form });
         const body = await response.json().catch(() => null);
         if (!response.ok) {
           setSelectedFiles(pendingFiles.slice(index));
@@ -182,7 +185,8 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       if (uploadedCount > 0) setNotice(`已完成 ${uploadedCount} 個附件；尚未完成的檔案仍保留在選取清單。`);
     } finally {
       try {
-        await refreshAttachments(canManageAttachments, canReadAttachments);
+        await refreshAttachments(hasManagePermission, canReadAttachments);
+        refreshed = true;
         if (uploadedCount === pendingFiles.length) setNotice(stagedCount
           ? `已上傳 ${uploadedCount} 個附件，其中 ${stagedCount} 個待核准新增。` : canReadAttachments
           ? `已上傳 ${uploadedCount} 個附件。`
@@ -201,7 +205,9 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
       setProgress("");
       setBusy(false);
     }
+    return refreshed && uploadedCount === pendingFiles.length;
   }
+  useImperativeHandle(saveRef, () => uploadSelectedFiles);
 
   function mutationKey(operation: "delete" | "restore", attachmentId: string) {
     const identity = `${operation}:${attachmentId}`;
@@ -216,7 +222,7 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
     setPreviewAttachment(null);
     setStatus("loading");
     try {
-      await refreshAttachments(canManageAttachments, canReadAttachments);
+      await refreshAttachments(hasManagePermission, canReadAttachments);
       setStatus("ready");
       setNotice(successMessage);
     } catch {
@@ -229,14 +235,14 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   }
 
   async function deleteAttachment(attachment: PartAttachment) {
-    if (busy || !window.confirm(`確定移除「${attachment.displayName || attachment.fileName}」？`)) return;
+    if (!canManageAttachments || busy || !window.confirm(`確定移除「${attachment.displayName || attachment.fileName}」？`)) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const response = await fetch(`${endpoint}/${encodeURIComponent(attachment.id)}`, {
         method: "DELETE",
-        headers: { "content-type": "application/json", "idempotency-key": mutationKey("delete", attachment.id) },
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": mutationKey("delete", attachment.id) },
         body: JSON.stringify({ reason: "由料號附件管理頁刪除" })
       });
       const body = await response.json().catch(() => null);
@@ -256,14 +262,14 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
   }
 
   async function restoreAttachment(deleted: DeletedAttachment) {
-    if (busy || deleted.policy.actions.restore?.allowed !== true) return;
+    if (!canManageAttachments || busy || deleted.policy.actions.restore?.allowed !== true) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const response = await fetch(`${endpoint}/${encodeURIComponent(deleted.attachment.id)}/restore`, {
         method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": mutationKey("restore", deleted.attachment.id) },
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": mutationKey("restore", deleted.attachment.id) },
         body: JSON.stringify({ reason: "由料號附件管理頁還原" })
       });
       const body = await response.json().catch(() => null);
@@ -311,10 +317,10 @@ export function CanonicalPartAttachmentManager({ partNumber, returnTo, embedded 
         <li key={file.id}><strong>{file.name}</strong><span>待核准新增</span></li>)}</ul> : null}
     </section>
 
-    {canManageAttachments ? <details className="pdm-edit-page-card part-attachment-deleted">
+    {hasManagePermission ? <details className="pdm-edit-page-card part-attachment-deleted">
       <summary>已刪除附件 <span>{deletedAttachments.length}</span></summary>
       {deletedAttachments.length ? <ul className="part-attachment-list is-deleted">{deletedAttachments.map((deleted) => {
-        const canRestore = deleted.policy.actions.restore?.allowed === true;
+        const canRestore = canManageAttachments && deleted.policy.actions.restore?.allowed === true;
         return <li key={deleted.attachment.id}><div className="part-attachment-copy"><strong>{deleted.attachment.displayName || deleted.attachment.fileName}</strong><span>{deleted.policy.stageLabel}</span>{!canRestore && deleted.policy.actions.restore?.message ? <p>{deleted.policy.actions.restore.message}</p> : null}</div><div className="part-attachment-actions"><button className="secondary-button" type="button" disabled={busy || !canRestore || pendingRestorationIds.includes(deleted.attachment.id)} title={canRestore ? "還原附件" : deleted.policy.actions.restore?.message || "目前不可還原"} onClick={() => void restoreAttachment(deleted)}><RotateCcw size={15} aria-hidden="true" />{pendingRestorationIds.includes(deleted.attachment.id) ? "待核准還原" : "還原"}</button></div></li>;
       })}</ul> : <p className="canonical-empty">目前沒有已刪除附件</p>}
     </details> : null}

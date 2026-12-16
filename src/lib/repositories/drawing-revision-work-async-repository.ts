@@ -1,3 +1,4 @@
+import { carryAssembly } from "@/lib/repositories/drawing-assembly-carry";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
@@ -25,6 +26,7 @@ export type DrawingWorkRow = {
   owner_user_id: string; proposed_payload: string | unknown; base_hash: string; row_version: number;
   target_major: number; target_minor: number; target_label: string; predecessor_revision_id: string | null;
   revision_id: string; handling: string;
+  editing?: boolean; reviewing?: boolean;
 };
 
 type FormalDrawingMasterRow = {
@@ -159,6 +161,26 @@ export class DrawingRevisionWorkAsyncRepository {
     ];
   }
 
+  private readonly workSelect = `SELECT work.id, work.company_id, work.drawing_id, work.branch_id, work.target_claim_id, work.owner_user_id,
+              work.proposed_payload, work.base_hash, work.row_version, claim.target_major, claim.target_minor,
+              claim.target_label, claim.predecessor_revision_id, state.revision_id, state.handling
+       FROM drawing_revision_works work
+       JOIN drawing_revision_claims claim ON claim.id = work.target_claim_id AND claim.company_id = work.company_id
+       JOIN canonical_workbench_states state ON state.work_id = work.id AND state.company_id = work.company_id`;
+
+  async readInspectionWorks(client: AsyncDatabaseClient, companyId: string, ids: string[]) {
+    const params = Object.fromEntries(ids.map((id, i) => ["work" + i, id]));
+    const rows = await client.query<DrawingWorkRow>(
+      `SELECT candidate.*,
+        EXISTS (SELECT 1 FROM ai_pdm_core.workbench_edit_leases l WHERE l.company_id=candidate.company_id
+          AND l.work_kind='drawing' AND l.work_id=candidate.id AND l.expires_at>clock_timestamp()) AS editing,
+        EXISTS (SELECT 1 FROM pdm_work_review_requests r WHERE r.company_id=candidate.company_id
+          AND r.entity_type='drawing' AND r.canonical_entity_id=candidate.drawing_id) AS reviewing
+       FROM (${this.workSelect}) candidate WHERE candidate.company_id = :companyId AND candidate.id IN (${Object.keys(params).map(k => ":" + k).join(", ")})`,
+      { companyId, ...params });
+    return new Map(rows.map(row => [row.id, row]));
+  }
+
   async readWork(client: AsyncDatabaseClient, companyId: string, workId: string, lock = false) {
     if (lock) {
       const meta = await client.queryOne<{ drawing_id: string; branch_id: string | null; source_row_id: string | null }>(
@@ -171,13 +193,7 @@ export class DrawingRevisionWorkAsyncRepository {
       if (meta) await this.lockDrawingBasis(client, { companyId, drawingId: meta.drawing_id, sourceRowId: meta.source_row_id, branchId: meta.branch_id });
     }
     const work = await client.queryOne<DrawingWorkRow>(
-      `SELECT work.id, work.company_id, work.drawing_id, work.branch_id, work.target_claim_id, work.owner_user_id,
-              work.proposed_payload, work.base_hash, work.row_version, claim.target_major, claim.target_minor,
-              claim.target_label, claim.predecessor_revision_id, state.revision_id, state.handling
-       FROM drawing_revision_works work
-       JOIN drawing_revision_claims claim ON claim.id = work.target_claim_id AND claim.company_id = work.company_id
-       JOIN canonical_workbench_states state ON state.work_id = work.id AND state.company_id = work.company_id
-       WHERE work.id = :workId AND work.company_id = :companyId${lock && client.kind === "postgres" ? " FOR UPDATE OF work, claim, state" : ""}`,
+      `${this.workSelect} WHERE work.id = :workId AND work.company_id = :companyId${lock && client.kind === "postgres" ? " FOR UPDATE OF work, claim, state" : ""}`,
       { companyId, workId }
     );
     if (work) await this.assertWorkFileSnapshot(client, work);
@@ -209,8 +225,8 @@ export class DrawingRevisionWorkAsyncRepository {
     return { ...source, basisState };
   }
 
-  async assertWorkMutationBasis(client: AsyncDatabaseClient, work: Pick<DrawingWorkRow, "company_id" | "drawing_id" | "branch_id" | "id">, options: { cleanup?: boolean } = {}) {
-    const basis = await this.resolveWorkBasis(client, work, true);
+  async assertWorkMutationBasis(client: AsyncDatabaseClient, work: Pick<DrawingWorkRow, "company_id" | "drawing_id" | "branch_id" | "id">, options: { cleanup?: boolean; inspect?: boolean } = {}) {
+    const basis = await this.resolveWorkBasis(client, work, !options.inspect);
     if (basis.basisState === "stale" && !options.cleanup) {
       throw new CanonicalWorkbenchError("DRAWING_PRODUCTION_BASE_STALE", drawingRevisionBasisReason(basis.basisState) ?? "量產基準已更新", 409);
     }
@@ -265,9 +281,14 @@ export class DrawingRevisionWorkAsyncRepository {
     if (anomalies.length > 0) throw new CanonicalWorkbenchError("DRAWING_WORK_FILE_SNAPSHOT_INVALID", "圖面工作檔案快照需要修復，請交由系統管理員處理", 409);
   }
 
-  async create(tx: AsyncDatabaseClient, input: { companyId: string; sourceRowId: string; ownerUserId: string; expectedRowVersion: number; target: RevisionTuple; selectionMode: "recommended" | "manual_minor"; requestedMinor: number | null }) {
+  async create(tx: AsyncDatabaseClient, input: { assemblyActor?: Parameters<typeof carryAssembly>[2]; companyId: string; sourceRowId: string; ownerUserId: string; expectedRowVersion: number; target: RevisionTuple; selectionMode: "recommended" | "manual_minor"; requestedMinor: number | null }) {
     const source = await this.readSourceState(tx, input.companyId, input.sourceRowId, true);
     if (!source || source.row_version !== input.expectedRowVersion || source.handling !== "none" || source.work_id) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
+    if (tx.kind === "postgres") {
+      await tx.queryOne("SELECT id FROM drawings WHERE company_id=:companyId AND id=:drawingId FOR UPDATE", { companyId: input.companyId, drawingId: source.drawing_id });
+    }
+    if (await tx.queryOne("SELECT id FROM drawing_revision_works WHERE company_id=:companyId AND drawing_id=:drawingId", { companyId: input.companyId, drawingId: source.drawing_id }))
+      throw new CanonicalWorkbenchError("WORKBENCH_ACTIVE_WORK_EXISTS", "已有工作稿，請開啟既有工作", 409);
     const basisState = deriveDrawingRevisionBasis({ dataLayer: source.data_layer, baseProductionRevisionId: source.base_production_revision_id, currentProductionRevisionId: source.current_production_revision_id });
     if (basisState === "stale") throw new CanonicalWorkbenchError("DRAWING_PRODUCTION_BASE_STALE", drawingRevisionBasisReason(basisState) ?? "量產基準已更新", 409);
     const candidates = await this.listCandidates(tx, source);
@@ -317,7 +338,6 @@ export class DrawingRevisionWorkAsyncRepository {
       await tx.execute(`INSERT INTO drawing_rd_branches (id, company_id, drawing_id, base_production_revision_id, status, row_version) VALUES (:id, :companyId, :drawingId, :baseRevisionId, 'open', 1)`, { id: branchId, companyId: input.companyId, drawingId: source.drawing_id, baseRevisionId: source.revision_id });
     }
     if (!branchId) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "研發分支不存在", 409);
-    if (await tx.queryOne(`SELECT id FROM drawing_revision_works WHERE company_id = :companyId AND branch_id = :branchId`, { companyId: input.companyId, branchId })) throw new CanonicalWorkbenchError("WORKBENCH_ACTIVE_WORK_EXISTS", "開啟既有工作資料", 409);
     const claimId = crypto.randomUUID();
     try {
       await tx.execute(`INSERT INTO drawing_revision_claims (id, company_id, drawing_id, branch_id, target_major, target_minor, target_label, predecessor_revision_id, claim_state) VALUES (:id, :companyId, :drawingId, :branchId, :major, :minor, :label, :predecessorId, 'work')`, { id: claimId, companyId: input.companyId, drawingId: source.drawing_id, branchId, major: input.target.major, minor: input.target.minor, label: input.target.label, predecessorId: source.revision_id });
@@ -382,11 +402,7 @@ export class DrawingRevisionWorkAsyncRepository {
     });
     const payload = { recognitionNotes: "", ...(changeImpact ? { changeImpact } : {}) };
     await tx.execute(`INSERT INTO drawing_revision_works (id, company_id, drawing_id, branch_id, target_claim_id, owner_user_id, proposed_payload, base_hash, row_version) VALUES (:id, :companyId, :drawingId, :branchId, :claimId, :ownerUserId, :payload, :baseHash, 1)`, { id: workId, companyId: input.companyId, drawingId: source.drawing_id, branchId, claimId, ownerUserId: input.ownerUserId, payload: JSON.stringify(payload), baseHash: dev087RequestHash({ predecessorRevisionId: source.revision_id }) });
-    await tx.execute(`INSERT INTO drawing_revision_work_files (work_id, file_binding_id, ordinal, content_hash)
-      SELECT :workId, file.id, file.sort_order, COALESCE(asset.content_hash, 'unhashed:' || file.id)
-      FROM drawing_revision_files file JOIN file_assets asset ON asset.id = file.source_file_asset_id
-      WHERE file.company_id = :companyId AND file.drawing_revision_id = :sourceRevisionId AND file.removed_at IS NULL`,
-      { workId, companyId: input.companyId, sourceRevisionId: source.revision_id });
+    // The predecessor remains available through the claim. Only target bindings belong to this work.
     for (const sourceFile of carryForwardSources) {
       const carriedBindingId = crypto.randomUUID();
       await tx.execute(`INSERT INTO drawing_revision_files (
@@ -407,12 +423,20 @@ export class DrawingRevisionWorkAsyncRepository {
         workId, fileBindingId: carriedBindingId, ordinal: sourceFile.sort_order,
         contentHash: sourceFile.content_hash
       });
+      if (tx.kind === "postgres" && input.assemblyActor && source.revision_id && sourceFile.role === "cad_3d" && Number(sourceFile.is_primary)) {
+        await carryAssembly(tx, { companyId: input.companyId, workId, revisionId, sourceRevisionId: source.revision_id,
+          sourceBindingId: sourceFile.id, primaryId: carriedBindingId, assetId: sourceFile.source_file_asset_id, actorId: input.ownerUserId }, input.assemblyActor);
+      }
     }
     if (newBranch) {
       await tx.execute(`INSERT INTO canonical_workbench_states (id, company_id, entity_type, canonical_entity_id, data_layer, branch_id, revision_id, work_id, handling, row_version) VALUES (:id, :companyId, 'drawing', :drawingId, 'drawing_rd', :branchId, :revisionId, :workId, 'owner', 1)`, { id: crypto.randomUUID(), companyId: input.companyId, drawingId: source.drawing_id, branchId, revisionId, workId });
     } else {
       await tx.execute(`UPDATE canonical_workbench_states SET revision_id = :revisionId, work_id = :workId, handling = 'owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = :sourceRowId AND company_id = :companyId AND row_version = :expectedRowVersion`, { ...input, revisionId, workId });
     }
+    await this.assertWorkFileSnapshot(tx, {
+      id: workId, company_id: input.companyId, drawing_id: source.drawing_id,
+      revision_id: revisionId, proposed_payload: JSON.stringify(payload)
+    });
     return { workId, branchId, revisionId, revision: input.target.label, rowVersion: 1 };
   }
 
@@ -432,7 +456,6 @@ export class DrawingRevisionWorkAsyncRepository {
     if (!revision || !["preparing", "correction_required"].includes(revision.lifecycle_state)) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "目前版本不可取消", 409);
     // DEV-125 retired the auxiliary metadata job.  Keep the cancelled revision
     // as the stable audit anchor instead of consulting or deleting legacy rows.
-    const retainRevision = true;
     const retainRecognitionSessions = false;
     const recognitionSessions = await tx.query<{ id: string }>(
       `SELECT id FROM drawing_recognition_sessions
@@ -501,18 +524,14 @@ export class DrawingRevisionWorkAsyncRepository {
       { companyId: input.companyId, revisionId: work.revision_id }
     );
     await tx.execute(`DELETE FROM drawing_revision_works WHERE id = :workId AND company_id = :companyId`, input);
-    if (retainRevision) {
-      const cancelled = await tx.query<{ id: string }>(
-        `UPDATE drawing_revisions SET lifecycle_state = 'cancelled', cancelled_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP, row_version = row_version + 1
-         WHERE id = :revisionId AND company_id = :companyId AND lifecycle_state IN ('preparing','correction_required')
-           AND row_version = :expectedRevisionVersion RETURNING id`,
-        { companyId: input.companyId, revisionId: work.revision_id, expectedRevisionVersion: Number(revision.row_version) }
-      );
-      if (cancelled.length !== 1) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
-    } else {
-      await tx.execute(`DELETE FROM drawing_revisions WHERE id = :revisionId AND company_id = :companyId AND lifecycle_state IN ('preparing','correction_required')`, { companyId: input.companyId, revisionId: work.revision_id });
-    }
+    const cancelled = await tx.query<{ id: string }>(
+      `UPDATE drawing_revisions SET lifecycle_state = 'cancelled', cancelled_at = CURRENT_TIMESTAMP,
+        updated_at = CURRENT_TIMESTAMP, row_version = row_version + 1
+       WHERE id = :revisionId AND company_id = :companyId AND lifecycle_state IN ('preparing','correction_required')
+         AND row_version = :expectedRevisionVersion RETURNING id`,
+      { companyId: input.companyId, revisionId: work.revision_id, expectedRevisionVersion: Number(revision.row_version) }
+    );
+    if (cancelled.length !== 1) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
     await tx.execute(`DELETE FROM drawing_revision_claims WHERE id = :claimId AND company_id = :companyId AND claim_state = 'work'`, { companyId: input.companyId, claimId: work.target_claim_id });
     if (!branch?.latest_approved_revision_id) {
       await tx.execute(`DELETE FROM drawing_rd_branches WHERE company_id = :companyId AND id = :branchId`, { companyId: input.companyId, branchId: work.branch_id });
@@ -549,9 +568,9 @@ export class DrawingRevisionWorkAsyncRepository {
   }
 
   async readMasterLifecycleBasis(client: AsyncDatabaseClient, input: {
-    companyId: string; drawingId: string; targetMinor: number; required?: boolean;
+    companyId: string; drawingId: string; targetMinor: number; required?: boolean; inspect?: boolean;
   }): Promise<ReviewPackageLifecycleBasis | null> {
-    const lockClause = client.kind === "postgres" ? " FOR UPDATE OF drawing, master" : "";
+    const lockClause = !input.inspect && client.kind === "postgres" ? " FOR UPDATE OF drawing, master" : "";
     const rows = await client.query<FormalDrawingMasterRow>(
       "SELECT drawing.id AS drawing_id, drawing.company_id AS drawing_company_id, " +
       "drawing.formal_drawing_number_id, drawing.drawing_number AS mapped_drawing_number, " +
@@ -573,7 +592,7 @@ export class DrawingRevisionWorkAsyncRepository {
     );
     if (rows.length === 0 && input.targetMinor > 0 && input.required !== true) {
       const drawing = await client.queryOne<{ formal_drawing_number_id: string | null }>(
-        `SELECT formal_drawing_number_id FROM drawings WHERE id=:drawingId AND company_id=:companyId${client.kind === "postgres" ? " FOR UPDATE" : ""}`,
+        `SELECT formal_drawing_number_id FROM drawings WHERE id=:drawingId AND company_id=:companyId${!input.inspect && client.kind === "postgres" ? " FOR UPDATE" : ""}`,
         input);
       if (drawing && drawing.formal_drawing_number_id === null) return null;
       throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT",
@@ -759,25 +778,7 @@ export class DrawingRevisionWorkAsyncRepository {
     if (changeImpact) nextPolicy.changeImpact = changeImpact;
     else delete nextPolicy.changeImpact;
     await tx.execute(`UPDATE drawing_revisions SET policy_snapshot_json = :policySnapshot WHERE id = :revisionId AND company_id = :companyId`, { companyId: input.companyId, revisionId: input.work.revision_id, policySnapshot: JSON.stringify(nextPolicy) });
-    const files = await tx.query<{
-      source_file_asset_id: string; role: string; role_source: string; display_name: string; description: string;
-      sort_order: number | string; is_primary: number | string;
-    }>(`SELECT file.source_file_asset_id, file.role, file.role_source, file.display_name, file.description, file.sort_order, file.is_primary
-        FROM drawing_revision_work_files binding
-        JOIN drawing_revision_files file ON file.id = binding.file_binding_id AND file.company_id = :companyId
-        WHERE binding.work_id = :workId
-        ORDER BY binding.ordinal, binding.file_binding_id`, { companyId: input.companyId, workId: input.work.id });
-    for (const file of files) {
-      await tx.execute(`INSERT INTO drawing_revision_files
-        (id, company_id, drawing_revision_id, source_file_asset_id, role, role_source, display_name, description, sort_order, is_primary, created_by)
-        VALUES (:id, :companyId, :revisionId, :sourceFileAssetId, :role, :roleSource, :displayName, :description, :sortOrder, :isPrimary, :actorId)
-        ON CONFLICT (drawing_revision_id, source_file_asset_id) DO NOTHING`, {
-        id: crypto.randomUUID(), companyId: input.companyId, revisionId: input.work.revision_id,
-        sourceFileAssetId: file.source_file_asset_id, role: file.role, roleSource: file.role_source,
-        displayName: file.display_name, description: file.description, sortOrder: Number(file.sort_order),
-        isPrimary: Number(file.is_primary), actorId: input.work.owner_user_id
-      });
-    }
+    // Uploads and carried files already belong to the target. Never import predecessor files at approval.
     await tx.execute(`UPDATE drawing_revision_claims SET claim_state = 'approved' WHERE id = :claimId AND company_id = :companyId AND claim_state = 'work'`, { companyId: input.companyId, claimId: input.work.target_claim_id });
     if (Number(input.work.target_minor) === 0) {
       await tx.execute(`UPDATE drawing_revisions SET lifecycle_state = 'superseded', superseded_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE company_id = :companyId AND drawing_id = :drawingId AND lifecycle_state = 'released'`, { companyId: input.companyId, drawingId: input.work.drawing_id });

@@ -37,6 +37,7 @@ export type CanonicalWorkbenchRowDto = {
   name: string;
   layer: CanonicalLayer;
   layerLabel: string;
+  targetKind?: "formal" | "research";
   revision: string | null;
   versionView?: { kind: "approved" | "work"; sourceRowKey: string; revisionId: string | null };
   drawingVersions?: {
@@ -113,7 +114,7 @@ export type CanonicalDrawingHistory = {
   id: string;
   drawingId: string;
   revision: string;
-  layerLabel: "量產版" | "研發版";
+  layerLabel: "正式版" | "研發版";
 };
 export type CanonicalRelationMatrixIdentity = {
   id: string;
@@ -252,6 +253,7 @@ export type CanonicalWorkbenchQuery = {
   dataStates: CanonicalDataState[];
   handling: CanonicalHandling[];
   purposes: string[];
+  drawingFileTypes: string[];
   series: string[];
   itemKinds: string[];
   materials: string[];
@@ -268,6 +270,7 @@ export type CanonicalWorkbenchErrorCode =
   | "WORKBENCH_COMMAND_CONTRACT_RETIRED"
   | "WORKBENCH_PRINCIPAL_MARKER_REQUIRED"
   | "WORKBENCH_ROW_VERSION_CONFLICT"
+  | "WORKBENCH_EDIT_LOCK_REQUIRED"
   | "WORKBENCH_CONTRACT_EXPIRED"
   | "WORKBENCH_ACTIVE_WORK_EXISTS"
   | "WORKBENCH_REVIEW_REQUEST_STALE"
@@ -361,6 +364,8 @@ export function normalizeCanonicalWorkbenchQuery(url: URL, domain: WorkbenchEnti
   const handlingInputs = url.searchParams.getAll("handling").flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
   const repeated = (key: string) => [...new Set(url.searchParams.getAll(key).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean))].slice(0, 50);
   const purposeInputs = repeated("purpose");
+  const drawingFileTypeInputs = repeated("drawingFileType");
+  const allowedDrawingFileTypes = new Set(["part", "assembly"]);
   const hasNoLayers = layerInputs.length === 1 && layerInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const hasNoDataStates = dataStateInputs.length === 1 && dataStateInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const hasNoHandling = handlingInputs.length === 1 && handlingInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
@@ -377,11 +382,17 @@ export function normalizeCanonicalWorkbenchQuery(url: URL, domain: WorkbenchEnti
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "處理狀態篩選條件無效", 400);
   }
   const hasNoPurposes = purposeInputs.length === 1 && purposeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
+  const hasNoDrawingFileTypes = drawingFileTypeInputs.length === 1 && drawingFileTypeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const allowedPurposes = new Set<string>(ACTIVE_DRAWING_PURPOSE_CODES);
   if ((domain !== "drawing" && purposeInputs.length > 0)
     || (purposeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoPurposes)
     || (!hasNoPurposes && purposeInputs.some((value) => !allowedPurposes.has(value)))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖面用途篩選條件無效", 400);
+  }
+  if ((domain !== "drawing" && drawingFileTypeInputs.length > 0)
+    || (drawingFileTypeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoDrawingFileTypes)
+    || (!hasNoDrawingFileTypes && drawingFileTypeInputs.some((value) => !allowedDrawingFileTypes.has(value)))) {
+    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖檔類型篩選條件無效", 400);
   }
   const sortByInput = url.searchParams.get("sortBy")?.trim() || "code";
   if (sortByInput !== "code" && sortByInput !== "name") throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "排序欄位無效", 400);
@@ -399,6 +410,7 @@ export function normalizeCanonicalWorkbenchQuery(url: URL, domain: WorkbenchEnti
     dataStates: hasNoDataStates ? [] : dataStateInputs.length ? [...new Set(dataStateInputs as CanonicalDataState[])] : [...dataStateValues],
     handling: hasNoHandling ? [] : handlingInputs.length ? [...new Set(handlingInputs as CanonicalHandling[])] : [...handlingValues],
     purposes: domain === "drawing" ? purposeInputs : [],
+    drawingFileTypes: domain === "drawing" ? drawingFileTypeInputs : [],
     series: repeated("series"),
     itemKinds: domain === "part" ? repeated("itemKind") : [],
     materials: domain === "part" ? repeated("material") : [],
@@ -429,7 +441,7 @@ export function canonicalRecordLifecycleLabel(recordStatus: string | null | unde
 }
 
 export function canonicalLayerLabel(input: { dataLayer: HistoricalCanonicalDataLayer; revision: string | null; recordStatus?: string | null }): string {
-  if (input.dataLayer === "drawing_production") return `量產版 ${input.revision ?? ""}`.trim();
+  if (input.dataLayer === "drawing_production") return `正式版 ${input.revision ?? ""}`.trim();
   if (input.dataLayer === "drawing_rd") return `研發版 ${input.revision ?? ""}`.trim();
   if (input.dataLayer === "part_formal") return `主檔 · ${canonicalRecordLifecycleLabel(input.recordStatus)}`;
   if (input.dataLayer === "part_work") return "修改中";

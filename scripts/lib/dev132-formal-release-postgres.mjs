@@ -3,10 +3,13 @@ import { DrawingRevisionWorkAsyncRepository } from '../../src/lib/repositories/d
 import { PdmWorkReviewAsyncRepository } from '../../src/lib/repositories/pdm-work-review-async-repository.ts'
 import { validateDrawingChangeImpactForWork } from '../../src/lib/drawing-change-impact.ts'
 import { buildReviewPackage, reviewDecisionBasisHash, sealFormalDrawingReview, verifyReviewPackageIntegrity } from '../../src/lib/pdm-review-package.ts'
-import { prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from '../../src/lib/drawing-formal-release-work.ts'
+import { planFormalReleaseParts, prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from '../../src/lib/drawing-formal-release-work.ts'
 import { beginDev087Approval, returnDev087WorkForCorrection } from '../../src/lib/pdm-work-review.ts'
 import { readPartApprovedDrawingUsage } from '../../src/lib/part-approved-drawing-usage.ts'
 import { RelationFormalAuthorityRepository } from '../../src/lib/repositories/relation-formal-authority-async-repository.ts'
+import { WorkbenchEditLease } from '../../src/lib/workbench-edit-lease.ts'
+import { legacyReturnTarget } from '../../src/lib/legacy-review-return.ts'
+import { dev087RequestHash } from '../../src/lib/pdm-canonical-command.ts'
 
 /** Runs only in the caller's disposable native PostgreSQL fixture. */
 export async function checkFormalRelease(database, allocation, bundleInput, owner) {
@@ -31,15 +34,42 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   const original = await matrixRepo.getMatrix(scope)
   const selected = original.cells[0]
   const workBefore = await drawings.readWork(database, companyId, formal.workId)
+  // An assigned pre-package submission must be returnable without promoting
+  // any related part. Roll back the fixture before testing the modern writer.
+  const rollbackLegacy = new Error('rollback legacy fixture')
+  await assert.rejects(database.transaction(async tx => {
+    const snapshotPayload = { payload: workBefore.proposed_payload, revisionId: workBefore.revision_id,
+      claimId: workBefore.target_claim_id }
+    const { id } = await reviews.create(tx, { companyId, requestKind:'drawing_revision', entityType:'drawing',
+      canonicalEntityId:drawingId, workId:formal.workId, branchId:workBefore.branch_id,
+      reviewerUserId:userId, snapshotPayload, snapshotHash:dev087RequestHash(snapshotPayload) })
+    await tx.execute("UPDATE canonical_workbench_states SET handling='review_owner' WHERE work_id=:id", { id:formal.workId })
+    const item = await reviews.get(tx, { companyId, requestId:id }, true)
+    const actor = { profile:{ companyId, pdmUserId:userId }, session:{ principalId:'isolated-reviewer' },
+      permissions:{ version:1, resolutionVersion:2, sourceVersion:'isolated', assignmentVersion:2,
+        assignmentVersionId:'publication-2', catalogVersion:'ai-pdm.role-catalog.2026-10-10.v7',
+        employeeName:null, scopes:[['global',null]], permissions:{},
+        applicationAdministrator:[0,true,'application_system_admin','exact-app-grant'] } }
+    const target = await legacyReturnTarget(tx,actor,item)
+    assert.equal(target.revisionId,workBefore.revision_id)
+    await assert.rejects(legacyReturnTarget(tx,{...actor,permissions:{...actor.permissions,applicationAdministrator:null}},item,true),{status:403})
+    assert.deepEqual(await legacyReturnTarget(tx,actor,item,true),target)
+    await returnDev087WorkForCorrection(tx,item,userId)
+    assert.equal(await reviews.get(tx,{ companyId, requestId:id }),null)
+    assert.equal((await drawings.readWork(tx,companyId,formal.workId)).handling,'owner')
+    throw rollbackLegacy
+  }), error => error === rollbackLegacy)
   // Bind evidence while editable; the later handoff test reuses this exact controlled file.
   await database.execute(`INSERT INTO file_assets(id,file_name,file_ext,content_hash,linked_entity_type,linked_entity_id)
     VALUES ('dev132-handoff-source','A0054-M01.SLDDRW','SLDDRW',:hash,'drawing_revision',:revisionId)`,{hash:'a'.repeat(64),revisionId:workBefore.revision_id})
   await database.execute(`INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,role_source,is_primary)
     VALUES ('dev132-handoff-source-binding',:companyId,:revisionId,'dev132-handoff-source','drawing_2d','system',1)`,{companyId,revisionId:workBefore.revision_id})
   const verified = { profile: { companyId, pdmUserId: userId },
-    session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal' },
+    session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal', sessionId: 'dev132-matrix' },
     permissions: { scopes: [['global',null]], permissions: { 'action:numbering.workspace.update:1': [[0,true,'editor','fixture']] } } }
-  const update = { ...scope, changes: [{ drawingNumberId: selected.drawingNumberId,
+  const editScope = { companyId, workId: workBefore.id, kind: 'drawing' }
+  const drawingProof = await database.transaction(tx => new WorkbenchEditLease(tx).forTerminalCommand(editScope, verified, null, true))
+  const update = { ...scope, drawingProof, changes: [{ drawingNumberId: selected.drawingNumberId,
     partNumberId: selected.partNumberId, relationType: null }], ifMatch: original.matrixEtag,
     idempotencyKey: 'dev132-clear-recognition-row', selection: { workId: workBefore.id, rowVersion: Number(workBefore.row_version),
       drawingNumberId: selected.drawingNumberId, partId: null } }
@@ -71,9 +101,11 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   const finalWork = await drawings.readWork(database,companyId,formal.workId)
   assert.deepEqual(finalWork.proposed_payload.recognitionPartSelection,{partId:null})
   assert.equal(Number(finalWork.row_version),Number(restoredWork.row_version)+1)
+  await database.transaction(tx => new WorkbenchEditLease(tx).release(editScope, verified, drawingProof))
   async function submit(tx) {
     const work = await drawings.readWork(tx, companyId, formal.workId, true)
-    const parts = await prepareFormalReleaseParts(tx, { companyId, drawingId, ownerUserId: userId, canEditNonOwned: false })
+    const plan = await planFormalReleaseParts(tx, { companyId, drawingId, ownerUserId: userId, canEditNonOwned: false, inspect: false })
+    const parts = await prepareFormalReleaseParts(tx, companyId, userId, plan.parts)
     assert.equal(parts.length, 3)
     const changeImpact = await validateDrawingChangeImpactForWork(tx, { companyId, drawingId, revisionId: work.revision_id,
       predecessorRevisionId: work.predecessor_revision_id, impact: { formState:'no_impact', fitState:'no_impact', functionState:'no_impact' }, mode:'submit' })

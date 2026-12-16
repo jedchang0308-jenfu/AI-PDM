@@ -8,7 +8,7 @@ import { uploadAssemblyPackage } from "@/lib/assembly-package-upload-client";
 import { pdmPermissionFetch } from "@/lib/pdm-permission-client";
 import styles from "./drawing-workspace-upload.module.css";
 
-type Props = { base: string; code: string; compact: boolean; inputId?: string; disabled?: boolean; activePackageId: string | null; downloadHref: string | null; archiveName?: string;
+type Props = { editHeaders?:()=>Record<string,string>; base: string; code: string; compact: boolean; inputId?: string; disabled?: boolean; activePackageId: string | null; downloadHref: string | null; archiveName?: string;
   onBegin: () => Promise<void>; onComplete: () => Promise<void>; onUploadFile: (file: File, key: string) => Promise<void>; onPendingChange: (pending: boolean) => void; onPackageBusy: (busy: boolean) => void };
 type Plan = PreparedDrawingUpload & { id: string; activePackageId: string | null };
 type Task = { id: string; label: string; state: "uploading" | "done" | "failed"; progress?: number; error?: string };
@@ -59,7 +59,7 @@ export function DrawingWorkspaceUpload(props: Props) {
         const task = { id: current.id, label: `組立檔案 · ${current.fileCount} 個檔案`, state: "uploading" as const };
         update(task);
         try {
-          await uploadAssemblyPackage(props.base, current.archive, current.activePackageId, { idempotencyKey: current.id,
+          await uploadAssemblyPackage(props.base, current.archive, current.activePackageId, { idempotencyKey: current.id, editHeaders: props.editHeaders?.(),
             onProgress: bytes => update({ ...task, progress: Math.floor(100 * bytes / current.archive!.size) }) });
           completed.current.add(task.id); update({ ...task, state: "done", progress: 100 });
         } catch (reason) { update({ ...task, state: "failed", error: reason instanceof Error ? reason.message : "上傳失敗" }); throw reason; }

@@ -18,12 +18,12 @@ it("binds preview upload to the Principal transaction and both concurrency versi
   body.set("expectedRowVersion", "1");
   body.set("expectedWorkVersion", "2");
   const response = await upload(new Request("http://localhost/api/parts/P01/preview-image", {
-    method: "POST", headers: { "idempotency-key": "upload-one" }, body
+    method: "POST", headers: { "idempotency-key": "upload-one", "x-pdm-work-id": "work-one", "x-pdm-edit-token": "p".repeat(32), "x-pdm-edit-generation": "2" }, body
   }), { params: Promise.resolve({ partNumber: "P01" }) });
   expect(await response.json()).toMatchObject({ data: { staged: true, workRowVersion: 3 } });
   expect(mock.boundary.mock.calls[0][2]).toMatchObject({ permissionCode: "numbering.attachments.manage", resourceGroup: "part", readOnly: false });
   expect(mock.change).toHaveBeenCalledWith(tx, verified, expect.objectContaining({
-    partNumber: "P01", expectedRowVersion: 1, expectedWorkVersion: 2, idempotencyKey: "upload-one", file: expect.any(File)
+    partNumber: "P01", expectedRowVersion: 1, expectedWorkVersion: 2, idempotencyKey: "upload-one", file: expect.any(File), edit: { workId: "work-one", proof: { token: "p".repeat(32), generation: 2 } }
   }));
 });
 it("binds reset to the same command without an uploaded asset", async () => {
@@ -32,6 +32,6 @@ it("binds reset to the same command without an uploaded asset", async () => {
   }), { params: Promise.resolve({ partNumber: "P01" }) });
   expect(response.status).toBe(200);
   expect(mock.change).toHaveBeenCalledWith(tx, verified, {
-    partNumber: "P01", expectedRowVersion: 1, expectedWorkVersion: 2, idempotencyKey: "reset-one"
+    partNumber: "P01", expectedRowVersion: 1, expectedWorkVersion: 2, idempotencyKey: "reset-one", edit: null
   });
 });

@@ -66,27 +66,8 @@ export async function runPrincipalDev087Command<T>(
   const requestHash = dev087RequestHash(input.request);
   const key = { companyId: profile.companyId, commandName,
     idempotencyKey: input.idempotencyKey };
-  const current = await tx.queryOne<PrincipalReceiptRow>(`
-    SELECT id,actor_id,principal_id,platform_principal_id,platform_organization_id,
-           command_status,request_hash,effect_key,response_json
-    FROM ai_pdm_core.platform_command_receipts
-    WHERE company_id=:companyId AND command_name=:commandName
-      AND idempotency_key=:idempotencyKey
-    FOR UPDATE
-  `, key);
-  if (current) {
-    if (current.actor_id !== profile.pdmUserId ||
-        current.principal_id !== session.principalId ||
-        current.platform_principal_id !== null ||
-        current.platform_organization_id !== null ||
-        current.request_hash !== requestHash ||
-        current.effect_key !== input.effectKey) throw conflict(input.correlationId);
-    if (current.command_status !== "completed") {
-      throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT",
-        "操作仍在處理中，請稍後再試", 409, input.correlationId);
-    }
-    return requireReceiptResult<T>(current, verified, input.correlationId);
-  }
+  const previous = await readPrincipalReceipt<T>(tx, verified, input, true);
+  if (previous) return previous.result;
   const receiptId = crypto.randomUUID();
   await tx.execute(`
     INSERT INTO ai_pdm_core.platform_command_receipts
@@ -117,4 +98,34 @@ export async function runPrincipalDev087Command<T>(
     throw new Error("PRINCIPAL_DEV087_RECEIPT_INCOMPLETE");
   }
   return result;
+}
+
+export async function readPrincipalReceipt<T>(tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest,
+  input: Parameters<typeof runPrincipalDev087Command>[2], lock = false) {
+  const { profile, session } = verified;
+  const requestHash = dev087RequestHash(input.request);
+  const key = { companyId: profile.companyId, commandName: "dev087:" + input.command.trim(),
+    idempotencyKey: input.idempotencyKey };
+  const current = await tx.queryOne<PrincipalReceiptRow>(`
+    SELECT id,actor_id,principal_id,platform_principal_id,platform_organization_id,
+           command_status,request_hash,effect_key,response_json
+    FROM ai_pdm_core.platform_command_receipts
+    WHERE company_id=:companyId AND command_name=:commandName
+      AND idempotency_key=:idempotencyKey
+    ${lock ? "FOR UPDATE" : ""}
+  `, key);
+  if (current) {
+    if (current.actor_id !== profile.pdmUserId ||
+        current.principal_id !== session.principalId ||
+        current.platform_principal_id !== null ||
+        current.platform_organization_id !== null ||
+        current.request_hash !== requestHash ||
+        current.effect_key !== input.effectKey) throw conflict(input.correlationId);
+    if (current.command_status !== "completed") {
+      throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT",
+        "操作仍在處理中，請稍後再試", 409, input.correlationId);
+    }
+    return { result: requireReceiptResult<T>(current, verified, input.correlationId) };
+  }
+  return null;
 }

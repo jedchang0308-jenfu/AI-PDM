@@ -27,6 +27,8 @@ export function CanonicalNumberingCreateAction({
   rootCode,
   returnTo,
   onBeforeNavigate,
+  onNavigate,
+  openInNewTab = false,
   className = "primary-button",
   goal = "guided",
 }: {
@@ -34,6 +36,8 @@ export function CanonicalNumberingCreateAction({
   rootCode?: string | null;
   returnTo?: string;
   onBeforeNavigate?: () => boolean;
+  onNavigate?: (href: string) => void;
+  openInNewTab?: boolean;
   className?: string;
   goal?: CreateGoal;
 }) {
@@ -49,12 +53,18 @@ export function CanonicalNumberingCreateAction({
   return <Link
     className={className}
     href={href}
+    target={openInNewTab ? "_blank" : undefined}
+    rel={openInNewTab ? "noopener" : undefined}
     onClick={(event) => {
       if (onBeforeNavigate && !onBeforeNavigate()) event.preventDefault();
+      if (onNavigate && !event.defaultPrevented && !openInNewTab && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        onNavigate(href);
+      }
     }}
     data-canonical-numbering-create="true"
   >
     <Plus size={16} aria-hidden="true" />
-    {label}
+    {label}{openInNewTab ? "（另開分頁）" : ""}
   </Link>;
 }

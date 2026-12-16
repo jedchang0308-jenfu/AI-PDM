@@ -155,6 +155,7 @@ try {
   await admin.query(fs.readFileSync(path.join(pgDir, '102_draft_numbering_delete_terminal_openswx.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '107_dev121_shared_work_review.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '118_dev134_workbench_edit_leases.sql'), 'utf8'))
   await admin.query('SET search_path = ai_pdm_core, public')
   const { createAsyncDatabaseClient } = await import(pathToFileURL(path.join(root, 'src/lib/db-async-provider.ts')).href)
   const { AsyncNumberingRepository, readV3OccupiedRootCodes } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/numbering-async-repository.ts')).href)
@@ -557,13 +558,44 @@ try {
   })
   mark('DEV-132 standalone drawing has editable 0.1 and no part; first linked Draft allocation rolls back or replays without duplication')
 
-  const { prepareFormalReleaseParts } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-work.ts')).href)
+  const { planFormalReleaseParts, prepareFormalReleaseParts: materialize } = await import(pathToFileURL(path.join(root, 'src/lib/drawing-formal-release-work.ts')).href)
+  const prepareFormalReleaseParts = async (tx, input) => materialize(tx, input.companyId, input.ownerUserId,
+    (await planFormalReleaseParts(tx, { ...input, inspect: false })).parts)
   const { PartChangeWorkAsyncRepository } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/part-change-work-async-repository.ts')).href)
   const prepare = { companyId: owner.companyId, drawingId, ownerUserId: owner.userId, canEditNonOwned: false }
+  const preview = await planFormalReleaseParts(database, { ...prepare, inspect: true })
+  assert.equal(preview.parts[0].partId, earlyAllocation.partNumber.id)
+  assert.equal((await database.queryOne('SELECT count(*)::int AS n FROM part_change_works WHERE part_id=:id', { id: earlyAllocation.partNumber.id })).n, 0)
   await assert.rejects(prepareFormalReleaseParts(database, prepare), { code: 'WORKBENCH_AUTHORITY_MISMATCH' })
   const [prepared] = await database.transaction(tx => prepareFormalReleaseParts(tx, prepare))
   assert.equal(prepared.partId, earlyAllocation.partNumber.id)
   assert.equal(prepared.lifecycle.intent, 'first_release')
+  const { dev087RequestHash } = await import(pathToFileURL(path.join(root, 'src/lib/pdm-canonical-command.ts')).href)
+  await assert.rejects(database.transaction(async tx => {
+    const repo = new PartChangeWorkAsyncRepository(tx)
+    const { partName, itemKind, customSpecification, isUniversal } = prepared.payload
+    const params = { part: prepared.partId, work: prepared.workId,
+      hash: dev087RequestHash({ partName, itemKind, customSpecification, isUniversal, bomUsagePolicy: 'undecided' }) }
+    const current = () => repo.readWork(tx, owner.companyId, prepared.workId)
+    await tx.execute("DELETE FROM canonical_workbench_states WHERE canonical_entity_id=:part AND data_layer='part_formal'", params)
+    await tx.execute('UPDATE part_change_works SET base_formal_row_version=NULL,base_hash=:hash WHERE id=:work', params)
+    const inspect = () => planFormalReleaseParts(tx, { ...prepare, inspect: true })
+    const migrated = await current()
+    await assert.rejects(repo.readLifecycleBasis(tx, owner.companyId, migrated), { code: 'WORKBENCH_SNAPSHOT_DRIFT' })
+    await tx.execute("UPDATE part_numbers SET part_name='drift' WHERE id=:part", params)
+    await assert.rejects(inspect(), { code: 'WORKBENCH_SNAPSHOT_DRIFT' })
+    await tx.execute("UPDATE part_numbers SET part_name=:name WHERE id=:part", { ...params, name: partName })
+    const forecast = (await inspect()).parts[0]
+    assert.deepEqual(await current(), migrated)
+    assert.equal(Boolean(await tx.queryOne("SELECT 1 FROM canonical_workbench_states WHERE canonical_entity_id=:part AND data_layer='part_formal'", params)), false)
+    const [bound] = await prepareFormalReleaseParts(tx, prepare)
+    assert.deepEqual(bound, forecast)
+    assert.equal(Number((await current()).base_formal_row_version), 1)
+    assert.equal((await repo.readPart(tx, owner.companyId, prepared.partId)).record_status, 'Draft')
+    assert.deepEqual(await repo.readLifecycleBasis(tx, owner.companyId, { ...await current(), lifecycle_intent: 'first_release' }), bound.lifecycle)
+    throw new Error('rollback migrated work test')
+  }), /rollback migrated work test/)
+  mark('DEV-135 migrated draft checks original master, plans without writes and binds only on submission')
   await database.transaction(tx => new PartChangeWorkAsyncRepository(tx).update(tx, {
     companyId: owner.companyId, workId: prepared.workId, expectedRowVersion: prepared.workRowVersion,
     payload: { ...prepared.payload, partName: 'updated before batch submit' }

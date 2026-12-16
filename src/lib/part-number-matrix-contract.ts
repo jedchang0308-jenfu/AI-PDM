@@ -1,3 +1,5 @@
+import { mergeWorkbenchFields } from "@/lib/workbench-draft-merge";
+
 export type PartMatrixPayload = {
   partName: string;
   itemKind: "purchased" | "manufactured";
@@ -51,6 +53,22 @@ export function matrixPayloadValue(payload: PartMatrixPayload, key: PartMatrixRo
   if (key === "colorLabel") return payload.colorLabel ? `${payload.colorCode ? `${payload.colorCode} · ` : ""}${payload.colorLabel}` : "—";
   const value = payload[key];
   return typeof value === "boolean" ? (value ? "true" : "false") : value ?? "";
+}
+
+// A label and its catalog code represent one editable cell.
+export function matrixFieldPatch(payload: PartMatrixPayload, key: PartMatrixRowKey): Partial<PartMatrixPayload> {
+  if (key === "materialLabel") return { materialLabel: payload.materialLabel, materialCode: payload.materialCode };
+  if (key === "colorLabel") return { colorLabel: payload.colorLabel, colorCode: payload.colorCode };
+  return { [key]: payload[key] };
+}
+
+export function mergeMatrixDraft(base: PartMatrixPayload, latest: PartMatrixPayload, local: PartMatrixPayload) {
+  const fields = (value: PartMatrixPayload) => Object.fromEntries(
+    PART_MATRIX_ROW_REGISTRY.map(({key}) => [key, matrixFieldPatch(value, key)])
+  );
+  const {merged, conflicts} = mergeWorkbenchFields(fields(base), fields(latest), fields(local));
+  const payload: PartMatrixPayload = Object.assign({ ...latest }, ...Object.values(merged));
+  return { payload, conflicts: conflicts.map(field => field.key as PartMatrixRowKey) };
 }
 
 export function matrixPayloadEqual(left: PartMatrixPayload, right: PartMatrixPayload) {

@@ -194,7 +194,7 @@ const actualDrawingLayerBreakdown = target.prepare(`SELECT
   ORDER BY state.data_layer, revision.revision, state.handling`).all().map((row) => ({
     layer: row.layer,
     revision: row.revision,
-    label: `${row.layer === "production" ? "量產版" : "研發版"} ${row.revision}`,
+    label: `${row.layer === "production" ? "正式版" : "研發版"} ${row.revision}`,
     handling: row.handling,
     count: Number(row.count)
   }));

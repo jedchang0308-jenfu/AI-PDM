@@ -288,12 +288,15 @@ describe("attachment upload followed by list refresh", () => {
       if (String(input).endsWith("?surface=deleted_data")) return json({ attachments: [] });
       throw new Error("Active list must not be requested without its page permission");
     });
-    await act(async () => root.render(<PdmPermissionProvider><CanonicalPartAttachmentManager partNumber="A0002-P01" returnTo="/numbering/parts" embedded /></PdmPermissionProvider>));
+    const editHeaders = { "x-pdm-work-id": "work-one", "x-pdm-edit-token": "p".repeat(32), "x-pdm-edit-generation": "2" };
+    await act(async () => root.render(<PdmPermissionProvider><CanonicalPartAttachmentManager partNumber="A0002-P01" returnTo="/numbering/parts" embedded editHeaders={() => editHeaders} /></PdmPermissionProvider>));
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", { configurable: true, value: [new File(["bytes"], "new.png", { type: "image/png" })] });
     await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
     await act(async () => button("上傳 1 個附件").click());
     expect(container.querySelector('[role="status"]')?.textContent).toBe("上傳已接收；目前沒有查看有效附件的權限，請公司管理員確認有效指派後重新整理。");
+    const upload = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(Object.fromEntries(new Headers(upload[1]?.headers))).toMatchObject(editHeaders);
     expect(container.textContent).not.toContain("已上傳");
     expect(container.textContent).toContain("目前沒有查看有效附件的權限。");
     expect(container.querySelector(".part-attachment-list")).toBeNull();

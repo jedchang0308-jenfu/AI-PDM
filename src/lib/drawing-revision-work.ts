@@ -1,3 +1,4 @@
+import { principalJobInitiatorFromVerifiedRequest } from "@/lib/principal-job-authority";
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
 import { assemblySubmitAvailability, currentAssemblySubmission, freezeAssemblyReview, approveAssemblyReview } from "@/lib/drawing-assembly-review";
@@ -15,15 +16,16 @@ import { dev087RequestHash, replayDev087TerminalReceipt, runDev087IdempotentComm
 import { CanonicalWorkbenchError, parseCanonicalRowKey, type CanonicalRelationMatrixProjection } from "@/lib/pdm-canonical-workbench-contract";
 import { issueCanonicalWorkbenchContract, verifyCanonicalWorkbenchCommandContract } from "@/lib/pdm-workbench-authority-control";
 import { beginDev087Approval, canAccessWorkReviewAssignment, dev087FaultHandling, recordDev087Fault, returnDev087WorkForCorrection, sharedWorkReviewWritesEnabled, type Dev087ReviewDecision } from "@/lib/pdm-work-review";
-import { DrawingRevisionWorkAsyncRepository, parseCanonicalRevision, type RevisionTuple } from "@/lib/repositories/drawing-revision-work-async-repository";
+import { DrawingRevisionWorkAsyncRepository, parseCanonicalRevision, type DrawingWorkRow, type RevisionTuple } from "@/lib/repositories/drawing-revision-work-async-repository";
 import { PdmWorkReviewAsyncRepository, type PdmWorkReviewRequestRecord } from "@/lib/repositories/pdm-work-review-async-repository";
+import { legacyReturnTarget } from "@/lib/legacy-review-return";
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
 import { selectPrincipalReviewerInSnapshot } from "@/lib/repositories/pdm-principal-reviewer-selector";
 import { resolvePrincipalReviewResourceGroupsInSnapshot,
   requirePrincipalReviewResourceCapabilitiesInSnapshot, sharedWorkReviewAssignment } from "@/lib/pdm-principal-review-resource";
 import { hydrateDrawingChangeImpactForWork, validateDrawingChangeImpactForWork, type DrawingChangeImpactProjection } from "@/lib/drawing-change-impact";
 import { readDrawingReleaseParts, requireDrawingReleaseParts } from "@/lib/drawing-formal-release-scope";
-import { prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from "@/lib/drawing-formal-release-work";
+import { planFormalReleaseParts, prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from "@/lib/drawing-formal-release-work";
 import { createFileStorageService, createFileStorageServiceForPointer, storagePointerFromRecord } from "@/lib/file-storage";
 import { deriveDrawingRevisionBasis, type DrawingRevisionBasisState } from "@/lib/drawing-revision-lifecycle-policy";
 import { issueDrawingRevisionTargetToken, verifyDrawingRevisionTargetToken } from "@/lib/drawing-revision-target-token.server";
@@ -33,7 +35,12 @@ import { parseReviewPackageSnapshot, type ReviewPackageEnvelope,
   type ReviewPackageLifecycleBasis } from "@/lib/pdm-review-package-contract";
 
 export type DrawingRevisionActor = { id: string; companyId: string; canEditNonOwned: boolean; permissions: { create: boolean; update: boolean; submit: boolean; cancel: boolean; decide: boolean; obsolete: boolean } };
-type CommandContext = { idempotencyKey: string; contractToken: string; expectedRowVersion: number; correlationId?: string };
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
+import type { WorkbenchEditProof } from "@/lib/workbench-edit-contract";
+
+type CommandContext = { proof?: WorkbenchEditProof | null; idempotencyKey: string; contractToken: string; expectedRowVersion: number; correlationId?: string; checkedBasis?: string };
+type DrawingCheck = { rowVersion: number; formal: boolean; parts: string[]; partIds: string[]; warnings: string[]; basis: string };
+
 function correlation(value?: string) { return value?.trim() || crypto.randomUUID(); }
 function allow(value: boolean) { if (!value) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403); }
 function edit(actor: DrawingRevisionActor, owner: string) { if (actor.id !== owner && !actor.canEditNonOwned) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403); }
@@ -399,8 +406,8 @@ export class DrawingRevisionWorkService {
     const revision = parseCanonicalRevision(source.revision);
     const currentTuple = source.current_production_revision ? parseCanonicalRevision(source.current_production_revision) : null;
     const major = currentTuple?.major ?? 0;
-    const targets = candidates.map((candidate) => ({ kind: candidate.kind, label: candidate.kind === "production" ? `量產版 ${candidate.target.label}` : `研發版 ${candidate.target.label}`, target: candidate.target, enabled: basisState !== "stale" && candidate.enabled, reason: basisState === "stale" ? "量產基準已更新，不能沿用這個分支進版" : candidate.reason, candidateToken: basisState === "stale" || !candidate.enabled ? null : issueDrawingRevisionTargetToken({ companyId: profile.companyId, actorId: profile.profileId, drawingId, sourceRowId: rowId, sourceRowVersion: source.row_version, basisState, target: candidate.target }) }));
-    return { data: { source: { rowKey: `cw_${rowId}`, rowVersion: source.row_version, revision, basisState }, basisState, manualRule: { enabled: basisState !== "stale", major: basisState === "stale" ? null : major, minExclusive: basisState === "stale" ? null : revision.minor, maxInclusive: 2_147_483_647, reason: basisState === "stale" ? "stale分支不可建立新工作，請從目前量產版重新開始" : null }, candidates: basisState === "stale" ? [] : targets, recovery: basisState === "stale" && source.current_production_row_id ? { label: "從目前量產版建立新工作", targetsHref: `/api/pdm/drawings/${encodeURIComponent(drawingId)}/revision-targets?sourceRowKey=${encodeURIComponent(`cw_${source.current_production_row_id}`)}` } : null }, meta: { contractToken, correlationId: crypto.randomUUID() } };
+    const targets = candidates.map((candidate) => ({ kind: candidate.kind, label: candidate.kind === "production" ? `正式版 ${candidate.target.label}` : `研發版 ${candidate.target.label}`, target: candidate.target, enabled: basisState !== "stale" && candidate.enabled, reason: basisState === "stale" ? "量產基準已更新，不能沿用這個分支進版" : candidate.reason, candidateToken: basisState === "stale" || !candidate.enabled ? null : issueDrawingRevisionTargetToken({ companyId: profile.companyId, actorId: profile.profileId, drawingId, sourceRowId: rowId, sourceRowVersion: source.row_version, basisState, target: candidate.target }) }));
+    return { data: { source: { rowKey: `cw_${rowId}`, rowVersion: source.row_version, revision, basisState }, basisState, manualRule: { enabled: basisState !== "stale", major: basisState === "stale" ? null : major, minExclusive: basisState === "stale" ? null : revision.minor, maxInclusive: 2_147_483_647, reason: basisState === "stale" ? "stale分支不可建立新工作，請從目前正式版重新開始" : null }, candidates: basisState === "stale" ? [] : targets, recovery: basisState === "stale" && source.current_production_row_id ? { label: "從目前正式版建立新工作", targetsHref: `/api/pdm/drawings/${encodeURIComponent(drawingId)}/revision-targets?sourceRowKey=${encodeURIComponent(`cw_${source.current_production_row_id}`)}` } : null }, meta: { contractToken, correlationId: crypto.randomUUID() } };
   }
 
   async create(drawingId: string, rawInput: unknown, actor: DrawingRevisionActor, context: CommandContext) {
@@ -422,7 +429,7 @@ export class DrawingRevisionWorkService {
       request: plan.request, effectKey: plan.effectKey,
       correlationId: correlation(context.correlationId)
     }, (tx) => new DrawingRevisionWorkAsyncRepository(tx).create(tx, {
-      companyId: profile.companyId, sourceRowId: plan.sourceRowId,
+      companyId: profile.companyId, sourceRowId: plan.sourceRowId, assemblyActor: principalJobInitiatorFromVerifiedRequest(verified),
       ownerUserId: profile.profileId, expectedRowVersion: context.expectedRowVersion,
       target: plan.target, selectionMode: plan.selectionMode,
       requestedMinor: plan.requestedMinor
@@ -444,7 +451,7 @@ export class DrawingRevisionWorkService {
       requestedMinor = input.requestedMinor;
       const candidates = await repository.listCandidates(this.client, source);
       const rd = candidates.find((candidate) => candidate.kind === "rd");
-      if (!rd) throw new CanonicalWorkbenchError("DRAWING_PRODUCTION_BASE_STALE", "量產基準已更新，請從目前量產版重新開始", 409);
+      if (!rd) throw new CanonicalWorkbenchError("DRAWING_PRODUCTION_BASE_STALE", "量產基準已更新，請從目前正式版重新開始", 409);
       target = { major: rd.target.major, minor: requestedMinor, label: `${rd.target.major}.${requestedMinor}` };
     }
     return { sourceRowId, target, selectionMode: input.selectionMode, requestedMinor,
@@ -487,6 +494,7 @@ export class DrawingRevisionWorkService {
       if (locked.owner_user_id !== profile.profileId && !profile.canEditNonOwned) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
       }
+      await new WorkbenchEditLease(tx).assert({ companyId: profile.companyId, kind: "drawing", workId }, verified, context.proof);
       if (locked.predecessor_revision_id === null) {
         if (Object.prototype.hasOwnProperty.call(payload, "changeImpact")) {
           throw new CanonicalWorkbenchError("DRAWING_FFF_NOT_APPLICABLE", "首版工作不可寫入 FFF 判定", 422);
@@ -567,7 +575,7 @@ export class DrawingRevisionWorkService {
         }, async (commandTx) => {
           const outcome = await service.applyFileRemoval(commandTx, workId,
             fileBindingId, profile.companyId, profile.profileId,
-            context.expectedRowVersion, profile.canEditNonOwned);
+            context.expectedRowVersion, profile.canEditNonOwned, {verified, proof: context.proof});
           storageKeyToRemove = outcome.storageKey;
           return outcome.result;
         });
@@ -581,7 +589,7 @@ export class DrawingRevisionWorkService {
 
   private async applyFileRemoval(tx: AsyncDatabaseClient, workId: string,
     fileBindingId: string, companyId: string, actorId: string,
-    expectedRowVersion: number, canEditNonOwned: boolean) {
+    expectedRowVersion: number, canEditNonOwned: boolean, editor?: {verified: VerifiedPrincipalRequest; proof?: WorkbenchEditProof | null}) {
     const repository = new DrawingRevisionWorkAsyncRepository(tx);
     const locked = await repository.readWork(tx, companyId, workId, true);
     if (!locked || Number(locked.row_version) !== expectedRowVersion || locked.handling !== "owner") {
@@ -590,6 +598,7 @@ export class DrawingRevisionWorkService {
     if (locked.owner_user_id !== actorId && !canEditNonOwned) {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
+    if (editor) await new WorkbenchEditLease(tx).assert({ companyId, kind: "drawing", workId }, editor.verified, editor.proof);
     await repository.assertWorkMutationBasis(tx, locked);
     const binding = await tx.queryOne<{
       file_binding_id: string; drawing_revision_id: string;
@@ -626,8 +635,31 @@ export class DrawingRevisionWorkService {
       (tx) => this.applySubmission(tx, workId, actor.companyId, context.expectedRowVersion, false));
   }
 
+  async checkSubmissions(ids: string[], verified: VerifiedPrincipalRequest, capability: ReadPrincipalRouteCapability) {
+    const profile = await this.requirePrincipalCapability(verified, "numbering.candidate.review.submit", capability);
+    const tx = this.client;
+    await drawingWorkReadPermissions(tx, verified);
+    const works = await new DrawingRevisionWorkAsyncRepository(tx).readInspectionWorks(tx, profile.companyId, ids);
+    const results: { workId: string; check?: DrawingCheck; error?: CanonicalWorkbenchError }[] = [];
+    // Same read-only snapshot for the chunk. Never retain proposed snapshots or part work.
+    for (const workId of ids) {
+      const work = works.get(workId);
+      try {
+        if (!work) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "找不到工作資料", 404);
+        const { eligibility } = await this.planSubmission(tx, workId, profile.companyId, Number(work.row_version), true,
+          profile.profileId, profile.canEditNonOwned, verified, { inspectingWork: work });
+        results.push({ workId, check: eligibility });
+      } catch (error) {
+        if (error instanceof CanonicalWorkbenchError && error.status < 500) results.push({ workId, error });
+        else throw error;
+
+      }
+    }
+    return results;
+  }
+
   async submitPrincipal(workId: string, verified: VerifiedPrincipalRequest,
-    context: CommandContext, capability?: ReadPrincipalRouteCapability) {
+    context: CommandContext & { fromSavedWork?: boolean }, capability?: ReadPrincipalRouteCapability) {
     const profile = await this.requirePrincipalCapability(verified,
       "numbering.candidate.review.submit", capability);
     await verifyCanonicalWorkbenchCommandContract(this.client,
@@ -638,20 +670,31 @@ export class DrawingRevisionWorkService {
       effectKey: `drawing-work:${workId}:review`, correlationId: correlation(context.correlationId)
     }, (tx) => this.applySubmission(tx, workId, profile.companyId,
       context.expectedRowVersion, true, profile.profileId,
-      profile.canEditNonOwned, verified));
+      profile.canEditNonOwned, verified, context));
   }
 
-  private async applySubmission(tx: AsyncDatabaseClient, workId: string,
+  private async planSubmission(tx: AsyncDatabaseClient, workId: string,
     companyId: string, expectedRowVersion: number, principalOnly: boolean,
-    principalOwnerId?: string, principalCanEditNonOwned = false, verified?: VerifiedPrincipalRequest) {
+    principalOwnerId?: string, principalCanEditNonOwned = false, verified?: VerifiedPrincipalRequest,
+    submission?: { proof?: WorkbenchEditProof | null; fromSavedWork?: boolean; checkedBasis?: string; inspectingWork?: DrawingWorkRow }) {
+      const check = submission?.inspectingWork;
       const repository = new DrawingRevisionWorkAsyncRepository(tx);
-      const locked = await repository.readWork(tx, companyId, workId, true);
-      if (!locked || Number(locked.row_version) !== expectedRowVersion) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
+      const inspecting = typeof check === "object";
+      const locked = inspecting ? check : await repository.readWork(tx, companyId, workId, true);
+      if (!locked) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "工作已變更，請重新檢查", 409);
       if (principalOnly && locked.owner_user_id !== principalOwnerId &&
           !principalCanEditNonOwned) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
       }
-      await repository.assertWorkMutationBasis(tx, locked);
+      if (check?.reviewing) throw new CanonicalWorkbenchError("WORKBENCH_ACTIVE_WORK_EXISTS", "審核中，請查看審核進度", 409);
+      if (locked.handling !== "owner" || Number(locked.row_version) !== expectedRowVersion) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "工作已變更，請重新檢查", 409);
+      if (check?.editing) throw new CanonicalWorkbenchError("WORKBENCH_EDIT_LOCK_REQUIRED", "編輯中，請先儲存並返回清單", 409);
+      if (inspecting) await repository.assertWorkFileSnapshot(tx, check);
+      const editScope = { companyId, kind: "drawing" as const, workId };
+      const lease = new WorkbenchEditLease(tx);
+      const submitProof = verified && !inspecting ? await lease.forTerminalCommand(editScope, verified,
+        submission?.proof, submission?.fromSavedWork) : null;
+      await repository.assertWorkMutationBasis(tx, locked, { inspect: inspecting });
       const storedPayload = typeof locked.proposed_payload === "string" ? JSON.parse(locked.proposed_payload) : locked.proposed_payload;
       const submittedPayload = validateDrawingPayload(storedPayload);
       if (locked.predecessor_revision_id === null) {
@@ -689,10 +732,10 @@ export class DrawingRevisionWorkService {
         throw error;
       }
       const fileReadinessSnapshot = evaluateDrawingRevisionFileReadiness(readinessInputs, targetKind);
-      const batchParts = targetKind === "formal" && principalOnly
-        ? await prepareFormalReleaseParts(tx, { companyId, drawingId: locked.drawing_id, ownerUserId: principalOwnerId!,
-          canEditNonOwned: principalCanEditNonOwned }) : undefined;
-      if (batchParts?.some(part => part.masterStatus === "Draft")) {
+      const plan = targetKind === "formal" && principalOnly
+        ? await planFormalReleaseParts(tx, { companyId, drawingId: locked.drawing_id, ownerUserId: principalOwnerId!,
+          canEditNonOwned: principalCanEditNonOwned, inspect: inspecting }) : undefined;
+      if (plan?.parts.some(part => part.masterStatus === "Draft")) {
         const decision = verified && (await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified, [
           { permissionKind: "action", permissionCode: "numbering.candidate.review.submit", resourceGroup: "part" }
         ]))[0];
@@ -704,6 +747,38 @@ export class DrawingRevisionWorkService {
           throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "請從圖號工作台送審圖面及草稿料號", 409);
         }
       }
+      const assembly = await currentAssemblySubmission(tx,locked);
+      const lifecycleBasis = principalOnly
+        ? await repository.readMasterLifecycleBasis(tx, {
+          companyId, drawingId: locked.drawing_id,
+          targetMinor: Number(locked.target_minor),
+          required: Number(locked.target_minor) === 0, ...(inspecting ? { inspect: true } : {})
+        })
+        : null;
+      const drafts = plan?.members.filter(p => p.record_status === "Draft") ?? [];
+      const warnings = fileReadinessSnapshot.warnings.map(w => w.message);
+      const eligibility: DrawingCheck = {
+        basis: dev087RequestHash({ workId, revision: locked.revision_id, expectedRowVersion,
+          payload: submittedPayload, members: plan?.members ?? [], parts: plan?.parts ?? [], warnings,
+          files: currentFiles.map(f => [f.id, f.source_file_asset_id, f.content_hash, f.file_name, f.role, f.is_primary]),
+          assembly: assembly ? [assembly.packageId, assembly.archiveSha256, assembly.selectionVersion,
+            assembly.deliveryConfigurations, assembly.referenceDigest, assembly.referenceImports] : null }),
+        rowVersion: expectedRowVersion, formal: targetKind === "formal", warnings,
+        parts: drafts.map(p => p.number), partIds: drafts.map(p => p.id)
+      };
+      return { eligibility, plan, locked, editScope, lease, submitProof, currentFiles, submittedPayload, fileReadinessSnapshot, lifecycleBasis };
+  }
+
+  private async applySubmission(tx: AsyncDatabaseClient, workId: string,
+    companyId: string, expectedRowVersion: number, principalOnly: boolean,
+    principalOwnerId?: string, principalCanEditNonOwned = false, verified?: VerifiedPrincipalRequest,
+    submission?: { proof?: WorkbenchEditProof | null; fromSavedWork?: boolean; checkedBasis?: string }) {
+      const { eligibility, plan, locked, editScope, lease, submitProof, currentFiles, submittedPayload, fileReadinessSnapshot, lifecycleBasis } =
+        await this.planSubmission(tx, workId, companyId, expectedRowVersion, principalOnly, principalOwnerId, principalCanEditNonOwned, verified, submission);
+      if (submission?.checkedBasis && submission.checkedBasis !== eligibility.basis)
+        throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "送審內容已變更，請重新檢查", 409);
+      const batchParts = plan ? await prepareFormalReleaseParts(tx, companyId, principalOwnerId!, plan.parts) : undefined;
+      const reviews = new PdmWorkReviewAsyncRepository(tx);
       const recognitionSnapshot = await drawingRecognitionSubmissionSnapshot(tx, {
         companyId,
         drawingId: locked.drawing_id,
@@ -714,15 +789,6 @@ export class DrawingRevisionWorkService {
       submittedPayload.dev130FileReadinessSnapshot = fileReadinessSnapshot;
       submittedPayload.dev130RecognitionSnapshot = recognitionSnapshot;
       await tx.execute(`UPDATE drawing_revision_works SET proposed_payload = :payload, updated_at = CURRENT_TIMESTAMP WHERE id = :workId AND company_id = :companyId`, { workId, companyId, payload: JSON.stringify(submittedPayload) });
-      await currentAssemblySubmission(tx,locked);
-      const reviews = new PdmWorkReviewAsyncRepository(tx);
-      const lifecycleBasis = principalOnly
-        ? await repository.readMasterLifecycleBasis(tx, {
-          companyId, drawingId: locked.drawing_id,
-          targetMinor: Number(locked.target_minor),
-          required: Number(locked.target_minor) === 0
-        })
-        : null;
       const snapshotPayload = sanitizeDrawingRevisionWorkPayload(submittedPayload);
       const basisFields = { payload: snapshotPayload, revisionId: locked.revision_id,
         claimId: locked.target_claim_id,
@@ -757,7 +823,9 @@ export class DrawingRevisionWorkService {
       await freezeAssemblyReview(tx,locked,request.id);
       if (formalPackage) await setFormalReleaseHandling(tx, { ...request, companyId }, formalPackage, false);
       await tx.execute(`UPDATE drawing_revisions SET lifecycle_state = 'in_review', updated_at = CURRENT_TIMESTAMP WHERE id = :revisionId AND company_id = :companyId`, { companyId, revisionId: locked.revision_id });
-      await tx.execute(`UPDATE canonical_workbench_states SET handling = 'review_owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner'`, { companyId, workId }); return { requestId: request.id, reviewCycleId: request.reviewCycleId, rowVersion: request.rowVersion };
+      await tx.execute(`UPDATE canonical_workbench_states SET handling = 'review_owner', row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner'`, { companyId, workId });
+      if (verified && submitProof) await lease.release(editScope, verified, submitProof);
+      return { requestId: request.id, reviewCycleId: request.reviewCycleId, rowVersion: request.rowVersion };
   }
 
   async cancel(workId: string, actor: DrawingRevisionActor, context: CommandContext) {
@@ -766,7 +834,7 @@ export class DrawingRevisionWorkService {
   }
 
   async cancelPrincipal(workId: string, verified: VerifiedPrincipalRequest,
-    context: CommandContext) {
+    context: CommandContext & { fromSavedWork?: boolean }) {
     const profile = await this.requirePrincipalCapability(verified, "numbering.workspace.cancel");
     await verifyCanonicalWorkbenchCommandContract(this.client,
       { companyId: profile.companyId, actorId: profile.profileId, token: context.contractToken });
@@ -781,8 +849,13 @@ export class DrawingRevisionWorkService {
       if (locked.owner_user_id !== profile.profileId && !profile.canEditNonOwned) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
       }
-      return repository.cancel(tx, { companyId: profile.companyId, workId,
+      const scope = { companyId: profile.companyId, kind: "drawing" as const, workId };
+      const lease = new WorkbenchEditLease(tx);
+      const proof = await lease.forTerminalCommand(scope, verified, context.proof, context.fromSavedWork);
+      const result = await repository.cancel(tx, { companyId: profile.companyId, workId,
         expectedRowVersion: context.expectedRowVersion });
+      await lease.release(scope, verified, proof);
+      return result;
     });
   }
 
@@ -939,6 +1012,13 @@ export class DrawingRevisionWorkService {
           "重新開啟目前審核項目", 409);
       }
       const parsed = parseReviewPackageSnapshot(locked.snapshotPayload);
+      if (parsed.kind === "legacy" && decision === "return_for_correction") {
+        const target = await legacyReturnTarget(tx, verified, locked, true);
+        if (locked.requestKind === "drawing_rd_void") return returnDrawingRdVoidReview(tx, locked, reviews, profile.profileId);
+        await tx.execute(`UPDATE drawing_revisions SET lifecycle_state = 'correction_required', updated_at = CURRENT_TIMESTAMP
+          WHERE id = :revisionId AND company_id = :companyId`, { companyId: profile.companyId, revisionId: target.revisionId });
+        return returnDev087WorkForCorrection(tx, locked, profile.profileId);
+      }
       if (parsed.kind !== "v2" && parsed.kind !== "v3") {
         throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "審核包格式無效", 409);
       }

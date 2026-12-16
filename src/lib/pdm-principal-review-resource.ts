@@ -34,6 +34,7 @@ type CanonicalReviewFile = {
   linked_entity_type: string;
   linked_entity_id: string;
   binding_entity_id: string;
+  carried_from?: string | null;
   parent_entity_id: string;
   document_category: string;
   inactive: boolean;
@@ -85,6 +86,20 @@ async function readCanonicalFiles(client: AsyncDatabaseClient, input: ReviewReso
           asset.linked_entity_type, asset.linked_entity_id, asset.document_category,
           binding.content_hash AS binding_content_hash,
           file.drawing_revision_id AS binding_entity_id, revision.drawing_id AS parent_entity_id,
+          CASE WHEN file.role_source = 'system' AND revision.id = state.revision_id
+            AND asset.linked_entity_id <> revision.id AND EXISTS (
+              SELECT 1 FROM drawing_revision_files original
+              JOIN drawing_revisions source ON source.id = original.drawing_revision_id
+              WHERE source.company_id = revision.company_id AND source.drawing_id = revision.drawing_id
+                AND original.company_id = revision.company_id AND original.removed_at IS NULL
+                AND source.id = asset.linked_entity_id AND original.role = file.role
+                AND original.source_file_asset_id = file.source_file_asset_id
+                AND CAST(revision.policy_snapshot_json AS jsonb)->'carryForwardReceipt' @> jsonb_build_object(
+                  'schemaVersion', 1, 'sourceRevisionId', source.id, 'targetRevisionId', revision.id,
+                  'targetWorkId', work.id, 'bindings', jsonb_build_array(jsonb_build_object(
+                    'sourceBindingId', original.id, 'sourceFileAssetId', asset.id,
+                    'contentHash', asset.content_hash, 'role', file.role)))
+            ) THEN asset.linked_entity_id END AS carried_from,
           (file.removed_at IS NOT NULL OR asset.deleted_at IS NOT NULL) AS inactive
         FROM drawing_revision_work_files binding
         JOIN drawing_revision_files file ON file.id = binding.file_binding_id
@@ -145,6 +160,13 @@ async function readCanonicalFiles(client: AsyncDatabaseClient, input: ReviewReso
   `, { companyId: input.companyId, entityId: input.entityId, workId: input.workId, restorationWorkId: input.workId, uploadWorkId: input.workId, includeInactive });
 }
 
+// The asset keeps its upload revision. Only a verified carry receipt can bridge revisions.
+function matchesBinding(input: ReviewResourceInput, row: CanonicalReviewFile) {
+  return row.linked_entity_id === row.binding_entity_id ||
+    (input.entityType === "drawing" && input.requestKind === "drawing_revision" &&
+      !!row.carried_from && row.linked_entity_id === row.carried_from);
+}
+
 function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPackageFile[],
   rows: readonly CanonicalReviewFile[], strictSnapshot = true): PrincipalCapabilityGroup[] {
   const parent = parentGroup(input.entityType);
@@ -189,7 +211,7 @@ function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPacka
     }
     const expectedLinkType = input.entityType === "drawing" ? "drawing_revision" : "part_number";
     if (row.linked_entity_type !== expectedLinkType ||
-        row.linked_entity_id !== row.binding_entity_id ||
+        !matchesBinding(input, row) ||
         row.parent_entity_id !== input.entityId) {
       denied("WORKBENCH_SNAPSHOT_DRIFT", "送審附件與主要對象的關聯已改變，請重新送審");
     }
@@ -209,7 +231,7 @@ function validatedGroups(input: ReviewResourceInput, files: readonly ReviewPacka
       const expectedLinkType = input.entityType === "drawing" ? "drawing_revision" : "part_number";
       if (!allowedCategories.has(row.document_category) ||
           row.linked_entity_type !== expectedLinkType ||
-          row.linked_entity_id !== row.binding_entity_id ||
+          !matchesBinding(input, row) ||
           row.parent_entity_id !== input.entityId) {
         // An uncertain current file classification must never weaken return permission.
         // Requiring both resources is bounded and still leaves the existing repair path usable.

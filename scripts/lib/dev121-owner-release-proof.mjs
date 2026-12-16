@@ -374,7 +374,7 @@ function assertContentBundle(bundle, sourceRevision) {
   const core = { ...bundle }; delete core.manifestSha256
   if (!exactKeys(bundle, keys) || bundle.schemaVersion !== 'jenfu.dev012.migration-bundle.v1' || bundle.ownerApplicationId !== 'ai-pdm' || bundle.sourceRevision !== sourceRevision ||
       bundle.projectId !== PROJECT_ID || bundle.region !== 'asia-east1' || bundle.database !== 'jenfu_prod' || bundle.ledger !== 'ai_pdm_core.schema_migrations' || bundle.baselineCount !== 15 ||
-      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
+      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
   const paths = new Set(), versions = new Set()
   for (const [index, entry] of bundle.entries.entries()) {
     if (!exactKeys(entry, ['order', 'version', 'name', 'path', 'sourceSha256', 'appliedSha256', 'sqlBase64']) || entry.order !== index + 1 ||
@@ -536,6 +536,17 @@ function assertContentBundle(bundle, sourceRevision) {
     if (entry.path !== 'db/postgres/113_dev134_native_catalog_consumer_acl.sql' || entry.version !== 'ai-pdm-117' || entry.name !== 'dev134_native_catalog_consumer_acl' ||
       entry.sourceSha256 !== '49a5ab87df82307374a00530b90056b9165a7ce5e065f4fb3683b96256b95bef' ||
       entry.appliedSha256 !== '80b39ea867392f52f0a970f20438d8702fa8215af9afc6c9dac37233199e54ff') fail('ARCHIVE_BUNDLE_INVALID')
+  }
+  if (bundle.entries.length >= 59) {
+    const additions = [
+      ['118', 'dev134_workbench_edit_leases', '363aa98d3cf87d1339f0fd6c327a1d3c17e0ebfc8c110d18a8e263fc88acb0ca', '723fe16eed40b849ccdf3c2b7fe494a7fee079e5df057f9fea766542fc58b762'],
+      ['119', 'dev129_independent_bom', 'dc3d3ab9801b759a33bcc68b196287d8aa4e0a86b7cf704238c0d8596f808499', 'e6e89cb65bc26b16beae7495fd1c6c2dc16e3ced796eb53e3e4731921dbff6a4'],
+    ]
+    for (const [index, [version, name, sourceHash, appliedHash]] of additions.entries()) {
+      const entry = bundle.entries[57 + index]
+      if (entry.path !== `db/postgres/${version}_${name}.sql` || entry.version !== `ai-pdm-${version}` ||
+          entry.name !== name || entry.sourceSha256 !== sourceHash || entry.appliedSha256 !== appliedHash) fail('ARCHIVE_BUNDLE_INVALID')
+    }
   }
   assertUnlinkedProfileCleanupBundleBinding(bundle)
   return paths

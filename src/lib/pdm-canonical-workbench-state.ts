@@ -35,6 +35,7 @@ export type CanonicalWorkbenchStateRecord = {
   branchId: string | null;
   revisionId: string | null;
   revision: string | null;
+  targetKind?: "formal" | "research";
   approvedBranchRevision?: { id: string; revision: string } | null;
   dataState: CanonicalDataState;
   workId: string | null;
@@ -128,7 +129,7 @@ export function resolveCanonicalWorkbenchActions(record: CanonicalWorkbenchState
   if (record.dataLayer === "drawing_rd" && actor.permissions.createWork && record.branchStatus === "open") {
     const targetsHref = `/api/pdm/drawings/${encodeURIComponent(record.canonicalEntityId)}/revision-targets?sourceRowKey=${encodeURIComponent(canonicalRowKey(record.id))}`;
     const actions = record.basisState === "stale"
-      ? (record.currentProductionRowId ? [action("restart_from_current_production", "從目前量產版建立新工作", `/api/pdm/drawings/${encodeURIComponent(record.canonicalEntityId)}/revision-targets?sourceRowKey=${encodeURIComponent(canonicalRowKey(record.currentProductionRowId))}`)] : [])
+      ? (record.currentProductionRowId ? [action("restart_from_current_production", "從目前正式版建立新工作", `/api/pdm/drawings/${encodeURIComponent(record.canonicalEntityId)}/revision-targets?sourceRowKey=${encodeURIComponent(canonicalRowKey(record.currentProductionRowId))}`)] : [])
       : [action("advance", "進版", targetsHref)];
     if (actor.permissions.obsoleteDrawing && !record.workId && record.branchId) actions.push(action("void_rd", "申請作廢", `/api/pdm/drawing-rd-branches/${encodeURIComponent(record.branchId)}/void-requests`));
     return [...actions, ...(matrixEdit ? [matrixEdit] : [])];
@@ -157,8 +158,9 @@ export function projectCanonicalWorkbenchRow(record: CanonicalWorkbenchStateReco
     entityId: record.canonicalEntityId,
     code: record.code,
     name: record.name,
-    layer: canonicalDataLayerToLayer(record.dataLayer),
-    layerLabel: canonicalLayerLabel({ dataLayer: record.dataLayer, revision: record.revision, recordStatus: record.recordStatus }),
+    layer: record.targetKind === "formal" ? "production" : canonicalDataLayerToLayer(record.dataLayer),
+    ...(record.targetKind ? { targetKind: record.targetKind } : {}),
+    layerLabel: record.targetKind === "formal" ? `正式版 ${record.revision}` : canonicalLayerLabel({ dataLayer: record.dataLayer, revision: record.revision, recordStatus: record.recordStatus }),
     revision: record.entityType === "drawing" ? record.revision : null,
     ...(record.entityType === "drawing" ? {
       drawingVersions: {
@@ -206,6 +208,8 @@ export function projectCanonicalWorkbenchRows(record: CanonicalWorkbenchStateRec
   return [{
     ...row,
     rowKey: `${row.rowKey}_approved`,
+    targetKind: "research",
+    layer: "rd",
     revision: record.approvedBranchRevision!.revision,
     layerLabel: available.label,
     dataState: "available",

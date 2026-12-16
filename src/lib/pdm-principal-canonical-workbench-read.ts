@@ -9,7 +9,7 @@ import { PdmCanonicalWorkbenchService } from "@/lib/pdm-canonical-workbench";
 import type { WorkbenchEntityType } from "@/lib/pdm-canonical-workbench-contract";
 import type { CanonicalWorkbenchActor } from "@/lib/pdm-canonical-workbench-state";
 import { dev087RouteError } from "@/lib/pdm-dev087-route";
-import { hasPdmNonOwnerEditScope } from "@/lib/pdm-edit-scope-policy";
+import { allowsPartWorkHandoff } from "@/lib/pdm-edit-scope-policy";
 import { markPdmDiagnosticVerifiedEmployee, withPdmShortLivedPermissionDiagnostic } from "@/lib/pdm-short-lived-permission-diagnostic";
 
 const actionCodes = [
@@ -22,8 +22,7 @@ const actionCodes = [
 async function actorInSnapshot(snapshot: AsyncDatabaseClient, verified: VerifiedPrincipalRequest,
   company: PdmCompanyContext, entityType: WorkbenchEntityType): Promise<CanonicalWorkbenchActor> {
   const decisions = await evaluatePrincipalWorkspacePermissionsInSnapshot(snapshot, verified,
-    actionCodes.map((permissionCode) => ({ permissionKind: "action" as const, permissionCode,
-      ...(entityType === "drawing" ? { resourceGroup: "drawing" as const } : {}) })));
+    actionCodes.map((permissionCode) => ({ permissionKind: "action" as const, permissionCode, resourceGroup: entityType })));
   if (decisions.length !== actionCodes.length || decisions.some((decision, index) =>
     !decision || decision.principalId !== verified.session.principalId ||
     decision.permissionCode !== actionCodes[index])) {
@@ -36,12 +35,7 @@ async function actorInSnapshot(snapshot: AsyncDatabaseClient, verified: Verified
     // above is decided for the verified principal in this same database snapshot.
     id: verified.profile.pdmUserId,
     companyId: company.companyId,
-    // Drawing operations use only their matrix decision and company scope.
-    // Keep the existing Part contract separate.
-    canEditNonOwned: entityType === "drawing" || hasPdmNonOwnerEditScope({
-      roles: decisions.filter((decision) => decision.allowed)
-        .flatMap((decision) => decision.roleCode ? [decision.roleCode] : [])
-    }),
+    canEditNonOwned: entityType === "drawing" || allowsPartWorkHandoff(decisions[actionCodes.indexOf("numbering.workspace.update")]),
     permissions: {
       createWork: can("numbering.workspace.create") && drawingDraft,
       updateWork: can("numbering.workspace.update") && drawingDraft,

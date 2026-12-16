@@ -13,13 +13,22 @@ vi.mock("@/lib/pdm-canonical-command", () => ({
   replayCanonicalTerminalReceipt: mocks.legacyReplay,
   runCanonicalIdempotentCommand: mocks.legacyCommand
 }));
+vi.mock("@/lib/jenfu-principal-permission-service", () => ({
+  evaluatePrincipalWorkspacePermissionsInSnapshot: async () => [{ allowed: true }]
+}));
+vi.mock("@/lib/repositories/drawing-revision-work-async-repository", () => ({
+  DrawingRevisionWorkAsyncRepository: class {
+    async readWork() { return { id: "drawing-work", drawing_id: "drawing" }; }
+  }
+}));
 vi.mock("@/lib/sldasm-assembly-evidence", () => ({
   reconcileSldasmAssemblyEvidenceForDrawing: mocks.reconcile
 }));
 
+import { PartChangeWorkService } from "@/lib/part-change-work";
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
 
-const verified = { session: { principalId: "principal-1" },
+const verified = { session: { principalId: "principal-1", sessionId: "session-1" },
   profile: { companyId: "company-1", pdmUserId: "profile-1" } } as VerifiedPrincipalRequest;
 const change = { drawingNumberId: "drawing-1", partNumberId: "part-1",
   relationType: "reference" as const };
@@ -34,8 +43,12 @@ const matrix: CanonicalRelationMatrixProjection = {
 function fixture(current = matrix) {
   const client = {
     kind: "postgres", transactionScope: "postgres",
-    query: vi.fn().mockResolvedValue([]),
-    queryOne: vi.fn().mockResolvedValue({ id: "root-1", root_code: "R-1" }),
+    query: vi.fn(async (sql: string) => sql.includes("ORDER BY id FOR UPDATE") ? [{ id: "part-1", part_number: "P-1" }] : []),
+    queryOne: vi.fn(async (sql: string) => {
+      if (sql.includes("record_status FROM part_numbers")) return { id: "part-1", record_status: "Draft" };
+      if (sql.includes("FROM part_change_works")) return null;
+      return { id: "root-1", root_code: "R-1" };
+    }),
     execute: vi.fn().mockResolvedValue(undefined)
   } as unknown as AsyncDatabaseClient;
   const repository = new RelationFormalAuthorityRepository(client);
@@ -66,6 +79,38 @@ describe("Principal relation matrix command", () => {
       { companyId: "company-1", rootId: "root-1" });
     expect(client.execute).not.toHaveBeenCalled();
     expect(mocks.legacyCommand).not.toHaveBeenCalled();
+  });
+
+  it("rejects an expired drawing editor before writing the matrix or its selected part", async () => {
+    const { client, repository, readMatrix } = fixture();
+    vi.mocked(client.queryOne).mockResolvedValueOnce({ id: "drawing" }).mockResolvedValueOnce(null);
+    await expect(repository.applyMatrixPrincipal({ ...input,
+      selection: { workId: "drawing-work", rowVersion: 2, drawingNumberId: "drawing-1", partId: null },
+      drawingProof: { token: "a".repeat(32), generation: 1 }
+    }, verified)).rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+    expect(client.queryOne).toHaveBeenCalledWith(expect.stringContaining("workbench_edit_leases"),
+      expect.objectContaining({ companyId: "company-1", workKind: "drawing", workId: "drawing-work" }));
+    expect(readMatrix).not.toHaveBeenCalled();
+    expect(client.execute).not.toHaveBeenCalled();
+  });
+
+  it("checks every affected part before committing a mixed matrix change", async () => {
+    const { client, repository, readMatrix } = fixture();
+    const partEditors = { "part-1": { workId: "work-1", proof: { token: "a".repeat(32), generation: 1 } } };
+    readMatrix.mockResolvedValue({ ...matrix, parts: [...matrix.parts, { id: "part-2", number: "P-2", detailHref: null }] });
+    vi.mocked(client.query).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "part-1", part_number: "P-1" }, { id: "part-2", part_number: "P-2" }]);
+    const prepare = vi.spyOn(PartChangeWorkService.prototype, "preparePartWorkForEdit")
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "WORKBENCH_EDIT_LOCK_REQUIRED" }));
+    try {
+      await expect(repository.applyMatrixPrincipal({ ...input, partEditors,
+        changes: [change, { ...change, partNumberId: "part-2" }] }, verified)).rejects.toMatchObject({ code: "WORKBENCH_EDIT_LOCK_REQUIRED" });
+      expect(prepare).toHaveBeenNthCalledWith(1, verified, "P-1", undefined, partEditors["part-1"]);
+      expect(prepare).toHaveBeenNthCalledWith(2, verified, "P-2", undefined, null);
+      expect(client.execute).not.toHaveBeenCalled();
+      expect(mocks.principalCommand.mock.calls[0][2].request).not.toHaveProperty("partEditors");
+    } finally { prepare.mockRestore(); }
   });
 
   it("writes scoped relations through a Principal-bound idempotent receipt", async () => {

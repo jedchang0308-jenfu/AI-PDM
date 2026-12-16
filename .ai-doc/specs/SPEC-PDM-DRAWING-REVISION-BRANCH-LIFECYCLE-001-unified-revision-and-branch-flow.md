@@ -1,5 +1,7 @@
 # SPEC-PDM-DRAWING-REVISION-BRANCH-LIFECYCLE-001：圖面版次與研發分支統一生命週期
 
+> 2026-12-15 目標修訂，待實作。依[共用工作台契約](SPEC-PDM-WORKBENCH-CORE-001-shared-read-and-controller-contract.md#one-active-review)，同圖號所有分支合計最多一份可編輯工作稿、一件審核中案件。保留歷史方案、占號、舊基準凍結及確切版次讀取。既有分支數上限不代表可同時修改或送審的數量。舊案收斂與退役依 [DEV-135-06](DEV-135-pdm-lifecycle-simplification.md#dev-135-06)。
+
 Status：`RD Implementation Ready / Human Confirmed / RD Not Started / Production Release Gated`
 
 DEV：`DEV-098`

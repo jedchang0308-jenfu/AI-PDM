@@ -21,6 +21,7 @@ type StateRow = {
   branch_id: string | null;
   revision_id: string | null;
   revision: string | null;
+  target_minor?: number | null;
   approved_revision_id: string | null;
   approved_revision: string | null;
   data_state: CanonicalDataState;
@@ -116,6 +117,7 @@ function filterHash(input: { companyId: string; entityType: WorkbenchEntityType;
     dataStates: [...input.query.dataStates].sort(),
     handling: [...input.query.handling].sort(),
     purposes: [...input.query.purposes].sort(),
+    drawingFileTypes: [...input.query.drawingFileTypes].sort(),
     series: [...input.query.series].sort(),
     itemKinds: [...input.query.itemKinds].sort(),
     materials: [...input.query.materials].sort(),
@@ -157,11 +159,11 @@ function domainSql(entityType: WorkbenchEntityType) {
     recordStatus: "formal_number.record_status",
     joins: "LEFT JOIN part_roots root ON root.id = entity.part_root_id AND root.company_id = entity.company_id LEFT JOIN drawing_numbers formal_number ON formal_number.id = entity.formal_drawing_number_id AND formal_number.company_id = entity.company_id",
     workOwner: "drawing_work.owner_user_id",
-    workJoin: "LEFT JOIN drawing_revision_works drawing_work ON drawing_work.id = state.work_id AND drawing_work.company_id = state.company_id",
+    workJoin: "LEFT JOIN drawing_revision_works drawing_work ON drawing_work.id = state.work_id AND drawing_work.company_id = state.company_id LEFT JOIN drawing_revision_claims target_claim ON target_claim.id = drawing_work.target_claim_id AND target_claim.company_id = state.company_id",
     revisionJoin: "LEFT JOIN drawing_revisions revision ON revision.id = state.revision_id AND revision.company_id = state.company_id",
     branchJoin: "LEFT JOIN drawing_rd_branches branch ON branch.id = state.branch_id AND branch.company_id = state.company_id",
     approvedRevisionJoin: "LEFT JOIN drawing_revisions approved ON state.data_layer = 'drawing_rd' AND branch.status = 'open' AND approved.id = branch.latest_approved_revision_id AND approved.company_id = state.company_id AND approved.drawing_id = state.canonical_entity_id",
-    approvedRevisionColumns: "approved.id AS approved_revision_id, approved.revision AS approved_revision",
+    approvedRevisionColumns: "target_claim.target_minor, approved.id AS approved_revision_id, approved.revision AS approved_revision",
     currentProduction: "(SELECT production.revision_id FROM canonical_workbench_states production WHERE production.company_id = state.company_id AND production.entity_type = 'drawing' AND production.canonical_entity_id = state.canonical_entity_id AND production.data_layer = 'drawing_production' LIMIT 1)",
     currentProductionRow: "(SELECT production.id FROM canonical_workbench_states production WHERE production.company_id = state.company_id AND production.entity_type = 'drawing' AND production.canonical_entity_id = state.canonical_entity_id AND production.data_layer = 'drawing_production' LIMIT 1)"
   };
@@ -184,6 +186,12 @@ function domainFilterSql(entityType: WorkbenchEntityType, input: CanonicalWorkbe
   const clauses: string[] = [];
   if (entityType === "drawing") {
     if (input.purposes.length) clauses.push(`entity.purpose_code IN (__PURPOSES__)`);
+    if (input.drawingFileTypes.length) clauses.push(`EXISTS (SELECT 1 FROM drawing_revision_files file_binding
+      JOIN file_assets file_asset ON file_asset.id = file_binding.source_file_asset_id AND file_asset.deleted_at IS NULL
+      WHERE file_binding.company_id = entity.company_id AND file_binding.drawing_revision_id = state.revision_id
+        AND file_binding.removed_at IS NULL AND file_binding.role = 'cad_3d'
+        AND ((:drawingFileTypePart = 1 AND LOWER(REPLACE(file_asset.file_ext, '.', '')) = 'sldprt')
+          OR (:drawingFileTypeAssembly = 1 AND LOWER(REPLACE(file_asset.file_ext, '.', '')) = 'sldasm')))`);
     if (input.series.length) clauses.push(`EXISTS (SELECT 1 FROM drawing_part_links series_link JOIN part_numbers series_part ON series_part.id = series_link.part_number_id AND series_part.company_id = entity.company_id WHERE series_link.drawing_number_id = entity.formal_drawing_number_id AND series_part.series_code IN (__SERIES__))`);
   } else {
     if (input.series.length) clauses.push(`entity.series_code IN (__SERIES__)`);
@@ -211,6 +219,7 @@ function toRecord(row: StateRow): CanonicalWorkbenchStateRecord {
     branchId: row.branch_id,
     revisionId: row.revision_id,
     revision: row.revision,
+    ...(row.target_minor != null ? { targetKind: Number(row.target_minor) === 0 ? "formal" as const : "research" as const } : {}),
     approvedBranchRevision: row.approved_revision_id && row.approved_revision
       ? { id: row.approved_revision_id, revision: row.approved_revision } : null,
     dataState: row.data_state,
@@ -281,6 +290,8 @@ export class PdmCanonicalWorkbenchAsyncRepository {
         entityType: input.entityType,
         queryPattern,
         hasQuery: input.query.query ? 1 : 0,
+        drawingFileTypePart: input.query.drawingFileTypes.includes("part") ? 1 : 0,
+        drawingFileTypeAssembly: input.query.drawingFileTypes.includes("assembly") ? 1 : 0,
         hasCursor: cursor ? 1 : 0,
         cursorSortValue: cursor?.sortValue ?? "",
         cursorCode: cursor?.code ?? "",
@@ -297,8 +308,15 @@ export class PdmCanonicalWorkbenchAsyncRepository {
         .replaceAll("__ITEM_KINDS__", itemKindList.sql || "NULL")
         .replaceAll("__MATERIALS__", materialList.sql || "NULL")
         .replaceAll("__COLORS__", colorList.sql || "NULL");
+      const layerMatch = input.entityType !== "drawing" || layerValues.length !== 1
+        ? `state.data_layer IN (${layerList.sql})`
+        : `(state.data_layer IN (${layerList.sql}) OR EXISTS (
+            SELECT 1 FROM drawing_revision_works candidate JOIN drawing_revision_claims claim
+              ON claim.id=candidate.target_claim_id AND claim.company_id=candidate.company_id
+            WHERE candidate.company_id=state.company_id AND candidate.id=state.work_id AND claim.target_minor=0
+              AND 'drawing_production' IN (${layerList.sql})))`;
       const match = `state.company_id = :companyId AND state.entity_type = :entityType
-        AND state.data_layer IN (${layerList.sql}) AND state.handling IN (${handlingList.sql})
+        AND ${layerMatch} AND state.handling IN (${handlingList.sql})
         AND ${canonicalDataStateSql} IN (${dataStateList.sql})
         AND ${domainFilter}
         AND (:hasQuery = 0 OR LOWER(${domain.code}) LIKE :queryPattern OR LOWER(${domain.name}) LIKE :queryPattern)`;

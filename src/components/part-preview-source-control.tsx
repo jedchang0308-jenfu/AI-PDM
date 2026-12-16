@@ -23,11 +23,13 @@ export function PartPreviewSourceControl({
   partNumber,
   preview,
   control,
+  editHeaders,
   onCommitted
 }: {
   partNumber: string;
   preview: CanonicalPreviewProjection;
   control: PartPreviewSourceControlModel;
+  editHeaders?: () => Record<string, string>;
   onCommitted: (result: PartPreviewMutationResult) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,7 +59,7 @@ export function PartPreviewSourceControl({
       const response = await fetch(`/api/parts/${encodeURIComponent(partNumber)}/preview-image`, {
         method: "POST",
         cache: "no-store",
-        headers: { "idempotency-key": key },
+        headers: { ...editHeaders?.(), "idempotency-key": key },
         body: form
       });
       const body = await response.json().catch(() => null) as ApiBody | null;
@@ -81,7 +83,7 @@ export function PartPreviewSourceControl({
       const response = await fetch(`/api/parts/${encodeURIComponent(partNumber)}/preview-image/reset`, {
         method: "POST",
         cache: "no-store",
-        headers: { "content-type": "application/json", "idempotency-key": resetKey.current.key },
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": resetKey.current.key },
         body: JSON.stringify({ expectedRowVersion: control.settingRowVersion, expectedWorkVersion: control.workRowVersion ?? null })
       });
       const body = await response.json().catch(() => null) as ApiBody | null;

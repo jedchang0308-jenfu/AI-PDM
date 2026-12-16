@@ -10,8 +10,12 @@ describe("single-file tasks inside a unified batch", () => {
       if (!accepted) { accepted = true; throw new TypeError("lost reply"); }
       return Response.json({ data: { rowVersion: 5 } });
     };
-    const upload = createDrawingWorkFileUploader("work", fetcher), file = new File(["cad"], "main.SLDDRW");
+    const upload = createDrawingWorkFileUploader("work", fetcher, () => ({ "x-pdm-edit-generation": "3", "x-pdm-edit-token": "f".repeat(32) })), file = new File(["cad"], "main.SLDDRW");
     await expect(upload(file, "task")).rejects.toThrow("lost reply"); await upload(file, "task");
+    for (const headers of requests) {
+      expect(headers.get("x-pdm-edit-generation")).toBe("3");
+      expect(headers.get("x-pdm-edit-token")).toBe("f".repeat(32));
+    }
     expect(requests.map(headers => headers.get("if-match"))).toEqual(['"4"', '"4"']);
     expect(requests[0].get("idempotency-key")).toBe(requests[1].get("idempotency-key"));
   });

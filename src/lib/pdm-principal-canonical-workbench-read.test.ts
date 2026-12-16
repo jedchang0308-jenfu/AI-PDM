@@ -77,8 +77,8 @@ describe("Principal canonical workbench read", () => {
     expect(response?.status).toBe(200);
     expect(mocks.principalRead).toHaveBeenCalledWith(request, "numbering.search", expect.any(Function));
     expect(mocks.evaluate).toHaveBeenCalledWith(snapshot, verified, expect.arrayContaining([
-      { permissionKind: "action", permissionCode: "numbering.workspace.create" },
-      { permissionKind: "action", permissionCode: "numbering.workspace.update" }
+      { permissionKind: "action", permissionCode: "numbering.workspace.create", resourceGroup:"part" },
+      { permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup:"part" }
     ]));
     expect(mocks.serviceOptions).toHaveBeenCalledWith({ queuePreviewJobs: false });
     expect(mocks.list).toHaveBeenCalledWith(snapshot, expect.any(URL), "part", {

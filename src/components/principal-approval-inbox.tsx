@@ -12,7 +12,7 @@ import { usePdmWorkbenchController, type PdmWorkbenchLocationState } from "@/com
 import type { ApprovalWorkbenchQuery, ApprovalWorkbenchListResponse, ApprovalWorkbenchFilters,
   ApprovalWorkbenchRow } from "@/lib/approval-workbench-contract";
 import { projectApprovalDecisionFeedback } from "@/lib/approval-outcome-feedback";
-import { isPdmOwnerApprovalAction } from "@/lib/pdm-approval-owner-route";
+import { buildPdmApprovalOwnerHref, isPdmOwnerApprovalAction } from "@/lib/pdm-approval-owner-route";
 import { StatusScopeHelp } from "@/components/status-help-popover";
 import { LoadingIndicator } from "@/components/loading-indicator";
 
@@ -23,9 +23,11 @@ const statusFilters = [
 ] as const;
 const actionFilters = [
   { value: "all", label: "全部" },
-  { value: "numbering.pdm_drawing_revision_review", label: "圖面研發版審核" },
+  { value: "numbering.pdm_drawing_revision_review", label: "圖面版次審核" },
   { value: "numbering.pdm_drawing_rd_void_review", label: "圖面研發版作廢審核" },
   { value: "numbering.pdm_part_change_review", label: "料號變更審核" },
+  { value: "numbering.pdm_bom_research_review", label: "BOM 研發版審核" },
+  { value: "numbering.pdm_bom_formal_review", label: "BOM 正式版審核" },
   { value: "transfer.package_review", label: "技轉包審核" }
 ] as const;
 type StatusFilter = (typeof statusFilters)[number]["value"];
@@ -105,6 +107,13 @@ export function PrincipalApprovalInbox() {
       return;
     }
     if (item.historyOnly) return;
+    if (item.source === "pdm_bom_review") {
+      const href = item.status === "pending" && item.primaryTarget?.type === "bom" &&
+        buildPdmApprovalOwnerHref(item, approvalDrawerReturnTo());
+      if (href) router.push(href);
+      else setError("無法開啟此 BOM 送審版本，請重新整理清單。");
+      return;
+    }
     const transferReview = item.source === "platform" && item.actionCode === "transfer.package_review";
     if (!(transferReview || (item.source === "pdm_work_review" && isPdmOwnerApprovalAction(item.actionCode))) ||
         item.status !== "pending" || !item.ownerHref) {
@@ -270,7 +279,7 @@ function SubmittedApprovalDetail({ item, width, onClose, onStartResize }: {
 }
 
 function submittedApprovalFeedback(item: ApprovalWorkbenchRow) {
-  if (item.source === "pdm_work_review") {
+  if (item.source === "pdm_work_review" || item.source === "pdm_bom_review") {
     if (item.status === "approved") return { label: "已核准", tone: "success" };
     if (item.status === "needs_info") return projectApprovalDecisionFeedback({ status: "rejected" });
   }
@@ -285,10 +294,12 @@ function readLocation(): PdmWorkbenchLocationState<ApprovalWorkbenchQuery> {
   const status = statusFilters.find((item) => item.value === statusValue)?.value ?? (mine ? "all" : "active");
   const action = actionFilters.find((item) => item.value === actionValue)?.value ?? "all";
   const requestId = params.get("requestId")?.trim();
+  const source = params.get("source") === "pdm_bom_review" ? "pdm_bom_review"
+    : requestId?.startsWith("APR-TRF-") ? "platform" : "pdm_work_review";
   const page = Number(params.get("page"));
   return {
     query: { ...initialQuery, ...(mine ? { view: "submitted" } : {}), status, action, query: normalizeQuery(params.get("query")) },
-    detailKey: requestId ? `approval:${requestId.startsWith("APR-TRF-") ? "platform" : "pdm_work_review"}:${requestId}` : null,
+    detailKey: requestId ? `approval:${source}:${requestId}` : null,
     legacyDetail: null,
     cursor: params.get("cursor"),
     pageIndex: Number.isFinite(page) ? Math.max(0, Math.floor(page)) : 0
@@ -306,7 +317,10 @@ function writeLocation(state: PdmWorkbenchLocationState<ApprovalWorkbenchQuery>,
   if (state.query.action !== "all") params.set("action", state.query.action);
   else params.delete("action");
   params.delete("domain");
-  const prefix = state.detailKey?.startsWith("approval:platform:")
+  const bom = state.detailKey?.startsWith("approval:pdm_bom_review:");
+  if (bom) params.set("source", "pdm_bom_review");
+  else params.delete("source");
+  const prefix = bom ? "approval:pdm_bom_review:" : state.detailKey?.startsWith("approval:platform:")
     ? "approval:platform:" : "approval:pdm_work_review:";
   if (state.detailKey?.startsWith(prefix)) params.set("requestId", state.detailKey.slice(prefix.length));
   else params.delete("requestId");

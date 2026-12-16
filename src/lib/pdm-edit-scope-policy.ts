@@ -22,6 +22,11 @@ export function hasPdmNonOwnerEditScope(actor: PdmEditScopeActor) {
   return roles.some((role) => PDM_NON_OWNER_EDIT_ROLES.has(role));
 }
 
+/** The role must come from the decision for this operation on this resource. */
+export function allowsPartWorkHandoff(decision?: { allowed: boolean; roleCode?: string | null }) {
+  return Boolean(decision?.allowed && hasPdmNonOwnerEditScope({ role: decision.roleCode }));
+}
+
 export function canEditPdmOwnedResource(input: {
   actorId: string;
   ownerId: string | null | undefined;

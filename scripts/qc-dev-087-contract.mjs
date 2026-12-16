@@ -7,9 +7,10 @@ const db = createFixtureDatabase();
 const expectedTables = ["pdm_workbench_state_authority_control", "pdm_workbench_aggregates", "drawing_rd_branches", "drawing_revision_claims", "drawing_revision_works", "drawing_revision_work_files", "part_change_works", "canonical_workbench_states", "pdm_work_review_requests", "pdm_review_traces", "part_approved_change_snapshots", "relation_approved_change_snapshots", "pdm_workbench_migration_quarantine"];
 const actual = new Set(db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((row) => row.name));
 expectedTables.forEach((table) => assert(actual.has(table), `missing ${table}`));
-assert.equal(canonicalLayerLabel({ dataLayer: "drawing_production", revision: "1" }), "量產版 1");
+assert.equal(canonicalLayerLabel({ dataLayer: "drawing_production", revision: "1" }), "正式版 1");
 assert.equal(canonicalLayerLabel({ dataLayer: "drawing_rd", revision: "1.1" }), "研發版 1.1");
-assert.equal(canonicalLayerLabel({ dataLayer: "part_formal", revision: null }), "正式資料");
+assert.equal(canonicalLayerLabel({ dataLayer: "part_formal", revision: null }), "主檔 · 生命週期未知");
+assert.equal(canonicalLayerLabel({ dataLayer: "part_formal", revision: null, recordStatus: "Released" }), "主檔 · 已發布");
 assert.equal(normalizeCanonicalWorkbenchQuery(new URL("http://local/?layer=rd&handling=owner"), "drawing").layers[0], "rd");
 assert.deepEqual(normalizeCanonicalWorkbenchQuery(new URL("http://local/?stage=editing,available"), "drawing").dataStates, ["editing", "available"]);
 const purposeQuery = normalizeCanonicalWorkbenchQuery(new URL("http://local/?purpose=M&purpose=R&series=S1&direction=before"), "drawing");
@@ -39,7 +40,7 @@ assert.equal(activeRootPolicy.action, "none");
 assert.equal(activeRootPolicy.reasonCode, "LIFE_ACTIVE_CANONICAL_WORK");
 assert.equal(activeRootPolicy.availability, "inert");
 const reviewRequestRoute = read("src/app/api/pdm/review-requests/[requestId]/route.ts");
-assert(reviewRequestRoute.includes('item.requestKind === "drawing_rd_void"') && reviewRequestRoute.includes('canApprove: true') && reviewRequestRoute.includes('canReturn: true'), "RD void review must expose both terminal reviewer decisions explicitly");
+assert(reviewRequestRoute.includes('item.requestKind === "drawing_rd_void"') && reviewRequestRoute.includes('canApprove: reviewBasisState !== "stale"') && reviewRequestRoute.includes('canReturn: true'), "RD void review must prevent stale approval and allow return");
 const fileReadRoute = read("src/app/api/pdm/file-assets/[fileAssetId]/route.ts");
 assert(
   fileReadRoute.includes('review.request_kind === "drawing_revision"')

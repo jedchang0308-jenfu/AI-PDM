@@ -12,6 +12,7 @@ import { jenfuEntitlementFailureResponse } from "@/lib/jenfu-entitlement-http";
 import { resolveJenfuRoutePolicy } from "@/lib/jenfu-route-permission-map";
 import { isSafePdmApprovalReturnTo } from "@/lib/pdm-review-navigation";
 import { SHARED_REVIEW_ENTRY_PERMISSIONS, sharedReviewEntryAccess } from "@/lib/approval-workbench-contract";
+import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
 import { buildPdmApprovalOwnerHref } from "@/lib/pdm-approval-owner-route";
 import { decodePdmWorkbenchCursor, encodePdmWorkbenchCursor, pdmWorkbenchFilterHash, PdmWorkbenchCursorError } from "@/lib/pdm-workbench-cursor";
 
@@ -78,16 +79,24 @@ export async function GET(request: Request) {
   }
 }
 
+async function bomResourceAllowed(snapshot: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, action: "view" | "review") {
+  const denial = await authorizeDynamicResourceCapabilityInSnapshot(snapshot, verified, ["part"], action);
+  if (denial && denial.status >= 500) throw new JenfuPrincipalRequestError("principal_dependency_unavailable");
+  return !denial;
+}
+
 async function readSubmittedAccess(snapshot: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {
   if (!verified.permissions && !isVerifiedLocalTestAdmin(verified, snapshot)) return null;
   const checks = [
     { permissionKind: "page", permissionCode: "numbering.drawings.view", resourceGroup: "drawing" },
     { permissionKind: "page", permissionCode: "numbering.search", resourceGroup: "part" },
-    { permissionKind: "action", permissionCode: "transfer.package.view", resourceGroup: "transfer" }
+    { permissionKind: "action", permissionCode: "transfer.package.view", resourceGroup: "transfer" },
+    { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }
   ] satisfies PrincipalWorkspacePermission[];
-  const [drawing, part, transfer] = await readInboxDecisions(snapshot, verified, checks);
-  return drawing.allowed || part.allowed || transfer.allowed
-    ? { drawing: drawing.allowed, part: part.allowed, transfer: transfer.allowed }
+  const [drawing, part, transfer, workspace] = await readInboxDecisions(snapshot, verified, checks);
+  const bom = workspace.allowed && await bomResourceAllowed(snapshot, verified, "view");
+  return drawing.allowed || part.allowed || transfer.allowed || bom
+    ? { drawing: drawing.allowed, part: part.allowed, transfer: transfer.allowed, bom }
     : null;
 }
 
@@ -98,13 +107,16 @@ async function readSharedAccess(snapshot: AsyncDatabaseClient,
     ...SHARED_REVIEW_ENTRY_PERMISSIONS,
     { permissionKind: "action", permissionCode: "pdm.model.review", resourceGroup: "model" },
     { permissionKind: "action", permissionCode: "numbering.publish", resourceGroup: "drawing" },
-    { permissionKind: "action", permissionCode: "numbering.publish", resourceGroup: "part" }
+    { permissionKind: "action", permissionCode: "numbering.publish", resourceGroup: "part" },
+    { permissionKind: "action", permissionCode: "numbering.workspace.view", resourceGroup: "part" }
   ] satisfies PrincipalWorkspacePermission[];
   const decisions = await readInboxDecisions(snapshot, verified, checks);
   const entry = sharedReviewEntryAccess(decisions);
-  const [model, publishDrawing, publishPart] = decisions.slice(SHARED_REVIEW_ENTRY_PERMISSIONS.length);
+  const [model, publishDrawing, publishPart, workspace] = decisions.slice(SHARED_REVIEW_ENTRY_PERMISSIONS.length);
   const dynamic = verified.permissions?.catalogVersion.startsWith("ai-pdm.role-policy.") === true;
-  return { ...entry, model: !dynamic || model.allowed,
+  const bom = entry.part && workspace.allowed && await bomResourceAllowed(snapshot, verified, "view") &&
+    await bomResourceAllowed(snapshot, verified, "review");
+  return { ...entry, bom, model: !dynamic || model.allowed,
     publishDrawing: publishDrawing.allowed, publishPart: publishPart.allowed };
 }
 
@@ -123,7 +135,7 @@ async function readInboxDecisions(snapshot: AsyncDatabaseClient, verified: Verif
 async function renderInbox(request: Request, companyId: string, principalId: string,
   reviewerProfileId: string, repository: AsyncApprovalPlatformRepository,
   access: { sharedAccess?: SharedReviewInboxAccess; includeAssigned?: boolean;
-    readable?: Pick<SharedReviewInboxAccess, "drawing" | "part" | "transfer"> }) {
+    readable?: Pick<SharedReviewInboxAccess, "drawing" | "part" | "transfer" | "bom"> }) {
   const url = new URL(request.url);
   const statusParam = url.searchParams.get("status") ?? (access.readable ? "all" : "active");
   const status = (allowedStatuses.has(statusParam) ? statusParam : "active") as

@@ -1,22 +1,23 @@
 import { invalidatePdmPermissions, pdmPermissionFetch } from "./pdm-permission-client";
 
 export type AssemblyUpload = {packageId:string;fileName:string;status:string;nextOffset:number;chunkBytes:number};
-type Options = { signal?:AbortSignal; onProgress?:(bytes:number)=>void; fetcher?:typeof fetch; idempotencyKey?:string };
+type Options = { editHeaders?:Record<string,string>; signal?:AbortSignal; onProgress?:(bytes:number)=>void; fetcher?:typeof fetch; idempotencyKey?:string };
 export class AssemblyHttpError extends Error {
-  constructor(message:string, readonly status:number) { super(message); }
+  constructor(message:string, readonly status:number, readonly code?:string) { super(message); }
 }
 export async function assemblyRequest<T>(url:string, init:RequestInit = {}, fetcher:typeof fetch = pdmPermissionFetch):Promise<T> {
   const res = await fetcher(url,{cache:"no-store",...init});
   const body = await res.json().catch(()=>null);
-  if (!res.ok) throw new AssemblyHttpError(body?.error?.message || (typeof body?.error === "string" ? body.error : "組立包處理失敗"),res.status);
+  if (!res.ok) throw new AssemblyHttpError(body?.error?.message || (typeof body?.error === "string" ? body.error : "組立包處理失敗"),res.status,body?.error?.code);
   return body as T;
 }
 function recoverable(error: unknown) {
-  return error instanceof TypeError || error instanceof AssemblyHttpError && (error.status===409 || error.status===429 || error.status>=500);
+  return error instanceof TypeError || error instanceof AssemblyHttpError && error.code!=="WORKBENCH_EDIT_LOCK_REQUIRED" && (error.status===409 || error.status===429 || error.status>=500);
 }
 const wait = (attempt:number) => new Promise(resolve=>setTimeout(resolve,Math.min(5000,250*2**attempt)));
 export async function uploadAssemblyPackage(base:string,file:File,activePackageId:string|null,options:Options={}) {
   const {signal,onProgress,fetcher} = options;
+  const editHeaders = { ...options.editHeaders };
   const request = <T>(url:string, init:RequestInit={})=>assemblyRequest<T>(url,{...init,signal},fetcher);
   // A chunk only advances the durable byte offset. Refresh permissions on a
   // denial, and let finalize invalidate the workspace after the ZIP is accepted.
@@ -27,7 +28,7 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
     return response;
   });
   const key = options.idempotencyKey ?? crypto.randomUUID();
-  const start = {method:"POST",headers:{"content-type":"application/json","idempotency-key":key},
+  const start = {method:"POST",headers:{...editHeaders,"content-type":"application/json","idempotency-key":key},
     body:JSON.stringify({fileName:file.name,byteSize:file.size,activePackageId})};
   let session:AssemblyUpload;
   for (let attempt=0;;attempt++) {
@@ -44,7 +45,7 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
     let next:number;
     try {
       const res=await assemblyRequest<{nextOffset:number}>(url+"/content",{method:"PUT",signal,
-        headers:{"content-range":`bytes ${offset}-${end-1}/${file.size}`,"content-type":"application/octet-stream"},body:file.slice(offset,end)},transfer);
+        headers:{...editHeaders,"content-range":`bytes ${offset}-${end-1}/${file.size}`,"content-type":"application/octet-stream"},body:file.slice(offset,end)},transfer);
       next=res.nextOffset;
     } catch (error) {
       if (signal?.aborted || retries>=3 || !recoverable(error)) throw error;
@@ -58,7 +59,7 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
     onProgress?.(offset);
   }
   for (let attempt=0;;attempt++) {
-    try { await request(url+"/finalize",{method:"POST"}); break; }
+    try { await request(url+"/finalize",{method:"POST",headers:editHeaders}); break; }
     catch (error) {
       if (signal?.aborted || !recoverable(error)) throw error;
       const readback = await get();

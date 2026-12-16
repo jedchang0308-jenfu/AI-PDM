@@ -1,7 +1,8 @@
 "use client";
 
+import type { PartWorkEdit } from "@/lib/workbench-edit-contract";
 import { nestedErrorMessage } from "@/lib/pdm-workbench-response";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type ReactNode } from "react";
 import { RelationMatrixTable, type RelationMatrixCell, type RelationMatrixIdentity } from "@/components/relation-matrix-table";
 import type { CanonicalRelationMatrixProjection, DrawingWorkPartSelection } from "@/lib/pdm-canonical-workbench-contract";
 import { LoadingIndicator } from "@/components/loading-indicator";
@@ -65,8 +66,8 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   }
 }
 
-async function fetchMatrix(rootId: string) {
-  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix?surface=work`, { cache: "no-store" });
+async function fetchMatrix(rootId: string, sourcePartWorkId?: string) {
+  const response = await fetchWithTimeout(`/api/pdm/relations/${encodeURIComponent(rootId)}/matrix?surface=work${sourcePartWorkId ? "&workId=" + encodeURIComponent(sourcePartWorkId) : ""}`, { cache: "no-store" });
   const body = await readJson(response);
   if (!response.ok) throw new Error(nestedErrorMessage(body, "關聯矩陣目前無法重新載入。"));
   const matrix = matrixFromResponse(body);
@@ -75,6 +76,9 @@ async function fetchMatrix(rootId: string) {
 }
 
 type EditorOptions = {
+  editHeaders?: () => Record<string, string>;
+  partEditors?: (partIds: string[]) => Record<string, PartWorkEdit>;
+  sourcePartWorkId?: string;
   matrix: CanonicalRelationMatrixProjection;
   contractToken: string;
   mode?: "readonly" | "manage";
@@ -98,7 +102,7 @@ type MatrixViewProps = {
   externalSave?: boolean;
 };
 
-export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode = "readonly",
+export function useCanonicalRelationMatrixEditor({ matrix, contractToken, editHeaders, partEditors, sourcePartWorkId, mode = "readonly",
   activationMode = "explicit", editing = false, onEditingChange, onReloadRequested, onSaved, onDirtyChange }: EditorOptions) {
   const editable = mode === "manage";
   const canManage = editable && Boolean(matrix.rootId) && matrix.drawings.length > 0 && matrix.parts.length > 0;
@@ -163,15 +167,15 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
     setSaveState("readback");
     setError("");
     try {
-      settleSaved(await fetchMatrix(matrix.rootId));
+      settleSaved(await fetchMatrix(matrix.rootId, sourcePartWorkId));
     } catch {
       setSaveState("readback-failed");
       setError("已收到儲存回覆，但目前無法讀回結果；請重新載入已儲存結果。");
     }
-  }, [matrix.rootId, saveState, settleSaved]);
+  }, [matrix.rootId, sourcePartWorkId, saveState, settleSaved]);
 
   const save = useCallback(async (selection?: DrawingWorkPartSelection) => {
-    if (!editReady || (!orderedChanges.length && !selection && !commandRef.current) || saveState === "saving" || saveState === "readback" || saveState === "recovering") return;
+    if (!editReady || (!orderedChanges.length && !selection && !commandRef.current) || saveState === "saving" || saveState === "readback" || saveState === "recovering") return false;
     const fingerprint = relationCommandFingerprint(matrix.rootId, matrix.matrixEtag, orderedChanges) + (selection ? JSON.stringify(selection) : "");
     const command = commandRef.current && (saveState === "ambiguous" || commandRef.current.fingerprint === fingerprint)
       ? commandRef.current
@@ -184,34 +188,44 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
         method: "PATCH",
         cache: "no-store",
         headers: {
+          ...editHeaders?.(),
           "content-type": "application/json",
           "if-match": `"${command.expectedEtag}"`,
           "idempotency-key": command.key,
           "x-pdm-workbench-contract": contractToken
         },
-        body: JSON.stringify({ changes: command.changes, selection: command.selection })
+        body: JSON.stringify({ changes: command.changes, selection: command.selection,
+          sourcePartWorkId, partEditors: partEditors?.(command.changes.map(change => change.partNumberId)) })
       });
       const body = await readJson(response);
       if (!response.ok) {
         const message = nestedErrorMessage(body, "關聯矩陣儲存失敗。");
-        if (response.status === 409 || response.status === 412) {
+        if ((body as { error?: { code?: string } } | null)?.error?.code === "WORKBENCH_EDIT_LOCK_REQUIRED") {
+          commandRef.current = null;
+          setSaveState("idle");
+          setError(message);
+          return false;
+        }
+        const code = (body as { error?: { code?: string } } | null)?.error?.code;
+        if (response.status === 412 || response.status === 409 && (code === "WORKBENCH_ROW_VERSION_CONFLICT" || code === "WORKBENCH_SNAPSHOT_DRIFT")) {
           setSaveState("stale");
           setError("關聯矩陣已被其他人修改，草稿仍保留。");
-          return;
+          return false;
         }
         if (response.status >= 400 && response.status < 500) {
           commandRef.current = null;
           setSaveState("idle");
           setError(message);
-          return;
+          return false;
         }
         setSaveState("ambiguous");
         setError("關聯儲存結果尚未確認，請重試確認儲存結果。");
-        return;
+        return false;
       }
       setSaveState("readback");
       try {
-        settleSaved(await fetchMatrix(matrix.rootId));
+        settleSaved(await fetchMatrix(matrix.rootId, sourcePartWorkId));
+        return true;
       } catch {
         setSaveState("readback-failed");
         setError("已收到儲存回覆，但目前無法讀回結果；請重新載入已儲存結果。");
@@ -220,7 +234,8 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
       setSaveState("ambiguous");
       setError("關聯儲存結果尚未確認，請重試確認儲存結果。");
     }
-  }, [contractToken, editReady, matrix.matrixEtag, matrix.rootId, orderedChanges, saveState, settleSaved]);
+    return false;
+  }, [contractToken, editHeaders, partEditors, sourcePartWorkId, editReady, matrix.matrixEtag, matrix.rootId, orderedChanges, saveState, settleSaved]);
 
   const recoverStale = useCallback(async () => {
     if (saveState !== "stale") return;
@@ -231,7 +246,7 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
         const result = await onReloadRequested();
         if (result === false) throw new Error("reload failed");
       } else if (matrix.rootId) {
-        setCells((await fetchMatrix(matrix.rootId)).cells as RelationMatrixCell[]);
+        setCells((await fetchMatrix(matrix.rootId, sourcePartWorkId)).cells as RelationMatrixCell[]);
       }
       commandRef.current = null;
       setSaveState("idle");
@@ -241,7 +256,7 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
       setSaveState("stale");
       setError("最新關聯資料目前無法載入，草稿仍保留。");
     }
-  }, [matrix.rootId, onDirtyChange, onReloadRequested, saveState]);
+  }, [sourcePartWorkId, matrix.rootId, onDirtyChange, onReloadRequested, saveState]);
 
   const cancel = useCallback(() => {
     if (!changes.length || saveState !== "idle") return;
@@ -269,8 +284,9 @@ export function useCanonicalRelationMatrixEditor({ matrix, contractToken, mode =
     changes, dirtyKeys, handleChange, save, cancel, recoveryActionLabel, handleRecovery };
 }
 
-export function CanonicalRelationMatrixSection(props: MatrixViewProps & EditorOptions) {
+export function CanonicalRelationMatrixSection({ saveRef, ...props }: MatrixViewProps & EditorOptions & { saveRef?: Ref<() => Promise<boolean>> }) {
   const editor = useCanonicalRelationMatrixEditor(props);
+  useImperativeHandle(saveRef, () => editor.save, [editor.save]);
   return <CanonicalRelationMatrixView {...props} editor={editor} />;
 }
 
@@ -280,11 +296,18 @@ export function CanonicalRelationMatrixView({ matrix, onOpenDrawing, onOpenPart,
   }) {
   const { cells, canManage, editReady, activationMode, editing, saveState, error, errorRef, changes,
     dirtyKeys, handleChange, save, cancel, recoveryActionLabel, handleRecovery } = editor;
+  const existingDrawing = error === "此料號已有主要製造圖" ? matrix.drawings.find(drawing =>
+    drawing.detailHref && matrix.cells.some(cell =>
+      cell.drawingNumberId === drawing.id && cell.relationType === "manufacturing_basis" &&
+      changes.some(change => change.relationType === "manufacturing_basis" &&
+        change.partNumberId === cell.partNumberId && change.drawingNumberId !== drawing.id) &&
+      !changes.some(change => change.partNumberId === cell.partNumberId && change.drawingNumberId === drawing.id)
+    )) : undefined;
   return <section className={`canonical-drawer-matrix${className ? ` ${className}` : ""}`} data-relation-scope={matrix.rootCode} data-relation-state={saveState}>
     {matrix.pendingPartIds?.length ? <span role="status">料號關聯待核准 · {matrix.pendingPartIds.length}</span> : null}
     <div className="canonical-drawer-section-heading"><h3>{heading ?? `${matrix.rootCode} 全根號圖料關聯`}</h3><div className="canonical-drawer-section-actions">{canManage && activationMode === "explicit" && !editing ? editAction : null}{createAction}</div></div>
     {matrix.issue ? <p className="canonical-error" role="alert" data-anomaly-code={matrix.issue.code}>{matrix.issue.message}</p> : null}
-    {error ? <p className="canonical-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p> : null}
+    {error ? <p className="canonical-error" role="alert" ref={errorRef} tabIndex={-1}>{error}{existingDrawing?.detailHref && <button type="button" className="ghost-button" onClick={() => onOpenDrawing(existingDrawing.detailHref!)}>查看 {existingDrawing.number}</button>}</p> : null}
     {matrix.rootId ? <RelationMatrixTable rootCode={matrix.rootCode} drawings={matrix.drawings.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} parts={matrix.parts.map((item) => ({ ...item, targetId: item.id })) as RelationMatrixIdentity[]} matrix={cells} editable={editReady && saveState === "idle"} dirtyKeys={dirtyKeys} onChange={handleChange} onOpenDrawing={onOpenDrawing} onOpenPart={onOpenPart} onSelectPart={onSelectPart} activeTarget={activeTarget} /> : matrix.issue ? null : <p className="pdm-relation-empty-line">目前尚未建立圖料根號，暫無可顯示的關聯矩陣。</p>}
     {editReady && (changes.length > 0 || saveState !== "idle") ? <div className={`canonical-matrix-actions is-${saveState}`} data-save-state={saveState}>
       {saveState === "idle" ? <>

@@ -155,6 +155,8 @@ export async function listMasterAttachmentsInCompanyAsync(snapshot: AsyncDatabas
 }
 
 /** Attachment writes, published grants, canonical actor and outbox share one transaction. */
+import type { PartWorkEdit } from "@/lib/workbench-edit-contract";
+
 export async function executeMasterAttachmentCommandAsync(input: {
   kind: "delete" | "restore" | "preview";
   entityType: MasterAttachmentEntityType;
@@ -163,14 +165,14 @@ export async function executeMasterAttachmentCommandAsync(input: {
   reason?: string;
   requestedKind?: "native_thumbnail_png" | "drawing_pdf";
   forceRegenerate?: boolean;
-}, metadata: PdmCommandMetadata) {
+}, metadata: PdmCommandMetadata, edit: PartWorkEdit | null = null) {
   if (metadata.actor.authorizationActor?.sessionSchemaVersion !== 2 ||
       !metadata.principalRequest || !metadata.principalAuthorization ||
       metadata.principalAuthorization.permissionCode !== "numbering.attachments.manage") {
     throw new Error("MASTER_ATTACHMENT_PRINCIPAL_CONTEXT_REQUIRED");
   }
   const command = createPdmCommand({ commandName: `pdm.master_attachment.${input.kind}`,
-    idempotencyKey: metadata.idempotencyKey, actor: metadata.actor, payload: input });
+    idempotencyKey: metadata.idempotencyKey, actor: metadata.actor, payload: edit ? { ...input, workId: edit.workId } : input });
   const executed = await executePdmCommandWithOutbox({
     client: getAsyncDatabaseClient(), command,
     principalRequest: metadata.principalRequest, principalAuthorization: metadata.principalAuthorization,
@@ -187,7 +189,7 @@ export async function executeMasterAttachmentCommandAsync(input: {
       });
       if (input.entityType === "part_number" && input.kind !== "preview") {
         const staged = await new PartChangeWorkService(snapshot).changeReleasedPartAttachment(verified,
-          input.kind, input.entityCode, input.attachmentId, input.reason ?? "");
+          input.kind, input.entityCode, input.attachmentId, input.reason ?? "", edit);
         if (staged) return staged;
       }
       if (input.kind === "delete") {
@@ -230,7 +232,7 @@ export async function getMasterAttachmentInCompanyAsync(snapshot: AsyncDatabaseC
 export async function executeMasterAttachmentUploadAsync(input: {
   entityType: MasterAttachmentEntityType; entityCode: string; file: File;
   documentCategory: string; displayName?: string; description?: string; revision?: string | null;
-}, metadata: PdmCommandMetadata) {
+}, metadata: PdmCommandMetadata, edit: PartWorkEdit | null = null) {
   if (metadata.actor.authorizationActor?.sessionSchemaVersion !== 2 ||
       !metadata.principalRequest || !metadata.principalAuthorization ||
       metadata.principalAuthorization.permissionCode !== "numbering.attachments.manage") {
@@ -238,7 +240,7 @@ export async function executeMasterAttachmentUploadAsync(input: {
   }
   const bytes = Buffer.from(await input.file.arrayBuffer());
   const digest = crypto.createHash("sha256").update(bytes).digest("hex");
-  const payload = {entityType:input.entityType,entityCode:input.entityCode,
+  const payload = {entityType:input.entityType,entityCode:input.entityCode,...(edit ? {workId:edit.workId} : {}),
     documentCategory:input.documentCategory,displayName:input.displayName ?? "",
     description:input.description ?? "",revision:input.revision ?? null,
     fileName:input.file.name,mimeType:input.file.type,fileSize:bytes.length,contentSha256:digest};
@@ -265,7 +267,7 @@ export async function executeMasterAttachmentUploadAsync(input: {
         principalId:verified.session.principalId,profileVersion:verified.session.profileVersion
       });
       const work = input.entityType === "part_number"
-        ? await new PartChangeWorkService(snapshot).prepareReleasedPartAttachmentWork(verified, input.entityCode, attachmentId) : null;
+        ? await new PartChangeWorkService(snapshot).preparePartWorkForEdit(verified, input.entityCode, attachmentId, edit) : null;
       const attachment = await repository.createMasterAttachment({...input,attachmentId, workId: work?.workId,
         documentCategory,
         file:new File([new Uint8Array(bytes)],input.file.name,{type:input.file.type}),

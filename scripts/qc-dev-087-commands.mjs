@@ -83,7 +83,7 @@ const drawingList = await workbench.list(new URL("http://local"), "drawing", own
 const production = drawingList.data.groups[0].rows.find((row) => row.layer === "production");
 assert(production);
 const targets = await drawingService.targets(ids.drawing, production.rowKey, owner);
-assert.deepEqual(targets.data.candidates.map((candidate) => candidate.label), ["量產版 2", "研發版 1.2"]);
+assert.deepEqual(targets.data.candidates.map((candidate) => candidate.label), ["正式版 2", "研發版 1.2"]);
 const rdTarget = targets.data.candidates.find((candidate) => candidate.kind === "rd");
 assert(rdTarget?.candidateToken);
 const newWork = await drawingService.create(ids.drawing, { sourceRowKey: production.rowKey, selectionMode: "recommended", candidateToken: rdTarget.candidateToken }, owner, { idempotencyKey: "drawing-create", contractToken: targets.meta.contractToken, expectedRowVersion: production.rowVersion });
@@ -121,7 +121,7 @@ await drawingService.cancel(newWork.workId, owner, { idempotencyKey: "drawing-ca
 assert.equal(db.prepare(`SELECT open_branch_count FROM pdm_workbench_aggregates WHERE id = ?`).get(ids.aggregateDrawing).open_branch_count, 1);
 assert.equal(db.prepare(`SELECT COUNT(*) n FROM drawing_revision_claims WHERE target_label = '1.2'`).get().n, 0, "unapproved revision claim is reusable");
 assert.equal(db.prepare(`SELECT COUNT(*) n FROM drawing_recognition_sessions WHERE drawing_revision_id = ?`).get(cancelledWorkRevisionId).n, 0, "cancel removes unapproved recognition work data");
-assert.equal(db.prepare(`SELECT COUNT(*) n FROM drawing_revisions WHERE id = ?`).get(cancelledWorkRevisionId).n, 0, "cancel removes the unapproved revision identity");
+assert.equal(db.prepare(`SELECT COUNT(*) n FROM drawing_revisions WHERE id = ? AND lifecycle_state = 'cancelled' AND cancelled_at IS NOT NULL`).get(cancelledWorkRevisionId).n, 1, "cancel retains only the cancelled audit identity");
 assert.equal(db.prepare(`SELECT COUNT(*) n FROM drawing_revision_files WHERE drawing_revision_id = ?`).get(cancelledWorkRevisionId).n, 0, "cancel removes target revision file bindings");
 assert.equal(db.prepare(`SELECT COUNT(*) n FROM file_assets WHERE id IN (?, ?) AND deleted_at IS NOT NULL`).get(cancelled2d.file.sourceFileAssetId, cancelled3d.file.sourceFileAssetId).n, 2, "cancel soft-deletes target revision upload receipts");
 const refreshedDrawingList = await workbench.list(new URL("http://local"), "drawing", ownerView);
@@ -216,7 +216,7 @@ const controlledInitialRow = controlledInitialList.data.groups.flatMap((group) =
 assert(controlledInitialRow);
 const promotionTargets = await drawingService.targets(initialDrawingProjection.drawing_id, controlledInitialRow.rowKey, owner);
 const productionTarget = promotionTargets.data.candidates.find((candidate) => candidate.kind === "production" && candidate.enabled);
-assert.equal(productionTarget?.label, "量產版 1");
+assert.equal(productionTarget?.label, "正式版 1");
 assert(productionTarget?.candidateToken);
 const promotionWork = await drawingService.create(initialDrawingProjection.drawing_id, {
   sourceRowKey: controlledInitialRow.rowKey,
@@ -230,10 +230,43 @@ const promotion2d = await drawingService.uploadFile(promotionWork.workId, {
 const promotion3d = await drawingService.uploadFile(promotionWork.workId, {
   file: new File(["DEV087-PRODUCTION-SLDPRT"], `${initialRecord.drawingNumber.drawingNumber}.SLDPRT`, { type: "application/octet-stream" })
 }, owner, { idempotencyKey: "initial-production-upload-3d", contractToken: promotionTargets.meta.contractToken, expectedRowVersion: promotion2d.rowVersion });
+await assert.rejects(drawingService.submit(promotionWork.workId, owner, {
+  idempotencyKey: "initial-production-incomplete", contractToken: promotionTargets.meta.contractToken,
+  expectedRowVersion: promotion3d.rowVersion
+}), error => error.code === "FORMAL_PDF_REQUIRED" && error.message.includes("DWG"));
+function onePagePdf() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>"
+  ];
+  let text = "%PDF-1.7\n";
+  const offsets = [0];
+  objects.forEach((object, index) => { offsets.push(Buffer.byteLength(text)); text += `${index + 1} 0 obj\n${object}\nendobj\n`; });
+  const start = Buffer.byteLength(text);
+  text += `xref\n0 4\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
+  return Buffer.from(text);
+}
+let promotionVersion = promotion3d.rowVersion;
+for (const [extension, bytes] of [["pdf",onePagePdf()],["DWG","AC1032 DEV087"]]) {
+  const uploaded = await drawingService.uploadFile(promotionWork.workId, {
+    file: new File([bytes], initialRecord.drawingNumber.drawingNumber + "." + extension,
+      {type:extension === "pdf" ? "application/pdf" : "application/octet-stream"})
+  }, owner, {idempotencyKey:"initial-production-" + extension, contractToken:promotionTargets.meta.contractToken,
+    expectedRowVersion:promotionVersion});
+  promotionVersion = uploaded.rowVersion;
+}
+// Legacy commands may promote a drawing only when its manufacturing part is already released.
+await assert.rejects(drawingService.submit(promotionWork.workId, owner, {
+  idempotencyKey:"initial-production-draft", contractToken:promotionTargets.meta.contractToken,
+  expectedRowVersion:promotionVersion
+}), error => error.status === 409 && error.message.includes("草稿料號"));
+// In-memory fixture only. Joint approval is exercised through the principal workbench.
+assert.equal(db.prepare("UPDATE part_numbers SET record_status='Released' WHERE id=? AND record_status='Draft'").run(initialRecord.partNumber.id).changes, 1);
 const promotionSubmit = await drawingService.submit(promotionWork.workId, owner, {
   idempotencyKey: "initial-production-submit",
   contractToken: promotionTargets.meta.contractToken,
-  expectedRowVersion: promotion3d.rowVersion
+  expectedRowVersion: promotionVersion
 });
 const promotionReviewerList = await workbench.list(new URL(`http://local?query=${encodeURIComponent(initialRecord.drawingNumber.drawingNumber)}`), "drawing", reviewerView);
 await drawingService.decide(promotionSubmit.requestId, "approve", reviewer, {
@@ -251,7 +284,7 @@ const promotedFacts = db.prepare(`SELECT state.data_layer, revision.revision, st
   WHERE state.company_id=? AND state.entity_type='drawing' AND state.canonical_entity_id=? AND state.data_layer='drawing_production'`).get(ids.company, initialDrawingProjection.drawing_id);
 assert.deepEqual(promotedFacts, { data_layer: "drawing_production", revision: "1", handling: "none", open_branch_count: 0, rd_state_count: 0, historical_branch_count: 1 }, "first production promotion retains one authoritative production row and closes the RD branch");
 const promotedList = await workbench.list(new URL(`http://local?query=${encodeURIComponent(initialRecord.drawingNumber.drawingNumber)}`), "drawing", ownerView);
-assert.deepEqual(promotedList.data.groups.flatMap((group) => group.rows).map((row) => row.layerLabel), ["量產版 1"]);
+assert.deepEqual(promotedList.data.groups.flatMap((group) => group.rows).map((row) => row.layerLabel), ["正式版 1"]);
 
 assert.equal(db.pragma("foreign_key_check").length, 0);
 db.close();

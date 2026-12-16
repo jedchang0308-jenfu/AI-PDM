@@ -93,15 +93,25 @@ describe("Principal relation matrix routes", () => {
     });
   });
 
+  it.each([["Engineer", true], ["Viewer", false]])("restricts a requested shared work to authorized handoff: %s", async (roleCode, allowed) => {
+    capability.mockResolvedValue([{ allowed: true }, { allowed: true, roleCode }]);
+    const response = await GET(new Request("https://example.test/api/pdm/relations/root-1/matrix?surface=work&workId=source-work"), params);
+    expect(response.status).toBe(200);
+    expect(mocks.getMatrix).toHaveBeenCalledWith(snapshot, {
+      companyId: "company-1", rootId: "root-1", actorId: "profile-1", ...(allowed && { sharedWorkId: "source-work" })
+    });
+  });
+
   it("passes an explicitly cleared work selection through the same conditional matrix command", async () => {
     const selection = { workId: "work-1", rowVersion: 3, drawingNumberId: "drawing-1", partId: null };
     const request = new Request("https://example.test/api/pdm/relations/root-1/matrix", {
       method: "PATCH", headers: { "if-match": "etag-2", "idempotency-key": "clear-1",
+        "x-pdm-edit-token": "a".repeat(32), "x-pdm-edit-generation": "4",
         "x-pdm-workbench-contract": "contract-1" }, body: JSON.stringify({ changes: [], selection })
     });
     expect((await PATCH(request, params)).status).toBe(200);
     expect(mocks.applyMatrixPrincipal).toHaveBeenCalledWith(snapshot, {
-      companyId: "company-1", rootId: "root-1", changes: [], selection, ifMatch: "etag-2", idempotencyKey: "clear-1"
+      companyId: "company-1", rootId: "root-1", changes: [], selection, drawingProof: { token: "a".repeat(32), generation: 4 }, ifMatch: "etag-2", idempotencyKey: "clear-1"
     }, verified);
     expect(mocks.legacyActor).not.toHaveBeenCalled();
   });

@@ -21,7 +21,7 @@ const service = new PdmCanonicalWorkbenchService(client);
 statements = 0;
 const drawing = await service.list(new URL("http://local/api?query=A0002-M01&includeTotals=false"), "drawing", actor);
 assert.equal(drawing.data.groups.length, 1);
-assert.deepEqual(drawing.data.groups[0].rows.map((row) => row.layerLabel), ["量產版 1", "研發版 1.1"]);
+assert.deepEqual(drawing.data.groups[0].rows.map((row) => row.layerLabel), ["正式版 1", "研發版 1.1"]);
 assert.deepEqual(drawing.data.groups[0].rows.map((row) => row.dataStateLabel), ["可使用", "可使用"]);
 assert.deepEqual(drawing.data.groups[0].rows.map((row) => row.handlingLabel), ["無須處理", "無須處理"]);
 assert.equal(drawing.data.groups[0].rows[0].actions[0].label, "進版");

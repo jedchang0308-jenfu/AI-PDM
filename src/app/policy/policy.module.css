@@ -1,0 +1,17 @@
+.reader { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); color:var(--text); }
+.reader :is(button,summary) { cursor:pointer; }
+.reader :is(button,input,summary) { font:inherit; padding:9px 12px; color:inherit; background:white; border:1px solid #d5deea; border-radius:8px; }
+.reader :focus-visible { outline:3px solid #08776e; outline-offset:2px; }
+.reader nav, .search { display:flex; gap:6px; flex-wrap:wrap; }
+.search input { flex:1; min-width:120px; }
+.reader button[aria-pressed=true] { background:#08776e; border-color:#08776e; color:white; }
+.answer { display:grid; gap:5px; padding:12px 14px; color:inherit; background:white; border:1px solid #d5deea; border-radius:8px; line-height:1.55; text-decoration:none; }
+.answer small,.reader summary { color:#096960; font-weight:600; }
+.answer:hover,.reader summary:hover,.reader :target { background:#edf8f6; }
+.reader details { min-width:0; overflow-wrap:anywhere; }
+.reader details :global(.policy-document) { padding:8px 12px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.reader :is(summary,div[id]) { scroll-margin-top:16px; }
+@media (max-width:600px) {
+  .reader nav { display:grid; grid-template-columns:1fr; }
+  .reader button { text-align:left; }
+}

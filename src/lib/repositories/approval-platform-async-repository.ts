@@ -16,12 +16,13 @@ export type ApprovalPlatformDecision = "approved" | "rejected" | "needs_info";
 export type ApprovalPlatformSource =
   | "platform"
   | "pdm_work_review"
+  | "pdm_bom_review"
   | "legacy_numbering"
   | "legacy_submission"
   | "legacy_drawing_package"
   | "legacy_drawing_revision_review";
 
-export type LegacyApprovalPlatformSource = Exclude<ApprovalPlatformSource, "platform" | "pdm_work_review">;
+export type LegacyApprovalPlatformSource = Exclude<ApprovalPlatformSource, "platform" | "pdm_work_review" | "pdm_bom_review">;
 
 export type ApprovalPlatformAction = {
   actionCode: string;
@@ -178,6 +179,34 @@ type NativeRequestRow = {
   superseded_at: string | null;
 };
 
+type BomReviewInboxRow = {
+  id: string; company_id: string; bom_id: string; target_code: string; title: string;
+  action_code: string; action_title: string; requested_at: string; requested_by: string;
+};
+
+// Both lists read the submitted payload and submitter of the current attempt.
+const bomReviewProjection = `SELECT review.id, review.company_id, review.bom_id, review.status,
+  'numbering.pdm_bom_' || review.purpose || '_review' AS action_code,
+  CASE review.purpose WHEN 'formal' THEN 'BOM 正式版審核' ELSE 'BOM 研發版審核' END AS action_title,
+  attempt.payload->'mother'->>'number' AS target_code,
+  concat_ws(' ', attempt.payload->'mother'->>'name', review.source_major || '.' || review.source_minor) AS title,
+  attempt.submitted_by AS requested_by, attempt.created_at AS requested_at
+  FROM ai_pdm_core.pdm_bom_reviews review
+  JOIN ai_pdm_core.pdm_bom_review_attempts attempt ON attempt.company_id = review.company_id
+    AND attempt.review_id = review.id AND attempt.attempt = review.current_attempt
+  WHERE review.company_id = :companyId`;
+
+function bomReviewItem(row: BomReviewInboxRow): ApprovalPlatformInboxItem {
+  return {
+    id: row.id, rowKey: approvalPlatformInboxRowKey("pdm_bom_review", row.id), source: "pdm_bom_review",
+    companyId: row.company_id, actionCode: row.action_code, actionTitle: row.action_title,
+    domainCode: "numbering", title: row.title, status: "pending", reason: "",
+    requestedBy: row.requested_by, requestedByName: null, requestedAt: row.requested_at,
+    targetSummary: row.target_code, impactSummary: null, packageId: null, packageCode: null, packageStatus: null,
+    legacy: null, primaryTarget: { type: "bom", targetId: row.bom_id, code: row.target_code, label: row.title }
+  };
+}
+
 type PrincipalTransferReviewRow = {
   id: string;
   company_id: string;
@@ -250,6 +279,7 @@ type PdmWorkReviewInboxRow = {
   target_code: string | null;
   target_name: string | null;
   revision: string | null;
+  target_minor?: number | null;
 };
 
 const PDM_WORK_REVIEW_ACTIONS: Record<PdmWorkReviewRequestKind, { actionCode: string; actionTitle: string }> = {
@@ -273,6 +303,7 @@ type ApprovalPlatformInboxFilter = {
 };
 
 export type SharedReviewInboxAccess = {
+  bom?: boolean;
   drawing: boolean;
   part: boolean;
   transfer: boolean;
@@ -844,12 +875,21 @@ export class AsyncApprovalPlatformRepository {
     const pdm = this.pdmInboxQuery({ ...sourceInput,
       supportedRequestKinds: ["drawing_revision", "drawing_rd_void", "part_change"] });
     const transfer = this.principalTransferInboxQuery(sourceInput);
+    const bomActions = ["numbering.pdm_bom_research_review", "numbering.pdm_bom_formal_review"]
+      .filter(code => (!input.actionCode || input.actionCode === code) &&
+        (!input.allowedActionCodes || input.allowedActionCodes.includes(code)));
+    const bom = input.sharedAccess?.bom && input.actorId && input.principalId && bomActions.length &&
+      (!input.domainCode || input.domainCode === "numbering") &&
+      (!input.status || ["active", "pending", "all"].includes(input.status))
+      ? { sql: `SELECT * FROM (${bomReviewProjection}) b WHERE b.status = 'reviewing'
+          AND b.action_code = ANY(CAST(:bomActions AS text[]))`, params: { companyId: input.companyId, bomActions } }
+      : null;
     if (input.summaryOnly && !input.query?.trim()) {
-      const queries = [pdm, transfer].filter(query => query !== null);
+      const queries = [pdm, transfer, bom].filter(query => query !== null);
       const counts = queries.map(query => `SELECT count(*) AS total FROM (${query.sql}) authorized`);
       const result = counts.length ? await this.client.queryOne<{ total: number }>(
         `SELECT sum(total)::int AS total FROM (${counts.join(" UNION ALL ")}) counts`,
-        { ...pdm?.params, ...transfer?.params }) : null;
+        { ...pdm?.params, ...transfer?.params, ...bom?.params }) : null;
       const total = Number(result?.total ?? 0);
       return { items: [], nextCursor: null, previousCursor: null,
         summary: { total, pending: total, needsInfo: 0, applyFailed: 0 } };
@@ -859,10 +899,12 @@ export class AsyncApprovalPlatformRepository {
       r.requested_at, :pdmPrefix || r.id AS row_key FROM (${pdm.sql}) r`);
     if (transfer) sources.push(`SELECT 'platform' AS source, row_to_json(r)::jsonb AS payload,
       r.requested_at, :transferPrefix || r.id AS row_key FROM (${transfer.sql}) r`);
+    if (bom) sources.push(`SELECT 'pdm_bom_review' AS source, to_jsonb(r) || jsonb_build_object('requested_at', r.requested_at::text) AS payload,
+      r.requested_at::text AS requested_at, :bomPrefix || r.id AS row_key FROM (${bom.sql}) r`);
     if (!sources.length) return { items: [], nextCursor: null, previousCursor: null,
       summary: { total: 0, pending: 0, needsInfo: 0, applyFailed: 0 } };
     const sourceSql = sources.join(" UNION ALL ");
-    const sourceParams = { ...pdm?.params, ...transfer?.params, pdmPrefix: "approval:pdm_work_review:", transferPrefix: "approval:platform:" };
+    const sourceParams = { ...pdm?.params, ...transfer?.params, ...bom?.params, bomPrefix: "approval:pdm_bom_review:", pdmPrefix: "approval:pdm_work_review:", transferPrefix: "approval:platform:" };
     // Search uses the same person name precedence as rendered rows. Ordinary
     // entry and count requests resolve names only for the returned page.
     let searchNames: Map<string, string> | undefined;
@@ -879,18 +921,19 @@ export class AsyncApprovalPlatformRepository {
       : "TRUE";
     const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
     const response = await this.client.queryOne<{ total: number; page: Array<{
-      source: "pdm_work_review" | "platform"; payload: PdmWorkReviewInboxRow | PrincipalTransferReviewRow
+      source: "pdm_work_review" | "platform" | "pdm_bom_review"; payload: BomReviewInboxRow | PdmWorkReviewInboxRow | PrincipalTransferReviewRow
     }> }>(`WITH sources AS (${sourceSql}), searchable AS (
       SELECT *, concat_ws(' ', payload->>'id', payload->>'requested_by',
         COALESCE(CAST(:searchNames AS jsonb)->>(payload->>'requested_by'), payload->>'requested_by_name'),
         CASE WHEN source = 'platform' THEN '技轉包審核 ' || COALESCE(payload->>'title','') || ' ' || COALESCE(payload->>'transfer_package_id','')
+        WHEN source = 'pdm_bom_review' THEN concat_ws(' ', payload->>'action_title', payload->>'title', payload->>'target_code')
         ELSE (CASE payload->>'request_kind'
-          WHEN 'drawing_revision' THEN '圖面研發版審核'
+          WHEN 'drawing_revision' THEN CASE WHEN payload->>'target_minor' = '0' THEN '圖面正式版審核' ELSE '圖面研發版審核' END
           WHEN 'drawing_rd_void' THEN '圖面研發版作廢審核'
           ELSE '料號變更審核' END) || ' - ' ||
           COALESCE(payload->>'target_code',payload->>'canonical_entity_id','') || ' / ' ||
           CASE WHEN payload->>'entity_type' = 'drawing' AND payload->>'revision' IS NOT NULL
-            THEN '研發版 ' || (payload->>'revision') ELSE COALESCE(payload->>'target_name','') END END
+            THEN (CASE WHEN payload->>'target_minor' = '0' THEN '正式版 ' ELSE '研發版 ' END) || (payload->>'revision') ELSE COALESCE(payload->>'target_name','') END END
       ) AS search_text FROM sources
     ), filtered AS (
       SELECT * FROM searchable WHERE :needle = '' OR strpos(lower(search_text), :needle) > 0
@@ -908,9 +951,11 @@ export class AsyncApprovalPlatformRepository {
     let rows = response?.page ?? [];
     const more = rows.length > limit;
     if (more) rows = before ? rows.slice(1) : rows.slice(0, limit);
-    const items = rows.flatMap(row => row.source === "pdm_work_review"
-      ? this.listPdmWorkReviewInboxRows([row.payload as PdmWorkReviewInboxRow])
-      : this.listPrincipalTransferReviewInboxRows([row.payload as PrincipalTransferReviewRow]));
+    const items = rows.flatMap(row => {
+      if (row.source === "pdm_bom_review") return [bomReviewItem(row.payload as BomReviewInboxRow)];
+      if (row.source === "pdm_work_review") return this.listPdmWorkReviewInboxRows([row.payload as PdmWorkReviewInboxRow]);
+      return this.listPrincipalTransferReviewInboxRows([row.payload as PrincipalTransferReviewRow]);
+    });
     const names = searchNames ?? await readPdmPersonDisplayNames(this.client, input.companyId, items.map(item => item.requestedBy));
     for (const item of items) if (item.requestedBy) item.requestedByName = names.get(item.requestedBy) ?? null;
     const first = items[0], last = items.at(-1);
@@ -924,7 +969,7 @@ export class AsyncApprovalPlatformRepository {
   }
 
   async listPrincipalSubmittedReviews(input: ApprovalPlatformInboxFilter & {
-    companyId: string; actorId: string; readable: Pick<SharedReviewInboxAccess, "drawing" | "part" | "transfer">
+    companyId: string; actorId: string; readable: Pick<SharedReviewInboxAccess, "drawing" | "part" | "transfer" | "bom">
   }): Promise<ApprovalPlatformInboxPage> {
     const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
     const direction = input.cursor?.direction ?? "after";
@@ -933,7 +978,7 @@ export class AsyncApprovalPlatformRepository {
     const submitterName = names.get(input.actorId) ?? null;
     const search = approvalSearchPredicate(input.query, ["id", "target_code", "title", "action_title", "requested_by_name"]);
     const rowKey = `('approval:' || source || ':' || id)`;
-    type SubmittedRow = { id: string; source: "pdm_work_review" | "platform";
+    type SubmittedRow = { id: string; source: "pdm_work_review" | "pdm_bom_review" | "platform";
       action_code: string; action_title: string; domain_code: string; target_code: string;
       title: string; requested_by: string; requested_by_name: string | null;
       requested_at: string; status: ApprovalPlatformStatus };
@@ -957,7 +1002,7 @@ export class AsyncApprovalPlatformRepository {
                  WHEN 'drawing_revision' THEN 'numbering.pdm_drawing_revision_review'
                  WHEN 'drawing_rd_void' THEN 'numbering.pdm_drawing_rd_void_review'
                  ELSE 'numbering.pdm_part_change_review' END AS action_code,
-               CASE n.request_kind WHEN 'drawing_revision' THEN '圖面研發版審核'
+               CASE n.request_kind WHEN 'drawing_revision' THEN '圖面版次審核'
                  WHEN 'drawing_rd_void' THEN '圖面研發版作廢審核' ELSE '料號變更審核' END AS action_title,
                COALESCE(d.drawing_number, p.part_number, n.canonical_entity_id) AS target_code,
                COALESCE(d.purpose_description, p.part_name, n.canonical_entity_id) AS title,
@@ -979,6 +1024,12 @@ export class AsyncApprovalPlatformRepository {
           AND package.company_id = request.company_id
         WHERE :viewTransfer AND request.company_id = :companyId AND request.requested_by = :actorId
           AND request.action_code = 'transfer.package_review'
+        ${input.readable.bom ? `UNION ALL
+        SELECT b.id, 'pdm_bom_review', 'numbering', b.action_code, b.action_title, b.target_code,
+               b.title, b.requested_by, CAST(:submitterName AS text), b.requested_at,
+               CASE b.status WHEN 'reviewing' THEN 'pending' WHEN 'released' THEN 'approved'
+                 WHEN 'withdrawn' THEN 'cancelled' WHEN 'returned' THEN 'needs_info' END
+        FROM (${bomReviewProjection}) b WHERE b.requested_by = :actorId` : ""}
       ), matched AS (
         SELECT * FROM submitted
         WHERE (:domain = '' OR domain_code = :domain) AND (:action = '' OR action_code = :action)
@@ -1441,7 +1492,8 @@ export class AsyncApprovalPlatformRepository {
         requester.display_name AS requested_by_name,
         COALESCE(drawing.drawing_number, part.part_number) AS target_code,
         COALESCE(drawing.purpose_description, part.part_name) AS target_name,
-        revision.revision
+        revision.revision,
+        ${this.client.kind === "postgres" ? "(SELECT c.target_minor FROM drawing_revision_claims c WHERE c.company_id=review.company_id AND c.id=drawing_work.target_claim_id)" : "NULL"} AS target_minor
       FROM pdm_work_review_requests review
       LEFT JOIN drawings drawing
         ON review.entity_type = 'drawing'
@@ -1512,9 +1564,10 @@ export class AsyncApprovalPlatformRepository {
 
   private listPdmWorkReviewInboxRows(rows: PdmWorkReviewInboxRow[]): ApprovalPlatformInboxItem[] {
     return rows.map((row) => {
-      const action = PDM_WORK_REVIEW_ACTIONS[row.request_kind];
+      const formal = row.request_kind === "drawing_revision" && row.target_minor === 0;
+      const action = formal ? { ...PDM_WORK_REVIEW_ACTIONS.drawing_revision, actionTitle: "圖面正式版審核" } : PDM_WORK_REVIEW_ACTIONS[row.request_kind];
       const code = row.target_code ?? row.canonical_entity_id;
-      const revisionLabel = row.entity_type === "drawing" && row.revision ? `研發版 ${row.revision}` : null;
+      const revisionLabel = row.entity_type === "drawing" && row.revision ? `${formal ? "正式版" : "研發版"} ${row.revision}` : null;
       const targetSummary = [code, revisionLabel ?? row.target_name].filter(Boolean).join(" / ");
       return {
         rowKey: approvalPlatformInboxRowKey("pdm_work_review", row.id),

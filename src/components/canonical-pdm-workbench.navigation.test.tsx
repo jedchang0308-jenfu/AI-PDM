@@ -70,7 +70,7 @@ it("returns to a cached list without another GET and loads series only when open
   expect(container.querySelector('[aria-busy="true"]')).toBeNull();
   expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith("/api/parts/workbench"))).toHaveLength(1);
   expect(fetcher.mock.calls.filter(([url]) => url === "/api/numbering/series-codes")).toHaveLength(0);
-  const trigger = [...container.querySelectorAll("button")].find(button => button.closest(".pdm-workbench-multi-select-filter")?.textContent?.startsWith("系列"))!;
+  const trigger = [...container.querySelectorAll("button")].find(button => button.closest(".pdm-workbench-multi-select-filter")?.textContent?.startsWith("產品系列"))!;
   await act(async () => trigger.click());
   expect(fetcher.mock.calls.filter(([url]) => url === "/api/numbering/series-codes")).toHaveLength(1);
 });
