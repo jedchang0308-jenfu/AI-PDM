@@ -1,5 +1,6 @@
 "use client";
 
+import { requestPlatformLogout } from '../lib/platformLogout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
@@ -2090,6 +2091,7 @@ export function Dashboard() {
   }
 
   async function logout() {
+    if (requestPlatformLogout()) return;
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/login";
   }

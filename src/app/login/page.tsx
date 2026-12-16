@@ -1,5 +1,6 @@
 "use client";
 
+import { fromPlatformLaunch } from '../../lib/platformLogout'
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { KeyRound, LockKeyhole, LogIn, X } from "lucide-react";
@@ -162,6 +163,10 @@ export default function LoginPage() {
       }
       if (body.localTestAdmin === true && new URLSearchParams(window.location.search).get("auth_error")?.startsWith("sso_")) {
         setError("");
+      }
+      if (body.ssoHandoffEnabled && !body.localHostStandalone && !body.localPrincipalSandbox && !body.localTestAdmin && fromPlatformLaunch()) {
+        window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(loginReturnTo()));
+        return;
       }
       setSsoHandoffEnabled(body.ssoHandoffEnabled === true);
       setModeState("ready");

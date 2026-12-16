@@ -1,5 +1,6 @@
 "use client";
 
+import { requestPlatformLogout } from '../lib/platformLogout'
 import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
 
 import Link from "next/link";
@@ -236,6 +237,7 @@ export function SidebarNav() {
   }, [collapsed]);
 
   async function logout() {
+    if (requestPlatformLogout()) return;
     if (logoutState === "processing") return;
     setLogoutState("processing");
     try {
