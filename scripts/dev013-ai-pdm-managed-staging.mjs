@@ -75,11 +75,12 @@ async function providerBaselineTrafficPlan(profile) {
 function loadAuthority() {
   const profile = readJson(profilePath)
   const directManifestPath = path.resolve(root, profile.authorities.platformManifestPath)
-  const commonGitDir = git('rev-parse', '--path-format=absolute', '--git-common-dir')
-  const primaryRoot = path.dirname(commonGitDir)
-  const manifestPath = fs.existsSync(directManifestPath) ? directManifestPath : path.resolve(primaryRoot, profile.authorities.platformManifestPath)
+  const manifestPath = process.env.DEV013_PLATFORM_SOURCE_ROOT
+    ? path.resolve(process.env.DEV013_PLATFORM_SOURCE_ROOT, 'config/dev-013/l3-managed-staging.json')
+    : fs.existsSync(directManifestPath) ? directManifestPath
+      : path.resolve(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), profile.authorities.platformManifestPath)
   const lockPath = path.resolve(root, profile.authorities.handoffContractLockPath)
-  const manifestBytes = fs.readFileSync(manifestPath)
+  const manifestBytes = Buffer.from(fs.readFileSync(manifestPath, 'utf8').replaceAll('\r\n', '\n'))
   if (sha256(manifestBytes) !== profile.authorities.platformManifestSha256) fail('DEV013_AIPDM_PLATFORM_MANIFEST_FILE_HASH_INVALID')
   const platformManifest = JSON.parse(manifestBytes.toString('utf8'))
   const contractLock = readJson(lockPath)
