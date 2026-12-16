@@ -27,6 +27,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Local runtime and data isolation
 
+- For a linked checkout with a shared node_modules junction, archive required ignored evidence first, then run `node scripts/remove-linked-worktree.mjs <checkout>` from the primary checkout. Never recursively remove a linked checkout with its junction attached. Stop on failure and inspect remaining files.
+
 - Only persistent services, workers, previews, or interactive browser sessions need a recorded project/purpose, port or process owner, and cleanup condition. Short-lived build and test commands may use their normal tool output unless a failure requires deeper runtime tracing.
 - Only a process that can initialize schema or write data must use a task-owned isolated `PDM_DATA_DIR`／`PDM_REPOSITORY_DIR`, unless the user explicitly authorizes a fingerprint-gated primary-data repair. Never seed or clean the primary database as test setup.
 - A successful `npm run build:isolated` result is sufficient evidence for its built-in primary SQLite snapshot and integrity checks when the runner, environment, data paths, and relevant inputs are unchanged. Refresh only the checks affected by a changed isolation boundary or new failure.

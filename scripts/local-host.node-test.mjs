@@ -8,6 +8,12 @@ import {createServer as createHttpServer} from 'node:http'
 import {warmLocalHostReceiver} from './local-host-receiver.mjs'
 import {localHostDevelopmentEntries} from '../next.config.mjs'
 import {execFile, spawn} from 'node:child_process'
+
+async function prepareHostDependencies(root) {
+  await mkdir(path.join(root,'node_modules/@next/env'),{recursive:true})
+  await writeFile(path.join(root,'node_modules/@next/env/index.js'),'')
+  await writeFile(path.join(root,'package-lock.json'),JSON.stringify({packages:{}}))
+}
 import {promisify} from 'node:util'
 
 const execute=promisify(execFile)
@@ -67,7 +73,10 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
  const root=await mkdtemp(path.join(tmpdir(),'pdm-host-entry-'))
  const server=createServer(socket=>socket.end())
  let probes=0
- const receiver=createHttpServer((_request,response)=>{probes++;response.writeHead(401,{'content-type':'application/json'});response.end(JSON.stringify({code:'pdm_revocation_caller_invalid'}))})
+ const receiver=createHttpServer((_request,response)=>{
+   if(_request.url==='/login'){response.writeHead(200);response.end();return}
+   probes++;response.writeHead(401,{'content-type':'application/json'});response.end(JSON.stringify({code:'pdm_revocation_caller_invalid'}))
+ })
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   await new Promise((resolve,reject)=>{receiver.once('error',reject);receiver.listen(0,'127.0.0.1',resolve)})
@@ -75,6 +84,7 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
   const appOrigin='http://127.0.0.1:'+receiver.address().port
   await mkdir(path.join(root,'scripts/lib'),{recursive:true})
   await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
+  await prepareHostDependencies(root)
   await copyFile(new URL('./local-host.mjs',import.meta.url),path.join(root,'scripts/local-host.mjs'))
   await copyFile(new URL('./lib/local-host-options.mjs',import.meta.url),path.join(root,'scripts/lib/local-host-options.mjs'))
   await copyFile(new URL('./local-host-next.mjs',import.meta.url),path.join(root,'scripts/local-host-next.mjs'))
@@ -100,6 +110,17 @@ for(const mode of ['standalone','integrated']) test('local:host binds the owned 
   assert.deepEqual(events.find(row=>row.boundary),{boundary:'required',mode,data,repository,origin:appOrigin,assetsPrepared:true})
   assert.equal(probes,mode==='integrated'?2:0)
   assert.equal(events.filter(row=>row.event==='LOCAL_HOST_RECEIVER_READY').length,mode==='integrated'?1:0)
+  if(mode==='standalone'){
+    await writeFile(path.join(root,'package-lock.json'),JSON.stringify({packages:{'node_modules/@next/env':{version:'16.4.6'}}}))
+    await rm(path.join(root,'node_modules/@next/env/index.js'))
+    await assert.rejects(execute(process.execPath,['scripts/local-host.mjs'],{
+      cwd:root,windowsHide:true,env:{...process.env,PDM_LOCAL_HOST_BINDING:binding},timeout:10000
+    }),error=>{
+      assert.match(error.stderr,/LOCAL_DEPENDENCIES_INVALID: 1 .*@next\/env/)
+      assert.doesNotMatch(error.stderr,/Local URL:/)
+      return true
+    })
+  }
  }finally{
   await new Promise(resolve=>server.close(resolve))
   await new Promise(resolve=>receiver.close(resolve))
@@ -120,6 +141,7 @@ for (const scenario of ['shutdown','disconnect','during-acquire','during-next-st
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
   await mkdir(path.join(root,'scripts/lib'),{recursive:true});await mkdir(path.join(root,'node_modules/next/dist/bin'),{recursive:true})
+  await prepareHostDependencies(root)
   for(const name of ['local-host.mjs','local-host-next.mjs','local-host-receiver.mjs'])await copyFile(new URL('./'+name,import.meta.url),path.join(root,'scripts',name))
   await copyFile(new URL('./lib/local-host-options.mjs',import.meta.url),path.join(root,'scripts/lib/local-host-options.mjs'))
   await writeFile(path.join(root,'scripts/prepare-dev-082-ocr-assets.mjs'),'')
