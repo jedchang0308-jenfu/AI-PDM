@@ -71,8 +71,8 @@ async function claimOwner(filename, record, args) {
     const status = await requestOwner(old, 'status')
     if (status.state !== 'owner-running' || !status.childPid || old.appPort !== port ||
         pidAbsent(status.childPid)) throw new Error('DEV_LOCAL_OWNER_EXISTS: use --status')
-    const response = await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).catch(() => null)
-    if (!response || response.status >= 500) throw new Error('DEV_LOCAL_OWNER_EXISTS: host not ready; use --status')
+    const response = await fetch(`http://127.0.0.1:${port}/login`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).catch(() => null)
+    if (response?.status !== 200) throw new Error('DEV_LOCAL_OWNER_EXISTS: host not ready; use --status')
     console.log(`Local URL: ${origin} (already running)`)
     return false
   }

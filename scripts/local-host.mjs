@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { spawn, execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -47,7 +48,16 @@ if (process.argv.includes('--check')) {
   console.log(JSON.stringify({mode,root,origin,database:database.pathname.slice(1),dataDirectory:binding.dataDirectory,
     repositoryDirectory:binding.repositoryDirectory,callback:mode === 'integrated' ? origin+'/api/auth/jenfu-sso/callback' : null}))
 } else {
-  console.error(`Local URL: ${origin}`)
+  const packages = JSON.parse(readFileSync(path.join(root,'package-lock.json'),'utf8')).packages
+  const missing = Object.entries(packages).filter(([key, pkg]) => {
+    if (!key || pkg.optional || pkg.link) return false
+    try { return JSON.parse(readFileSync(path.join(root,key,'package.json'),'utf8')).version !== pkg.version }
+    catch { return true }
+  }).map(([key]) => key)
+  if (missing.length) throw new Error(`LOCAL_DEPENDENCIES_INVALID: ${missing.length} missing or mismatched: ${missing.slice(0,5).join(', ')}. Restore dependencies from package-lock.json.`)
+  const requireLocal = createRequire(import.meta.url)
+  requireLocal.resolve('next/dist/bin/next')
+  requireLocal.resolve('@next/env')
   const execute = promisify(execFile)
   // Managed PostgreSQL start/stop, lock waits and Windows ownership checks can exceed 30s.
   // Only data-service lifecycle commands get this bound; OCR preparation remains 30s.
@@ -121,14 +131,28 @@ if (process.argv.includes('--check')) {
     child.once('error',reject)
     child.once('exit',code=>{process.exitCode=code ?? 1;resolve()})
   })
-  if (mode === 'integrated') {
+  {
     try {
-      await Promise.race([exited, warmLocalHostReceiver(origin, { signal: startup.signal }).then(routes => {
-        if (!stopping) console.log(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_READY', origin, routes }))
-      })])
+      const ready = async () => {
+        if (mode === 'integrated') {
+          const routes = await warmLocalHostReceiver(origin, { signal: startup.signal })
+          if (!stopping) console.log(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_READY', origin, routes }))
+        }
+        const signal = AbortSignal.any([startup.signal, AbortSignal.timeout(180000)])
+        while (!signal.aborted) {
+          const response = await fetch(origin + '/login', { method:'HEAD', redirect:'manual', signal }).catch(() => null)
+          if (response?.status === 200) {
+            if (!stopping && child.exitCode === null && !signal.aborted) console.error(`Local URL: ${origin}`)
+            return
+          }
+          if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 500))
+        }
+        if (!startup.signal.aborted) throw new Error('LOCAL_HOST_LOGIN_NOT_READY')
+      }
+      await Promise.race([exited, ready()])
     } catch (error) {
       if (error?.diagnostic) console.error(JSON.stringify({ event: 'LOCAL_HOST_RECEIVER_WARMUP_FAILED', ...error.diagnostic }))
-      if (!stopping) { shutdown(); await exited; throw new Error('LOCAL_HOST_RECEIVER_WARMUP_FAILED') }
+      if (!stopping) { shutdown(); await exited; throw new Error('LOCAL_HOST_WARMUP_FAILED', {cause:error}) }
     } finally { startup.abort() }
   }
   await exited
