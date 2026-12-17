@@ -1,10 +1,114 @@
 import fs from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createHash, randomBytes } from "node:crypto";
+import { zipSync } from "fflate";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ASSEMBLY_PACKAGE_LIMITS } from "@/lib/assembly-archive";
 import { GoogleCloudAssemblyStorageAdapter, LocalAssemblyStorageAdapter, type AssemblyStoredObject } from "@/lib/assembly-storage";
 const temporary: string[] = [];
+it("recovers a partial ZIP and lost PUT response over HTTP, distinguishing expiration from unknown outcomes",async()=>{
+  const chunk = ASSEMBLY_PACKAGE_LIMITS.chunkBytes;
+  const archive = Buffer.from(zipSync({"main.SLDASM":randomBytes(chunk+1024*512)},{level:0}));
+  const bucket="test-assembly-bucket", key="test/main.zip";
+  const session={provider:"google_cloud_storage" as const,key,uploadId:"probe",byteSize:archive.length,
+    sessionUri:"https://storage.googleapis.com/upload/storage/v1/b/"+bucket+"/o?uploadType=resumable&upload_id=probe"};
+  let received=Buffer.alloc(0), expired=0, metadata=200, mismatch=false;
+  const server=createServer(async(req,res)=>{
+    const range=req.headers["content-range"];
+    if (range && expired) {res.writeHead(expired).end(); return;}
+    if (!range && metadata!==200) {
+      if (metadata===408) return;
+      res.writeHead(metadata).end(); return;
+    }
+    if (range && !range.includes("*")) {
+      const chunks:Buffer[]=[];
+      for await (const data of req) chunks.push(data);
+      const body=Buffer.concat(chunks);
+      if (!received.length) received=body.subarray(0,262144);
+      else {
+        received=Buffer.concat([received,body]);
+        if (received.length<archive.length) {res.destroy(); return;}
+      }
+    }
+    if (received.length===archive.length) {
+      res.end(JSON.stringify({name:key,bucket,generation:"123",size:String(received.length),metadata:{assemblyUploadId:mismatch?"other":"probe"}}));
+    } else res.writeHead(308,received.length?{Range:"bytes=0-"+(received.length-1)}:{}).end();
+  });
+  server.listen(0,"127.0.0.1"); await once(server,"listening");
+  try {
+    const address=server.address();
+    if (!address || typeof address==="string") throw new Error("no test port");
+    const adapter=new GoogleCloudAssemblyStorageAdapter({projectId:"test-project",bucket},{
+      accessToken:async()=>"test-only",
+      request:(_,init)=>fetch("http://127.0.0.1:"+address.port+"/",metadata===408?{...init,signal:AbortSignal.timeout(100)}:init)
+    });
+    const partial=await adapter.putChunk(session,0,archive.subarray(0,chunk));
+    expect(partial.nextOffset).toBe(262144);
+    await expect(adapter.putChunk(session,262144,archive.subarray(262144,262144+chunk))).rejects.toThrow();
+    const resumed=await adapter.getUploadStatus(session);
+    expect(resumed.nextOffset).toBe(262144+chunk);
+    const result=await adapter.putChunk(session,resumed.nextOffset,archive.subarray(resumed.nextOffset));
+    expect(result.object?.byteSize).toBe(archive.length);
+    const hash=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
+    expect(hash(received)).toBe(hash(archive));
+    for (expired of [404,410]) {
+      metadata=200; mismatch=false;
+      expect(await adapter.getUploadStatus(session)).toEqual(result);
+      mismatch=true;
+      await expect(adapter.getUploadStatus(session)).rejects.toThrow("ASSEMBLY_OBJECT_READBACK_MISMATCH");
+      metadata=404;
+      await expect(adapter.getUploadStatus(session)).rejects.toThrow("ASSEMBLY_UPLOAD_SESSION_EXPIRED");
+      metadata=403;
+      await expect(adapter.getUploadStatus(session)).rejects.toThrow("ASSEMBLY_UPLOAD_STATUS_FAILED");
+      metadata=408;
+      await expect(adapter.getUploadStatus(session)).rejects.toMatchObject({name:"TimeoutError"});
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+it("handles resumable PUT responses through real fetch without following redirects", async () => {
+  const bucket = "test-assembly-bucket", key = "assembly/test.zip";
+  const session = { provider: "google_cloud_storage" as const, uploadId: "probe", key, byteSize: 300000,
+    sessionUri: "https://storage.googleapis.com/upload/storage/v1/b/"+bucket+"/o?uploadType=resumable&upload_id=probe" };
+  let redirected = 0, status = 308, headers: Record<string,string> = {};
+  const server = createServer((request, response) => {
+    request.resume();
+    if (request.url !== "/") { redirected++; response.writeHead(400).end(); return; }
+    if (request.headers["content-range"] === "bytes 0-262143/300000") {
+      response.writeHead(308, { Range: "bytes=0-262143" }).end(); return;
+    }
+    response.writeHead(status, headers).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no test port");
+    const adapter = new GoogleCloudAssemblyStorageAdapter({projectId:"test-project",bucket}, {
+      accessToken: async () => "test-only",
+      request: (_, init) => fetch("http://127.0.0.1:"+address.port+"/",init)
+    });
+    expect(await adapter.getUploadStatus(session)).toEqual({nextOffset:0});
+    expect(await adapter.putChunk(session,0,Buffer.alloc(262144))).toEqual({nextOffset:262144});
+    headers = {Range:"bytes=0-499"};
+    expect(await adapter.getUploadStatus(session)).toEqual({nextOffset:500});
+    for (const Range of ["bad", "bytes=1-499", "bytes=0-299999"]) {
+      headers = {Range};
+      await expect(adapter.getUploadStatus(session)).rejects.toThrow("ASSEMBLY_UPLOAD_OFFSET_INVALID");
+    }
+    headers = {Location:"/unexpected"};
+    for (status of [308,307,302]) await expect(adapter.getUploadStatus(session)).rejects.toThrow();
+    expect(redirected).toBe(0);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
 afterEach(async () => { for (const root of temporary.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), "aipdm-dev129-storage-")); temporary.push(root); return { root, adapter: new LocalAssemblyStorageAdapter(root) }; }
 async function all(stream: AsyncIterable<Uint8Array>) { const chunks: Buffer[] = []; for await (const bytes of stream) chunks.push(Buffer.from(bytes)); return Buffer.concat(chunks); }
@@ -57,7 +161,7 @@ function gcsFixture() {
   let received = Buffer.alloc(0), uploadId = "", unknown = false, expired = false, badRange = false;
   const metadata = () => ({ name: key, bucket: config.bucket, generation: "123", size: String(received.length), metadata: { assemblyUploadId: uploadId } });
   const request = vi.fn(async (target: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(target)); expect(url.origin).toBe("https://storage.googleapis.com"); expect(init?.redirect).toBe("error");
+    const url = new URL(String(target)); expect(url.origin).toBe("https://storage.googleapis.com"); expect(init?.redirect).toBe(init?.method === "PUT" && url.searchParams.has("upload_id") ? "manual" : "error");
     const headers = new Headers(init?.headers);
     if (init?.method === "POST") { expect(url.searchParams.get("ifGenerationMatch")).toBe("0"); uploadId = JSON.parse(String(init.body)).metadata.assemblyUploadId; return new Response(null, { status: 200, headers: { Location: `https://storage.googleapis.com/upload/storage/v1/b/${config.bucket}/o?uploadType=resumable&upload_id=synthetic-only` } }); }
     if (init?.method === "PUT") {

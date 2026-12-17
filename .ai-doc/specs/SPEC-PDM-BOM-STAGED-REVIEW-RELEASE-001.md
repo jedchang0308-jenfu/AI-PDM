@@ -101,7 +101,7 @@ BOM 用料列引用料號的固定識別碼（Part ID）。料號由草稿（Dra
 
 ## 5. 開發順序
 
-DEV-129 為父任務，以下 DEV-129-01～08 是本次獨立 BOM 階段的子任務。皆為規格定案、待開發與驗收；既有雙檢視、固定 CAD 引用及母件建議的交付證據仍供原範圍引用。任務狀態統一見[任務索引](../dev_task.md#dev-129-assembly-package-cad-bom-draft)。
+DEV-129 為父任務，以下 DEV-129-01～08 是本次獨立 BOM 階段的子任務。整合現況見 [DEV-135 分層驗收紀錄](DEV-135-pdm-lifecycle-simplification.md#dev-135-04)。既有雙檢視、固定 CAD 引用及母件建議的交付證據仍供原範圍引用。任務狀態統一見[任務索引](../dev_task.md#dev-129-assembly-package-cad-bom-draft)。
 
 | 子任務 | 開發交付與完成條件 | 前置任務 | 驗收對照 |
 | --- | --- | --- | --- |

@@ -13,7 +13,7 @@ import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-stat
 export type PackageSummary = {
   queueNotice?: string | null;
   parserStatus?: CompanyParserWorkStatus | null;
-  packageId:string; fileName:string; byteSize:number; nextOffset:number; status:string; mainEntryKey:string|null;
+  packageId:string; fileName:string; byteSize:number; nextOffset:number; transferBusy?:boolean; canFinalize?:boolean; stalled?:boolean; status:string; mainEntryKey:string|null;
   primaryBindingId:string|null; primaryConflict?:boolean; conflictingPrimaryBindingId?:string|null; diagnostic?:string; downloadAvailable:boolean; active?:boolean;
   selectionVersion:number; deliveryConfigurations:string[]; mainRelativePath?:string;
   mainCandidates?:{entryKey:string;relativePath:string}[]; bomConfigurations?:{name:string;rowCount:number}[];
@@ -53,7 +53,7 @@ type Props={base:string; editHeaders?:()=>Record<string,string>; frozen?:boolean
   view?: "files" | "bom";
   onViewChange?: (view: "files" | "bom") => void;
   showViewSwitch?: boolean;
-  uploadControl?:(context:{activePackageId:string|null;downloadHref:string|null;archiveName?:string;ready:boolean;setBusy:(value:boolean)=>void})=>ReactNode};
+  uploadControl?:(context:{unfinished?:PackageSummary;activePackageId:string|null;downloadHref:string|null;archiveName?:string;ready:boolean;setBusy:(value:boolean)=>void})=>ReactNode};
 
 export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,editable=false,onChange,uploadControl,relationTarget,downloadTarget,renderFileDownload,fileBindingId,view,onViewChange,showViewSwitch=true}:Props) {
   const [collection,setCollection]=useState<Collection>({data:null});
@@ -78,6 +78,9 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     return pkg;
   },[base,frozen]);
   useEffect(()=>{
+    // Mutations refresh on settlement. An in-flight poll could otherwise replace
+    // the upload controls with state from before the mutation.
+    if (busy) return;
     const abort=new AbortController();
     let timer:ReturnType<typeof setTimeout>;
     async function poll() {
@@ -145,7 +148,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
       {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
       {pkg.status==="blocked" && editable && <button type="button" className="secondary-button" disabled={busy}
         onClick={()=>select({retryAnalysis:true})}>重新解析</button>}
-      {pkg.status==="uploading" && editable && !busy && <button type="button" className="ghost-button"
+      {pkg.status==="uploading" && !uploadControl && editable && !busy && <button type="button" className="ghost-button"
         onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE",headers:editHeaders?.()}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
         <select defaultValue="" disabled={busy} onChange={e=>select({mainEntryKey:e.target.value})}><option value="" disabled>選擇主組立</option>
@@ -175,7 +178,9 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     {relation}
   </>;
   return <>
-    {editable && uploadControl?.({activePackageId:collection.data?.active?collection.data.packageId:null,
+    {editable && uploadControl?.({
+      unfinished:collection.data?.status==="uploading"?collection.data:undefined,
+      activePackageId:collection.data?.active?collection.data.packageId:collection.previousActive?.packageId??null,
       downloadHref:downloadable?url(downloadable)+"/download":null,archiveName:downloadable?.fileName,ready:loaded,setBusy})}
     {error && (!relationTarget || relationTarget.hidden) && <p role="alert">{error}</p>}
     {downloadTarget ? createPortal(renderFileDownload ? renderFileDownload(archive) : download, downloadTarget) : download}

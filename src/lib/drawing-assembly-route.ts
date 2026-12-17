@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { principalRequestFailure, principalRequestInput, principalSessionTokenFromRequest } from "@/lib/jenfu-principal-http";
 import { JenfuPrincipalRequestError, withVerifiedJenfuPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { resolveJenfuRoutePolicyFromRequest } from "@/lib/jenfu-route-permission-map";
+import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { dev087RouteError } from "@/lib/pdm-dev087-route";
 import { AssemblyArchiveError } from "@/lib/assembly-archive";
 import { DrawingAssemblyPackageService, ASSEMBLY_PACKAGE_LIMITS, assemblyError } from "@/lib/drawing-assembly-package";
@@ -21,6 +23,17 @@ export async function readAssemblyJson(request:Request):Promise<Record<string,un
   catch(error){if(error instanceof SyntaxError) assemblyError("請提供有效 JSON",422);throw error;}
 }
 /** Route map admission precedes body parsing. Domain methods re-admit each metadata transaction. */
+function uploadDiagnostic(request:Request, result?:unknown) {
+  if (request.method==="GET") return;
+  const route = /\/drawing-revision-works\/([^/]+)\/assembly-packages(?:\/([^/]+)\/(content|finalize|upload))?$/u.exec(new URL(request.url).pathname);
+  if (!route) return;
+  const packet=result as {data?:{packageId?:string;nextOffset?:number}; nextOffset?:number} | undefined;
+  const tag=(value?:string)=>value ? createHash("sha256").update(value).digest("hex").slice(0,16) : undefined;
+  const attempt=request.headers.get("x-pdm-upload-retry");
+  return { work:tag(route[1]), package:tag(route[2]??packet?.data?.packageId), phase:route[3]??"start",
+    retry:attempt && /^[0-3]$/u.test(attempt)?Number(attempt):0, offset:packet?.nextOffset??packet?.data?.nextOffset,
+    revision:process.env.K_REVISION??"local" };
+}
 export async function handleAssemblyPackageRoute(request:Request,path:string,execute:(service:DrawingAssemblyPackageService,token:string)=>Promise<unknown>,status=200) {
   const token=principalSessionTokenFromRequest(request);
   if(!token) return principalRequestFailure(new JenfuPrincipalRequestError("auth_session_invalid"));
@@ -29,11 +42,23 @@ export async function handleAssemblyPackageRoute(request:Request,path:string,exe
     const policy=resolveJenfuRoutePolicyFromRequest(request,permission);
     if(policy?.path!==path || policy.method!==request.method || policy.authorizationMode!=="permission" || policy.scopeResolver!=="workspace") return Response.json({code:"principal_route_policy_unavailable"},{status:503,headers:{"cache-control":"no-store"}});
     const result=await execute(new DrawingAssemblyPackageService(),token);
+    const transfer=uploadDiagnostic(request,result);
+    if (transfer && (transfer.phase!=="content" || transfer.retry))
+      console.info(JSON.stringify({event:"pdm_assembly_transfer",...transfer,status}));
     return result instanceof Response?result:Response.json(result,{status,headers:{"cache-control":"private, no-store"}});
   }catch(error){
     if(error instanceof JenfuPrincipalRequestError) return principalRequestFailure(error);
     if(error instanceof AssemblyArchiveError) return Response.json({error:{code:error.code,message:"組立包安全檢查未通過，請確認 ZIP 內容。"}},{status:/LIMIT/u.test(error.code)?413:422,headers:{"cache-control":"no-store"}});
-    return dev087RouteError(error);
+    const failure=error instanceof Error && error.message === "ASSEMBLY_UPLOAD_SESSION_EXPIRED"
+      ? new CanonicalWorkbenchError("UPLOAD_SESSION_EXPIRED", "上傳已失效，請重新選檔。", 410) : error;
+    const transfer=uploadDiagnostic(request);
+    const response=dev087RouteError(failure, { route:path, stage:request.method });
+    if (transfer) {
+      const detail=(await response.clone().json().catch(()=>null))?.error;
+      console.warn(JSON.stringify({event:"pdm_assembly_transfer",...transfer,status:response.status,
+        code:detail?.code,correlationId:detail?.correlationId}));
+    }
+    return response;
   }
 }
 export async function handleAssemblyFrozenRoute(request:Request,path:string,input:{reviewId:string}|{drawingId:string;revisionId:string},mode:"download"|"bom"|"summary") {

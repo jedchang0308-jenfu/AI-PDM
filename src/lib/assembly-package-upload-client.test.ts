@@ -2,6 +2,37 @@ import { describe,expect,it } from "vitest";
 import { uploadAssemblyPackage } from "./assembly-package-upload-client";
 
 describe("one file selection uploads and finalizes a package",()=>{
+  it("reads back after a lost create reply and retries only with the original key",async()=>{
+    const calls:string[]=[];
+    await uploadAssemblyPackage("/packages",new File(["abc"],"assembly.zip"),null,{
+      idempotencyKey:"selection",
+      fetcher:async(url,init)=>{
+        const method=init?.method ?? "GET";
+        calls.push(method+" "+url);
+        if(url==="/packages" && method==="POST"){
+          expect(new Headers(init?.headers).get("idempotency-key")).toBe("selection");
+          if(calls.length===1) throw new TypeError("reply lost");
+          return Response.json({data:{packageId:"original",nextOffset:3,chunkBytes:3}});
+        }
+        return Response.json({data:{}});
+      }
+    });
+    expect(calls).toEqual(["POST /packages","GET /packages","POST /packages","POST /packages/original/finalize"]);
+  });
+  it("never repeats a business conflict or sends another chunk after cancellation",async()=>{
+    const file=new File(["abcdef"],"assembly.zip");
+    let calls=0;
+    await expect(uploadAssemblyPackage("/packages",file,null,{fetcher:async()=>{
+      calls++; return Response.json({error:{code:"UPLOAD_IN_PROGRESS"}},{status:409});
+    }})).rejects.toMatchObject({code:"UPLOAD_IN_PROGRESS"});
+    expect(calls).toBe(1);
+    calls=0;
+    await expect(uploadAssemblyPackage("/packages",file,null,{stopRequested:()=>calls===2,fetcher:async()=>{
+      calls++;
+      return calls===1 ? Response.json({data:{packageId:"id",nextOffset:0,chunkBytes:3}}) : Response.json({nextOffset:3});
+    }})).rejects.toMatchObject({name:"AbortError"});
+    expect(calls).toBe(2);
+  });
   it("resumes at the confirmed offset after a lost chunk reply and reads back an accepted finalize",async()=>{
     const file=new File(["012345678"],"assembly.zip");
     const editHeaders = { "x-pdm-edit-token": "example-edit-token", "x-pdm-edit-generation": "3" };

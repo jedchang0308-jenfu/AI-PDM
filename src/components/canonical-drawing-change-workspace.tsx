@@ -1005,7 +1005,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
               view={assemblyView} onViewChange={setAssemblyView} showViewSwitch={embedded || snapshotMode}
               uploadControl={context => <DrawingWorkspaceUpload base={assemblyBase} editHeaders={editSession.headers}
                 code={data.identity?.code ?? title} compact={files.length > 0 || Boolean(context.downloadHref)} inputId={uploadInputId} disabled={busy || !context.ready}
-                activePackageId={context.activePackageId} downloadHref={context.downloadHref} archiveName={context.archiveName}
+                activePackageId={context.activePackageId} unfinished={context.unfinished} downloadHref={context.downloadHref} archiveName={context.archiveName}
                 onBegin={beginUnifiedUpload} onComplete={completeUnifiedUpload} onUploadFile={uploadWorkFile}
                 onPendingChange={setUploadPending} onPackageBusy={context.setBusy} />}
               onChange={(blocked,binding)=>void updateAssemblyBinding(blocked,binding)}/></EmbeddedWorkbenchLeave.Provider> : null}
