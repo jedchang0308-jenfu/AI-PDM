@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import { createHash, timingSafeEqual } from 'node:crypto'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
+const appIdentity = app => app === 'projet' ? 'projed' : app
 const loopback = value => /^http:\/\/(localhost|127\.0\.0\.1):[0-9]+$/.test(value)
 function entries(environment) {
   if (environment.NODE_ENV !== 'development' || environment.JENFU_LOCAL_HOST_MODE !== 'integrated' ||
@@ -13,9 +14,9 @@ function entries(environment) {
   if (value.contractVersion !== 'jenfu.local-host-relay.v1' || !Array.isArray(value.bindings)) throw new Error('local_relay_invalid')
   for (const b of value.bindings) {
     if (!loopback(b.sourceOrigin) || !loopback(b.targetOrigin) || b.sourceOrigin === b.targetOrigin ||
-      !['orgmaster', 'platform', 'ai-pdm', 'fms', 'projed', 'grease-trap'].includes(b.sourceApp) ||
-      !['orgmaster', 'platform', 'ai-pdm', 'fms', 'projed', 'grease-trap'].includes(b.targetApp) ||
-      b.sourceApp === b.targetApp || !/^\/api\/internal\/[a-z0-9/-]+$/.test(b.path) ||
+      !['orgmaster', 'platform', 'ai-pdm', 'fms', 'projed', 'projet', 'grease-trap'].includes(b.sourceApp) ||
+      !['orgmaster', 'platform', 'ai-pdm', 'fms', 'projed', 'projet', 'grease-trap'].includes(b.targetApp) ||
+      appIdentity(b.sourceApp) === appIdentity(b.targetApp) || !/^\/api\/internal\/[a-z0-9/-]+$/.test(b.path) ||
       !/^[a-f0-9]{64}$/.test(b.tokenHash)) throw new Error('local_relay_invalid')
   }
   return value.bindings

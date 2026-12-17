@@ -63,7 +63,7 @@ function summaryStatus({ targetSafety, costEvidence, resource }) {
 function nextActions(report) {
   if (report.summary.status === "blocked_unsafe_target") {
     return [
-      "Choose a dedicated AI_PDM_STAGING/disposable/shadow target name that is not ProJED, ProJED_TEST, production, or main",
+      "Choose a dedicated AI_PDM_STAGING/disposable/shadow target name that is not ProJet, ProJet_TEST, ProJED, ProJED_TEST, production, or main",
       "Regenerate this package after target name correction"
     ];
   }

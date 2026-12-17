@@ -133,7 +133,7 @@ function buildAdvisorChecklist(handoff) {
     "## Target Rule",
     "",
     "- Use only a disposable AI_PDM Supabase project or branch approved for this shadow test.",
-    "- Do not use existing `ProJED` or `ProJED_TEST` projects for this gate.",
+    "- Do not use existing `ProJet` or `ProJet_TEST` (legacy `ProJED` or `ProJED_TEST`) projects for this gate.",
     "- Do not paste the Postgres connection string into this file or any committed document.",
     "",
     "## Required Advisor Evidence",
@@ -182,7 +182,7 @@ function buildReadme(handoff) {
     "## Safety Rules",
     "",
     "- Use only a disposable AI_PDM target approved for this test.",
-    "- Do not use existing `ProJED` or `ProJED_TEST` projects.",
+    "- Do not use existing `ProJet` or `ProJet_TEST` (legacy `ProJED` or `ProJED_TEST`) projects.",
     "- Do not run migration SQL until `commands/01-pre-migration-guard.ps1` confirms the public schema is empty.",
     "- Store `PDM_POSTGRES_SHADOW_URL` only in the operator shell/session; never write it into this package, task file, or docs.",
     "- Keep `DEV-IND-007` open until live compare, RLS/advisor evidence, and production readiness all pass.",
@@ -302,7 +302,7 @@ const handoff = {
   taskId: "DEV-IND-007",
   targetPolicy: {
     requiresDisposableTarget: true,
-    forbiddenKnownProjects: ["ProJED", "ProJED_TEST"],
+    forbiddenKnownProjects: ["ProJED", "ProJED_TEST", "ProJet", "ProJet_TEST"],
     connectionStringStorage: "operator shell only; do not write into package/.ai-doc/task"
   },
   sqlSources: {
