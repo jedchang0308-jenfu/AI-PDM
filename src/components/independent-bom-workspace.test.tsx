@@ -68,7 +68,9 @@ it("keeps editing after an acknowledged save instead of treating its own version
   const input = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!; expect(input.value).toBe("2");
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "4"); input.dispatchEvent(new Event("input", { bubbles: true })); });
   const save = [...container.querySelectorAll("button")].find(button => button.textContent === "儲存")!;
+  expect(container.querySelector(".workbench-save-state")?.textContent).toBe("尚未儲存");
   expect(save.disabled).toBe(false); await act(async () => save.click());
+  expect(container.querySelector(".workbench-save-state")?.textContent).toBe("已儲存");
   expect(fetcher.mock.calls.filter(call => call[1]?.method !== "PATCH")).toHaveLength(1);
   expect(container.textContent).not.toContain("同一欄位有修改"); expect(input.value).toBe("4"); expect(save.disabled).toBe(true);
   expect(state.release).not.toHaveBeenCalled(); expect(state.push).not.toHaveBeenCalled();
