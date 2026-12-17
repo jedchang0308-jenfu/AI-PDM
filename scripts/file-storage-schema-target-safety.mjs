@@ -1,7 +1,6 @@
-export const STORAGE_SCHEMA_FORBIDDEN_TARGETS = [
-  { name: "ProJED", ref: "knodlkxqpcqyrtgwpdst" },
-  { name: "ProJED_TEST", ref: "fhisnnufoeulxqrchldf" }
-];
+import { PROJET_PROTECTED_TARGETS, protectedProjectName } from "./projet-protected-targets.mjs";
+
+export const STORAGE_SCHEMA_FORBIDDEN_TARGETS = PROJET_PROTECTED_TARGETS;
 
 const DEFAULT_TARGET_KIND = "postgres_disposable";
 const SAFE_TARGET_MARKERS = ["disposable", "staging", "shadow", "test"];
@@ -25,7 +24,8 @@ function findForbiddenTarget(targetName, databaseUrl) {
   return STORAGE_SCHEMA_FORBIDDEN_TARGETS.find((target) => {
     const forbiddenName = normalizeIdentifier(target.name);
     const forbiddenRef = target.ref.toLowerCase();
-    return normalizedName === forbiddenName ||
+    return protectedProjectName(targetName) === target ||
+      normalizedName === forbiddenName ||
       normalizedName.includes(forbiddenRef) ||
       normalizedUrl.includes(forbiddenRef) ||
       normalizedUrl.includes(`db.${forbiddenRef}.supabase.co`);

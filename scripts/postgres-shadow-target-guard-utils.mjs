@@ -1,10 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readProjectFile } from "./qc-project-file-utils.mjs";
 
-const forbiddenSupabaseTargets = [
-  { name: "ProJED", ref: "knodlkxqpcqyrtgwpdst" },
-  { name: "ProJED_TEST", ref: "fhisnnufoeulxqrchldf" }
-];
+import { PROJET_PROTECTED_TARGETS as forbiddenSupabaseTargets, protectedProjectName } from "./projet-protected-targets.mjs";
 
 export function extractTableNames(sql) {
   return [...sql.matchAll(/^CREATE TABLE IF NOT EXISTS\s+([a-z0-9_]+)/gimu)].map((match) => match[1]);
@@ -79,7 +76,7 @@ export function evaluateSupabaseTargetIdentity(postgresUrl, env = process.env) {
   for (const forbidden of forbiddenSupabaseTargets) {
     const ref = forbidden.ref.toLowerCase();
     const name = forbidden.name.toLowerCase();
-    if (loweredUrl.includes(ref) || loweredTargetName === name) {
+    if (loweredUrl.includes(ref) || loweredTargetName === name || protectedProjectName(loweredTargetName) === forbidden) {
       issues.push({
         type: "forbidden_supabase_project",
         message: `Refusing to use existing non-AI_PDM Supabase project ${forbidden.name}.`,

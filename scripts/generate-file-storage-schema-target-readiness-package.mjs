@@ -50,13 +50,13 @@ function blockedActions(readinessReport) {
   }
   if (readinessReport.summary.status === "blocked_unsafe_expected_target") {
     return [
-      "Choose a target name that is not production-like and not ProJED / ProJED_TEST",
+      "Choose a target name that is not production-like and not ProJet / ProJet_TEST (legacy ProJED / ProJED_TEST)",
       "Use a dedicated AI_PDM staging/disposable/shadow target"
     ];
   }
   if (readinessReport.summary.status === "blocked_no_approved_target") {
     return [
-      "Do not use ProJED or ProJED_TEST for AI_PDM storage schema validation",
+      "Do not use ProJED or ProJED_TEST or their ProJet / ProJet_TEST names for AI_PDM storage schema validation",
       "Create or provide a dedicated AI_PDM_STAGING/disposable/shadow target",
       "Re-export project inventory after the target exists"
     ];
