@@ -13,7 +13,7 @@ export type AssemblyPackageRow = {
   main_entry_key: string | null; configurations_json: string; selection_version: number;
   primary_binding_id: string | null; primary_asset_id: string | null; primary_conflict: number;primary_conflict_binding_id:string|null;
   upload_lease_token: string | null; upload_lease_expires_at: string | Date | null; next_offset: number | string;
-  active_at: string | Date | null; superseded_at: string | Date | null; diagnostic: string | null;
+  updated_at?: string | Date; active_at: string | Date | null; superseded_at: string | Date | null; diagnostic: string | null;
 };
 export type AssemblyAnalysisRow = { id: string; status: string; raw_result_json:string|null; result_json: string | null; result_digest: string | null;
   overrides_json: string; draft_version: number; parser_version: string | null; company_dispatch?: boolean; comparison_json?: string | null };

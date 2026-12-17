@@ -242,6 +242,10 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     const oldProof=await acquireFixtureEdit(workId);
     const oldHeaders=workbenchEditHeaders(oldProof);
     const declaration=JSON.stringify({fileName:"handoff.zip",byteSize:payload.length});
+    const ref=(await service().start("fixture",request(),workId,JSON.parse(declaration),"reference:fixture")).data!;
+    await expect(service().finalize("fixture",request(),workId,ref.packageId)).rejects.toMatchObject({status:403});
+    expect((await service().get("fixture",request(),workId)).data).toMatchObject({canFinalize:false,transferBusy:false});
+    await service().cancel("fixture",request(),workId,ref.packageId);
     const start=await collectionPOST(request("POST",undefined,declaration,{"idempotency-key":"handoff-start"}),workScope);
     expect(start.status).toBe(201);
     const id=(await start.json()).data.packageId;
@@ -264,6 +268,15 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const resumed=await contentPUT(request("PUT",url+"/content",new Uint8Array(payload),range),scope);
       expect(resumed.status).toBe(200);
       expect((await resumed.json()).nextOffset).toBe(payload.length);
+      expect((await service().get("fixture",request(),workId)).data?.canFinalize).toBe(true);
+      await state.client.execute("UPDATE drawing_assembly_packages SET upload_lease_token='other',upload_lease_expires_at=CURRENT_TIMESTAMP+INTERVAL '1 minute' WHERE id=:id",{id});
+      await expect(service().cancel("fixture",request(),workId,id)).rejects.toMatchObject({status:409});
+      expect((await service().get("fixture",request(),workId)).data?.transferBusy).toBe(true);
+      await state.client.execute("UPDATE drawing_assembly_packages SET upload_lease_expires_at=CURRENT_TIMESTAMP-INTERVAL '1 second' WHERE id=:id",{id});
+      await state.client.execute("UPDATE drawing_assembly_packages SET next_offset=0,storage_object_json=NULL,updated_at=CURRENT_TIMESTAMP - INTERVAL '25 hours' WHERE id=:id",{id});
+      expect((await service().get("fixture",request(),workId)).data).toMatchObject({stalled:true,canFinalize:false});
+      await expect(service().cancel("fixture",request(),workId,id)).rejects.toMatchObject({code:"UPLOAD_SOURCE_CHANGED"});
+      expect((await service().get("fixture",request(),workId)).data).toMatchObject({stalled:false,canFinalize:true,nextOffset:payload.length});
       await releaseFixtureEdit(workId,verified,nextProof);
       await state.client.execute("INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING");
       const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal"},
@@ -273,6 +286,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         .rejects.toMatchObject({code:"WORKBENCH_EDIT_LOCK_REQUIRED"});
       await expect(service().content("reviewer",request(),workId,id,`bytes 0-${payload.length-1}/${payload.length}`,payload))
         .rejects.toMatchObject({status:403});
+      expect(await service().cancel("reviewer",request(),workId,id)).toMatchObject({status:"cancelled"});
       expect(await service().cancel("reviewer",request(),workId,id)).toMatchObject({status:"cancelled"});
     } finally { await releaseFixtureEdit(workId,verified,nextProof); }
   });

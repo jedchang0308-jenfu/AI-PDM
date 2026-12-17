@@ -126,7 +126,7 @@ export class GoogleCloudAssemblyStorageAdapter implements AssemblyStorageService
   constructor(private readonly config: { projectId: string; bucket: string }, private readonly transport: GcsTransport = workloadTransport) {
     if (!/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/u.test(config.projectId) || !/^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/u.test(config.bucket)) throw new Error("GCS_TARGET_INVALID");
   }
-  private request = async (url: string, init: RequestInit = {}) => this.transport.request(url, { ...init, redirect: "error", headers: { ...init.headers, Authorization: `Bearer ${await this.transport.accessToken()}` }, signal: init.signal ?? AbortSignal.timeout(60000) });
+  private request = async (url: string, init: RequestInit = {}) => this.transport.request(url, { redirect: "error", ...init, headers: { ...init.headers, Authorization: `Bearer ${await this.transport.accessToken()}` }, signal: init.signal ?? AbortSignal.timeout(60000) });
   private sessionUri(session: AssemblyUploadSession) {
     declaration(session);
     if (session.provider !== "google_cloud_storage" || !session.sessionUri) throw new Error("ASSEMBLY_SESSION_INVALID");
@@ -150,6 +150,7 @@ export class GoogleCloudAssemblyStorageAdapter implements AssemblyStorageService
   private async status(response: Response, session: AssemblyUploadSession): Promise<AssemblyUploadStatus> {
     if (response.status === 200 || response.status === 201) return { nextOffset: session.byteSize, object: this.object(await response.json() as GcsObject, session) };
     if (response.status === 308) {
+      if (response.headers.has("location")) throw new Error("ASSEMBLY_UNEXPECTED_REDIRECT");
       const received = response.headers.get("range");
       if (received !== null && !/^bytes=0-\d+$/u.test(received)) throw new Error("ASSEMBLY_UPLOAD_OFFSET_INVALID");
       const nextOffset = received === null ? 0 : Number(received.slice(8)) + 1;
@@ -159,17 +160,18 @@ export class GoogleCloudAssemblyStorageAdapter implements AssemblyStorageService
     // Expired completed sessions are recoverable only by immutable object readback.
     if (response.status === 404 || response.status === 410) {
       const readback = await this.request(this.objectUrl(session.key));
+      if (readback.status === 404) throw new Error("ASSEMBLY_UPLOAD_SESSION_EXPIRED");
       if (readback.ok) return { nextOffset: session.byteSize, object: this.object(await readback.json() as GcsObject, session) };
     }
     throw new Error(`ASSEMBLY_UPLOAD_STATUS_FAILED:${response.status}`);
   }
   async getUploadStatus(session: AssemblyUploadSession) {
-    return this.status(await this.request(this.sessionUri(session), { method: "PUT", headers: { "Content-Length": "0", "Content-Range": `bytes */${session.byteSize}` } }), session);
+    return this.status(await this.request(this.sessionUri(session), { method: "PUT", redirect: "manual", headers: { "Content-Length": "0", "Content-Range": `bytes */${session.byteSize}` } }), session);
   }
   async putChunk(session: AssemblyUploadSession, offset: number, bytes: Buffer) {
     chunk(session, offset, bytes);
     const before = await this.getUploadStatus(session); if (before.nextOffset !== offset || before.object) return before;
-    const response = await this.request(this.sessionUri(session), { method: "PUT", headers: { "Content-Type": "application/zip", "Content-Length": String(bytes.length), "Content-Range": `bytes ${offset}-${offset + bytes.length - 1}/${session.byteSize}` }, body: new Uint8Array(bytes) });
+    const response = await this.request(this.sessionUri(session), { method: "PUT", redirect: "manual", headers: { "Content-Type": "application/zip", "Content-Length": String(bytes.length), "Content-Range": `bytes ${offset}-${offset + bytes.length - 1}/${session.byteSize}` }, body: new Uint8Array(bytes) });
     return this.status(response, session);
   }
   async openObject(object: AssemblyStoredObject): Promise<AssemblyArchiveSource> {

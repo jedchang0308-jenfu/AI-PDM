@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreparedDrawingUpload } from "@/lib/drawing-upload-archive";
 const mocked = vi.hoisted(() => ({ prepare: vi.fn(), upload: vi.fn(), fetch: vi.fn() }));
 vi.mock("@/lib/drawing-upload-archive", () => ({ prepareDrawingUpload: mocked.prepare }));
-vi.mock("@/lib/assembly-package-upload-client", () => ({ uploadAssemblyPackage: mocked.upload }));
+vi.mock("@/lib/assembly-package-upload-client", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/assembly-package-upload-client")>(), uploadAssemblyPackage: mocked.upload }));
 vi.mock("@/lib/pdm-permission-client", () => ({ pdmPermissionFetch: mocked.fetch }));
 import { DrawingWorkspaceUpload } from "./drawing-workspace-upload";
 let host: HTMLDivElement, root: Root, plan: PreparedDrawingUpload;
@@ -19,8 +19,8 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-async function render(downloadHref: string | null = null) {
-  await act(async () => root.render(<DrawingWorkspaceUpload base="/packages" code="A0054-M01" compact={false} activePackageId="active-original"
+async function render(downloadHref: string | null = null, unfinished?: React.ComponentProps<typeof DrawingWorkspaceUpload>["unfinished"]) {
+  await act(async () => root.render(<DrawingWorkspaceUpload base="/packages" code="A0054-M01" compact={false} activePackageId="active-original" unfinished={unfinished}
     downloadHref={downloadHref} onBegin={begin} onComplete={complete} onUploadFile={uploadFile} onPendingChange={pending} onPackageBusy={packageBusy} />));
 }
 async function choose(label = "加入本版檔案", files = [new File(["input"], "A0054.zip")]) {
@@ -30,6 +30,23 @@ async function choose(label = "加入本版檔案", files = [new File(["input"],
 }
 function button(text: string) { return [...host.querySelectorAll("button")].find(node => node.textContent === text)!; }
 describe("unified drawing upload", () => {
+  const unfinished={packageId:"old",fileName:"A0054.zip",nextOffset:3,byteSize:7};
+  it("reselects identical names only after explicit discard and readback, keeping the active source",async()=>{
+    vi.stubGlobal("confirm",vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+    await render(null,unfinished); await choose();
+    expect(mocked.fetch).not.toHaveBeenCalled(); expect(mocked.upload).not.toHaveBeenCalled();
+    mocked.fetch.mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({data:{status:"cancelled"}}));
+    await choose();
+    expect(mocked.fetch.mock.calls.map(call=>call[0])).toEqual(["/packages/old/upload","/packages/old"]);
+    expect(mocked.upload).toHaveBeenCalledWith("/packages",plan.archive,"active-original",expect.anything());
+  });
+  it("offers receipt confirmation without uploading bytes again",async()=>{
+    await render(null,{...unfinished,nextOffset:7,canFinalize:true});
+    mocked.fetch.mockResolvedValueOnce(Response.json({data:{status:"queued"}}));
+    await act(async()=>button("確認收件").click());
+    expect(mocked.fetch).toHaveBeenCalledWith("/packages/old/finalize",expect.objectContaining({method:"POST"}));
+    expect(mocked.upload).not.toHaveBeenCalled(); expect(complete).toHaveBeenCalledOnce();
+  });
   it("has one entry, supports a directory chooser, and uploads immediately after selection", async () => {
     await render(); expect(host.textContent).not.toContain("上傳組立包"); expect(host.textContent).not.toContain("上傳所選檔案");
     expect(host.querySelector('input[webkitdirectory]')).not.toBeNull(); expect(host.querySelector<HTMLInputElement>('input[aria-label="加入本版檔案"]')!.multiple).toBe(true);
@@ -53,13 +70,13 @@ describe("unified drawing upload", () => {
     uploadFile.mockImplementation(async (file: File) => { if (file.name === "two.pdf") throw new Error("connection failed"); });
     await render(); await choose(); expect(mocked.upload).toHaveBeenCalledOnce(); expect(uploadFile).toHaveBeenCalledTimes(2);
     uploadFile.mockResolvedValue(undefined);
-    await act(async () => button("重試未完成項目").click());
+    await act(async () => button("重試").click());
     expect(mocked.upload).toHaveBeenCalledOnce(); expect(uploadFile).toHaveBeenCalledTimes(3); expect(uploadFile.mock.calls[2][0].name).toBe("two.pdf");
     expect(pending).toHaveBeenLastCalledWith(false);
   });
   it("keeps archive identity and bytes stable for a transfer retry", async () => {
     mocked.upload.mockRejectedValueOnce(new Error("transfer interrupted"));
-    await render(); await choose(); await act(async () => button("重試未完成項目").click());
+    await render(); await choose(); await act(async () => button("重試").click());
     expect(mocked.upload).toHaveBeenCalledTimes(2);
     expect(mocked.upload.mock.calls[0][1]).toBe(mocked.upload.mock.calls[1][1]);
     expect(mocked.upload.mock.calls[0][3].idempotencyKey).toBe(mocked.upload.mock.calls[1][3].idempotencyKey);

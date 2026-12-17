@@ -112,6 +112,7 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
           AND last_seen_at>CURRENT_TIMESTAMP-INTERVAL '30 seconds') AS online`,
       { companyId: pkg.company_id, principalId: pkg.initiator_principal_id }) : null;
   return { packageId: pkg.id, fileName: pkg.file_name, byteSize: Number(pkg.byte_size), nextOffset: Number(pkg.next_offset),
+    transferBusy: pkg.status === "uploading" && Boolean(pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now()),
     queueNotice: personalWorker && !personalWorker.online ? "解析機尚未連線到此環境，工作仍在排隊。請到 Windows 解析服務確認連線。" : null,
     parserStatus: pkg.status === "accepted" && !pkg.superseded_at && analysis?.company_dispatch && ["queued", "running"].includes(analysis.status)
       ? await readCompanyParserWorkStatus(client, { companyId: pkg.company_id, reference: analysis.id, capability: "solidworks_document_manager" }) : null,
@@ -202,7 +203,10 @@ export class DrawingAssemblyPackageService {
       const pkg = id ? await this.owned(tx, work, id) : await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND (status='uploading' OR (active_at IS NOT NULL AND superseded_at IS NULL)) ORDER BY CASE WHEN status='uploading' THEN 0 ELSE 1 END,created_at DESC LIMIT 1`, { companyId: work.company_id, workId });
       const previous = !id && pkg?.status === "uploading" ? await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, {companyId:work.company_id,workId}) : null;
       const canReadParts=!(pkg||previous) || !await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
-      return { data: pkg ? {...await assemblyPackageSummary(tx,pkg,canReadParts),editable:work.handling==="owner" && Boolean(pkg.active_at && !pkg.superseded_at)} : null,
+      return { data: pkg ? {...await assemblyPackageSummary(tx,pkg,canReadParts),
+        canFinalize: pkg.status==="uploading" && work.handling==="owner" && pkg.initiator_principal_id===verified.session.principalId && !pkg.idempotency_key.startsWith("reference:") && Number(pkg.next_offset)===Number(pkg.byte_size),
+        stalled: pkg.status==="uploading" && Date.now()-Date.parse(String(pkg.updated_at))>=86_400_000,
+        editable:work.handling==="owner" && Boolean(pkg.active_at && !pkg.superseded_at)} : null,
         previousActive: previous ? await assemblyPackageSummary(tx,previous,canReadParts) : null, limits: ASSEMBLY_PACKAGE_LIMITS };
     });
   }
@@ -280,10 +284,13 @@ export class DrawingAssemblyPackageService {
       if (accepted.status !== "accepted" || !imports?.some(value => value.sourcePackageId === id && value.rowKey === plan.target.rowKey && value.assetId === plan.source.assetId && value.contentHash === plan.source.contentHash)) assemblyError("補入操作未完成，請重新讀取");
       return this.get(token, request, workId, next.packageId);
     }
-    let offset = next.nextOffset;
+    let offset = next.nextOffset, stalled = 0;
     while (offset < composed.length) {
       const end = Math.min(composed.length, offset + ASSEMBLY_PACKAGE_LIMITS.chunkBytes);
       const status = await this.content(token, request, workId, next.packageId, `bytes ${offset}-${end - 1}/${composed.length}`, composed.subarray(offset, end));
+      stalled = status.nextOffset === offset ? stalled + 1 : 0;
+      if (stalled > 3 || status.nextOffset < offset || status.nextOffset > end)
+        throw new CanonicalWorkbenchError("UPLOAD_INTERRUPTED", "補入傳輸中斷，請重新核對。", 409);
       offset = status.nextOffset;
     }
     return this.finalize(token, request, workId, next.packageId, plan);
@@ -300,11 +307,16 @@ export class DrawingAssemblyPackageService {
     const requestHash = digest({ fileName, byteSize: size, activePackageId: input.activePackageId ?? null });
     const pkg = await this.scope(token, request, workId, true, async (tx, verified, work) => {
       const same = await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND initiator_principal_id=:principalId AND idempotency_key=:key`, { companyId: work.company_id, workId, principalId: verified.session.principalId, key });
-      if (same) { if (same.request_hash !== requestHash) assemblyError("同一上傳識別的宣告不同"); return same; }
+      if (same) {
+        if (same.request_hash !== requestHash) assemblyError("同一上傳識別的宣告不同");
+        if (same.status === "cancelled" || same.status === "rejected" || same.superseded_at)
+          throw new CanonicalWorkbenchError("UPLOAD_SOURCE_CHANGED", "舊上傳已結束，請重新選檔。", 409);
+        return same;
+      }
       const active = await tx.queryOne<{id:string}>(`SELECT id FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, { companyId: work.company_id, workId });
-      if ((active?.id ?? null) !== (input.activePackageId ?? null)) assemblyError("組立包來源已更新，請重新讀取");
+      if ((active?.id ?? null) !== (input.activePackageId ?? null)) throw new CanonicalWorkbenchError("UPLOAD_SOURCE_CHANGED", "組立包來源已更新，請重新核對。", 409);
       const pending = await tx.queryOne(`SELECT id FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND status='uploading'`, { companyId: work.company_id, workId });
-      if (pending) assemblyError("已有組立包正在上傳，請續傳或取消");
+      if (pending) throw new CanonicalWorkbenchError("UPLOAD_IN_PROGRESS", "上次上傳未完成，請重新選檔或取消上傳。", 409);
       const id = crypto.randomUUID();
       await tx.execute(`INSERT INTO drawing_assembly_packages(id,company_id,work_id,active_work_id,revision_id,active_revision_id,initiator_principal_id,initiator_authority_json,created_by,idempotency_key,request_hash,file_name,byte_size,status) VALUES(:id,:companyId,:workId,:workId,:revisionId,:revisionId,:principalId,:authority,:userId,:key,:hash,:name,:size,'uploading')`,
         { id, companyId: work.company_id, workId, revisionId: work.revision_id, principalId: verified.session.principalId, authority: JSON.stringify(principalJobInitiatorFromVerifiedRequest(verified)), userId: verified.profile.pdmUserId, key, hash: requestHash, name: fileName, size });
@@ -317,21 +329,26 @@ export class DrawingAssemblyPackageService {
     if (pkg.storage_session_json) return assemblyJson<AssemblyUploadSession>(pkg.storage_session_json, null!);
     const ownedLease = lease ?? (await this.reserve(token,request,workId,pkg.id)).lease;
     if (!ownedLease) assemblyError("此上傳已結束");
-    const session = await createAssemblyStorageService().startUpload({ key: buildStorageKey(["drawing-assembly-packages", pkg.company_id, pkg.work_id, pkg.id, "source.zip"]), byteSize: Number(pkg.byte_size) });
-    return this.scope(token, request, workId, true, async (tx, _verified, work) => {
-      const current = await this.owned(tx, work, pkg.id);
-      if (current.status !== "uploading" || current.upload_lease_token !== ownedLease) assemblyError("上傳已結束或租約變更");
-      if (current.storage_session_json) return assemblyJson<AssemblyUploadSession>(current.storage_session_json, null!);
-      await tx.execute(`UPDATE drawing_assembly_packages SET storage_session_json=:session,upload_lease_token=:lease,upload_lease_expires_at=:expires,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id: pkg.id, session: JSON.stringify(session), lease:lease ?? null, expires:lease ? new Date(Date.now()+240_000).toISOString() : null });
-      return session;
-    });
+    try {
+      const session = await createAssemblyStorageService().startUpload({ key: buildStorageKey(["drawing-assembly-packages", pkg.company_id, pkg.work_id, pkg.id, "source.zip"]), byteSize: Number(pkg.byte_size) });
+      return await this.scope(token, request, workId, true, async (tx, _verified, work) => {
+        const current = await this.owned(tx, work, pkg.id);
+        if (current.status !== "uploading" || current.upload_lease_token !== ownedLease || Date.parse(String(current.upload_lease_expires_at)) <= Date.now()) assemblyError("上傳已結束或租約變更");
+        if (current.storage_session_json) return assemblyJson<AssemblyUploadSession>(current.storage_session_json, null!);
+        await tx.execute(`UPDATE drawing_assembly_packages SET storage_session_json=:session,upload_lease_token=:lease,upload_lease_expires_at=:expires,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id: pkg.id, session: JSON.stringify(session), lease:lease ?? null, expires:lease ? new Date(Date.now()+240_000).toISOString() : null });
+        return session;
+      });
+    } catch (error) {
+      if (!lease) await this.releaseLease(pkg.id, ownedLease);
+      throw error;
+    }
   }
   private async reserve(token: string, request: Request, workId: string, id: string) {
     return this.scope(token, request, workId, true, async (tx, verified, work) => {
       const pkg = await this.owned(tx, work, id);
       if (pkg.initiator_principal_id !== verified.session.principalId) assemblyError("只有發起者可續傳", 403);
       if (pkg.status !== "uploading") return { pkg, lease: null };
-      if (pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now()) assemblyError("上傳分段處理中，請稍候讀回進度");
+      if (pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now()) throw new CanonicalWorkbenchError("UPLOAD_INTERRUPTED", "正在確認上一段上傳，請稍候。", 409);
       const lease = crypto.randomUUID();
       await tx.execute(`UPDATE drawing_assembly_packages SET upload_lease_token=:lease,upload_lease_expires_at=:expires WHERE id=:id`, { id, lease, expires: new Date(Date.now() + 240_000).toISOString() });
       return { pkg, lease };
@@ -341,16 +358,19 @@ export class DrawingAssemblyPackageService {
     const match = /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(range ?? "");
     if (!match || match.slice(1).some(value=>!Number.isSafeInteger(Number(value))) || bytes.length < 1 || bytes.length > ASSEMBLY_PACKAGE_LIMITS.chunkBytes || Number(match[2]) - Number(match[1]) + 1 !== bytes.length || Number(match[2])>=Number(match[3]) || (Number(match[2])+1<Number(match[3]) && bytes.length!==ASSEMBLY_PACKAGE_LIMITS.chunkBytes)) assemblyError("分段範圍無效", 422);
     const { pkg, lease } = await this.reserve(token, request, workId, id);
-    if (!lease || Number(match[3]) !== Number(pkg.byte_size)) assemblyError("上傳來源或大小已改變");
-    const storage = createAssemblyStorageService();
-    const session = await this.ensureSession(token, request, workId, pkg, lease);
+    if (!lease) assemblyError("上傳已結束");
     try {
+      if (Number(match[3]) !== Number(pkg.byte_size)) assemblyError("上傳來源或大小已改變");
+      const storage = createAssemblyStorageService();
+      const session = await this.ensureSession(token, request, workId, pkg, lease);
       let status = await storage.getUploadStatus(session);
       if (status.nextOffset === Number(match[1])) status = await storage.putChunk(session, Number(match[1]), bytes);
+      if (status.nextOffset < Number(pkg.next_offset) || status.nextOffset > Math.max(Number(pkg.next_offset), Number(match[2])+1))
+        throw new CanonicalWorkbenchError("UPLOAD_SOURCE_CHANGED", "傳輸位置不一致，請重新核對。", 409);
       await this.scope(token, request, workId, true, async (tx, _verified, work) => {
         const current = await this.owned(tx, work, id);
         if (current.upload_lease_token !== lease || Date.parse(String(current.upload_lease_expires_at))<=Date.now() || current.status !== "uploading") assemblyError("上傳租約已變更");
-        await tx.execute(`UPDATE drawing_assembly_packages SET next_offset=:offset,storage_object_json=:object,upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id, offset: status.nextOffset, object: status.object ? JSON.stringify(status.object) : null });
+        await tx.execute(`UPDATE drawing_assembly_packages SET next_offset=:offset,storage_object_json=:object,upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CASE WHEN next_offset < :offset THEN CURRENT_TIMESTAMP ELSE updated_at END WHERE id=:id`, { id, offset: status.nextOffset, object: status.object ? JSON.stringify(status.object) : null });
       });
       return { packageId: id, nextOffset: status.nextOffset, ...ASSEMBLY_PACKAGE_LIMITS };
     } catch (error) { await this.releaseLease(id, lease); throw error; }
@@ -365,6 +385,7 @@ export class DrawingAssemblyPackageService {
     try {
       const session = await this.ensureSession(token, request, workId, pkg, lease);
       const storage = createAssemblyStorageService();
+      if (!reference && pkg.idempotency_key.startsWith("reference:")) assemblyError("請從原參照重新核對來源。",403);
       const status = await storage.getUploadStatus(session);
       if (!status.object || status.nextOffset !== Number(pkg.byte_size)) assemblyError("組立包尚未傳完");
       const manifest: ReferenceManifest = await validateAssemblyArchive(await storage.openObject(status.object));
@@ -374,6 +395,8 @@ export class DrawingAssemblyPackageService {
         const previousPackage = await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages
           WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`,
           { companyId: work.company_id, workId });
+        if (current.request_hash !== digest({fileName:current.file_name,byteSize:Number(current.byte_size),activePackageId:previousPackage?.id ?? null}))
+          throw new CanonicalWorkbenchError("UPLOAD_SOURCE_CHANGED","組立包來源已更新，請重新核對。",409);
         const previousAnalysis = previousPackage ? await readAssemblyAnalysis(tx, previousPackage) : null;
         if (reference) {
           if (previousPackage?.id !== reference.pkg.id || Number(previousPackage.selection_version) !== Number(reference.pkg.selection_version) ||
@@ -402,13 +425,41 @@ export class DrawingAssemblyPackageService {
     }
   }
   async cancel(token: string, request: Request, workId: string, id: string) {
-    return this.scope(token, request, workId, true, async (tx, _verified, work) => {
+    const lease = crypto.randomUUID();
+    const observed = await this.scope(token, request, workId, true, async (tx, _verified, work) => {
       const pkg = await this.owned(tx, work, id);
       // The current drawing editor can abandon an idle upload. Only its initiator may append bytes.
+      if (pkg.status === "cancelled") return null;
       if (pkg.status !== "uploading" || (pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now())) assemblyError("此上傳目前不能取消");
-      await tx.execute(`UPDATE drawing_assembly_packages SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id });
-      return { packageId: id, status: "cancelled" };
+      await tx.execute(`UPDATE drawing_assembly_packages SET upload_lease_token=:lease,upload_lease_expires_at=:expires WHERE id=:id`, {id,lease,expires:new Date(Date.now()+240_000).toISOString()});
+      return pkg;
     });
+    if (!observed) return {packageId:id,status:"cancelled"};
+    try {
+      const session = assemblyJson<AssemblyUploadSession | null>(observed.storage_session_json,null);
+      if (observed.storage_session_json && !session) assemblyError("無法確認上傳狀態。");
+      const status = session ? await createAssemblyStorageService().getUploadStatus(session).catch(error => {
+        if (error instanceof Error && error.message==="ASSEMBLY_UPLOAD_SESSION_EXPIRED") return null;
+        throw error;
+      }) : null;
+      const advanced = await this.scope(token,request,workId,true,async (tx,_verified,work)=>{
+        const current = await this.owned(tx,work,id);
+        if (current.status!=="uploading" || current.upload_lease_token!==lease || Date.parse(String(current.upload_lease_expires_at))<=Date.now()) assemblyError("上傳租約已變更");
+        if (status && status.nextOffset!==Number(current.next_offset)) {
+          if (status.nextOffset<Number(current.next_offset) || status.nextOffset>Number(current.byte_size)) assemblyError("上傳位置不一致，請重新核對。");
+          await tx.execute(`UPDATE drawing_assembly_packages SET next_offset=:offset,storage_object_json=:object,upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,
+            {id,offset:status.nextOffset,object:status.object ? JSON.stringify(status.object) : null});
+          return true;
+        }
+        await tx.execute(`UPDATE drawing_assembly_packages SET status='cancelled',upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id });
+        return false;
+      });
+      if (advanced) throw new CanonicalWorkbenchError("UPLOAD_SOURCE_CHANGED","上傳進度已更新，請重新核對後再操作。",409);
+      return {packageId:id,status:"cancelled"};
+    } catch (error) {
+      await this.releaseLease(id,lease);
+      throw error;
+    }
   }
   async download(token: string, request: Request, workId: string, id: string) {
     const pkg = await this.scope(token, request, workId, false, (tx, _verified, work) => this.owned(tx, work, id), true);

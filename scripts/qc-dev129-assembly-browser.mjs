@@ -83,6 +83,12 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
         const init={method,headers:{...req.headers,"x-fixture-principal":"fixture"}};
         if(method!=="GET" && method!=="HEAD") {init.body=Readable.toWeb(req);init.duplex="half";}
         const response=await dispatch(new Request(url,init));
+        // The panel aborts the previous metadata poll when its source changes.
+        // Do not pipe into a socket already closed by that GET's caller.
+        if (method==="GET" && url.pathname===base && res.destroyed) {
+          await response.body?.cancel();
+          return;
+        }
         res.writeHead(response.status,Object.fromEntries(response.headers));
         if(response.body) await pipeline(Readable.fromWeb(response.body),res); else res.end();
       } catch(error) {
