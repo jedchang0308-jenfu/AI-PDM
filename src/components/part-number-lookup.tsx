@@ -5,7 +5,7 @@ import styles from "./assembly-bom-workspace.module.css";
 export type PartLookupResult = { entityId: string; displayCode: string; displayName: string };
 type Part = PartLookupResult;
 
-export function PartLookup({onChoose,missing=false}:{onChoose:(part:Part)=>void;missing?:boolean}) {
+export function PartLookup({onChoose,missing=false,missingLabel="尚未指定料號"}:{onChoose:(part:Part)=>void;missing?:boolean;missingLabel?:string}) {
   const noticeId=useId();
   const [query,setQuery]=useState("");
   const [matches,setMatches]=useState<Part[]>([]);
@@ -28,7 +28,7 @@ export function PartLookup({onChoose,missing=false}:{onChoose:(part:Part)=>void;
     },200);
     return ()=>{clearTimeout(timer);abort.abort();};
   },[query, refresh]);
-  return <><label><span className={styles.fieldHeading}>查找料號{missing && <small id={noticeId} className={styles.missingValue}>尚未指定料號</small>}</span>
+  return <><label><span className={styles.fieldHeading}>查找料號{missing && <small id={noticeId} className={styles.missingValue}>{missingLabel}</small>}</span>
     <input data-bom-field="partId" aria-label="查找料號" aria-describedby={missing?noticeId:undefined} value={query} onChange={e=>{setQuery(e.target.value);setMatches([]);setError("");}}/></label>
     {matches.map(part=><button type="button" key={part.entityId} onClick={()=>onChoose(part)}>{part.displayCode} {part.displayName}</button>)}
     {error && <p role="alert">{error}</p>}</>;

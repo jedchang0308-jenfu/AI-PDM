@@ -31,6 +31,8 @@ export function requestPlatformLogout() {
 }
 
 export function watchSignedOut(path: string) {
+  const portal = pairedPortal()
+  if (!portal) return () => {}
   let pending = false
   const controller = new AbortController()
   const verify = async () => {
@@ -38,7 +40,7 @@ export function watchSignedOut(path: string) {
     pending = true
     try {
       const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal })
-      if (result.status === 401 && !controller.signal.aborted) window.location.replace('https://jenfu-platform-prod-9536592944.asia-east1.run.app/login')
+      if (result.status === 401 && !controller.signal.aborted) window.location.replace(portal + '/login')
     } catch { /* A network error does not prove logout. */ }
     finally { pending = false }
   }
@@ -55,4 +57,4 @@ export function watchSignedOut(path: string) {
   }
 }
 
-export function isLinkedPortal() { return pairedPortal()?.startsWith('https://') === true }
+export function isLinkedPortal() { return pairedPortal() !== null }

@@ -45,6 +45,14 @@ async function edit(value: string) {
 }
 const writes = () => fetcher.mock.calls.filter(([, init]) => init?.method === "PATCH" || init?.method === "POST");
 
+it("uses the same item type labels and human-readable flags in read-only columns", async () => {
+  await render();
+  const values = [...container.querySelectorAll(".part-number-matrix-readonly-value")].map(item => item.textContent);
+  expect(values).toContain("依圖製作件");
+  expect(values).toContain("否");
+  expect(values).not.toContain("manufactured");
+});
+
 it("passes only editable text and persisted values to recovery and retains the 800ms If-Match autosave", async () => {
   await render();
   expect(Object.keys(recovery.current.fields)).toEqual(["partName", "customSpecification", "materialLabel", "colorLabel", "surfaceTreatment", "variantNote"].map(field => key(field)));

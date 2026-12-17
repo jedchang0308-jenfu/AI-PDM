@@ -40,6 +40,7 @@ export function IndependentBomCadPanel({ bomId, workId, payload, editable, busy,
     finally { if (!signal?.aborted) setLoading(false); }
     return null;
   }, [endpoint]);
+  const [sourceOpen, setSourceOpen] = useState(false);
   const hasSource = Boolean(payload.source);
   useEffect(() => {
     if (!hasSource) return;
@@ -90,6 +91,7 @@ export function IndependentBomCadPanel({ bomId, workId, payload, editable, busy,
       {payload.source ? <>
         <small>來源 {payload.source.revisionLabel} · 模型組態：{payload.source.configuration}</small>
         <button className="ghost-button" aria-label="重新檢查 CAD 用料" disabled={loading || busy} onClick={() => void refresh()}><RefreshCw size={13} /></button>
+        <button type="button" className="ghost-button" aria-expanded={sourceOpen} onClick={()=>setSourceOpen(value=>!value)}>查看來源</button>
         {differences.length > 0 && <button className="ghost-button" onClick={() => setOpen(value => !value)}>查看用料差異</button>}
       </> : editable && <button className="ghost-button" disabled={busy} onClick={() => { setPicker(value => !value); if (!page) void search(); }}>從 CAD 帶入用料</button>}
     </div>
@@ -103,6 +105,13 @@ export function IndependentBomCadPanel({ bomId, workId, payload, editable, busy,
       {page && page.sources.length === 0 && <p>沒有符合條件的 CAD 來源。</p>}
       {page?.nextCursor && <button className="ghost-button" disabled={loading} onClick={() => void search(page.nextCursor!)}>下一頁</button>}
     </div>}
+    {sourceOpen && payload.source && <aside className={styles.sourcePanel} aria-label="CAD 來源">
+      <button type="button" className="ghost-button" onClick={()=>setSourceOpen(false)}>關閉來源</button>
+      <h3>{payload.source.revisionLabel} · {payload.source.configuration}</h3>
+      {payload.source.candidates.map(item=><div className={styles.cadRow} key={item.key}>
+        <strong>{item.number || "待指定料號"}</strong> {item.name} · {item.quantity ?? "待確認"} {item.unit}
+      </div>)}
+    </aside>}
     {open && preview && <div className={styles.cadChanges}>
       {hasSource ? <>
         <p>選擇要處理的項目；未選的差異會保留待確認。</p>

@@ -309,7 +309,7 @@ describe("Drawing owner actions", () => {
   });
   it("saves in place, preserves preview and scroll, and submits with the saved row version", async () => {
     await render();
-    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["儲存", "刪除", "送審"]);
+    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["刪除", "儲存", "送審"]);
     expect(button("儲存").disabled).toBe(true);
     const panel = container.querySelector(".dev079-workspace-detail > .dev079-unified-task-content")!; panel.scrollTop = 240;
     const previewNode = container.querySelector('[data-testid="preview"]');

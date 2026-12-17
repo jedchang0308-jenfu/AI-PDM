@@ -1055,7 +1055,17 @@
 .canonical-drawer-more-actions summary { list-style: none; cursor: pointer; }
 .canonical-drawer-more-actions summary::-webkit-details-marker { display: none; }
 .canonical-drawer-more-actions > div { position: absolute; right: 0; bottom: calc(100% + 8px); display: grid; gap: 6px; min-width: max-content; padding: 8px; border: 1px solid var(--border-subtle, #e4e7ec); border-radius: 8px; background: #fff; box-shadow: 0 8px 24px rgb(16 24 40 / 12%); }
-.part-matrix-save-state { margin-right: auto; color: var(--text-muted, #667085); font-size: 13px; }
+.bom-list.canonical-table-wrap { margin-block: 8px; overflow: auto; }
+.bom-list summary { color: var(--accent); cursor: pointer; }
+.bom-list p { margin: 4px 0; }
+.bom-list td { overflow-wrap: anywhere; }
+.bom-list tbody tr[aria-selected=true] { background: #e7f5f2; }
+:is(.part-number-workspace, .bom-workspace) > .pdm-edit-page-action-dock,
+.dev079-workspace-footer > .dev079-workspace-footer-actions {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 8px; padding-block: 7px; font-size: 14px;
+}
+.workbench-save-state { margin-right: auto; color: var(--text-muted, #667085); font-size: 13px; }
 @media (max-width: 640px) { .pdm-edit-page-header { flex-wrap: wrap; } .pdm-edit-page-identity { width: 100%; margin-left: 40px; } .pdm-master-field-grid { grid-template-columns: 1fr; } .pdm-edit-page-action-dock { flex-wrap: wrap; } }
 @media (max-width: 720px) {
   .part-attachment-list li { align-items: flex-start; flex-direction: column; }

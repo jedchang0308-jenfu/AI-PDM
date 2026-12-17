@@ -25,7 +25,9 @@
 .cad { font-size: 13px; }
 .cadHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cadHeading small, .cadRow small, .cadPicker small { color: #64748b; }
-.cadPicker, .cadChanges { margin-top: 8px; max-height: 45dvh; overflow: auto; }
+.sourcePanel { padding: 8px; background: var(--surface, #f8fafc); border-radius: 6px; overflow-wrap: anywhere; }
+.sourcePanel h3 { margin: 4px 0; font-size: 14px; }
+.sourcePanel, .cadPicker, .cadChanges { margin-top: 8px; max-height: 45dvh; overflow: auto; }
 .cadPicker form, .cadPicker > div { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 5px 0; }
 .cadPicker label { display: grid; gap: 4px; flex: 1; }
 .cadPicker span { margin-right: auto; }

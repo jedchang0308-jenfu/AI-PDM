@@ -25,6 +25,7 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   const [draft, setDraft] = useState<BomPayload | null>(null), [saved, setSaved] = useState<BomPayload | null>(null);
   const [selected, setSelected] = useState<string | null>(null), [showExcluded, setShowExcluded] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [issues, setIssues] = useState<BomIssue[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [history, setHistory] = useState<{ revisions: { id: string; kind: string; label: string }[] } | null>(null);
   const [recovery, setRecovery] = useState<BomView | null>(null);
   const [conflicts, setConflicts] = useState<BomDraftConflict[]>([]), [reconciling, setReconciling] = useState(false);
@@ -199,8 +200,10 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
     finally { setBusy(false); }
   }
   async function openHistory() {
-    if (history) return;
+    if (history || historyLoading) return;
+    setHistoryLoading(true);
     try { setHistory(await bomRequest(`/api/pdm/boms/${bomId}/history`)); } catch (reason) { setError(String(reason)); }
+    finally { setHistoryLoading(false); }
   }
   async function applyCad(action: BomCadAction) {
     if (!view || view.selector.kind !== "work" || !editable || busy) return false;
@@ -254,11 +257,12 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   }
   const leaseNotice = view && !view.readonly && !lease.canEdit ? lease.phase === "checking" || lease.phase === "acquiring" ? "正在確認編輯權…" :
     lease.status?.editor && !lease.status.owned ? `${lease.status.editor.name} 正在編輯，目前為唯讀。` : lease.error : null;
-  return <PdmEditPageFrame returnHref={returnTo} onReturn={navigation.request} embedded={Boolean(onBack)} eyebrow="用料 BOM"
+  return <PdmEditPageFrame className="bom-workspace" returnHref={returnTo} onReturn={navigation.request} embedded={Boolean(onBack)} eyebrow="用料 BOM"
     title={view ? `${view.payload.mother.number} · ${view.label}` : "用料 BOM"} subtitle={view?.payload.mother.name}
     status={view ? "ready" : error ? "error" : "loading"} notice={leaseNotice} error={error || navigation.error}
     identity={view && <span>{bomStatusLabel(view.status)}</span>}
     actionDock={view && <>
+      {editable && <span className="workbench-save-state" role="status">{dirty ? busy ? "儲存中…" : "尚未儲存" : "已儲存"}</span>}
       {!view.readonly && (lease.canEdit ? <button className="primary-button" disabled={busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
         view.rights.edit && (!lease.status?.editor || lease.status.owned) && <button className="primary-button" disabled={lease.phase === "acquiring" || lease.phase === "checking"} onClick={() => void lease.acquire()}>{lease.phase === "lost" ? "繼續編輯" : "編輯草稿"}</button>)}
       {view.selector.kind === "revision" && view.rights.edit && <button className="primary-button" disabled={busy} onClick={() => void changeVersion("revise")}>建立修訂草稿</button>}
@@ -339,7 +343,7 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
               <option value="">{draft.mother.number}</option>
               {chosen.parentId && !draft.lines.some(line => line.id === chosen.parentId) && <option value={chosen.parentId}>原父件已移除，請重新指定</option>}
               {draft.lines.filter(line => !invalidParents.has(line.id)).map(line => <option key={line.id} value={line.id}>{[line.number, line.name].filter(Boolean).join(" · ") || "待指定料號"}</option>)}</select></label>
-            <PartLookup key={chosen.id} missing={!chosen.partId} onChoose={part => update(chosen.id, { partId: part.entityId, number: part.displayCode, name: part.displayName, partStatus: null })} />
+            <PartLookup key={chosen.id} missing={!chosen.partId && chosen.included === true} missingLabel="待指定料號" onChoose={part => update(chosen.id, { partId: part.entityId, number: part.displayCode, name: part.displayName, partStatus: null })} />
             {!chosen.partId && editable && !busy && <CanonicalNumberingCreateAction surface="part" className="ghost-button" returnTo="/parts" openInNewTab />}
             {chosen.partId && <button className="ghost-button" onClick={() => update(chosen.id, { partId: null, number: null, partStatus: null })}>清除料號</button>}
             {chosen.sourceKey && draft.sourceDecisions.some(decision => decision.key === chosen.sourceKey && decision.previousManual) &&
@@ -352,6 +356,8 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
         </aside>}
       </div>
       <details className={styles.history} onToggle={event => { if (event.currentTarget.open) void openHistory(); }}><summary>歷史版本</summary>
+        {historyLoading && <small role="status">載入中…</small>}
+        {history?.revisions.length === 0 && <small>尚無歷史版本</small>}
         {history && <ul>{history.revisions.map(item => <li key={item.id}><button className="ghost-button" onClick={() => navigation.request(() => { setCurrent({ kind: "revision", id: item.id }); })}>{item.label} · {bomStatusLabel(item.kind)}</button></li>)}</ul>}
       </details>
     </div>}

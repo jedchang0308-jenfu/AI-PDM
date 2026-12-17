@@ -34,7 +34,10 @@ async function change() {
 describe("shared workbench return behavior", () => {
   it("continues editing without saving or releasing and retains typed input", async () => {
     const save = vi.fn(), release = vi.fn(), leave = vi.fn(); await mount({ save, release, leave });
-    await change(); await click("返回"); expect(container.querySelector("dialog[open]")).not.toBeNull(); await click("繼續編輯");
+    await change(); await click("返回"); expect(container.querySelector("dialog[open]")).not.toBeNull();
+    expect(document.activeElement?.textContent).toBe("繼續編輯");
+    expect(container.querySelector("dialog .primary-button")?.textContent).toBe("儲存並返回");
+    await click("繼續編輯");
     expect(container.querySelector("dialog")).toBeNull(); expect(container.querySelector("input")!.value).toBe("4");
     expect(save).not.toHaveBeenCalled(); expect(release).not.toHaveBeenCalled(); expect(leave).not.toHaveBeenCalled();
   });

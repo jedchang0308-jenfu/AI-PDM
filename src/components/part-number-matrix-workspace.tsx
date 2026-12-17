@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { WorkbenchReturnDialog, useWorkbenchReturn } from "@/components/workbench-return-dialog";
 import { PdmEditPageFrame, type PdmEditPageStatus } from "@/components/pdm-edit-page-frame";
 import { PartMaintenanceWorkspaceSections } from "@/components/part-maintenance-workspace-sections";
-import { CANONICAL_NUMBERING_ITEM_KIND_OPTIONS } from "@/lib/numbering-item-kind";
+import { CANONICAL_NUMBERING_ITEM_KIND_OPTIONS, canonicalNumberingItemKindLabel } from "@/lib/numbering-item-kind";
 import { PART_MATRIX_AUTOSAVE_IDLE_MS, PART_MATRIX_MAX_CONCURRENCY, PART_MATRIX_ROW_REGISTRY, matrixPayloadEqual, matrixPayloadNeedsSave, matrixDraftAfterSave, matrixPayloadValue, matrixRowDiffers, mergeMatrixDraft, matrixFieldPatch, normalizePartMaintenanceTab, PART_MAINTENANCE_TABS, type PartMaintenanceTab, type PartMatrixPayload, type PartMatrixRowKey } from "@/lib/part-number-matrix-contract";
 import { matrixCommandFingerprint } from "@/components/use-part-number-matrix-controller";
 import { useWorkbenchEditSession } from "@/components/use-workbench-edit-session";
@@ -648,7 +648,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
   const sourceWorkId = sourcePart?.workId;
   const sourceSession = sourceWorkId ? sessions[sourceWorkId] : null;
 
-  return <PdmEditPageFrame className="part-number-workspace" returnHref={returnHref} eyebrow="料號工作台" title={title} subtitle={data ? `${data.columns.length} 個料號 · 來源 ${data.columns.find((column) => column.partId === data.sourcePartId)?.partNumber ?? partId}` : ""} headingLayout="breadcrumb" status={status} error={error || navigation.error} notice={recoveryFeedback ? <>{recoveryFeedback}{notice ? <p>{notice}</p> : null}</> : notice} onReturn={() => requestReturn()} onRetry={() => void load()} actionDock={activeTab === "data" && status === "ready" && data ? <><span className="part-matrix-save-state" role="status">{saving ? "儲存中…" : hasPending ? "尚有未存修改" : "已儲存"}</span><button className="secondary-button" type="button" disabled={!hasPending || saving || busy} onClick={() => void saveNow()}>儲存</button><button className="primary-button" type="button" disabled={busy || hasPending || submitCount === 0} onClick={() => void submitAll()}><Send size={15} aria-hidden="true" />送出審核{submitCount ? `（${submitCount}）` : ""}</button></> : null}>
+  return <PdmEditPageFrame className="part-number-workspace" returnHref={returnHref} eyebrow="料號工作台" title={title} subtitle={data ? `${data.columns.length} 個料號 · 來源 ${data.columns.find((column) => column.partId === data.sourcePartId)?.partNumber ?? partId}` : ""} headingLayout="breadcrumb" status={status} error={error || navigation.error} notice={recoveryFeedback ? <>{recoveryFeedback}{notice ? <p>{notice}</p> : null}</> : notice} onReturn={() => requestReturn()} onRetry={() => void load()} actionDock={activeTab === "data" && status === "ready" && data ? <><span className="workbench-save-state" role="status">{saving ? "儲存中…" : hasPending ? "尚未儲存" : "已儲存"}</span><button className="secondary-button" type="button" disabled={!hasPending || saving || busy} onClick={() => void saveNow()}>儲存</button><button className="primary-button" type="button" disabled={busy || hasPending || submitCount === 0} onClick={() => void submitAll()}><Send size={15} aria-hidden="true" />送出審核{submitCount ? `（${submitCount}）` : ""}</button></> : null}>
     <WorkbenchReturnDialog state={{...navigation, continueEditing}}
       saveState={pendingWrites ? "saving" : hasPending || maintenanceDirty ? "dirty" : "saved"} />
     {columns.map(column => column.canEdit && column.workId && <PartColumnEditSession key={column.workId}
@@ -676,8 +676,8 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
               if (review?.state !== "choosing" || !column.workId || sessions[column.workId]?.phase !== "editing") return null;
               return review.keys.map(key => <fieldset key={key}>
                 <legend>{PART_MATRIX_ROW_REGISTRY.find(row => row.key === key)?.label}有修改</legend>
-                <button type="button" onClick={() => resolveColumnField(column.partId, review, key, true)}>目前已儲存：{matrixPayloadValue(review.latest.payload, key) || "空白"}</button>
-                <button type="button" onClick={() => resolveColumnField(column.partId, review, key, false)}>我的輸入：{matrixPayloadValue(review.payload, key) || "空白"}</button>
+                <button type="button" onClick={() => resolveColumnField(column.partId, review, key, true)}>目前已儲存：{displayMatrixValue(review.latest.payload, key) || "空白"}</button>
+                <button type="button" onClick={() => resolveColumnField(column.partId, review, key, false)}>我的輸入：{displayMatrixValue(review.payload, key) || "空白"}</button>
               </fieldset>);
             })()}
             <button type="button" className="part-number-matrix-attachment" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)} aria-label={`開啟 ${column.partNumber} 附件`}><FileText size={15} aria-hidden="true" />{column.attachmentCount}</button></th>)}</tr></thead>
@@ -701,11 +701,17 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
   </PdmEditPageFrame>;
 }
 
+function displayMatrixValue(payload: PartMatrixPayload, key: PartMatrixRowKey) {
+  if (key === "itemKind") return canonicalNumberingItemKindLabel(payload.itemKind);
+  if (key === "isUniversal") return payload.isUniversal ? "是" : "否";
+  return matrixPayloadValue(payload, key);
+}
+
 function MatrixCell({ column, rowKey, control, draft, focused, onFocus, onBlur, onRevert, onChange }: { column: MatrixColumn; rowKey: PartMatrixRowKey; control: "text" | "select" | "checkbox" | "textarea" | "pair"; draft: PartMatrixPayload; focused: boolean; onFocus: () => void; onBlur: React.FocusEventHandler<HTMLElement>; onRevert: () => void; onChange: (value: unknown) => void }) {
   const editable = column.canEdit;
   const value = draft[rowKey];
   const pair = rowKey === "materialLabel" ? { code: draft.materialCode, label: draft.materialLabel } : rowKey === "colorLabel" ? { code: draft.colorCode, label: draft.colorLabel } : null;
-  const visible = pair ? (pair.label ? `${pair.code ? `${pair.code} · ` : ""}${pair.label}` : "—") : matrixPayloadValue(draft, rowKey);
+  const visible = pair ? (pair.label ? `${pair.code ? `${pair.code} · ` : ""}${pair.label}` : "—") : displayMatrixValue(draft, rowKey) || "—";
   const fieldId = `matrix-${column.partId}-${rowKey}`;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") { event.preventDefault(); onRevert(); event.currentTarget.blur(); }

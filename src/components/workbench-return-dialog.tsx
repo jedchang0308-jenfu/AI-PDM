@@ -31,12 +31,14 @@ export function WorkbenchReturnDialog({ state, saveState = "dirty" }: {
   state: ReturnType<typeof useWorkbenchReturn>;
   saveState?: "saving" | "saved" | "dirty";
 }) {
+  const resume = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLDialogElement>(null), titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (state.open && !dialog.open) {
       if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
+      resume.current?.focus();
     } else if (!state.open && dialog.open) {
       if (dialog.close) dialog.close(); else dialog.removeAttribute("open");
     }
@@ -49,7 +51,7 @@ export function WorkbenchReturnDialog({ state, saveState = "dirty" }: {
     <div className="number-state-modal-actions">
       <button type="button" className="primary-button" disabled={state.busy} onClick={() => void state.saveAndReturn()}>{saveState === "saved" ? "確認返回" : "儲存並返回"}</button>
       {saveState === "dirty" && <button type="button" className="secondary-button" disabled={state.busy} onClick={() => void state.discardAndReturn()}>放棄修改並返回</button>}
-      <button type="button" className="ghost-button" disabled={state.busy} onClick={state.continueEditing}>繼續編輯</button>
+      <button ref={resume} type="button" className="ghost-button" disabled={state.busy} onClick={state.continueEditing}>繼續編輯</button>
     </div>
   </dialog>;
 }

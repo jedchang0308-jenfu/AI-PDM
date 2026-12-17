@@ -1070,22 +1070,24 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       </div>
       {suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
         {recognitionDirty ? <span className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請先儲存智慧辨識欄位修改</span> : null}
-        {saveNotice ? <span role="status">{saveNotice}</span> : null}
+        {!snapshotMode && canMutateContent && !recognitionDirty && !uploadPending && <span className="workbench-save-state" role="status">
+          {relationEditor.saveState === "saving" ? "儲存中…" : relationEditor.saveState === "readback" ? "核對中…" : payloadDirty || pendingRelations ? "尚未儲存" : saveNotice || "已儲存"}
+        </span>}
         {reviewRequestId ? <>
           {canReturn ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button> : null}
           {canApprove ? <button className="primary-button" type="button" disabled={busy} onClick={() => void decide("approve")}><CheckCircle2 size={15} />核准</button> : null}
           <button className="secondary-button" type="button" disabled={busy} onClick={leave}>返回審核清單</button>
         </> : <>
           {relationEditor.error && workspaceView !== "relations" ? <span role="alert">{relationEditor.error}</span> : null}
-          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || (!relationEditor.recoveryActionLabel && ((recognitionDirty && !pendingRelations) || Boolean(pendingRelations && partSelection.issue) || (!payloadDirty && !pendingRelations))) || relationEditor.saveState === "saving" || relationEditor.saveState === "readback"}
-            onClick={() => void saveWorkspace()}>
-            {relationEditor.recoveryActionLabel ?? (busy ? "處理中…" : "儲存")}</button> : null}
           {data.workId && !snapshotMode ? <WorkbenchDeleteAction code={data.identity?.code ?? title} entityType="drawing" version={revisionLabel} rootCode={rootCode} disabled={busy}
             workBlockedReason={canCancel ? null : "目前沒有可捨棄的編修，或你沒有捨棄權限。"}
             permanentBlockedReason={!canMutateContent || stale ? "目前為唯讀，無法永久刪除。" : !rootCode ? "找不到圖料根號，無法確認刪除範圍。" : null}
             onBeforeDelete={() => !busy && !commandPending.current}
             onDeleteWork={() => ownerCommand("cancel")}
             onPermanentDeleted={() => router.push(safeReturn)} /> : null}
+          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || (!relationEditor.recoveryActionLabel && ((recognitionDirty && !pendingRelations) || Boolean(pendingRelations && partSelection.issue) || (!payloadDirty && !pendingRelations))) || relationEditor.saveState === "saving" || relationEditor.saveState === "readback"}
+            onClick={() => void saveWorkspace()}>
+            {relationEditor.recoveryActionLabel ?? (busy ? "處理中…" : "儲存")}</button> : null}
           {canSubmit ? <button className="primary-button" type="button" disabled={busy || uploadPending} onClick={submitFromWorkspace}><Send size={15} />送審</button> : null}
         </>}
       </div></footer>}</aside>
