@@ -4,6 +4,18 @@ import { WorkbenchEditClient } from "@/lib/workbench-edit-client";
 const data = (patch = {}) => ({ editor: null, owned: false, generation: 0, expiresAt: null, editable: true, rowVersion: 1, ...patch });
 const response = (value: unknown, status = 200) => new Response(JSON.stringify({ data: value }), { status });
 describe("shared editor lease client", () => {
+  it.each([
+    ["feature_not_open_in_production_slice", "此環境尚未開放編輯"],
+    ["permission_not_granted", "目前帳號沒有此工作的操作權限"],
+    ["entitlement_scope_mismatch", "授權範圍"],
+    [{ message: "其他使用者正在編輯" }, "其他使用者正在編輯"]
+  ] as const)("explains a rejected lease without granting edit access %j", async (error, message) => {
+    const client = new WorkbenchEditClient("drawing", "work", async () =>
+      Response.json({ error }, { status: typeof error === "string" ? 403 : 409 }));
+    expect(await client.acquire()).toBe(false);
+    expect(client.snapshot().error).toContain(message);
+    expect(client.headers()).toEqual({});
+  });
   it("polls read-only viewers without acquiring or writing", async () => {
     const fetcher = vi.fn().mockImplementation(async () => response(data())); const client = new WorkbenchEditClient("bom", "draft", fetcher);
     await client.poll(); await client.poll();

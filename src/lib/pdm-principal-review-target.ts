@@ -1,4 +1,5 @@
 import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
+import { readRecordedRecognition } from "@/lib/drawing-recognition-review-snapshot";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
@@ -72,5 +73,7 @@ export async function readPrincipalReviewTarget(client: AsyncDatabaseClient,
       ? packageValue.manufacturing.members.find(member => member.partId === input.entityId)?.firstRelease?.workId
       : item.workId
   });
-  return { item, target, current, packageValue, basisState };
+  const recordedRecognition = target.scope === "submitted" && target.workspace.kind === "drawing" && !target.workspace.recognition
+    ? await readRecordedRecognition(client, companyId, target.workspace) : null;
+  return { item, target: recordedRecognition ? { ...target, recordedRecognition } : target, current, packageValue, basisState };
 }

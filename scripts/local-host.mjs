@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import net from 'node:net'
-import { localHostOrigin, resolveLocalHostOptions } from './lib/local-host-options.mjs'
+import { localHostOrigin, resolveLocalHostOptions, startSoloParsers } from './lib/local-host-options.mjs'
 import { warmLocalHostReceiver } from './local-host-receiver.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -62,11 +62,13 @@ if (process.argv.includes('--check')) {
   // Managed PostgreSQL start/stop, lock waits and Windows ownership checks can exceed 30s.
   // Only data-service lifecycle commands get this bound; OCR preparation remains 30s.
   const dataServiceTimeoutMs = 180000
-  let lease, child, stopping = false, shutdownSent = false
+  let lease, child, parsers, stopping = false, shutdownSent = false
   const startup = new AbortController()
-  function shutdown() {
+  async function shutdown() {
     stopping = true
     startup.abort()
+    // The device revoke API must remain available until both workers have left.
+    await parsers?.stop()
     if (child?.connected && !shutdownSent) {
       shutdownSent = true
       child.send('shutdown', error => { if (error) console.error('LOCAL_HOST_CHILD_SHUTDOWN_SEND_FAILED') })
@@ -142,7 +144,10 @@ if (process.argv.includes('--check')) {
         while (!signal.aborted) {
           const response = await fetch(origin + '/login', { method:'HEAD', redirect:'manual', signal }).catch(() => null)
           if (response?.status === 200) {
-            if (!stopping && child.exitCode === null && !signal.aborted) console.error(`Local URL: ${origin}`)
+            if (!stopping && child.exitCode === null && !signal.aborted) {
+              console.error(`Local URL: ${origin}`)
+              parsers = startSoloParsers({ mode, origin, root, filename })
+            }
             return
           }
           if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 500))
@@ -159,6 +164,7 @@ if (process.argv.includes('--check')) {
   }
   } finally {
     try {
+      await parsers?.stop()
       if (lease) await dataCommand('release',['--lease',lease.lease])
     } finally {
       process.off('SIGINT', shutdown)

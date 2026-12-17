@@ -233,6 +233,8 @@ describe("principal drawing revision work read", () => {
       CREATE TABLE drawing_recognition_sessions(id TEXT,company_id TEXT,drawing_id TEXT,drawing_revision_id TEXT,source_context_type TEXT,source_context_id TEXT,status TEXT,warning_count INTEGER,error_code TEXT,error_summary TEXT,created_at TEXT,updated_at TEXT);
       CREATE TABLE drawing_recognition_sources(company_id TEXT,session_id TEXT,file_asset_id TEXT);
       CREATE TABLE drawing_recognition_adapter_results(id TEXT,company_id TEXT,session_id TEXT,source_id TEXT,adapter_code TEXT,status TEXT,diagnostics_json TEXT,completed_at TEXT);
+      CREATE TABLE drawing_recognition_candidates(id TEXT,company_id TEXT,session_id TEXT,field_key TEXT,field_label TEXT,proposed_value TEXT,review_state TEXT,sort_order INTEGER);
+      INSERT INTO drawing_recognition_candidates VALUES ('a','company-one','session','drawing_number','圖號','TBD','proposed',1), ('b','company-one','other','drawing_number','圖號','wrong','proposed',2);
       CREATE TABLE drawing_assembly_packages(id TEXT,company_id TEXT,work_id TEXT,status TEXT,active_at TEXT,superseded_at TEXT);
       INSERT INTO drawing_revision_works VALUES('work-one','company-one','{}',NULL);
       INSERT INTO drawing_revisions VALUES('revision-one','company-one','preparing',NULL);
@@ -265,6 +267,7 @@ describe("principal drawing revision work read", () => {
       await new DrawingRevisionWorkService(actual).submit("work-one", actor, { contractToken: "contract-one", expectedRowVersion: 2, idempotencyKey: `research-${status}` });
       const stored = JSON.parse((await actual.queryOne<{ proposed_payload: string }>("SELECT proposed_payload FROM drawing_revision_works"))!.proposed_payload);
       expect(stored.dev130RecognitionSnapshot.status).toBe(status);
+      expect(stored.dev130RecognitionSnapshot.fields.map((field: { proposed_value: string }) => field.proposed_value)).toEqual(status === "not_started" ? [] : ["TBD"]);
       expect(stored.dev130RecognitionSnapshot.pdf).toEqual({ provided: false, adapterStatus: "not_applicable" });
       expect(stored.dev130FileReadinessSnapshot).toMatchObject({ targetKind: "research", ready: true, warnings: [] });
       expect(await actual.queryOne("SELECT lifecycle_state FROM drawing_revisions")).toEqual({ lifecycle_state: "in_review" });

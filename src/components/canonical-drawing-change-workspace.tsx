@@ -26,6 +26,7 @@ import { pdmFileReadHref, type PdmFileReadContext } from "@/lib/pdm-file-read-co
 import { isWorkspacePdf, selectWorkspacePreviewSource, workspaceCurrentSourceAssetIds } from "@/lib/pdm-canonical-preview";
 import { normalizeMediaType } from "@/lib/media-type";
 import { isReviewPackageRecognitionProjection } from "@/lib/pdm-review-package-contract";
+import { canonicalRecognitionFieldLabel } from "@/lib/drawing-recognition-contract";
 import type { DrawingRecognitionReviewProjection } from "@/lib/drawing-recognition-review-projection";
 import { isManufacturingDrawingPurpose, parseNumberingIdentity } from "@/lib/numbering-identity";
 import { DrawingEarlyPartAction } from "./drawing-early-part-action";
@@ -112,6 +113,41 @@ type ChangeImpactState = "no_impact" | "suspected_impact" | "confirmed_impact";
 type DrawingWorkspaceView = DrawingDetailPreviewKind | "relations" | "assembly";
 const emptyRelationMatrix: CanonicalRelationMatrixProjection = { rootId: "", rootCode: "", matrixEtag: "", drawings: [], parts: [], cells: [] };
 function text(value: unknown) { return typeof value === "string" ? value : ""; }
+
+const pdfLabels = new Map(Object.entries({
+  drawing_number: "圖號", revision: "版次", part_number: "關聯料號", title: "品名",
+  material: "材質", scale: "比例", drawn_by: "製圖者"
+}));
+
+function SubmittedRecognition({ snapshot }: { snapshot: unknown }) {
+  const record = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
+  const fields = Array.isArray(record.fields) ? record.fields.filter(field =>
+    field && typeof field.field_label === "string" && typeof field.proposed_value === "string" && field.proposed_value.trim()) : [];
+  if (fields.length) return <div className="pdm-master-field-grid">
+    {fields.map((field, index) => <label key={index}>
+      <span>{canonicalRecognitionFieldLabel(text(field.field_key), field.field_label)}
+        {field.review_state === "rejected" ? "（未採用）" : field.review_state === "conflict" ? "（有衝突）" : ""}</span>
+      <input readOnly value={field.proposed_value} />
+    </label>)}
+  </div>;
+
+  // Earlier packages retained only the PDF adapter's field presence flags.
+  const pdf = Array.isArray(record.adapters) && record.adapters.find(item => item?.adapter_code === "browser-pdf-ocr.v1");
+  let diagnostics: unknown = pdf?.diagnostics_json;
+  if (typeof diagnostics === "string") {
+    try { diagnostics = JSON.parse(diagnostics); } catch { diagnostics = []; }
+  }
+  const flags = new Set(Array.isArray(diagnostics) ? diagnostics : []);
+  const labels = (prefix: string) => [...pdfLabels].filter(([key]) => flags.has(prefix + key)).map(([, label]) => label).join("、");
+  const found = labels("required_field_found:");
+  const missing = labels("required_field_not_found:");
+  return <div className="canonical-note" role="status">
+    {found && <p>PDF 已辨識到{found}</p>}
+    {missing && <p>未辨識到{missing}</p>}
+    <p>{found ? "送審時未保存欄位值，請對照 2D 圖面。" : record.status === "not_started" ? "送審時尚未開始辨識。" : "送審時沒有可顯示的辨識值。"}</p>
+    {text(record.errorSummary) && <p>{text(record.errorSummary)}</p>}
+  </div>;
+}
 function apiCode(body: unknown) {
   const error = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
   return error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string" ? String((error as { code: string }).code) : null;
@@ -823,8 +859,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const targetKind = data?.targetKind ?? fileReadiness?.targetKind ?? "research";
   const isFormal = targetKind === "formal";
   const formalFilesReady = !isFormal || fileReadiness?.ready === true;
-  const recognitionSnapshot = payload.dev130RecognitionSnapshot && typeof payload.dev130RecognitionSnapshot === "object"
-    ? payload.dev130RecognitionSnapshot as { status?: string; pdf?: { provided?: boolean; adapterStatus?: string }; errorSummary?: string | null } : null;
+  const frozenRecognition = payload.dev130RecognitionSnapshot;
+  const frozenSessionId = frozenRecognition && typeof frozenRecognition === "object" && "sessionId" in frozenRecognition
+    ? text(frozenRecognition.sessionId) : "";
   const changeImpactRequired = Boolean(data?.changeImpactRequired);
   const changeImpact = payload.changeImpact && typeof payload.changeImpact === "object" ? payload.changeImpact as Record<string, unknown> : {};
   const formState = text(changeImpact.formState) as ChangeImpactState | "";
@@ -909,7 +946,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         <div className="dev079-workspace-preview-tabs" role="tablist" aria-label="工作模式">
           {previewCards.map((card) => <button key={card.kind} type="button" role="tab" aria-selected={workspaceView === card.kind} className={workspaceView === card.kind ? "is-active" : ""} onClick={() => selectVisualKind(card.kind)}><span>{card.title}</span></button>)}
           {data.relationMatrix || relationView ? <button type="button" role="tab" aria-selected={workspaceView === "relations"} className={workspaceView === "relations" ? "is-active" : ""} onClick={() => selectWorkspaceView("relations")}><span>圖料關聯</span></button> : null}
-          {assemblyBase && !snapshotMode && <button type="button" role="tab" aria-selected={workspaceView === "assembly"}
+          {assemblyBase && <button type="button" role="tab" aria-selected={workspaceView === "assembly"}
             className={workspaceView === "assembly" ? "is-active" : ""} onClick={() => selectWorkspaceView("assembly")}>圖檔結構</button>}
         </div>
       </div>
@@ -1025,10 +1062,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         </>
         <section hidden={Boolean(workspaceView === "relations" && !editableRelations)} className="dev079-unified-task-section" aria-labelledby="dev079-recognition-heading">
           <h2 id="dev079-recognition-heading" className="dev079-unified-task-heading"><ScanSearch size={16} aria-hidden="true" />智慧辨識</h2>
-          {snapshotMode && recognitionSnapshot ? <div className="canonical-note" role="status"><strong>送審時辨識狀態：{recognitionSnapshot.status ?? "not_started"}</strong><span>{recognitionSnapshot.pdf?.provided ? `PDF 辨識：${recognitionSnapshot.pdf.adapterStatus ?? "not_started"}` : "未提供 PDF，因此未辨識圖框與圖面文字。"}</span>{recognitionSnapshot.errorSummary ? <span>{recognitionSnapshot.errorSummary}</span> : null}</div> : null}
-          {snapshotMode ? isReviewPackageRecognitionProjection(data.recognition)
+          {snapshotMode ? isReviewPackageRecognitionProjection(data.recognition) && (!frozenSessionId || data.recognition.session.id === frozenSessionId)
             ? <DrawingRecognitionWorkspacePanel drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId ?? ""} sourceAssetIds={sourceAssetIds} snapshotProjection={data.recognition} disabled />
-            : <div className="canonical-note" title="這筆相容資料沒有完整辨識投影"><strong>辨識依據不完整</strong><span>{data.recognition && "status" in data.recognition && data.recognition.status ? `相容狀態：${data.recognition.status}` : "送審時沒有可用的完整辨識快照"}</span></div>
+            : <SubmittedRecognition snapshot={frozenRecognition} />
             : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!editableWork && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
         </section>
       </div>

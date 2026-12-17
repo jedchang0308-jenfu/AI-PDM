@@ -11,7 +11,7 @@ import { PartNumberMatrixWorkspace } from "@/components/part-number-matrix-works
 import { PdmEditPageFrame } from "@/components/pdm-edit-page-frame";
 import type { WorkbenchEntityType } from "@/lib/pdm-canonical-workbench-contract";
 import { pdmFileReadHref, type PdmFileReadContext } from "@/lib/pdm-file-read-contract";
-import type { PartMaintenanceTab } from "@/lib/part-number-matrix-contract";
+import { PART_MAINTENANCE_TABS, PART_MATRIX_ROW_REGISTRY, type PartMaintenanceTab } from "@/lib/part-number-matrix-contract";
 import { CANONICAL_NUMBERING_ITEM_KIND_OPTIONS, projectCanonicalNumberingItemKind } from "@/lib/numbering-item-kind";
 import styles from "./canonical-change-workspace.module.css";
 import { usePdmPermissions } from "@/components/pdm-permission-provider";
@@ -38,6 +38,7 @@ function bool(value: unknown) { return Boolean(value); }
 function visibleItemKind(value: unknown) { return projectCanonicalNumberingItemKind(value) ?? ""; }
 
 type CanonicalChangeWorkspaceProps = {
+  reviewRelations?: React.ReactNode;
   entityType?: WorkbenchEntityType; entityId?: string; workId?: string | null; reviewRequestId?: string; returnTo?: string | null; initialData?: WorkspacePayload | null; suppressFooter?: boolean; fileReadContext?: PdmFileReadContext; embedded?: boolean; initialTab?: PartMaintenanceTab;
 };
 
@@ -51,7 +52,9 @@ export function CanonicalChangeWorkspace(props: CanonicalChangeWorkspaceProps) {
   return <GenericCanonicalChangeWorkspace {...props} />;
 }
 
-function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "part_attachment", embedded = false }: CanonicalChangeWorkspaceProps) {
+function GenericCanonicalChangeWorkspace({ reviewRelations, entityType, entityId, workId, reviewRequestId, returnTo, initialData, suppressFooter = false, fileReadContext = "part_attachment", embedded = false }: CanonicalChangeWorkspaceProps) {
+  const [tab, setTab] = useState<PartMaintenanceTab>("data");
+  const reviewPart = fileReadContext === "review_package";
   const router = useRouter();
   const [data, setData] = useState<WorkspacePayload | null>(initialData ?? null);
   const [payload, setPayload] = useState<Record<string, unknown>>({});
@@ -153,12 +156,18 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
   return <PdmEditPageFrame returnHref={safeReturn} eyebrow={data?.readonly ? "唯讀審核" : domain === "drawing" ? "圖號編輯" : domain === "part" ? "料號編輯" : "圖料關聯編輯"} title={title} subtitle={data?.identity?.name ?? ""} status={status} error={error} notice={notice} isDirty={isDirty} onRetry={() => void load()} actionDock={actionDock} embedded={embedded}>
     {data?.readonly ? <div className="dev079-workspace-notice is-readonly" role="status">審核畫面與編輯畫面使用相同欄位與排列；目前為唯讀。</div> : null}
     {status === "ready" && data?.entityType === "part" ? <>
-      <section className="pdm-edit-page-card"><h2>料號資料</h2>
-        {recognitionTransfer && recognitionTransfer.status !== "formalized" && recognitionTransfer.acceptedFieldCount > 0 ? <div className={styles.recognitionTransfer} role="status">
+      {reviewPart && <nav className="part-maintenance-tabs" aria-label="料號工作台分頁">{PART_MAINTENANCE_TABS.map(item => <button type="button" key={item.value} className={tab === item.value ? "is-active" : ""} aria-current={tab === item.value ? "page" : undefined} onClick={() => setTab(item.value)}>{item.label}</button>)}</nav>}
+      {(!reviewPart || tab === "data") && <section className="pdm-edit-page-card"><h2>料號資料</h2>
+        {!data.readonly && recognitionTransfer && recognitionTransfer.status !== "formalized" && recognitionTransfer.acceptedFieldCount > 0 ? <div className={styles.recognitionTransfer} role="status">
           <div className={styles.recognitionTransferCopy}><strong>智慧辨識已核對：{recognitionTransfer.fieldLabels.join("、")}（{recognitionTransfer.acceptedFieldCount} 項）</strong><span>{recognitionTransfer.pendingCount > 0 ? `尚有 ${recognitionTransfer.pendingCount} 項需核對，尚未寫入料號主資料。` : "尚未寫入料號主資料。"}</span></div>
           <button className="secondary-button" type="button" onClick={openRecognitionReview}>{recognitionTransfer.pendingCount > 0 ? "繼續核對" : "檢查並寫入 PDM"}</button>
         </div> : null}
-        <div className="pdm-master-field-grid">
+        {reviewPart ? <div className="part-number-matrix-scroll"><table className="part-number-matrix" aria-label="料號資料總表">
+          <thead><tr><th scope="col" className="part-number-matrix-row-header">資料欄位</th><th scope="col" className="part-number-matrix-column-header is-source">{data.identity?.code}</th></tr></thead>
+          <tbody>{PART_MATRIX_ROW_REGISTRY.map(({key,label}) => <tr key={key}><th scope="row" className="part-number-matrix-row-header">{label}</th>
+            <td>{key === "itemKind" ? CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.find(item => item.value === visibleItemKind(payload.itemKind))?.label ?? "待分類"
+              : key === "isUniversal" ? (payload[key] == null ? "—" : bool(payload[key]) ? "是" : "否") : text(payload[key]) || "—"}</td></tr>)}</tbody>
+        </table></div> : <div className="pdm-master-field-grid">
         <label><span>品名</span><input value={text(payload.partName)} disabled={data.readonly} onChange={(event) => updateField("partName", event.target.value)} /></label>
         <label><span>料件類型</span><select value={visibleItemKind(payload.itemKind)} disabled={data.readonly} onChange={(event) => updateField("itemKind", event.target.value)}>{visibleItemKind(payload.itemKind) ? null : <option value="" disabled>待分類</option>}{CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
         <label><span>規格</span><input value={text(payload.customSpecification)} disabled={data.readonly} onChange={(event) => updateField("customSpecification", event.target.value || null)} /></label>
@@ -167,10 +176,13 @@ function GenericCanonicalChangeWorkspace({ entityType, entityId, workId, reviewR
         <label><span>表面處理</span><input value={text(payload.surfaceTreatment)} disabled={data.readonly} onChange={(event) => updateField("surfaceTreatment", event.target.value || null)} /></label>
         <label className="pdm-edit-page-field-wide"><span>變體備註</span><textarea value={text(payload.variantNote)} disabled={data.readonly} onChange={(event) => updateField("variantNote", event.target.value || null)} rows={2} /></label>
         <label><span>共用件</span><input type="checkbox" checked={bool(payload.isUniversal)} disabled={data.readonly} onChange={(event) => updateField("isUniversal", event.target.checked)} /></label>
-        </div>
+        </div>}
         {extraFormalAttributes.length > 0 ? <div className={styles.formalAttributes}><h3>其他已確認屬性</h3><dl>{extraFormalAttributes.map((attribute) => <div key={attribute.key}><dt>{attribute.label}</dt><dd>{attribute.applicabilityState === "not_applicable" ? "無" : attribute.value || "—"}</dd></div>)}</dl></div> : null}
-      </section>
+      </section>}
+      {(!reviewPart || tab === "maintenance") && <>
       <section className="pdm-edit-page-card"><div className="pdm-edit-page-card-heading"><div><h2>附件</h2>{data.readonly && fileReadContext !== "review_package" ? <p className="canonical-note">此處顯示目前有效的附件。</p> : null}</div>{!data.readonly && (canManageAttachments || permissionPending) && data.identity?.code ? <button className="secondary-button" type="button" disabled={!canManageAttachments} aria-busy={permissionState.kind === "loading" ? true : undefined} onClick={manageAttachments}>管理附件</button> : null}</div>{data.readonly && data.payload.previewChange && typeof data.payload.previewChange === "object" ? <p role="status">{"fileAssetId" in data.payload.previewChange && data.payload.previewChange.fileAssetId ? "核准後更換料號預覽" : "核准後恢復主要製造圖"}</p> : null}<SimpleFiles records={data.attachments} attachmentContext={{ entityId: data.entityId, reviewRequestId }} context={fileReadContext} /></section>
+      {reviewRelations && <section className="dev079-workspace-relations" aria-label="圖料關聯矩陣">{reviewRelations}</section>}
+      </>}
     </> : null}
   </PdmEditPageFrame>;
 }

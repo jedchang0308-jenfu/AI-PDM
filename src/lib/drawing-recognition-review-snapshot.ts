@@ -301,6 +301,41 @@ function projectionFor(
 }
 
 /** Batch, zero-write snapshot read. Sessions are matched to the exact Drawing revision, never latest-by-Drawing. */
+// Resolve only the recorded run. Never use a newer session, current Part
+// assignments or subsequent handoffs to reconstruct review evidence.
+export async function readRecordedRecognition(client: AsyncDatabaseClient, companyId: string,
+  workspace: import("@/lib/pdm-review-package-contract").ReviewPackageWorkspaceSnapshot) {
+  const stamp = workspace.payload.dev130RecognitionSnapshot;
+  if (workspace.kind !== "drawing" || !workspace.revisionId || !stamp || typeof stamp !== "object" || Array.isArray(stamp)
+    || typeof stamp.sessionId !== "string" || typeof stamp.capturedAt !== "string" || !Number.isFinite(Date.parse(stamp.capturedAt))
+    || !Array.isArray(stamp.sourceAssetIds) || !stamp.sourceAssetIds.length) return null;
+  const ids = new Set(workspace.files.map(file => file.sourceFileAssetId ?? file.id));
+  if (ids.size !== stamp.sourceAssetIds.length || new Set(stamp.sourceAssetIds).size !== ids.size
+    || !stamp.sourceAssetIds.every(id => typeof id === "string" && ids.has(id))) return null;
+  const params = { companyId, drawingId: workspace.entityId, revisionId: workspace.revisionId,
+    sessionId: stamp.sessionId, cutoff: stamp.capturedAt };
+  const session = await client.queryOne<SessionRow>(`SELECT * FROM drawing_recognition_sessions
+    WHERE company_id = :companyId AND id = :sessionId AND drawing_id = :drawingId AND drawing_revision_id = :revisionId
+    AND source_context_type = 'drawing_revision' AND source_context_id = :revisionId AND updated_at <= :cutoff`, params);
+  if (!session || session.status !== stamp.status || session.session_purpose === "amendment") return null;
+  const sources = await client.query<SourceRow>(`SELECT * FROM drawing_recognition_sources
+    WHERE company_id = :companyId AND session_id = :sessionId ORDER BY sort_order, id`, params);
+  if (sources.length !== ids.size || sources.some(source => !ids.has(source.file_asset_id))) return null;
+  const candidates = await client.query<CandidateRow & { updated_at: string }>(`SELECT * FROM drawing_recognition_candidates
+    WHERE company_id = :companyId AND session_id = :sessionId ORDER BY category, sort_order, id`, params);
+  if (!candidates.length || candidates.some(row => !(Date.parse(timestamp(row.updated_at)) <= Date.parse(params.cutoff)))) return null;
+  const observations = await client.query<ObservationRow>(`SELECT link.candidate_id, observation.*
+    FROM drawing_recognition_candidate_observations link
+    JOIN drawing_recognition_observations observation ON observation.id = link.observation_id
+    JOIN drawing_recognition_candidates candidate ON candidate.id = link.candidate_id
+    WHERE observation.company_id = :companyId AND link.company_id = :companyId AND candidate.company_id = :companyId
+      AND candidate.session_id = :sessionId AND observation.session_id = :sessionId
+      AND link.created_at <= :cutoff AND observation.captured_at <= :cutoff
+    ORDER BY observation.captured_at, observation.id`, params);
+  const body = projectionFor(session, sources, candidates, observations, []);
+  return { ...body, projectionHash: sha256Canonical(body) };
+}
+
 export async function readDrawingRecognitionReviewProjections(
   client: AsyncDatabaseClient,
   input: { companyId: string; targets: Array<{ drawingId: string; revisionId: string }>; selection?: "current" | "formalized"; includeUnlinkedPartEvidence?: boolean }
