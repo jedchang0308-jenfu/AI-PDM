@@ -109,6 +109,19 @@ it.each(["SLDPRT", "SLDASM"])("only requests a frozen assembly package for assem
   expect(reads).toHaveLength(ext === "SLDASM" ? 1 : 0);
 });
 
+it("shows unformalized recognition values only from the frozen submission", async () => {
+  const snapshot = { status: "extraction_partial", fields: [
+    { field_key: "drawing_number", field_label: "圖號", proposed_value: "TBD", review_state: "proposed" }
+  ] };
+  const data = { ...work, readonly: true, recognition: null, payload: { dev130RecognitionSnapshot: snapshot } };
+  fetchMock.mockImplementation(async () => json({data:null}));
+  await act(async () => root.render(<CanonicalDrawingChangeWorkspace initialData={data} reviewRequestId="review-one" snapshotMode />));
+  const input = document.querySelector<HTMLInputElement>('[aria-labelledby="dev079-recognition-heading"] input');
+  expect(input?.value).toBe("TBD");
+  expect(input?.readOnly).toBe(true);
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/recognition"))).toBe(false);
+});
+
 async function render() {
   await act(async () => root.render(<CanonicalDrawingChangeWorkspace drawingId="drawing-one" workId="work-one" />));
 }

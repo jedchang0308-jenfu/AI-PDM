@@ -58,6 +58,7 @@ const alwaysAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp 
   { method: "POST", pattern: /^\/api\/account\/sessions\/[^/]+\/revoke$/ }
 ];
 
+const editSessionPath = /^\/api\/pdm\/edit-sessions\/(?:drawing|part|bom)\/[^/]+$/u;
 const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }> = [
   // Only dispatch the V1 transport. Its handler authenticates the workload
   // and applies this same slice to the resolved native mutation.
@@ -93,6 +94,10 @@ const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }
   { method: "POST", pattern: /^\/api\/recognition-jobs\/[^/]+\/(?:heartbeat|complete)$/u },
   // Canonical work commands remain protected by their Principal capability,
   // resource, ownership, review assignment and transactional owner boundaries.
+  // Acquire, renew and release. The route checks the caller and target on every request.
+  { method: "POST", pattern: editSessionPath },
+  { method: "PATCH", pattern: editSessionPath },
+  { method: "DELETE", pattern: editSessionPath },
   { method: "POST", pattern: /^\/api\/pdm\/parts\/[^\/]+\/change-works$/u },
   { method: "POST", pattern: /^\/api\/pdm\/drawings\/[^\/]+\/revision-works$/u },
   { method: "PATCH", pattern: /^\/api\/pdm\/(?:part-change-works|drawing-revision-works)\/[^\/]+$/u },

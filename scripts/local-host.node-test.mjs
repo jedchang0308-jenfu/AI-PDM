@@ -8,6 +8,32 @@ import {createServer as createHttpServer} from 'node:http'
 import {warmLocalHostReceiver} from './local-host-receiver.mjs'
 import {localHostDevelopmentEntries} from '../next.config.mjs'
 import {execFile, spawn} from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { startSoloParsers } from './lib/local-host-options.mjs'
+
+test('solo starts isolated personal parsers only on Windows 1021 and drains owned children once', async () => {
+  const options = {mode:'standalone', origin:'http://localhost:1021', root:process.cwd(), filename:'test.json'}
+  const children = []
+  const launch = (script, [account], opts) => {
+    assert.equal(path.basename(script), 'local-parser.mjs')
+    assert.equal(opts.env.PDM_LOCAL_HOST_BINDING, options.filename)
+    const child = Object.assign(new EventEmitter(), {account, connected:true, sent:[],
+      send(message) { this.sent.push(message) }})
+    children.push(child)
+    return child
+  }
+  for (const change of [{mode:'integrated'}, {origin:'http://localhost:1020'}, {origin:'https://example.org'}])
+    assert.equal(startSoloParsers({...options,...change}, launch, 'win32'), undefined)
+  assert.equal(startSoloParsers(options, launch, 'linux'), undefined)
+  const parsers = startSoloParsers(options, launch, 'win32')
+  assert.deepEqual(children.map(child => child.account), ['administrator','engineer'])
+  children[0].emit('close', 0) // Already owned externally.
+  const stopped = parsers.stop()
+  assert.equal(parsers.stop(), stopped)
+  assert.deepEqual(children.map(child => child.sent), [[], ['shutdown']])
+  children[1].emit('close', 0)
+  await stopped
+})
 
 async function prepareHostDependencies(root) {
   await mkdir(path.join(root,'node_modules/@next/env'),{recursive:true})

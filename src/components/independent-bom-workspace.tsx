@@ -55,7 +55,7 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   const { canEdit: hasLease, acquisition, status: leaseStatus, headers: leaseHeaders, lose: loseLease } = lease;
   const propKind = selector?.kind, propId = selector?.id, currentKind = current?.kind, currentId = current?.id;
   const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
-  const editable = Boolean(view && !view.readonly && lease.canEdit && !recovery && !reconciling);
+  const editable = Boolean(view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling);
   useEffect(() => { setCurrent(propKind && propId ? { kind: propKind, id: propId } : undefined); setReviewAttempt(undefined); setCompareFormal(false); }, [bomId, propKind, propId]);
   const read = useCallback((target?: BomViewSelector, signal?: AbortSignal, attemptNumber?: number, formal = false) => bomRequest<BomView>(target?.kind === "review" ?
     `/api/pdm/boms/${encodeURIComponent(bomId)}/reviews/${encodeURIComponent(target.id)}${attemptNumber || formal ? "?" + new URLSearchParams({ ...(attemptNumber ? {attempt:String(attemptNumber)} : {}), ...(formal ? {compare:"formal"} : {}) }) : ""}` :
@@ -139,14 +139,14 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
     if (!draft) return [];
     const included = new Set(effectiveBomLines(draft.lines).map(line => line.id));
     const affected = new Set([...missing, ...issues].map(issue => issue.lineId));
-    return comparisonTree.lines.filter(line => view?.review || showExcluded || included.has(line.id)).map(line => ({
+    return comparisonTree.lines.filter(line => showExcluded || included.has(line.id) || comparisonTree.removed.has(line.id) || (changedOnly && !!view?.review?.comparison)).map(line => ({
       rowKey: line.id, parentKey: line.parentId, configuration: draft.source?.configuration ?? "", reference: line.name,
       componentName: line.name || "未命名用料", quantity: line.quantity, unit: line.unit, partNumber: line.number, partRecordStatus: line.partStatus,
       disposition: comparisonTree.removed.has(line.id) || !included.has(line.id) ? "excluded" : !line.partId ? "needs_number" : affected.has(line.id) ? "conflict" : "matched",
       includedInBom: !comparisonTree.removed.has(line.id) && included.has(line.id) ? line.included : false
     }));
-  }, [draft, missing, issues, showExcluded, comparisonTree, view?.review]);
-  const chosen = comparisonTree.lines.find(line => line.id === selected);
+  }, [draft, missing, issues, showExcluded, comparisonTree, view?.review, changedOnly]);
+  const chosen = shownRows.some(row => row.rowKey === selected) ? comparisonTree.lines.find(line => line.id === selected) : undefined;
   function partNumber(partId: string | null, label: string) {
     const href = partId && view?.currentPartLinks?.[partId];
     return href ? <a href={href} target="_blank" rel="noopener" title="查看現行料號明細">{label}</a> : label;

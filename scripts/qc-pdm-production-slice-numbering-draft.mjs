@@ -92,11 +92,14 @@ record("SLICE-023 recycle route continues to use change-control service", recycl
 record("SLICE-024 void/recycle domain uses existing controlled-boundary predicate", changeControlDomain.includes("async assertPartNumberDraftIsRecyclable") && changeControlDomain.includes("const boundary = await this.assertPartNumberDraftIsRecyclable(input.draftId, input.actor);"));
 const reviewedDraftBundleDelete = String.raw`{ method: "DELETE", pattern: /^\/api\/numbering\/records\/[^/]+\/draft$/u },`;
 const cancelAssemblyUpload = String.raw`{ method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^/]+\/assembly-packages\/[^/]+\/upload$/u },`;
-record("SLICE-025 only reviewed deletion routes and unfinished assembly upload cancellation are open", allowedMutationLines
+const releaseEditSession = '{ method: "DELETE", pattern: editSessionPath },';
+record("SLICE-025 only reviewed deletions, edit lock release and upload cancellation are open", allowedMutationLines
   .filter((line) => line.includes('method: "DELETE"'))
   .every((line) => reviewedPrincipalTransferLines.has(line) || reviewedPartAttachmentLines.has(line) ||
     line === String.raw`{ method: "DELETE", pattern: /^\/api\/pdm\/drawing-revision-works\/[^\/]+\/files\/[^\/]+$/u },` ||
-    line === reviewedDraftBundleDelete || line === cancelAssemblyUpload)
+    line === reviewedDraftBundleDelete || line === cancelAssemblyUpload || line === releaseEditSession)
+  && helper.includes(String.raw`const editSessionPath = /^\/api\/pdm\/edit-sessions\/(?:drawing|part|bom)\/[^/]+$/u;`)
+  && allowedMutationLines.filter(line => line === releaseEditSession).length === 1
   && allowedMutationLines.filter(line => line === reviewedDraftBundleDelete).length === 1
   && ["withVerifiedJenfuPrincipalRequest", "checkDraftNumberingDelete", "confirmDelete", '"serializable"',
     "deleteVerifiedDraftNumberingBundleInClient"].every(guard => deleteBundleRoute.includes(guard)), allowedSection);

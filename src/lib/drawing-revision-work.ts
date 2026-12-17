@@ -195,7 +195,17 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
     { companyId: input.companyId, sessionId: selected.id }
   ) : [];
   const pdfAdapter = adapters.find(adapter => adapter.adapter_code === 'browser-pdf-ocr.v1');
+  // Preserve display values from the exact matching session independently of
+  // formalization. These candidates never confer authority to update a Part.
+  const fields = selected ? await client.query<{
+    field_key: string | null; field_label: string; proposed_value: string | null; review_state: string;
+  }>(
+    `SELECT field_key, field_label, proposed_value, review_state FROM drawing_recognition_candidates
+      WHERE company_id = :companyId AND session_id = :sessionId ORDER BY sort_order, id`,
+    { companyId: input.companyId, sessionId: selected.id }
+  ) : [];
   return {
+    fields,
     schemaVersion: 1,
     capturedAt: new Date().toISOString(),
     sessionId: selected?.id ?? null,

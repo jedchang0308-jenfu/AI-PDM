@@ -1091,7 +1091,7 @@ export function DrawingRecognitionWorkspacePanel({
   const hasPdfSource = Boolean(session?.sources.some((source) => /\.pdf$/iu.test(source.fileName)));
   return (
     <div className={`${styles.panelStyles} dev079-recognition-panel`} data-dev079-recognition={snapshotMode ? "immutable-review" : "embedded"}>
-      {snapshotMode && session ? <div className="canonical-note" role="status"><strong>辨識送審快照</strong><span>投影 {snapshotProjection?.projectionHash.slice(0, 12)} · {session.sources.length} 個來源</span></div> : null}
+      {snapshotMode && session ? <div className="canonical-note" role="status">送審時辨識結果 · {session.sources.length} 個來源 · 唯讀</div> : null}
       {restricted ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>{restricted.title}</strong><span>{restricted.description}</span></div> : null}
       {!restricted && !featureEnabled ? <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>智慧辨識尚未啟用</strong><span>版次與檔案功能仍可正常使用。</span></div> : null}
       {!restricted && featureEnabled && loading ? <div className="dev079-recognition-state"><LoaderCircle className="spin" size={18} />正在讀取辨識結果…</div> : null}
@@ -1134,9 +1134,9 @@ export function DrawingRecognitionWorkspacePanel({
             <>
               <div className="dev079-recognition-sections">
                 {sections.map((section) => {
-                  const showHandoffFields = Boolean(session.applicationScope) && section.key === "part_attribute";
+                  const showHandoffFields = (snapshotMode || Boolean(session.applicationScope)) && section.key === "part_attribute";
                   const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
-                    && (!session.applicationScope || !HANDOFF_FIELD_OPTIONS.some((field) => field.fieldKey === canonicalDisplayFieldKey(group.fieldKey))));
+                    && (snapshotMode || !session.applicationScope || !HANDOFF_FIELD_OPTIONS.some((field) => field.fieldKey === canonicalDisplayFieldKey(group.fieldKey))));
                   const showPartSelection = section.key === "part_attribute" && partSelection && !restricted && featureEnabled && !snapshotMode;
                   if (groups.length === 0 && !showHandoffFields && !showPartSelection) return null;
                   return (
@@ -1154,7 +1154,8 @@ export function DrawingRecognitionWorkspacePanel({
                         <datalist id={`${partInputId}-options`}>{partSelection.options.map(part => <option key={part.id} value={part.number} />)}</datalist>
                         {partSelection.issue ? <small id={`${partInputId}-issue`} role="status">{partSelection.issue}</small> : null}
                       </RecognitionField> : null}
-                      {showHandoffFields ? handoffFieldRows.map(renderHandoffField) : null}
+                      {showHandoffFields ? handoffFieldRows.filter(field => !snapshotMode || !displayReviewGroups.some(group =>
+                        canonicalDisplayFieldKey(group.fieldKey) === field.fieldKey)).map(renderHandoffField) : null}
                       {groups.map((group) => {
                         const candidate = visibleCandidates.find((item) => item.id === group.primaryCandidateId) ?? visibleCandidates.find((item) => group.memberCandidateIds.includes(item.id));
                         if (!candidate) return null;
@@ -1162,10 +1163,10 @@ export function DrawingRecognitionWorkspacePanel({
                           const member = visibleCandidates.find((item) => item.id === id);
                           return member && (drafts[id] ?? member.proposedValue ?? "") !== (member.proposedValue ?? "");
                         });
-                        const unresolvedPartOwner = Boolean(group.blockingReason) || group.memberCandidateIds.some((id) => {
+                        const unresolvedPartOwner = !snapshotProjection?.session.evidenceOnly && (Boolean(group.blockingReason) || group.memberCandidateIds.some((id) => {
                           const member = visibleCandidates.find((item) => item.id === id);
                           return Boolean(member && requiresPartOwner(member));
-                        });
+                        }));
                         const exception = ["conflict", "blocked"].includes(group.reviewState)
                           ? getStatusDisplay(group.reviewState, "recognitionReviewStatus").label
                           : null;

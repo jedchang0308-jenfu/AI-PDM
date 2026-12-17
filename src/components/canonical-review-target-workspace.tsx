@@ -14,7 +14,7 @@ function text(value: string | null) { return value || undefined; }
 export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, rowVersion, actions, relationView, headerActions }: {
   relationView?: ReactNode;
   headerActions?: ReactNode;
-  target: ReviewPackageTarget;
+  target: ReviewPackageTarget & { recordedRecognition?: DrawingWorkspacePayload["recognition"] };
   requestId: string;
   returnTo: string;
   rowVersion: number;
@@ -32,7 +32,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
       payload: snapshot.payload,
       readonly: true,
       identity: { code: snapshot.identity.code, name: text(snapshot.identity.name) },
-      recognition: snapshot.recognition as DrawingWorkspacePayload["recognition"],
+      recognition: (snapshot.recognition ?? target.recordedRecognition) as DrawingWorkspacePayload["recognition"],
       files: snapshot.files.map((file) => ({
         id: file.bindingId || file.id,
         source_file_asset_id: text(file.sourceFileAssetId),
@@ -61,6 +61,7 @@ export function CanonicalReviewTargetWorkspace({ target, requestId, returnTo, ro
   const pendingAdditions = pendingIds(snapshot.payload.attachmentAdditions);
   return <CanonicalChangeWorkspace
     entityType="part"
+    reviewRelations={relationView}
     entityId={snapshot.entityId}
     reviewRequestId={requestId}
     returnTo={returnTo}

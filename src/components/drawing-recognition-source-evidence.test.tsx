@@ -18,6 +18,9 @@ function snapshot(evidenceOnly: boolean) {
 it("shows literal source text without a missing-Part alarm in an unlinked RD review snapshot", () => {
   const html = renderToStaticMarkup(<DrawingRecognitionWorkspacePanel drawingNumber="A0007-M01" sourceContextType="drawing_revision" sourceContextId="revision" sourceAssetIds={[]} snapshotProjection={snapshot(true)} disabled />);
   expect(html).toContain('value="TBD"'); expect(html).toMatch(/readonly=/i);
+  expect(html).toContain("顏色");
+  expect(html).toContain("表面處理");
+  expect(html).toContain("版本備註");
   expect(html).not.toContain("需指定料號"); expect(html).not.toContain("儲存並帶入料號工作");
 });
 it("retains the ownership signal for an ordinary Part-write snapshot", () => {
