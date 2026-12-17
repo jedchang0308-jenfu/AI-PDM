@@ -132,6 +132,7 @@ describe("accepted attachment lifecycle commands followed by list refresh", () =
     fetchMock.mockImplementation(async () => json({ pages: {}, actions: {} }));
     await act(async () => root.render(<PdmPermissionProvider><CanonicalReviewTargetWorkspace target={part}
       requestId="review-one" rowVersion={1} returnTo="/approvals" actions={[]} /></PdmPermissionProvider>));
+    await act(async () => button("維護").click());
     const [remove, keep, restore, added] = container.querySelectorAll(".canonical-file-list li");
     expect(remove.textContent).toContain("old.pdf");
     expect(remove.textContent).toContain("核准後移除");
