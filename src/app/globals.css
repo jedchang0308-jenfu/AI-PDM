@@ -17484,3 +17484,17 @@ body:has(.dev079-workspace-state.is-fullscreen) {
 .dev079-workspace-grid[data-bom-active] > :is(.dev079-workspace-mode-group, .dev079-workspace-detail),
 .dev079-workspace-grid[data-bom-active] .dev129-delivery-configurations { display: none; }
 .dev079-workspace-grid[data-bom-active] > section { grid-area: 1 / 1 / -1 / -1; }
+
+/* The paired portal owns the live status. Keep navigation in this app. */
+.agent-entry { position: relative; min-width: 0; }
+.nav .agent-entry > a { min-height: 46px; padding: 3px 8px 3px 50px; }
+.agent-entry > iframe {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+  border: 0;
+  pointer-events: none;
+}
+body.sidebar-collapsed .nav .agent-entry > a { padding: 0; }
+body.sidebar-collapsed .agent-entry > iframe { left: calc(50% - 20px); }

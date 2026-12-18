@@ -58,3 +58,8 @@ export function watchSignedOut(path: string) {
 }
 
 export function isLinkedPortal() { return pairedPortal() !== null }
+
+export function agentManagementUrl() {
+  const portal = typeof window === 'undefined' ? null : pairedPortal()
+  return portal ? portal + '/ai-connections?app=ai_pdm' : null
+}

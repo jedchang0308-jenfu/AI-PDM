@@ -1,7 +1,7 @@
 "use client";
 
 import { isLinkedPortal, watchSignedOut } from '../lib/platformLogout'
-import { requestPlatformLogout } from '../lib/platformLogout'
+import { agentManagementUrl, requestPlatformLogout } from '../lib/platformLogout'
 import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
 
 import Link from "next/link";
@@ -242,6 +242,8 @@ export function SidebarNav() {
     };
   }, [collapsed]);
 
+  const agentUrl = currentUser ? agentManagementUrl() : null
+
   async function logout() {
     if (requestPlatformLogout()) return;
     if (logoutState === "processing") return;
@@ -304,6 +306,14 @@ export function SidebarNav() {
         </div>
       ) : null}
       <nav id="primary-navigation" className={mobileNavOpen ? "nav mobile-open" : "nav"} aria-label="主導覽">
+        {agentUrl && <div className="agent-entry">
+          <a href={agentUrl} className="nav-agent" title="管理我的 AI 代理人" aria-label="管理我的 AI 代理人" target="_blank" rel="noopener noreferrer">
+            <span className="nav-link-label">我的 AI 代理人</span>
+          </a>
+          <iframe src={new URL("/ai-connections/pet?app=ai_pdm", agentUrl).href}
+            width="40" height="40" title="AI 代理人狀態" aria-hidden="true" tabIndex={-1}
+            referrerPolicy="origin" sandbox="allow-scripts allow-same-origin" />
+        </div>}
         {navSections.map((section) => {
           const visibleItems = section.items.filter((item) => permissionPending || isVisibleItem(item, permissions, productionSlice));
           if (visibleItems.length === 0) return null;
