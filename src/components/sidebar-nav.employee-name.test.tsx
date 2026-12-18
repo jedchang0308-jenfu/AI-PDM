@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://localhost:1020/"}
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +28,14 @@ describe('DEV-127 normal sidebar signed-in name',()=>{
     const root=createRoot(container)
     await act(async()=>{root.render(<React.StrictMode><SidebarNav/></React.StrictMode>);await Promise.resolve()})
     expect(state.fetch.mock.calls.filter(([url])=>url==="/api/production-slice/status")).toHaveLength(1)
+    const agent=container.querySelector('a[aria-label="管理我的 AI 代理人"]')
+    expect(agent?.getAttribute('href')).toBe('http://localhost:1000/ai-connections?app=ai_pdm')
+    expect(agent?.getAttribute('rel')).toBe('noopener noreferrer')
+    const pet=container.querySelector('.agent-entry iframe')
+    expect(pet?.getAttribute('src')).toBe('http://localhost:1000/ai-connections/pet?app=ai_pdm')
+    expect(pet?.getAttribute('referrerpolicy')).toBe('origin')
+    expect(pet?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
+    expect(pet?.getAttribute('aria-hidden')).toBe('true')
     const logout=container.querySelector('a[title$="登出 AI PDM"]')
     expect(logout?.querySelector('.nav-link-label')?.textContent).toBe(expected)
     expect(logout?.querySelector('.nav-account-status--logout')?.textContent).toBe('登出')
