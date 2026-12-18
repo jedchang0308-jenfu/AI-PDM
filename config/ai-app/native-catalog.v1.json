@@ -1,7 +1,7 @@
 {
   "contractVersion": "jenfu.ai-app.v1",
   "appKey": "ai_pdm",
-  "descriptorVersion": "ai-pdm.native.2026-12-14.v4",
+  "descriptorVersion": "ai-pdm.native.2026-12-19.v1",
   "owner": "AIPDM/DEV-134",
   "crossReference": "JENFU/DEV-023",
   "denominator": {
@@ -1300,7 +1300,8 @@
       "inputContract": {
         "type": "object",
         "required": [
-          "path"
+          "path",
+          "body"
         ],
         "properties": {
           "query": {
@@ -1313,42 +1314,35 @@
             "additionalProperties": true,
             "properties": {
               "decision": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "approved",
+                  "rejected",
+                  "needs_info"
+                ]
               },
               "comment": {
                 "type": [
                   "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
                   "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                ]
               },
               "decisionReason": {
                 "type": [
                   "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
                   "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                ]
               },
               "decision_reason": {
                 "type": [
                   "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
                   "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                ]
               }
-            }
+            },
+            "required": [
+              "decision"
+            ]
           },
           "headers": {
             "type": "object",
@@ -1361,7 +1355,9 @@
             "properties": {}
           }
         },
-        "x-native-read-context": []
+        "x-native-read-context": [
+          "從 native.approvals.inbox.get 取得待簽 requestId。可用決定依案件來源而定，意見用 comment。"
+        ]
       }
     },
     {
@@ -3401,7 +3397,9 @@
       ],
       "inputContract": {
         "type": "object",
-        "required": [],
+        "required": [
+          "body"
+        ],
         "properties": {
           "query": {
             "type": "object",
@@ -3413,48 +3411,53 @@
             "additionalProperties": true,
             "properties": {
               "ownerScope": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "string",
+                "enum": [
+                  "part_root",
+                  "part_number"
+                ]
               },
               "ownerCode": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
               },
               "sharedModelVersionId": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1,
+                "description": "從 native.parts.by_part_number.shared_models.get 選取同一料件根號的共用模型版本 ID。"
               },
               "baselineRevision": {
-                "type": "string"
+                "type": "string",
+                "default": "1"
               },
               "selectedPackageIds": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "exclusions": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "drawingNumberId": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "boolean"
+                    }
+                  }
+                }
               }
-            }
+            },
+            "required": [
+              "ownerCode",
+              "sharedModelVersionId"
+            ]
           },
           "headers": {
             "type": "object",
@@ -8672,7 +8675,9 @@
       ],
       "inputContract": {
         "type": "object",
-        "required": [],
+        "required": [
+          "body"
+        ],
         "properties": {
           "query": {
             "type": "object",
@@ -8684,45 +8689,69 @@
             "additionalProperties": true,
             "properties": {
               "sourceContextType": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "candidate_revision",
+                  "revision_package",
+                  "drawing_revision",
+                  "drawing_number"
+                ]
               },
               "source_context_type": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "candidate_revision",
+                  "revision_package",
+                  "drawing_revision",
+                  "drawing_number"
+                ]
               },
               "sourceAssetIds": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               },
               "sourceContextId": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "string",
+                "minLength": 1
               },
               "source_context_id": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object",
-                  "array",
-                  "null"
-                ],
-                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+                "type": "string",
+                "minLength": 1
               }
-            }
+            },
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sourceContextType"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "source_context_type"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sourceContextId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "source_context_id"
+                    ]
+                  }
+                ]
+              }
+            ]
           },
           "headers": {
             "type": "object",
