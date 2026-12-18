@@ -68,3 +68,22 @@ test('assembly BOM reads retain native pagination while internal and login route
   for (const name of ['auth.local_host.get', 'auth.local_host.post', 'internal.pdm_session_publication.v2.readback.post',
     'internal.pdm_session_publication.v2.post', 'windows_service.report.post']) assert.equal(op(name).status, 'pending')
 })
+
+test('native decision, baseline and recognition inputs expose required fields and aliases', () => {
+  const body = name => {
+    const schema = op(name).inputContract
+    assert.ok(schema.required.includes('body'))
+    return schema.properties.body
+  }
+  const approval = body('approvals.requests.by_request_id.decisions.post')
+  assert.deepEqual(approval.required, ['decision'])
+  assert.deepEqual(approval.properties.decision.enum.slice().sort(), ['approved', 'needs_info', 'rejected'])
+  const baseline = body('manufacturing_baselines.post')
+  assert.deepEqual(baseline.required.slice().sort(), ['ownerCode', 'sharedModelVersionId'])
+  assert.match(baseline.properties.sharedModelVersionId.description, /shared_models/)
+  const session = body('numbering.recognition_sessions.post')
+  assert.deepEqual(session.allOf.map(group => group.anyOf.flatMap(item => item.required)),
+    [['sourceContextType', 'source_context_type'], ['sourceContextId', 'source_context_id']])
+  assert.deepEqual(session.properties.sourceContextType.enum, session.properties.source_context_type.enum)
+  assert.ok(session.properties.sourceContextType.enum.includes('drawing_number'))
+})

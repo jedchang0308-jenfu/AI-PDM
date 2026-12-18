@@ -219,6 +219,32 @@ export function createNativeInputContractBuilder(root) {
       required.push('headers')
       readContext.push('AI envelope: work GET gives data.data.rowVersion; canonical detail gives data.data.row.rowVersion, list gives data.data.groups[].rows[].rowVersion. All give data.meta.contractToken. Preserve current versions and the token; binary native ETag, when present, is projected only as data.etag.')
     }
+    if (op.path === '/api/approvals/requests/[requestId]/decisions' && op.method === 'POST') {
+      body.decision = dto('src/lib/repositories/approval-platform-async-repository.ts', 'ApprovalPlatformDecision')
+      bodyRequired.add('decision')
+      for (const key of ['comment', 'decisionReason', 'decision_reason']) body[key] = { type: ['string', 'null'] }
+      readContext.push('從 native.approvals.inbox.get 取得待簽 requestId。可用決定依案件來源而定，意見用 comment。')
+    }
+    if (op.path === '/api/manufacturing-baselines' && op.method === 'POST') {
+      body.ownerScope = dto('src/lib/repositories/shared-3d-baseline-async-repository.ts', 'SharedModelOwnerScope')
+      body.ownerCode = { type: 'string', minLength: 1 }
+      body.sharedModelVersionId = { type: 'string', minLength: 1, description: '從 native.parts.by_part_number.shared_models.get 選取同一料件根號的共用模型版本 ID。' }
+      bodyRequired.add('ownerCode')
+      bodyRequired.add('sharedModelVersionId')
+      body.baselineRevision = { type: 'string', default: '1' }
+      body.selectedPackageIds = { type: 'array', items: { type: 'string' } }
+      body.exclusions = { type: 'array', items: { type: 'object', properties: {
+        drawingNumberId: { type: 'string' }, reason: { type: 'string' }, approved: { type: 'boolean' }
+      } } }
+    }
+    if (op.path === '/api/numbering/recognition-sessions' && op.method === 'POST') {
+      body.sourceContextType = body.source_context_type = dto('src/lib/drawing-recognition-contract.ts', 'DrawingRecognitionSourceContextType')
+      body.sourceContextId = body.source_context_id = { type: 'string', minLength: 1 }
+      body.sourceAssetIds = { type: 'array', items: { type: 'string', minLength: 1 } }
+      properties.body.allOf = [['sourceContextType', 'source_context_type'], ['sourceContextId', 'source_context_id']]
+        .map(keys => ({ anyOf: keys.map(key => ({ required: [key] })) }))
+      required.push('body')
+    }
     if (source.includes('validateDev087ReviewDecision') && op.method === 'POST') {
       body.decision = dto('src/lib/pdm-work-review.ts', 'Dev087ReviewDecision')
       bodyRequired.add('decision'); required.push('body')
