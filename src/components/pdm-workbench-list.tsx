@@ -36,6 +36,18 @@ type PdmWorkbenchListProps<Row> = {
   getGroupAriaLabel?: (row: Row) => string;
 };
 
+function groupWorkbenchRows<Row>(rows: readonly Row[], getGroupKey?: (row: Row) => string) {
+  if (!getGroupKey) return [rows];
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = getGroupKey(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups.values()];
+}
+
 export function PdmWorkbenchList<Row,>({
   rows,
   columns,
@@ -82,7 +94,10 @@ export function PdmWorkbenchList<Row,>({
             ))}
           </tr>
         </thead>
-        {(getGroupKey ? [...new Map(rows.map((row) => [getGroupKey(row), rows.filter((candidate) => getGroupKey(candidate) === getGroupKey(row))])).values()] : [rows]).map((groupRows, groupIndex) => <tbody role={getGroupKey ? "rowgroup" : undefined} aria-label={getGroupKey && groupRows[0] ? getGroupAriaLabel?.(groupRows[0]) : undefined} key={getGroupKey ? String(groupIndex) : "all"}>
+        {groupWorkbenchRows(rows, getGroupKey).map((groupRows, groupIndex) => <tbody
+          role={getGroupKey ? "rowgroup" : undefined}
+          aria-label={getGroupKey && groupRows[0] ? getGroupAriaLabel?.(groupRows[0]) : undefined}
+          key={getGroupKey ? String(groupIndex) : "all"}>
           {groupRows.map((row, index) => {
             const rowKey = getRowKey(row);
             const rowMarker = rowDataAttribute ? { [rowDataAttribute]: "true" } : {};

@@ -82,6 +82,42 @@ it("shows the current editor and disables fields when another page owns the leas
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "儲存")).toBe(false);
   expect(fetcher.mock.calls.every(call => !call[1]?.method)).toBe(true);
 });
+it("keeps the selected subtree out of the parent picker, including hidden descendants", async () => {
+  const line = basis.payload.lines[0];
+  const lines = [
+    line, { ...line, id: "grandchild", parentId: "child", included: false },
+    { ...line, id: "child", parentId: "oil" }, { ...line, id: "other" },
+    { ...line, id: "orphan", parentId: "removed" }
+  ];
+  fetcher.mockImplementation(async () => Response.json({ data: { ...basis, payload: { ...basis.payload, lines } } }));
+  await act(async () => root.render(<IndependentBomWorkspace bomId="bom" selector={{ kind: "work", id: "work" }} />));
+  const select = (id: string) => act(async () => container.querySelector<HTMLButtonElement>(`[data-bom-key="${id}"] [data-select]`)!.click());
+  const options = () => [...container.querySelectorAll<HTMLOptionElement>('select[data-bom-field="parentId"] option')].map(option => option.value);
+  await select("oil");
+  expect(options()).toEqual(["", "other", "orphan"]);
+  await select("child");
+  expect(options()).toEqual(["", "oil", "other", "orphan"]);
+  await select("orphan");
+  expect(options()).toEqual(["", "removed", "oil", "grandchild", "child", "other"]);
+});
+it("keeps unsaved changes across selection and clears them when the original value is restored", async () => {
+  await open();
+  async function quantity(value: string) {
+    const input = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  await quantity("4");
+  const toggle = () => act(async () => container.querySelector<HTMLButtonElement>('[data-bom-key="oil"] [data-select]')!.click());
+  await toggle();
+  await toggle();
+  expect(container.querySelector(".workbench-save-state")?.textContent).toBe("尚未儲存");
+  await quantity("2");
+  expect(container.querySelector(".workbench-save-state")?.textContent).toBe("已儲存");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it("adds manual material to its selected parent or directly to the mother", async () => {
   await open();
   const click = async (label: string) => {
