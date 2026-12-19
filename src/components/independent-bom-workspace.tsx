@@ -55,7 +55,8 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   const lease = useWorkbenchEditSession("bom", view?.selector.kind === "work" ? view.selector.id : null, Boolean(startEditing && view && !view.readonly));
   const { canEdit: hasLease, acquisition, status: leaseStatus, headers: leaseHeaders, lose: loseLease } = lease;
   const propKind = selector?.kind, propId = selector?.id, currentKind = current?.kind, currentId = current?.id;
-  const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
+  const dirty = useMemo(() => Boolean(draft && saved && draft !== saved &&
+    JSON.stringify(draft) !== JSON.stringify(saved)), [draft, saved]);
   const editable = Boolean(view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling);
   useEffect(() => { setCurrent(propKind && propId ? { kind: propKind, id: propId } : undefined); setReviewAttempt(undefined); setCompareFormal(false); }, [bomId, propKind, propId]);
   const read = useCallback((target?: BomViewSelector, signal?: AbortSignal, attemptNumber?: number, formal = false) => bomRequest<BomView>(target?.kind === "review" ?
@@ -159,15 +160,27 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   function childHref(child: {bomId:string;revisionId:string}) {
     return "/numbering/assembly-boms/workspace?" + new URLSearchParams({bomId:child.bomId,kind:"revision",id:child.revisionId});
   }
+  // Include hidden and excluded rows so reparenting cannot create a cycle.
+  const childrenByParent = useMemo(() => {
+    const children = new Map<string, string[]>();
+    for (const line of draft?.lines ?? []) {
+      if (line.parentId === null) continue;
+      const siblings = children.get(line.parentId);
+      if (siblings) siblings.push(line.id);
+      else children.set(line.parentId, [line.id]);
+    }
+    return children;
+  }, [draft?.lines]);
   const invalidParents = useMemo(() => {
-    const result = new Set<string>(); if (!selected || !draft) return result;
+    const result = new Set<string>();
+    if (!selected) return result;
     const pending = [selected];
     while (pending.length) {
       const id = pending.pop()!; if (result.has(id)) continue; result.add(id);
-      pending.push(...draft.lines.filter(line => line.parentId === id).map(line => line.id));
+      for (const child of childrenByParent.get(id) ?? []) pending.push(child);
     }
     return result;
-  }, [draft, selected]);
+  }, [childrenByParent, selected]);
   function update(id: string, patch: Partial<BomLine>) {
     if (!editable || busy) return;
     const remaining = issues.filter(issue => issue.lineId !== id || !(issue.field in patch || patch.included === false));

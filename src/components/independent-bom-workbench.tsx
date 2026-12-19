@@ -26,6 +26,7 @@ function BomHistory({ bomId, query }: { bomId: string; query: string }) {
 }
 export function IndependentBomWorkbench({ initialQuery = "" }: { initialQuery?: string }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const typing = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
   const router = useRouter(), [query, setQuery] = useState(initialQuery), [cursors, setCursors] = useState([""]), [page, setPage] = useState(0);
   const [result, setResult] = useState<Result | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState("");
@@ -34,10 +35,11 @@ export function IndependentBomWorkbench({ initialQuery = "" }: { initialQuery?: 
     const abort = new AbortController(), cursor = cursors[page] ?? "";
     setLoading(true); setError(""); setSelected(null);
     const timer = setTimeout(() => {
+      typing.current = false;
       void bomRequest<Result>("/api/pdm/boms?" + new URLSearchParams({ query, cursor }), { signal: abort.signal })
         .then(data => { if (!abort.signal.aborted) { setResult(data); setLoading(false); } })
         .catch(reason => { if (!abort.signal.aborted) { setError(reason instanceof Error ? reason.message : "無法查詢 BOM"); setLoading(false); } });
-    }, 200);
+    }, typing.current ? 200 : 0);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [query, cursors, page]);
   async function create(part: BomPart) {
@@ -62,7 +64,7 @@ export function IndependentBomWorkbench({ initialQuery = "" }: { initialQuery?: 
     <header className="canonical-workbench-header"><h1>BOM 工作台</h1></header>
     <section className="canonical-toolbar" aria-label="清單篩選">
       <label className="canonical-search"><span>搜尋</span><input aria-label="搜尋母件料號或品名" value={query} placeholder="搜尋母件料號或品名"
-      onChange={event => { setQuery(event.target.value); setCursors([""]); setPage(0); setResult(null); setCreateKey(crypto.randomUUID()); }} /></label>
+      onChange={event => { typing.current = true; setQuery(event.target.value); setCursors([""]); setPage(0); setResult(null); setCreateKey(crypto.randomUUID()); }} /></label>
     </section>
     {error && <p className="canonical-error" role="alert">{error}</p>}
     {result?.candidate && <div className="canonical-record"><strong>{result.candidate.number}</strong><span>{result.candidate.name}</span>
