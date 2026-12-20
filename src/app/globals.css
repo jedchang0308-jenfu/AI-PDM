@@ -1033,7 +1033,7 @@
 .part-number-matrix-attachment:hover, .part-number-matrix-attachment-link:hover { text-decoration: underline; }
 .part-number-matrix-cell { position: relative; min-height: 54px; }
 .part-number-matrix-cell.is-editable { cursor: text; }
-.part-number-matrix-cell.is-focused { z-index: 2; }
+.part-number-matrix-cell:focus-within { z-index: 2; }
 .part-number-matrix-cell.has-error { box-shadow: inset 3px 0 #b42318; }
 .part-number-matrix-cell input:not([type="checkbox"]), .part-number-matrix-cell select, .part-number-matrix-cell textarea { width: 100%; min-height: 32px; border: 1px solid transparent; border-radius: 4px; padding: 5px 6px; background: transparent; color: inherit; font: inherit; }
 .part-number-matrix-cell input:not([type="checkbox"]):focus, .part-number-matrix-cell select:focus, .part-number-matrix-cell textarea:focus { border-color: #0f766e; outline: 0; background: #fff; }

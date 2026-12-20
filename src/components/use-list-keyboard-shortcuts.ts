@@ -50,16 +50,6 @@ export function useListKeyboardShortcuts<T>({
     requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
   }, [listRef]);
 
-  const scrollRowIntoView = useCallback(
-    (index: number) => {
-      requestAnimationFrame(() => {
-        const rows = listRef.current?.querySelectorAll<HTMLElement>(rowSelector);
-        rows?.[index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      });
-    },
-    [listRef, rowSelector]
-  );
-
   const selectedIndex = useCallback(() => items.findIndex((item) => getKey(item) === selectedKey), [getKey, items, selectedKey]);
 
   const selectAt = useCallback(
@@ -67,10 +57,13 @@ export function useListKeyboardShortcuts<T>({
       if (items.length === 0) return;
       const nextIndex = Math.min(Math.max(index, 0), items.length - 1);
       onSelect(items[nextIndex], { openDetail });
-      scrollRowIntoView(nextIndex);
-      focusList();
+      requestAnimationFrame(() => {
+        const list = listRef.current;
+        list?.querySelectorAll<HTMLElement>(rowSelector)[nextIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        list?.focus({ preventScroll: true });
+      });
     },
-    [focusList, items, onSelect, scrollRowIntoView]
+    [items, listRef, onSelect, rowSelector]
   );
 
   const pageStep = useCallback(() => {
@@ -79,12 +72,6 @@ export function useListKeyboardShortcuts<T>({
     if (!listElement || !firstRow) return 8;
     return Math.max(1, Math.floor(listElement.clientHeight / Math.max(firstRow.getBoundingClientRect().height, 1)) - 1);
   }, [listRef, rowSelector]);
-
-  const currentItem = useCallback(() => {
-    if (items.length === 0) return null;
-    const currentIndex = selectedIndex();
-    return items[currentIndex === -1 ? 0 : currentIndex] ?? null;
-  }, [items, selectedIndex]);
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -100,45 +87,37 @@ export function useListKeyboardShortcuts<T>({
 
       if (event.ctrlKey || event.metaKey) {
         if (event.key.toLowerCase() !== "c" || hasSelectedText()) return;
-        const item = currentItem();
+        const item = items[Math.max(0, selectedIndex())];
         if (!item) return;
         event.preventDefault();
         void copyTextToClipboardBestEffort(getCopyText(item));
         return;
       }
 
-      if (items.length === 0) return;
+      if (!items.length || !["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", "Enter"].includes(event.key)) return;
 
       const currentIndex = selectedIndex();
-      const fallbackIndex = currentIndex === -1 ? 0 : currentIndex;
+      const fallbackIndex = Math.max(0, currentIndex);
+      event.preventDefault();
 
       if (event.key === "ArrowDown") {
-        event.preventDefault();
         selectAt(currentIndex === -1 ? 0 : currentIndex + 1, isDetailOpen);
       } else if (event.key === "ArrowUp") {
-        event.preventDefault();
         selectAt(currentIndex === -1 ? items.length - 1 : currentIndex - 1, isDetailOpen);
       } else if (event.key === "PageDown") {
-        event.preventDefault();
         selectAt(fallbackIndex + pageStep(), isDetailOpen);
       } else if (event.key === "PageUp") {
-        event.preventDefault();
         selectAt(fallbackIndex - pageStep(), isDetailOpen);
       } else if (event.key === "Home") {
-        event.preventDefault();
         selectAt(0, isDetailOpen);
       } else if (event.key === "End") {
-        event.preventDefault();
         selectAt(items.length - 1, isDetailOpen);
       } else if (event.key === "Enter") {
-        const item = currentItem();
-        if (!item) return;
-        event.preventDefault();
-        onOpenDetail(item);
+        onOpenDetail(items[fallbackIndex]);
         focusList();
       }
     },
-    [currentItem, focusList, getCopyText, isDetailOpen, items.length, onCloseDetail, onOpenDetail, pageStep, selectAt, selectedIndex]
+    [focusList, getCopyText, isDetailOpen, items, onCloseDetail, onOpenDetail, pageStep, selectAt, selectedIndex]
   );
 
   return { handleKeyDown, shortcuts: LIST_KEYBOARD_SHORTCUTS };

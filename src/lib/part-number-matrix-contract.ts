@@ -76,7 +76,8 @@ export function matrixPayloadEqual(left: PartMatrixPayload, right: PartMatrixPay
 }
 
 export function matrixRowDiffers(columns: Array<{ payload: PartMatrixPayload }>, key: PartMatrixRowKey) {
-  return new Set(columns.map((column) => matrixPayloadValue(column.payload, key))).size > 1;
+  const first = columns.length && matrixPayloadValue(columns[0].payload, key);
+  return columns.some((column, index) => index > 0 && matrixPayloadValue(column.payload, key) !== first);
 }
 
 /** Autosave compares with the last persisted work, including a revert to formal values. */
