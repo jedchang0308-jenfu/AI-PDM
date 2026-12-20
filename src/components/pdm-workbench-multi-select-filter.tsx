@@ -22,8 +22,9 @@ export type PdmWorkbenchMultiSelectFilterProps<T extends string> = {
 function selectionSummary<T extends string>(selection: PdmWorkbenchFilterSelection<T>, options: readonly PdmWorkbenchFilterOption<T>[]) {
   if (selection.mode === "all") return "全部";
   if (selection.mode === "none") return "未選取";
-  const labels = selection.values.map((value) => options.find((option) => option.value === value)?.label ?? value);
-  return labels.length === 1 ? labels[0] : `${labels[0]} +${labels.length - 1}`;
+  const [first] = selection.values;
+  const label = options.find(option => option.value === first)?.label ?? first;
+  return selection.values.length === 1 ? label : label + " +" + (selection.values.length - 1);
 }
 
 export function PdmWorkbenchMultiSelectFilter<T extends string>({ label, value, options, onApply, searchable = false, disabled = false, loading = false, onOpen }: PdmWorkbenchMultiSelectFilterProps<T>) {
@@ -38,12 +39,13 @@ export function PdmWorkbenchMultiSelectFilter<T extends string>({ label, value, 
   const dialogId = `${triggerId}-dialog`;
   const optionId = `${triggerId}-option`;
   const visibleOptions = useMemo(() => {
-    const needle = search.trim().toLocaleLowerCase("zh-Hant");
-    return needle ? options.filter((option) => option.label.toLocaleLowerCase("zh-Hant").includes(needle) || option.value.toLocaleLowerCase("zh-Hant").includes(needle)) : options;
-  }, [options, search]);
-  const selectedValues = draft.mode === "some" ? draft.values : draft.mode === "all" ? options.map((option) => option.value) : [];
-  const allChecked = options.length > 0 && selectedValues.length === options.length && options.every((option) => selectedValues.includes(option.value));
-  const allIndeterminate = !allChecked && selectedValues.length > 0;
+    const needle = open && search.trim().toLocaleLowerCase("zh-Hant");
+    return needle ? options.filter((option) => option.label.toLocaleLowerCase("zh-Hant").includes(needle) || (option.value !== option.label && option.value.toLocaleLowerCase("zh-Hant").includes(needle))) : options;
+  }, [open, options, search]);
+  const optionValues = useMemo(() => open ? options.map(option => option.value) : [], [open, options]);
+  const selected = useMemo(() => new Set(open && draft.mode === "some" ? draft.values : []), [open, draft]);
+  const allChecked = optionValues.length > 0 && (draft.mode === "all" || (selected.size === optionValues.length && optionValues.every(value => selected.has(value))));
+  const allIndeterminate = !allChecked && selected.size > 0;
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +59,7 @@ export function PdmWorkbenchMultiSelectFilter<T extends string>({ label, value, 
       const below = rect.bottom + 8;
       const height = Math.min(420, Math.max(220, window.innerHeight - 24));
       const top = below + height <= window.innerHeight - 12 ? below : Math.max(12, rect.top - height - 8);
-      setPosition({ top, left, width });
+      setPosition(old => old.top === top && old.left === left && old.width === width ? old : { top, left, width });
     };
     updatePosition();
     window.addEventListener("resize", updatePosition);
@@ -73,46 +75,41 @@ export function PdmWorkbenchMultiSelectFilter<T extends string>({ label, value, 
       document.removeEventListener("pointerdown", onPointerDown);
     };
   }, [open, value]);
-
-  useEffect(() => {
-    if (!open) return;
-    allRef.current?.focus();
-  }, [open]);
+  useEffect(() => { if (open) allRef.current?.focus(); }, [open]);
 
   useEffect(() => {
     if (allRef.current) allRef.current.indeterminate = allIndeterminate;
   }, [allIndeterminate]);
 
-  const closeWithoutApply = () => {
+  const closePopover = () => {
     setOpen(false);
     triggerRef.current?.focus();
   };
   const apply = () => {
-    const next = canonicalizePdmWorkbenchFilterSelection(draft, options.map((option) => option.value));
-    onApply(next);
-    setOpen(false);
-    triggerRef.current?.focus();
+    onApply(canonicalizePdmWorkbenchFilterSelection(draft, optionValues));
+    closePopover();
   };
   const toggleAll = () => setDraft(allChecked ? { mode: "none" } : { mode: "all" });
   const toggleOption = (option: PdmWorkbenchFilterOption<T>) => {
-    const next = selectedValues.includes(option.value) ? selectedValues.filter((value) => value !== option.value) : [...selectedValues, option.value];
-    setDraft(canonicalizePdmWorkbenchFilterSelection({ mode: next.length === 0 ? "none" : "some", values: next }, options.map((item) => item.value)));
+    const next = new Set(draft.mode === "all" ? optionValues : selected);
+    if (!next.delete(option.value)) next.add(option.value);
+    setDraft(canonicalizePdmWorkbenchFilterSelection({ mode: "some", values: [...next] }, optionValues));
   };
 
   const popover = open && typeof document !== "undefined" ? createPortal(
-    <div ref={popoverRef} id={dialogId} className="pdm-workbench-multi-select-popover" role="dialog" aria-modal="false" aria-label={`${label}篩選`} style={{ top: position.top, left: position.left, width: position.width }} onKeyDown={(event) => { if (event.key === "Escape") closeWithoutApply(); }}>
+    <div ref={popoverRef} id={dialogId} className="pdm-workbench-multi-select-popover" role="dialog" aria-modal="false" aria-label={`${label}篩選`} style={position} onKeyDown={(event) => { if (event.key === "Escape") closePopover(); }}>
       <div className="pdm-workbench-multi-select-header">
         <strong>{label}</strong>
-        <button type="button" className="icon-button" aria-label="關閉篩選" onClick={closeWithoutApply}><X size={16} /></button>
+        <button type="button" className="icon-button" aria-label="關閉篩選" onClick={closePopover}><X size={16} /></button>
       </div>
       {searchable ? <label className="pdm-workbench-multi-select-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜尋選項" aria-label={`${label}選項搜尋`} /></label> : null}
       {loading ? <p role="status">載入選項中…</p> : null}
       <div className="pdm-workbench-multi-select-options" role="group" aria-label={`${label}選項`}>
         <label className="pdm-workbench-multi-select-option is-all"><input ref={allRef} type="checkbox" checked={allChecked} aria-checked={allIndeterminate ? "mixed" : allChecked} onChange={toggleAll} disabled={options.length === 0} /><span>全部</span></label>
-        {visibleOptions.map((option, index) => <label className="pdm-workbench-multi-select-option" key={option.value}><input id={`${optionId}-${index}`} type="checkbox" checked={selectedValues.includes(option.value)} onChange={() => toggleOption(option)} /><span>{option.label}</span></label>)}
+        {visibleOptions.map((option, index) => <label className="pdm-workbench-multi-select-option" key={option.value}><input id={`${optionId}-${index}`} type="checkbox" checked={draft.mode === "all" || selected.has(option.value)} onChange={() => toggleOption(option)} /><span>{option.label}</span></label>)}
         {visibleOptions.length === 0 ? <p className="pdm-workbench-multi-select-empty">沒有符合的選項</p> : null}
       </div>
-      <div className="pdm-workbench-multi-select-actions"><button type="button" className="secondary-button" onClick={closeWithoutApply}>取消</button><button type="button" className="primary-button" disabled={loading} onClick={apply}>確定</button></div>
+      <div className="pdm-workbench-multi-select-actions"><button type="button" className="secondary-button" onClick={closePopover}>取消</button><button type="button" className="primary-button" disabled={loading} onClick={apply}>確定</button></div>
     </div>, document.body
   ) : null;
 

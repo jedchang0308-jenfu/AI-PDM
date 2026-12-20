@@ -88,7 +88,10 @@ export function canonicalizePdmWorkbenchFilterSelection<T extends string>(
   if (selection.mode === "none") return { mode: "none" };
   const values = uniqueAndSort(selection.values, options.length > 0 ? { ...config, allowedValues: options } : config);
   if (values.length === 0) return { mode: "none" };
-  if (options.length > 0 && options.every((option) => values.includes(option)) && values.length === options.length) return { mode: "all" };
+  if (values.length === options.length) {
+    const selected = new Set(values);
+    if (options.every(option => selected.has(option))) return { mode: "all" };
+  }
   return { mode: "some", values };
 }
 

@@ -222,7 +222,7 @@ function seriesFilterOptionsFromResponse(body: unknown): SeriesFilterOption[] {
     ? (body as { seriesCodeOptions: unknown[] }).seriesCodeOptions
     : [];
   return [...new Set(values.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))]
-    .sort((left, right) => left.localeCompare(right, "zh-Hant"))
+    .sort(new Intl.Collator("zh-Hant").compare)
     .map((value) => ({ value, label: value }));
 }
 
@@ -513,8 +513,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     return `${config.listEndpoint}${params.size ? `?${params}` : ""}`;
   }, [colorFilter, config.listEndpoint, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
   const seriesFilterOptions = useMemo(() => {
-    const selectedValues = seriesFilter.mode === "some" ? seriesFilter.values : [];
-    return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...selectedValues] });
+    if (seriesFilter.mode !== "some") return seriesOptions;
+    return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...seriesFilter.values] });
   }, [seriesFilter, seriesOptions]);
 
   const load = useCallback(async (cursor?: string | null, direction: "after" | "before" = "after") => {
@@ -646,16 +646,16 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     };
   }, [colorFilter, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, load, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy, syncFilterLocation]);
 
+  const flatRows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const previewPollState = useMemo<"pending" | "delayed" | null>(() => {
-    let hasPending = false;
     let hasDelayed = false;
-    for (const row of groups.flatMap((group) => group.rows)) {
+    for (const row of flatRows) {
       const state = previewByRowKey[row.rowKey]?.state;
-      if (state === undefined || state === "pending") hasPending = true;
+      if (state === undefined || state === "pending") return "pending";
       if (state === "delayed") hasDelayed = true;
     }
-    return hasPending ? "pending" : hasDelayed ? "delayed" : null;
-  }, [groups, previewByRowKey]);
+    return hasDelayed ? "delayed" : null;
+  }, [flatRows, previewByRowKey]);
   useEffect(() => {
     if (previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS && !previewPollingStopped) setPreviewPollingStopped(true);
     if (previewPollingStopped || !previewCapability || (layout !== "list_3d" && layout !== "preview") || loading || error || !previewPollState || previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) return;
@@ -683,7 +683,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       previewPollRef.current.starts += 1;
       const controller = new AbortController();
       ownedController = controller;
-      const rowKeys = groups.flatMap(group => group.rows).filter(row => {
+      const rowKeys = flatRows.filter(row => {
         const state = previewByRowKey[row.rowKey]?.state;
         return state === undefined || state === "pending" || state === "delayed";
       }).map(row => row.rowKey);
@@ -691,7 +691,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         const updates: typeof previewByRowKey = {};
         for (let offset = 0; offset < rowKeys.length; offset += 100) {
           const params = new URLSearchParams({ view: "previews" });
-          for (const key of rowKeys.slice(offset, offset + 100)) params.append("rowKey", key);
+          const batch = rowKeys.slice(offset, offset + 100);
+          for (const key of batch) params.append("rowKey", key);
           const response = await fetch(`${config.listEndpoint}?${params}`, { cache: "no-store", signal: controller.signal });
           const body = await readJson(response) as { data?: { previewByRowKey?: typeof previewByRowKey } };
           if (!active || generation !== previewPollRef.current.generation) return;
@@ -699,7 +700,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             if (response.status < 500 || ++transientFailures > 1) stop();
             return;
           }
-          for (const key of rowKeys.slice(offset, offset + 100)) {
+          for (const key of batch) {
             updates[key] = body.data.previewByRowKey[key] ?? null;
             if (updates[key] === null) stop();
           }
@@ -719,7 +720,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       if (document.visibilityState === "visible" && !inFlight) void runPoll();
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (groups.some(group => group.rows.some(row => !previewByRowKey[row.rowKey]))) void runPoll();
+    if (flatRows.some(row => !previewByRowKey[row.rowKey])) void runPoll();
     else schedule();
     return () => {
       active = false;
@@ -727,7 +728,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       ownedController?.abort();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [config.listEndpoint, error, groups, layout, loading, previewByRowKey, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
+  }, [config.listEndpoint, error, flatRows, layout, loading, previewByRowKey, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
 
   useEffect(() => {
     const handlePopState = () => restoreLocationState();
@@ -799,13 +800,13 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     setMatrixDirty(false);
     syncFilterLocation();
     const historyMode = detailKey ? "replace" : "push";
-    const row = groups.flatMap(group => group.rows).find(entry => entry.rowKey === rowKey);
+    const row = flatRows.find(entry => entry.rowKey === rowKey);
     const sourceRowKey = row?.versionView?.sourceRowKey ?? rowKey;
     const revisionId = row?.versionView?.revisionId ?? null;
     setHistoryRevisionId(revisionId);
     setSelectedRowKey(rowKey); setDetailKey(sourceRowKey);
     replaceLocation({ detail: sourceRowKey, historyRevision: revisionId, historyMode });
-  }, [confirmDiscardMatrix, detailKey, groups, selectedRowKey, syncFilterLocation]);
+  }, [confirmDiscardMatrix, detailKey, flatRows, selectedRowKey, syncFilterLocation]);
 
   useEffect(() => { if (detailKey) void openDetail(detailKey); }, [detailKey, openDetail]);
   const changeLayout = useCallback((next: CanonicalWorkbenchLayout) => {
@@ -844,7 +845,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     else window.location.assign(nextLocation);
   }, [confirmDiscardMatrix, router]);
 
-  const flatRows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const partPreviewCommitted = useCallback((row: CanonicalWorkbenchRowDto, result: PartPreviewMutationResult) => {
     setDetail((current) => {
       if (!current || current.data.presentation.kind !== "part" || current.data.row.entityId !== row.entityId || !current.data.presentation.previewSourceControl) return current;
