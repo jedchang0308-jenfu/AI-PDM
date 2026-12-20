@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { CanonicalPreviewMedia } from "@/components/canonical-preview-media";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import type { CanonicalWorkbenchRowDto } from "@/lib/pdm-canonical-workbench-contract";
@@ -35,10 +35,7 @@ export function CanonicalPreviewThumbnail({ preview, density }: {
   </span>;
 }
 
-function ProjectedThumbnail({
-  preview,
-  density
-}: ThumbnailProps) {
+function ProjectedThumbnail({ preview, density }: ThumbnailProps) {
   const [mediaFailed, setMediaFailed] = useState(false);
   const [hasEnteredLoadRange, setHasEnteredLoadRange] = useState(false);
   const thumbnailRef = useRef<HTMLSpanElement>(null);
@@ -55,9 +52,7 @@ function ProjectedThumbnail({
       return;
     }
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0)) {
-        setHasEnteredLoadRange(true);
-      }
+      if (entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0)) setHasEnteredLoadRange(true);
     }, { rootMargin: "200px 0px", threshold: 0 });
     observer.observe(thumbnail);
     return () => observer.disconnect();
@@ -95,67 +90,68 @@ export function CanonicalEntityPreviewGallery({
   onOpen: (row: CanonicalWorkbenchRowDto) => void;
   onCloseDetail: () => void;
 }) {
-  const cardRefs = useRef(new Map<string, HTMLButtonElement>());
-  const focusRow = (row: CanonicalWorkbenchRowDto) => {
-    onSelect(row);
-    cardRefs.current.get(row.rowKey)?.focus();
-  };
-  const move = (index: number, delta: number) => {
-    const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))];
-    if (next) focusRow(next);
-  };
-  return <div className="canonical-preview-gallery" role="grid" aria-label="工作台預覽圖" aria-busy={loading} aria-keyshortcuts="ArrowRight ArrowLeft ArrowDown ArrowUp Home End PageUp PageDown Enter Space Escape">
+  const indexOf = (target: EventTarget) => Number((target as Element).closest("button")?.dataset.index);
+  return <div className="canonical-preview-gallery"
+    onClick={event => {
+      const row = rows[indexOf(event.target)];
+      if (row) { onSelect(row); onOpen(row); }
+    }}
+    onKeyDown={event => {
+      const index = indexOf(event.target), row = rows[index];
+      if (!row) return;
+      const steps: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 4, PageUp: -4, Home: -rows.length, End: rows.length };
+      const step = steps[event.key];
+      if (typeof step === "number") {
+        event.preventDefault();
+        const next = Math.max(0, Math.min(rows.length - 1, index + step));
+        onSelect(rows[next]);
+        event.currentTarget.querySelector<HTMLButtonElement>(`button[data-index="${next}"]`)?.focus();
+      } else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(row); }
+      else if (event.key === "Escape") { event.preventDefault(); onCloseDetail(); }
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") void navigator.clipboard?.writeText(row.code);
+    }} role="grid" aria-label="工作台預覽圖" aria-busy={loading} aria-keyshortcuts="ArrowRight ArrowLeft ArrowDown ArrowUp Home End PageUp PageDown Enter Space Escape">
     {loading && rows.length === 0 ? <p className="canonical-empty"><LoadingIndicator>正在載入預覽圖…</LoadingIndicator></p> : null}
     {!loading && rows.length === 0 ? <p className="canonical-empty">沒有符合條件的資料</p> : null}
-    {rows.map((row, index) => {
-      const preview = previewByRowKey[row.rowKey];
-      const state = preview?.state ?? (preview === null ? "load-error" : "loading");
-      const isInProgress = state === "loading" || state === "pending" || state === "delayed";
-      const accessibleState = preview ? stateLabel(preview) : preview === null ? "預覽無法載入" : "正在載入預覽";
-      const sourceIdentity = preview?.sourceDrawingNumber
-        ? `${preview.sourceLabel}，${preview.sourceDrawingNumber}${preview.sourceRevision ? `，${preview.sourceRevision}` : ""}`
-        : preview?.sourceLabel;
-      const accessibleName = [row.code, row.name, sourceIdentity, row.layerLabel, row.handlingLabel, accessibleState].filter(Boolean).join("，");
-      return <button
-        key={row.rowKey}
-        ref={(node) => { if (node) cardRefs.current.set(row.rowKey, node); else cardRefs.current.delete(row.rowKey); }}
-        type="button"
-        className={`canonical-preview-card${selectedKey === row.rowKey ? " is-selected" : ""}`}
-        data-canonical-preview-card="true"
-        data-row-key={row.rowKey}
-        data-preview-state={state}
-        aria-label={accessibleName}
-        aria-pressed={selectedKey === row.rowKey}
-        aria-busy={isInProgress ? "true" : undefined}
-        tabIndex={selectedKey === row.rowKey || (!selectedKey && index === 0) ? 0 : -1}
-        onClick={() => { onSelect(row); onOpen(row); }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); move(index, 1); }
-          else if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); move(index, -1); }
-          else if (event.key === "PageDown") { event.preventDefault(); move(index, 4); }
-          else if (event.key === "PageUp") { event.preventDefault(); move(index, -4); }
-          else if (event.key === "Home") { event.preventDefault(); if (rows[0]) focusRow(rows[0]); }
-          else if (event.key === "End") { event.preventDefault(); const last = rows.at(-1); if (last) focusRow(last); }
-          else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(row); }
-          else if (event.key === "Escape") { event.preventDefault(); onCloseDetail(); }
-          else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") { void navigator.clipboard?.writeText(row.code); }
-        }}
-      >
-        <span className="canonical-preview-media">
-          <CanonicalPreviewThumbnail preview={preview} density="gallery" />
-        </span>
-        <span className="canonical-preview-card-body">
-          <span className="canonical-preview-card-heading">
-            <strong>{row.code}</strong>
-            <span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span>
-            <span className="canonical-preview-card-name" title={row.name || undefined}>{row.name || "—"}</span>
-          </span>
-          {preview?.sourceDrawingNumber && preview.sourceDrawingNumber !== row.code && (
-            <span className="canonical-preview-card-source">{preview.sourceDrawingNumber}{preview.sourceRevision ? ` · ${preview.sourceRevision}` : ""}</span>
-          )}
-          <span className="canonical-preview-card-meta"><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></span>
-        </span>
-      </button>;
-    })}
+    {rows.map((row, index) => <PreviewCard key={row.rowKey} row={row} index={index} preview={previewByRowKey[row.rowKey]}
+      selected={selectedKey === row.rowKey} tabStop={selectedKey === row.rowKey || (!selectedKey && index === 0)} />)}
   </div>;
 }
+
+const PreviewCard = memo(function PreviewCard({ row, index, preview, selected, tabStop }: {
+  row: CanonicalWorkbenchRowDto; index: number; preview?: CanonicalPreviewProjection | null; selected: boolean; tabStop: boolean;
+}) {
+  const state = preview?.state ?? (preview === null ? "load-error" : "loading");
+  const isInProgress = state === "loading" || state === "pending" || state === "delayed";
+  const accessibleState = preview ? stateLabel(preview) : preview === null ? "預覽無法載入" : "正在載入預覽";
+  const sourceIdentity = preview?.sourceDrawingNumber
+    ? `${preview.sourceLabel}，${preview.sourceDrawingNumber}${preview.sourceRevision ? `，${preview.sourceRevision}` : ""}`
+    : preview?.sourceLabel;
+  const accessibleName = [row.code, row.name, sourceIdentity, row.layerLabel, row.handlingLabel, accessibleState].filter(Boolean).join("，");
+  return <button
+    data-index={index}
+    type="button"
+    className={`canonical-preview-card${selected ? " is-selected" : ""}`}
+    data-canonical-preview-card="true"
+    data-row-key={row.rowKey}
+    data-preview-state={state}
+    aria-label={accessibleName}
+    aria-pressed={selected}
+    aria-busy={isInProgress ? "true" : undefined}
+    tabIndex={tabStop ? 0 : -1}
+  >
+    <span className="canonical-preview-media">
+      <CanonicalPreviewThumbnail preview={preview} density="gallery" />
+    </span>
+    <span className="canonical-preview-card-body">
+      <span className="canonical-preview-card-heading">
+        <strong>{row.code}</strong>
+        <span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span>
+        <span className="canonical-preview-card-name" title={row.name || undefined}>{row.name || "—"}</span>
+      </span>
+      {preview?.sourceDrawingNumber && preview.sourceDrawingNumber !== row.code && (
+        <span className="canonical-preview-card-source">{preview.sourceDrawingNumber}{preview.sourceRevision ? ` · ${preview.sourceRevision}` : ""}</span>
+      )}
+      <span className="canonical-preview-card-meta"><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></span>
+    </span>
+  </button>;
+});

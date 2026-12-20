@@ -222,7 +222,7 @@ function seriesFilterOptionsFromResponse(body: unknown): SeriesFilterOption[] {
     ? (body as { seriesCodeOptions: unknown[] }).seriesCodeOptions
     : [];
   return [...new Set(values.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))]
-    .sort((left, right) => left.localeCompare(right, "zh-Hant"))
+    .sort(new Intl.Collator("zh-Hant").compare)
     .map((value) => ({ value, label: value }));
 }
 
@@ -422,8 +422,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     const timer = window.setTimeout(() => {
       const modal = document.querySelector<HTMLElement>(".canonical-revision-modal");
       const preferred = modal?.querySelector<HTMLElement>('input[type="radio"]:checked');
-      const fallback = modal?.querySelector<HTMLElement>("button:not([disabled]), input:not([disabled])");
-      (preferred ?? fallback)?.focus();
+      (preferred ?? modal?.querySelector<HTMLElement>("button:not([disabled]), input:not([disabled])"))?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
   }, [candidateRow, manualRule]);
@@ -513,8 +512,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     return `${config.listEndpoint}${params.size ? `?${params}` : ""}`;
   }, [colorFilter, config.listEndpoint, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy]);
   const seriesFilterOptions = useMemo(() => {
-    const selectedValues = seriesFilter.mode === "some" ? seriesFilter.values : [];
-    return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...selectedValues] });
+    if (seriesFilter.mode !== "some") return seriesOptions;
+    return seriesFilterOptionsFromResponse({ seriesCodeOptions: [...seriesOptions.map((option) => option.value), ...seriesFilter.values] });
   }, [seriesFilter, seriesOptions]);
 
   const load = useCallback(async (cursor?: string | null, direction: "after" | "before" = "after") => {
@@ -646,16 +645,16 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     };
   }, [colorFilter, drawingFileTypeFilter, entityType, handling, itemKindFilter, layer, load, materialFilter, purposeFilter, query, seriesFilter, sort, sortBy, syncFilterLocation]);
 
+  const flatRows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const previewPollState = useMemo<"pending" | "delayed" | null>(() => {
-    let hasPending = false;
     let hasDelayed = false;
-    for (const row of groups.flatMap((group) => group.rows)) {
+    for (const row of flatRows) {
       const state = previewByRowKey[row.rowKey]?.state;
-      if (state === undefined || state === "pending") hasPending = true;
+      if (state === undefined || state === "pending") return "pending";
       if (state === "delayed") hasDelayed = true;
     }
-    return hasPending ? "pending" : hasDelayed ? "delayed" : null;
-  }, [groups, previewByRowKey]);
+    return hasDelayed ? "delayed" : null;
+  }, [flatRows, previewByRowKey]);
   useEffect(() => {
     if (previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS && !previewPollingStopped) setPreviewPollingStopped(true);
     if (previewPollingStopped || !previewCapability || (layout !== "list_3d" && layout !== "preview") || loading || error || !previewPollState || previewPollRef.current.starts >= MAX_PREVIEW_LIST_POLLS) return;
@@ -683,7 +682,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       previewPollRef.current.starts += 1;
       const controller = new AbortController();
       ownedController = controller;
-      const rowKeys = groups.flatMap(group => group.rows).filter(row => {
+      const rowKeys = flatRows.filter(row => {
         const state = previewByRowKey[row.rowKey]?.state;
         return state === undefined || state === "pending" || state === "delayed";
       }).map(row => row.rowKey);
@@ -691,7 +690,8 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         const updates: typeof previewByRowKey = {};
         for (let offset = 0; offset < rowKeys.length; offset += 100) {
           const params = new URLSearchParams({ view: "previews" });
-          for (const key of rowKeys.slice(offset, offset + 100)) params.append("rowKey", key);
+          const batch = rowKeys.slice(offset, offset + 100);
+          for (const key of batch) params.append("rowKey", key);
           const response = await fetch(`${config.listEndpoint}?${params}`, { cache: "no-store", signal: controller.signal });
           const body = await readJson(response) as { data?: { previewByRowKey?: typeof previewByRowKey } };
           if (!active || generation !== previewPollRef.current.generation) return;
@@ -699,7 +699,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
             if (response.status < 500 || ++transientFailures > 1) stop();
             return;
           }
-          for (const key of rowKeys.slice(offset, offset + 100)) {
+          for (const key of batch) {
             updates[key] = body.data.previewByRowKey[key] ?? null;
             if (updates[key] === null) stop();
           }
@@ -719,7 +719,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       if (document.visibilityState === "visible" && !inFlight) void runPoll();
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (groups.some(group => group.rows.some(row => !previewByRowKey[row.rowKey]))) void runPoll();
+    if (flatRows.some(row => !previewByRowKey[row.rowKey])) void runPoll();
     else schedule();
     return () => {
       active = false;
@@ -727,7 +727,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
       ownedController?.abort();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [config.listEndpoint, error, groups, layout, loading, previewByRowKey, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
+  }, [config.listEndpoint, error, flatRows, layout, loading, previewByRowKey, previewCapability, previewPollGeneration, previewPollingStopped, previewPollState]);
 
   useEffect(() => {
     const handlePopState = () => restoreLocationState();
@@ -799,13 +799,13 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     setMatrixDirty(false);
     syncFilterLocation();
     const historyMode = detailKey ? "replace" : "push";
-    const row = groups.flatMap(group => group.rows).find(entry => entry.rowKey === rowKey);
+    const row = flatRows.find(entry => entry.rowKey === rowKey);
     const sourceRowKey = row?.versionView?.sourceRowKey ?? rowKey;
     const revisionId = row?.versionView?.revisionId ?? null;
     setHistoryRevisionId(revisionId);
     setSelectedRowKey(rowKey); setDetailKey(sourceRowKey);
     replaceLocation({ detail: sourceRowKey, historyRevision: revisionId, historyMode });
-  }, [confirmDiscardMatrix, detailKey, groups, selectedRowKey, syncFilterLocation]);
+  }, [confirmDiscardMatrix, detailKey, flatRows, selectedRowKey, syncFilterLocation]);
 
   useEffect(() => { if (detailKey) void openDetail(detailKey); }, [detailKey, openDetail]);
   const changeLayout = useCallback((next: CanonicalWorkbenchLayout) => {
@@ -822,7 +822,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     detailAbortRef.current = null;
     setDetailKey(null); setHistoryRevisionId(null); setDetail(null); setDetailLoading(false); setDetailError(""); setMatrixDirty(false); replaceLocation({ detail: null });
     window.requestAnimationFrame(() => {
-      const target = focusKey ? [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row-key]") ?? [])].find((element) => element.dataset.rowKey === focusKey) : null;
+      const target = focusKey ? listRef.current?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(focusKey)}"]`) : null;
       (target ?? listRef.current)?.focus({ preventScroll: true });
     });
   }, [confirmDiscardMatrix, detailKey, selectedRowKey]);
@@ -844,7 +844,6 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     else window.location.assign(nextLocation);
   }, [confirmDiscardMatrix, router]);
 
-  const flatRows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const partPreviewCommitted = useCallback((row: CanonicalWorkbenchRowDto, result: PartPreviewMutationResult) => {
     setDetail((current) => {
       if (!current || current.data.presentation.kind !== "part" || current.data.row.entityId !== row.entityId || !current.data.presentation.previewSourceControl) return current;
@@ -1067,6 +1066,10 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
     setBatch(open);
     if (!open) void load(url.searchParams.get("cursor"), url.searchParams.get("direction") === "before" ? "before" : "after");
   }
+  const showGallery = previewCapability && layout === "preview";
+  const tableGroups = useMemo(() => showGallery ? [] : groups.map(group => group.rows.map(row => ({
+    row, details: <><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td></>
+  }))), [groups, showGallery]);
   if (batch && canBatch) return <div className="canonical-workbench">
     <header className="canonical-workbench-header"><h1>圖號工作台</h1></header>
     <DrawingBatch key={listUrl} listUrl={listUrl} exit={() => toggleBatch(false)} />
@@ -1095,7 +1098,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         {canBatch && <button className="secondary-button" disabled={busy || loading || !!error} onClick={() => { syncFilterLocation(); toggleBatch(true); }}>批次送審</button>}
         {previewCapability && <><span className="canonical-result-display-label">顯示方式</span><PdmWorkbenchLayoutSwitch value={layout} onChange={changeLayout} disabled={busy} /></>}
       </div> : null}
-      {previewCapability && layout === "preview" ? <CanonicalEntityPreviewGallery
+      {showGallery ? <CanonicalEntityPreviewGallery
         rows={flatRows}
         previewByRowKey={previewByRowKey}
         selectedKey={selectedRowKey}
@@ -1103,9 +1106,15 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
         onSelect={(row) => setSelectedRowKey(row.rowKey)}
         onOpen={(row) => selectDetail(row.rowKey)}
         onCloseDetail={closeDetail}
-      /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr><th aria-sort={sortBy === "code" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label={entityType === "drawing" ? "圖號" : "料號"} direction={sort} active={sortBy === "code"} onToggle={() => { if (sortBy === "code") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "code", () => { setSortBy("code"); setSort("asc"); }) }} /></th><th aria-sort={sortBy === "name" ? sort === "asc" ? "ascending" : "descending" : undefined}><NumberSortHeader label="品名" direction={sort} active={sortBy === "name"} onToggle={() => { if (sortBy === "name") changeFilter(sort, sort === "asc" ? "desc" : "asc", () => setSort(sort === "asc" ? "desc" : "asc")); else changeFilter(sortBy, "name", () => { setSortBy("name"); setSort("asc"); }) }} /></th><th>版本</th><th>資料狀態</th><th>後續處理</th></tr></thead><tbody>
-         {groups.map((group) => group.rows.map((row, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => selectDetail(row.rowKey)}>
-           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); selectDetail(row.rowKey); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td>
+      /> : <div ref={listRef} className="canonical-table-wrap" role="region" aria-label="工作台資料清單" tabIndex={0} aria-keyshortcuts={listKeyboard.shortcuts} onKeyDown={listKeyboard.handleKeyDown}><table><thead><tr>{(["code", "name"] as const).map(key => <th key={key} aria-sort={sortBy === key ? sort === "asc" ? "ascending" : "descending" : undefined}>
+        <NumberSortHeader label={key === "name" ? "品名" : entityType === "drawing" ? "圖號" : "料號"} direction={sort} active={sortBy === key} onToggle={() => {
+          const next = sort === "asc" ? "desc" : "asc";
+          if (sortBy === key) changeFilter(sort, next, () => setSort(next));
+          else changeFilter(sortBy, key, () => { setSortBy(key); setSort("asc"); });
+        }} />
+      </th>)}<th>版本</th><th>資料狀態</th><th>後續處理</th></tr></thead><tbody>
+         {tableGroups.map(group => group.map(({ row, details }, index) => <tr key={row.rowKey} data-canonical-workbench-row="true" data-row-key={row.rowKey} tabIndex={0} aria-selected={selectedRowKey === row.rowKey} className={`${index === 0 ? "is-group-first" : ""} is-${row.layer}${selectedRowKey === row.rowKey ? " is-selected" : ""}`} onClick={() => selectDetail(row.rowKey)}>
+           <td><span className={`canonical-code-cell${layout === "list_3d" ? " has-inline-preview" : ""}`}>{layout === "list_3d" && previewByRowKey[row.rowKey] ? <CanonicalPreviewThumbnail preview={previewByRowKey[row.rowKey]} density="inline" /> : null}<button type="button" className="canonical-row-open" onClick={(event) => { event.stopPropagation(); selectDetail(row.rowKey); }}>{row.code}</button>{index === 0 ? null : <span className="canonical-branch-mark" aria-label="同一編號的另一資料列">↳</span>}</span></td>{details}
         </tr>))}
         {!loading && !groups.length && !error ? <tr><td colSpan={5} className="canonical-empty">沒有符合條件的資料</td></tr> : null}
       </tbody></table></div>}

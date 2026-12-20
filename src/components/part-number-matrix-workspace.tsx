@@ -122,7 +122,6 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
   const [pendingWrites, setPendingWrites] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [focusedCell, setFocusedCell] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<PartMaintenanceTab>(normalizePartMaintenanceTab(initialTab));
   const [maintenanceDirty, setMaintenanceDirty] = useState(false);
   const maintenanceSave = useRef<(() => Promise<boolean>) | null>(null);
@@ -235,7 +234,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     const nextDraft = matrixDraftAfterSave(local, submitted, responseData.payload);
     draftRef.current = { ...draftRef.current, [partIdValue]: nextDraft };
     setDrafts(draftRef.current);
-    setCellErrors((current) => { const next = { ...current }; delete next[partIdValue]; return next; });
+    clearCellError(partIdValue);
     setConflicts((current) => { const next = { ...current }; delete next[partIdValue]; return next; });
   }, [isActiveScope]);
 
@@ -353,7 +352,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     draftRef.current = {...draftRef.current, [id]:payload};
     setData(dataRef.current); setSaved(savedRef.current); setDrafts(draftRef.current);
     setConflicts(previous => { const next = {...previous}; delete next[id]; return next; });
-    setCellErrors(previous => { const next = {...previous}; delete next[id]; return next; });
+    clearCellError(id);
     setColumnReview(id);
     if (!pauseAutosave.current && matrixPayloadNeedsSave(payload, latest.payload)) scheduleFlush(id);
   }
@@ -403,6 +402,14 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     else acceptColumnSnapshot(review.latest, payload);
   }
 
+  function clearCellError(id: string) {
+    setCellErrors(errors => {
+      if (!errors[id]) return errors;
+      const next = { ...errors };
+      delete next[id];
+      return next;
+    });
+  }
   function updateField(partIdValue: string, key: PartMatrixRowKey, value: unknown) {
     if (!isActiveScope(scopeGenerationRef.current)) return;
     const column = dataRef.current?.columns.find((item) => item.partId === partIdValue);
@@ -412,10 +419,8 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     if (key === "materialLabel" || key === "colorLabel") {
       const label = typeof value === "string" ? value.trim() || null : null;
       const codeKey = key === "materialLabel" ? "materialCode" : "colorCode";
-      const formalLabel = key === "materialLabel" ? column.formalPayload.materialLabel : column.formalPayload.colorLabel;
-      const formalCode = key === "materialLabel" ? column.formalPayload.materialCode : column.formalPayload.colorCode;
       next[key] = label;
-      next[codeKey] = label && label === formalLabel ? formalCode : null;
+      next[codeKey] = label && label === column.formalPayload[key] ? column.formalPayload[codeKey] : null;
     } else if (key === "isUniversal") next.isUniversal = Boolean(value);
     else if (key === "itemKind") next.itemKind = value === "manufactured" ? "manufactured" : "purchased";
     else if (key === "partName") next.partName = typeof value === "string" ? value : "";
@@ -424,18 +429,19 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     else if (key === "variantNote") next.variantNote = typeof value === "string" ? value.trim() || null : null;
     draftRef.current = { ...draftRef.current, [partIdValue]: next };
     setDrafts(draftRef.current);
-    setCellErrors((currentErrors) => { const nextErrors = { ...currentErrors }; delete nextErrors[partIdValue]; return nextErrors; });
+    clearCellError(partIdValue);
     pauseAutosave.current = false;
     scheduleFlush(partIdValue);
   }
 
-  const textDraftFields = recoveryFields(data?.columns ?? [], drafts);
-  const savedTextFields = recoveryFields(data?.columns ?? [], saved);
+  const columns = useMemo(() => data?.columns ?? [], [data?.columns]);
+  const textDraftFields = useMemo(() => recoveryFields(columns, drafts), [columns, drafts]);
+  const savedTextFields = useMemo(() => recoveryFields(columns, saved), [columns, saved]);
   const localDraft = usePdmLocalDraft({
     record: `part-matrix:${JSON.stringify([partId, workId])}`,
-    version: JSON.stringify((data?.columns ?? []).map(column => [column.partId, column.workId, column.formalRowVersion, column.workRowVersion])),
+    version: useMemo(() => JSON.stringify(columns.map(column => [column.partId, column.workId, column.formalRowVersion, column.workRowVersion])), [columns]),
     fields: textDraftFields,
-    labels: Object.fromEntries((data?.columns ?? []).flatMap(column => RECOVERY_TEXT_KEYS.map(key => [JSON.stringify([column.partId, key]), `${column.partNumber} ${PART_MATRIX_ROW_REGISTRY.find(row => row.key === key)?.label ?? key}`]))),
+    labels: useMemo(() => Object.fromEntries(columns.flatMap(column => RECOVERY_TEXT_KEYS.map(key => [JSON.stringify([column.partId, key]), `${column.partNumber} ${PART_MATRIX_ROW_REGISTRY.find(row => row.key === key)?.label ?? key}`]))), [columns]),
     savedFields: savedTextFields,
     dirty: Object.keys(textDraftFields).some(key => textDraftFields[key] !== savedTextFields[key]),
     enabled: status === "ready" && loadedEndpointRef.current === endpoint && activeTab === "data" && Boolean(data?.columns.some(column => column.canEdit)),
@@ -468,7 +474,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     if (!baseline) return;
     draftRef.current = { ...draftRef.current, [partIdValue]: clonePayload(baseline) };
     setDrafts(draftRef.current);
-    setCellErrors((currentErrors) => { const next = { ...currentErrors }; delete next[partIdValue]; return next; });
+    clearCellError(partIdValue);
   }
 
   async function flushAll() {
@@ -564,7 +570,6 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
     if (submitted > 0) router.push(returnHref);
   }
 
-  const columns = useMemo(() => data?.columns ?? [], [data?.columns]);
   const confirmedRows = useMemo(() => {
     const rows = new Map<string, MatrixConfirmedAttribute>();
     for (const column of columns) {
@@ -572,9 +577,13 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
         if (!LEGACY_CONFIRMED_ATTRIBUTE_KEYS.has(attribute.key) && !rows.has(attribute.key)) rows.set(attribute.key, attribute);
       }
     }
-    return [...rows.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-Hant") || left.key.localeCompare(right.key));
+    return [...rows.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-Hant") || left.key.localeCompare(right.key)).map((row) => {
+      const values = columns.map(column => confirmedAttributeValue(column, row.key));
+      const differs = values.some(value => value !== values[0]);
+      return <tr key={`confirmed:${row.key}`} data-confirmed-row={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column, index) => <td key={column.partId} className="part-number-matrix-readonly-cell" data-confirmed-attribute={row.key} aria-label={`${column.partNumber} ${row.label} 唯讀`}>{values[index]}</td>)}</tr>;
+    });
   }, [columns]);
-  const draftsForDiff = columns.map((column) => ({ ...column, payload: drafts[column.partId] ?? column.payload }));
+  const draftsForDiff = columns.map((column) => ({ payload: drafts[column.partId] ?? column.payload }));
   const hasPending = columns.some((column) => { const draft = drafts[column.partId]; const savedValue = saved[column.partId]; return Boolean(draft && savedValue && !matrixPayloadEqual(draft, savedValue)); });
   const submitCount = columns.filter((column) => column.workId && sessions[column.workId]?.phase === "editing" && column.canSubmit && !conflicts[column.partId] && !cellErrors[column.partId] && (!matrixPayloadEqual(drafts[column.partId] ?? column.payload, column.formalPayload) || column.lifecycleIntent === "first_release")).length;
   const title = data?.root.code || "料號資料總表";
@@ -648,7 +657,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
   const sourceWorkId = sourcePart?.workId;
   const sourceSession = sourceWorkId ? sessions[sourceWorkId] : null;
 
-  return <PdmEditPageFrame className="part-number-workspace" returnHref={returnHref} eyebrow="料號工作台" title={title} subtitle={data ? `${data.columns.length} 個料號 · 來源 ${data.columns.find((column) => column.partId === data.sourcePartId)?.partNumber ?? partId}` : ""} headingLayout="breadcrumb" status={status} error={error || navigation.error} notice={recoveryFeedback ? <>{recoveryFeedback}{notice ? <p>{notice}</p> : null}</> : notice} onReturn={() => requestReturn()} onRetry={() => void load()} actionDock={activeTab === "data" && status === "ready" && data ? <><span className="workbench-save-state" role="status">{saving ? "儲存中…" : hasPending ? "尚未儲存" : "已儲存"}</span><button className="secondary-button" type="button" disabled={!hasPending || saving || busy} onClick={() => void saveNow()}>儲存</button><button className="primary-button" type="button" disabled={busy || hasPending || submitCount === 0} onClick={() => void submitAll()}><Send size={15} aria-hidden="true" />送出審核{submitCount ? `（${submitCount}）` : ""}</button></> : null}>
+  return <PdmEditPageFrame className="part-number-workspace" returnHref={returnHref} eyebrow="料號工作台" title={title} subtitle={data ? `${data.columns.length} 個料號 · 來源 ${sourcePart?.partNumber ?? partId}` : ""} headingLayout="breadcrumb" status={status} error={error || navigation.error} notice={recoveryFeedback ? <>{recoveryFeedback}{notice ? <p>{notice}</p> : null}</> : notice} onReturn={() => requestReturn()} onRetry={() => void load()} actionDock={activeTab === "data" && status === "ready" && data ? <><span className="workbench-save-state" role="status">{saving ? "儲存中…" : hasPending ? "尚未儲存" : "已儲存"}</span><button className="secondary-button" type="button" disabled={!hasPending || saving || busy} onClick={() => void saveNow()}>儲存</button><button className="primary-button" type="button" disabled={busy || hasPending || submitCount === 0} onClick={() => void submitAll()}><Send size={15} aria-hidden="true" />送出審核{submitCount ? `（${submitCount}）` : ""}</button></> : null}>
     <WorkbenchReturnDialog state={{...navigation, continueEditing}}
       saveState={pendingWrites ? "saving" : hasPending || maintenanceDirty ? "dirty" : "saved"} />
     {columns.map(column => column.canEdit && column.workId && <PartColumnEditSession key={column.workId}
@@ -681,7 +690,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
               </fieldset>);
             })()}
             <button type="button" className="part-number-matrix-attachment" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)} aria-label={`開啟 ${column.partNumber} 附件`}><FileText size={15} aria-hidden="true" />{column.attachmentCount}</button></th>)}</tr></thead>
-          <tbody><tr><th scope="row" className="part-number-matrix-row-header">首次發行</th>{columns.map(column => <td key={column.partId}>{column.canRequestRelease ? <label><input type="checkbox" checked={column.lifecycleIntent === "first_release"} disabled={busy || !column.workId || sessions[column.workId]?.phase !== "editing"} onChange={event => void changeReleaseIntent(column.partId, event.target.checked)} aria-label={`${column.partNumber} 申請首次發行`} />申請首次發行</label> : <span>{column.recordStatus === "Released" ? "已發布" : "—"}</span>}</td>)}</tr>{PART_MATRIX_ROW_REGISTRY.map((row) => { const differs = matrixRowDiffers(draftsForDiff, row.key); return <tr key={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column) => <MatrixCell key={`${column.partId}:${row.key}`} column={columnReviews[column.partId] || column.workId && sessions[column.workId]?.phase !== "editing" ? {...column,canEdit:false} : column} rowKey={row.key} control={row.control} draft={drafts[column.partId] ?? column.payload} focused={focusedCell === `${column.partId}:${row.key}`} onFocus={() => setFocusedCell(`${column.partId}:${row.key}`)} onBlur={event => { setFocusedCell(null); if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-workbench-return]"))) void flushPart(column.partId); }} onRevert={() => revertField(column.partId)} onChange={(value) => updateField(column.partId, row.key, value)} />)}</tr>; })}{confirmedRows.map((row) => { const differs = new Set(columns.map((column) => confirmedAttributeValue(column, row.key))).size > 1; return <tr key={`confirmed:${row.key}`} data-confirmed-row={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column) => <td key={column.partId} className="part-number-matrix-readonly-cell" data-confirmed-attribute={row.key} aria-label={`${column.partNumber} ${row.label} 唯讀`}>{confirmedAttributeValue(column, row.key)}</td>)}</tr>; })}<tr><th scope="row" className="part-number-matrix-row-header">附件</th>{columns.map((column) => <td key={column.partId}><button className="part-number-matrix-attachment-link" type="button" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)}>{column.attachmentCount} 件</button></td>)}</tr></tbody>
+          <tbody><tr><th scope="row" className="part-number-matrix-row-header">首次發行</th>{columns.map(column => <td key={column.partId}>{column.canRequestRelease ? <label><input type="checkbox" checked={column.lifecycleIntent === "first_release"} disabled={busy || !column.workId || sessions[column.workId]?.phase !== "editing"} onChange={event => void changeReleaseIntent(column.partId, event.target.checked)} aria-label={`${column.partNumber} 申請首次發行`} />申請首次發行</label> : <span>{column.recordStatus === "Released" ? "已發布" : "—"}</span>}</td>)}</tr>{PART_MATRIX_ROW_REGISTRY.map((row) => { const differs = matrixRowDiffers(draftsForDiff, row.key); return <tr key={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column) => <MatrixCell key={`${column.partId}:${row.key}`} column={columnReviews[column.partId] || column.workId && sessions[column.workId]?.phase !== "editing" ? {...column,canEdit:false} : column} rowKey={row.key} control={row.control} draft={drafts[column.partId] ?? column.payload} onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-workbench-return]"))) void flushPart(column.partId); }} onRevert={() => revertField(column.partId)} onChange={(value) => updateField(column.partId, row.key, value)} />)}</tr>; })}{confirmedRows}<tr><th scope="row" className="part-number-matrix-row-header">附件</th>{columns.map((column) => <td key={column.partId}><button className="part-number-matrix-attachment-link" type="button" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)}>{column.attachmentCount} 件</button></td>)}</tr></tbody>
         </table>
       </div>
       </section> : <PartMaintenanceWorkspaceSections partId={partId} partNumber={sourcePart?.partNumber ?? partId}
@@ -707,29 +716,27 @@ function displayMatrixValue(payload: PartMatrixPayload, key: PartMatrixRowKey) {
   return matrixPayloadValue(payload, key);
 }
 
-function MatrixCell({ column, rowKey, control, draft, focused, onFocus, onBlur, onRevert, onChange }: { column: MatrixColumn; rowKey: PartMatrixRowKey; control: "text" | "select" | "checkbox" | "textarea" | "pair"; draft: PartMatrixPayload; focused: boolean; onFocus: () => void; onBlur: React.FocusEventHandler<HTMLElement>; onRevert: () => void; onChange: (value: unknown) => void }) {
+function MatrixCell({ column, rowKey, control, draft, onBlur, onRevert, onChange }: { column: MatrixColumn; rowKey: PartMatrixRowKey; control: "text" | "select" | "checkbox" | "textarea" | "pair"; draft: PartMatrixPayload; onBlur: React.FocusEventHandler<HTMLElement>; onRevert: () => void; onChange: (value: unknown) => void }) {
   const editable = column.canEdit;
   const value = draft[rowKey];
-  const pair = rowKey === "materialLabel" ? { code: draft.materialCode, label: draft.materialLabel } : rowKey === "colorLabel" ? { code: draft.colorCode, label: draft.colorLabel } : null;
-  const visible = pair ? (pair.label ? `${pair.code ? `${pair.code} · ` : ""}${pair.label}` : "—") : displayMatrixValue(draft, rowKey) || "—";
-  const fieldId = `matrix-${column.partId}-${rowKey}`;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") { event.preventDefault(); onRevert(); event.currentTarget.blur(); }
     else if (event.key === "Enter" && control !== "textarea") { event.preventDefault(); event.currentTarget.blur(); }
   };
+  const field = { id: `matrix-${column.partId}-${rowKey}`, onBlur, onKeyDown, "aria-label": `${column.partNumber} ${rowKey}` };
   let editor: ReactNode;
   if (!editable) {
-    editor = <span className="part-number-matrix-readonly-value">{visible}</span>;
+    editor = <span className="part-number-matrix-readonly-value">{displayMatrixValue(draft, rowKey) || "—"}</span>;
   } else if (control === "checkbox") {
-    editor = <input id={fieldId} type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown} aria-label={`${column.partNumber} ${rowKey}`} />;
+    editor = <input {...field} type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} />;
   } else if (control === "select") {
-    editor = <select id={fieldId} value={text(value)} onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown} aria-label={`${column.partNumber} ${rowKey}`}>{rowKey === "itemKind" ? CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>) : <><option value="undecided">未決定</option><option value="not_required">不需要</option><option value="available">可使用</option><option value="restricted">受限</option><option value="obsolete">停用</option></>}</select>;
+    editor = <select {...field} value={text(value)} onChange={(event) => onChange(event.target.value)}>{rowKey === "itemKind" ? CANONICAL_NUMBERING_ITEM_KIND_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>) : <><option value="undecided">未決定</option><option value="not_required">不需要</option><option value="available">可使用</option><option value="restricted">受限</option><option value="obsolete">停用</option></>}</select>;
   } else if (control === "textarea") {
-    editor = <textarea id={fieldId} value={text(value)} onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown} rows={1} aria-label={`${column.partNumber} ${rowKey}`} />;
+    editor = <textarea {...field} value={text(value)} onChange={(event) => onChange(event.target.value)} rows={1} />;
   } else {
-    editor = <input id={fieldId} value={text(pair?.label ?? value)} placeholder="—" onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown} aria-label={`${column.partNumber} ${rowKey}`} />;
+    editor = <input {...field} value={text(value)} placeholder="—" onChange={(event) => onChange(event.target.value)} />;
   }
-  return <td className={`part-number-matrix-cell${editable ? " is-editable" : " is-readonly"}${focused ? " is-focused" : ""}`} data-cell={`${column.partId}:${rowKey}`} data-value-source={column.valueSource} aria-label={`${column.partNumber} ${rowKey}`}>
+  return <td className={`part-number-matrix-cell${editable ? " is-editable" : " is-readonly"}`} data-cell={`${column.partId}:${rowKey}`} data-value-source={column.valueSource} aria-label={`${column.partNumber} ${rowKey}`}>
     {editor}
   </td>;
 }

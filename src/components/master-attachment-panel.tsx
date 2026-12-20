@@ -179,9 +179,10 @@ function formatAttachmentActionError(value: unknown, fallbackAction: string) {
   return formatStatusErrorForUser(text, "fileSync");
 }
 
+const cadExtensions = new Set(["sldprt", "sldasm", "step", "stp", "iges", "igs", "igf", "x_t", "x_b", "sat", "stl", "jt"]);
 function inferReferenceAttachmentCategory(fileName: string) {
   const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
-  if (["sldprt", "sldasm", "step", "stp", "iges", "igs", "igf", "x_t", "x_b", "sat", "stl", "jt"].includes(extension)) return "cad_3d";
+  if (cadExtensions.has(extension)) return "cad_3d";
   if (extension === "slddrw") return "drawing_2d";
   if (["dwg", "dxf"].includes(extension)) return "dwg";
   if (extension === "pdf") return "pdf";
@@ -276,11 +277,11 @@ export function MasterAttachmentPanel({
     [attachments, revisionStage]
   );
   const authorityAttachments = useMemo(
-    () => attachments.filter((attachment) => authorityMode === "combined_legacy" || (authorityMode === "controlled_summary") === isControlledRevisionAttachment(attachment)),
+    () => authorityMode === "combined_legacy" ? attachments : attachments.filter((attachment) => (authorityMode === "controlled_summary") === isControlledRevisionAttachment(attachment)),
     [attachments, authorityMode]
   );
   const authorityDeletedAttachments = useMemo(
-    () => deletedAttachments.filter(({ attachment }) => authorityMode === "combined_legacy" || (authorityMode === "controlled_summary") === isControlledRevisionAttachment(attachment)),
+    () => authorityMode === "combined_legacy" ? deletedAttachments : deletedAttachments.filter(({ attachment }) => (authorityMode === "controlled_summary") === isControlledRevisionAttachment(attachment)),
     [deletedAttachments, authorityMode]
   );
   const attachmentSections = useMemo(() => groupMasterAttachments(authorityAttachments, entityType), [authorityAttachments, entityType]);
@@ -288,36 +289,30 @@ export function MasterAttachmentPanel({
     () => latestAttachmentRevision(attachments.filter(isFormalPackageAttachment)),
     [attachments]
   );
-  const workRevisionGroups = useMemo(
-    () => groupHistoryAttachmentsByRevision(attachmentSections.work),
-    [attachmentSections.work]
-  );
   const historicalBackfillGroups = useMemo(
     () => currentControlledRevision
-      ? workRevisionGroups.filter((group) => parseAttachmentRevision(group.revision) && compareAttachmentRevision(group.revision, currentControlledRevision) < 0)
+      ? groupHistoryAttachmentsByRevision(attachmentSections.work).filter(group => parseAttachmentRevision(group.revision) && compareAttachmentRevision(group.revision, currentControlledRevision) < 0)
       : [],
-    [currentControlledRevision, workRevisionGroups]
-  );
-  const historicalBackfillAttachmentIds = useMemo(
-    () => new Set(historicalBackfillGroups.flatMap((group) => group.attachments.map((attachment) => attachment.id))),
-    [historicalBackfillGroups]
+    [currentControlledRevision, attachmentSections.work]
   );
   const remainingWorkAttachments = useMemo(
-    () => attachmentSections.work.filter((attachment) => !historicalBackfillAttachmentIds.has(attachment.id)),
-    [attachmentSections.work, historicalBackfillAttachmentIds]
+    () => {
+      if (!historicalBackfillGroups.length) return attachmentSections.work;
+      const ids = new Set(historicalBackfillGroups.flatMap(group => group.attachments.map(file => file.id)));
+      return attachmentSections.work.filter(file => !ids.has(file.id));
+    },
+    [attachmentSections.work, historicalBackfillGroups]
   );
   const compactControlledListAttachments = useMemo(() => {
     if (entityType !== "drawing_number" || authorityMode !== "controlled_summary") return [];
-    const formalAttachments = attachments.filter(isFormalPackageAttachment);
-    const currentRevision = latestAttachmentRevision(formalAttachments);
     return attachments
       .filter((attachment) => {
         if (!isSupportedDrawingUploadFile(attachment.fileName)) return false;
-        if (isFormalPackageAttachment(attachment)) return !currentRevision || sameAttachmentRevision(attachment, currentRevision);
+        if (isFormalPackageAttachment(attachment)) return !currentControlledRevision || sameAttachmentRevision(attachment, currentControlledRevision);
         return isWorkAttachment(attachment);
       })
       .sort(sortMasterAttachments);
-  }, [attachments, authorityMode, entityType]);
+  }, [attachments, authorityMode, currentControlledRevision, entityType]);
   const currentAttachments = attachmentSections.current;
   // In a controlled summary the formal package is not always present in the
   // legacy attachment grouping (for example while the current work package
@@ -1330,14 +1325,14 @@ function AttachmentDisclosure({
   );
 }
 
+const categoryLabels = new Map([...partCategories, ...drawingCategories].map(item => [item.value, item.label]));
 function categoryLabel(value: string) {
   if (value === "part_preview_image") return "料號預覽圖";
-  return [...drawingCategories, ...partCategories].find((item) => item.value === value)?.label ?? value;
+  return categoryLabels.get(value) ?? value;
 }
 
 function isSupportedDrawingUploadFile(fileName: string) {
-  const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
-  return ["slddrw", "sldprt", "sldasm", "pdf", "dwg", "dxf", "step", "stp", "iges", "igs", "igf", "x_t", "x_b", "sat", "stl", "jt"].includes(extension);
+  return inferReferenceAttachmentCategory(fileName) !== "other";
 }
 
 function buildDrawingPreviewSlots(attachments: MasterAttachment[]): DrawingPreviewSlot[] {
@@ -1363,12 +1358,11 @@ function buildDrawingPreviewSlots(attachments: MasterAttachment[]): DrawingPrevi
 }
 
 function findPreviewAttachment(attachments: MasterAttachment[], kind: DrawingPreviewSlot["kind"]) {
-  const candidates = attachments.filter((attachment) => (kind === "three-d" ? isThreeDimensionalAttachment(attachment) : isTwoDimensionalAttachment(attachment)));
-  return [...candidates].sort(comparePreviewPreference)[0] ?? null;
-}
-
-function comparePreviewPreference(left: MasterAttachment, right: MasterAttachment) {
-  return previewPriority(left) - previewPriority(right) || sortMasterAttachments(left, right);
+  const matches = kind === "three-d" ? isThreeDimensionalAttachment : isTwoDimensionalAttachment;
+  return attachments.reduce<MasterAttachment | null>((best, file) => {
+    if (!matches(file)) return best;
+    return !best || (previewPriority(file) - previewPriority(best) || sortMasterAttachments(file, best)) < 0 ? file : best;
+  }, null);
 }
 
 function previewPriority(attachment: MasterAttachment) {
@@ -1383,7 +1377,7 @@ function previewPriority(attachment: MasterAttachment) {
 }
 
 function isThreeDimensionalAttachment(attachment: MasterAttachment) {
-  return attachment.documentCategory === "cad_3d" || ["sldprt", "sldasm", "step", "stp", "iges", "igs", "igf", "x_t", "x_b", "sat", "stl", "jt"].includes(attachment.fileExt.toLowerCase());
+  return attachment.documentCategory === "cad_3d" || cadExtensions.has(attachment.fileExt.toLowerCase());
 }
 
 function isTwoDimensionalAttachment(attachment: MasterAttachment) {
@@ -1402,24 +1396,26 @@ function hasReadyPreviewDerivative(attachment: MasterAttachment) {
   return Boolean(findReadyPreviewDerivative(attachment, isTwoDimensionalAttachment(attachment) ? "two-d" : "three-d"));
 }
 
+const previewKinds = {
+  "two-d": new Set(["thumbnail_png", "sheet_png", "drawing_pdf"]),
+  "three-d": new Set(["thumbnail_png", "model_preview_png"])
+};
 function findReadyPreviewDerivative(attachment: MasterAttachment, slotKind: DrawingPreviewSlot["kind"]) {
-  const acceptedKinds = slotKind === "two-d" ? new Set(["thumbnail_png", "sheet_png", "drawing_pdf"]) : new Set(["thumbnail_png", "model_preview_png"]);
   return (attachment.previewDerivatives ?? []).find(
     (derivative) =>
       derivative.status === "ready" &&
       derivative.sourceContentHash === attachment.contentHash &&
       isDisplayablePreviewDerivative(derivative) &&
-      acceptedKinds.has(derivative.derivativeKind) &&
+      previewKinds[slotKind].has(derivative.derivativeKind) &&
       (derivative.mimeType.startsWith("image/") || derivative.mimeType === "application/pdf")
   );
 }
 
 function hasStalePreviewDerivative(attachment: MasterAttachment, slotKind: DrawingPreviewSlot["kind"]) {
-  const acceptedKinds = slotKind === "two-d" ? new Set(["thumbnail_png", "sheet_png", "drawing_pdf"]) : new Set(["thumbnail_png", "model_preview_png"]);
   return (attachment.previewDerivatives ?? []).some(
     (derivative) =>
       isDisplayablePreviewDerivative(derivative) &&
-      acceptedKinds.has(derivative.derivativeKind) &&
+      previewKinds[slotKind].has(derivative.derivativeKind) &&
       (derivative.status === "stale" || derivative.sourceContentHash !== attachment.contentHash)
   );
 }
@@ -1560,13 +1556,13 @@ function groupHistoryAttachmentsByRevision(attachments: MasterAttachment[]): Att
   const groups = new Map<string, MasterAttachment[]>();
   for (const attachment of attachments) {
     const revision = getAttachmentRevision(attachment) || "未標版次";
-    const group = groups.get(revision) ?? [];
-    group.push(attachment);
-    groups.set(revision, group);
+    const group = groups.get(revision);
+    if (group) group.push(attachment);
+    else groups.set(revision, [attachment]);
   }
   return Array.from(groups, ([revision, groupAttachments]) => ({
     revision,
-    attachments: [...groupAttachments].sort(sortMasterAttachments)
+    attachments: groupAttachments // Both work and history are already newest first within each revision.
   })).sort((left, right) => compareAttachmentRevision(right.revision, left.revision));
 }
 
@@ -1738,7 +1734,8 @@ function attachmentSubmissionState(attachment: MasterAttachment, options?: { for
 
 function isFormalPackageAttachment(attachment: MasterAttachment) {
   if (attachment.sourceSubmissionStatus === "Released") return true;
-  if (!new Set(["Released", "ReviewApproved"]).has(attachment.revisionPackageEffectiveStatus ?? attachment.revisionPackageStatus ?? "")) return false;
+  const status = attachment.revisionPackageEffectiveStatus ?? attachment.revisionPackageStatus;
+  if (status !== "Released" && status !== "ReviewApproved") return false;
   if (attachment.revisionPackageFileKind === "core") return true;
   return isApprovedSupplementAttachment(attachment);
 }
