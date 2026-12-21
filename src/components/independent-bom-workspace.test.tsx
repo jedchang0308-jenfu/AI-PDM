@@ -29,6 +29,29 @@ async function open() {
   const button = container.querySelector<HTMLButtonElement>('[data-bom-key="oil"] button'); expect(button).not.toBeNull();
   await act(async () => button!.click());
 }
+it.each([true,false])("shows the pinned evidence and saves only the retained automatic matches (keep=%s)",async keep=>{
+  const line={...basis.payload.lines[0],origin:"cad",sourceKey:"pin",unit:"EA"};
+  const source={revisionLabel:"0.1",configuration:"預設",candidates:[{...line,key:"pin",parentKey:null,matchBasis:"confirmed_reference",sourceKind:"part_attachment"}]};
+  const payload={...basis.payload,lines:[line],source};
+  fetcher.mockImplementation(async(url,init)=>Response.json({data:url.endsWith("/cad")?{source,sourceToken:"s"}:
+    init?.method==="PATCH"?{rowVersion:2,payload:{...payload,lines:JSON.parse(init.body).lines}}:{...basis,payload,autoFilledLineIds:["oil"]}}));
+  await open();
+  expect(container.textContent).toContain("已帶入 1 列料號，尚未儲存");
+  expect(container.textContent).toContain("料號依據：料號附件");
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+  const button=(name:string)=>[...container.querySelectorAll("button")].find(b=>b.textContent===name)!;
+  if(!keep){
+    await act(async()=>button("清除料號").click());
+    expect(container.textContent).not.toContain("料號依據：料號附件");
+  }
+  await act(async()=>button("儲存").click());
+  const patches=fetcher.mock.calls.filter(([,init])=>init?.method==="PATCH");
+  expect(patches).toHaveLength(1);
+  const body=JSON.parse(patches[0][1].body);
+  expect(body.autoFilledLineIds).toEqual(keep?["oil"]:[]);
+  expect(body.lines[0]).toMatchObject({quantity:"2",unit:"EA",partId:keep?"part":null});
+  expect(container.textContent).toContain("已儲存");
+});
 it("explains forbidden BOM access without suggesting a retry or showing content", async () => {
   fetcher.mockResolvedValue(new Response(JSON.stringify({ code: "forbidden" }), { status: 403 }));
   await act(async () => root.render(<IndependentBomWorkspace bomId="bom" selector={{ kind: "work", id: "work" }} />));

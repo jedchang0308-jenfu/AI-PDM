@@ -14,6 +14,7 @@ import type { AssemblyReferenceImport } from "@/lib/assembly-reference";
 import { AssemblyReferencePicker, missingTargets, useReferenceSearch } from "./assembly-reference-picker";
 import { AssemblyModelPreview } from "./assembly-model-preview";
 import type { AssemblyModelPreviewDescriptor } from "@/lib/assembly-model-previews";
+import { bomReferenceLabel, type BomReferenceEvidence } from "./bom-reference-evidence";
 
 function ReferenceSource({source}:{source:AssemblyReferenceImport}) {
   const [open,setOpen]=useState(false);
@@ -49,6 +50,7 @@ function ReferenceSource({source}:{source:AssemblyReferenceImport}) {
 }
 
 type Row={rowKey:string;parentKey:string|null;entryKey:string|null;configuration:string;occurrenceKey?:string;reference?:string;componentName?:string;occurrences?:unknown[];virtual?:boolean;
+  partId?:string|null;sourceEvidence?:BomReferenceEvidence;
   cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;partRecordStatus?:string|null;disposition:string;
   suggestedPartId?:string|null;suggestedPartNumber?:string|null;includedInBom?:boolean|null;
   cadQuantity?:string|null;cadUnit?:string|null;quantityChange?:{previousQuantity:string|null;previousUnit:string|null;reason:string;resolved?:boolean}|null};
@@ -57,7 +59,7 @@ type Draft={rows:Row[];draftVersion:number;selectionVersion:number;configuration
   motherCandidates?:{partId:string;partNumber:string;partName?:string}[];
   partAccess?:boolean;
   referenceImports?:AssemblyReferenceImport[];
-  structure?:AssemblyStructure|null;parentPart?:{partId?:string|null;partNumber?:string|null;partRecordStatus?:string|null;partName?:string}|null;
+  structure?:AssemblyStructure|null;parentPart?:{partId?:string|null;partNumber?:string|null;partRecordStatus?:string|null;partName?:string;sourceEvidence?:BomReferenceEvidence}|null;
   issues?:{parentKey:string;reference:string;code:string}[];
   references?:{status?:string;issues:{parentKey:string;reference:string;code:string}[]}|null};
 const statuses:Record<string,string>={matched:"實際用料（已配對）",excluded:"不納入用料 BOM（圖檔保留）",needs_record:"實際用料（待建檔）",needs_number:"實際用料（待編號）",
@@ -188,6 +190,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
         <div><small>建議料號</small><strong>{row.suggestedPartNumber}</strong></div>
       </div>}
       <p>{statuses[row.disposition]??row.disposition}</p>
+      {row.partId && row.disposition==="matched" && bomReferenceLabel(row.sourceEvidence) && <small>料號依據：{bomReferenceLabel(row.sourceEvidence)}</small>}
       </>}
       {(row.disposition==="excluded" || row.includedInBom===false) && <p>不納入用料 BOM（圖檔保留）</p>}
       {(preview || referenceName || row.cadQuantity!==undefined || sourceKeys.length>0) && <details className={styles.cadDetails}>
@@ -251,6 +254,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
               {mother && <> <strong>{mother.partNumber}</strong></>}
             </div>
             {mother?.partName && <span className={styles.motherName} title={mother.partName}>{mother.partName}</span>}
+            {draft.parentPart?.sourceEvidence?.matchBasis==="unique_manufacturing" && <small>依唯一製造關聯帶入母件</small>}
           </div>
         </div> : undefined}
         attentionAvailable={view==="files" || draft.partAccess!==false}
@@ -315,6 +319,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
     </div>}
     {!graph && draft && <>{excludedVisibility}<p>{bomRows.length} 列 · {exceptions} 列待處理</p><ul className="canonical-record-list">
       {bomRows.map(row=><li key={row.rowKey}><strong>{rowLabel(row)}</strong> <span>{row.quantity??"用量待確認"} {bomUnitLabel(row.unit)} · {statuses[row.disposition]??row.disposition}</span>
+        {row.partId && row.disposition==="matched" && bomReferenceLabel(row.sourceEvidence) && <small>料號依據：{bomReferenceLabel(row.sourceEvidence)}</small>}
         {row.partNumber && row.disposition!=="excluded" && ["Draft","NeedInfo"].includes(row.partRecordStatus??"") && <span className="status-badge warning" title="可供研發、試製及領料使用；正式用途請先核對發布狀態。">料號尚未正式發布</span>}
         <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}模型組態：{row.configuration}</small>
       </li>)}</ul></>}

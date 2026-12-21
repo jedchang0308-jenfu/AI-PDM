@@ -19,6 +19,7 @@ import { getStorageUploadPolicy } from "@/lib/storage-upload-policy";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
+import { applyReferenceMaterials } from "@/lib/assembly-reference-material";
 import { deriveAssemblySelectionFromCache } from "@/lib/drawing-assembly-cache";
 import { readCompanyParserWorkStatus } from "@/lib/windows-service-company-dispatch";
 import { captureAssemblyBomSource, type BomComparison } from "@/lib/assembly-bom-comparison";
@@ -112,10 +113,15 @@ export async function requireAssemblyBytesCapabilities(client: AsyncDatabaseClie
     if (failure) assemblyError("沒有原生組立包的查看及下載權限", failure.status);
   }
 }
+async function currentBomResult(client: AsyncDatabaseClient, pkg: AssemblyPackageRow, analysis: AssemblyAnalysisRow | null | undefined, canReadParts: boolean, configuration?: string) {
+  const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
+  return result && canReadParts && pkg.active_at && !pkg.superseded_at
+    ? applyReferenceMaterials(client, pkg, result, configuration) : result;
+}
 export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: AssemblyPackageRow, canReadParts=true) {
   const analysis = await readAssemblyAnalysis(client, pkg);
   const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg.manifest_json, null);
-  const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
+  const result = await currentBomResult(client, pkg, analysis, canReadParts);
   const overrides = assemblyJson<Record<string, Record<string, Partial<AssemblyBomRow>>>>(analysis?.overrides_json, {});
   const comparison=assemblyJson<BomComparison|null>(analysis?.comparison_json,null);
   const assemblyKeys = new Set(manifest?.assemblyEntryKeys);
@@ -156,8 +162,13 @@ export class DrawingAssemblyPackageService {
       const canReadParts = !await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
       const query = (new URL(request.url).searchParams.get("query") ?? "").trim().slice(0, 150);
       const cursor = new URL(request.url).searchParams.get("cursor") ?? "";
-      const rows = await tx.query<AssemblyPackageRow & { code: string; name: string; revision: string; handling: string }>(
+      const rows = await tx.query<AssemblyPackageRow & { auto_mother: string|null; code: string; name: string; revision: string; handling: string }>(
         `SELECT p.*, d.drawing_number AS code, COALESCE(root.core_name,'') AS name,
+           CASE WHEN :partSearch=1 THEN (SELECT min(part.part_number) FROM drawing_part_links link
+             JOIN part_numbers part ON part.id=link.part_number_id AND part.company_id=p.company_id
+             WHERE link.drawing_number_id=d.formal_drawing_number_id AND link.link_type='primary_manufacturing'
+               AND part.record_status NOT IN ('Obsolete','Merged','Cancelled')
+             HAVING count(DISTINCT part.id)=1) END AS auto_mother,
            r.revision, state.handling
          FROM drawing_assembly_packages p
          JOIN drawing_revision_works w ON w.id=p.work_id AND w.company_id=p.company_id
@@ -180,14 +191,14 @@ export class DrawingAssemblyPackageService {
       const data = [];
       for (const pkg of rows.slice(0, 40)) {
         const analysis = await readAssemblyAnalysis(tx, pkg);
-        const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
+        const result = await currentBomResult(tx, pkg, analysis, canReadParts);
         const configs = assemblyJson<string[]>(pkg.configurations_json, []);
         const overrides = assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis?.overrides_json, {});
         for (const configuration of configs.length ? configs : [""]) {
           const bom = assemblyBomProjection(result, overrides, configuration,assemblyJson<BomComparison|null>(analysis?.comparison_json,null),true);
           data.push({ packageId: pkg.id, workId: pkg.work_id, selectionVersion: Number(pkg.selection_version),
             code: pkg.code, name: pkg.name, revision: pkg.revision, configuration,
-            parentPartNumber:canReadParts ? bom?.parentPart?.partNumber ?? null : null,
+            parentPartNumber:canReadParts && bom ? (bom.parentPart ? bom.parentPart.partNumber ?? null : pkg.auto_mother) : null,
             rowCount: bom?.rows.length ?? null,
             exceptionCount: bom && canReadParts ? bom.rows.filter(bomNeedsAttention).length + (Array.isArray(bom.issues)?bom.issues.length:0) : null,
             status: analysis?.status ?? "queued", editable: pkg.handling === "owner" });
@@ -547,13 +558,16 @@ export class DrawingAssemblyPackageService {
       if (input) assemblyError("請從用料 BOM 工作區編輯，此組立來源僅供查閱",410);
       const analysis=await readAssemblyAnalysis(tx,pkg);
       if (!analysis) assemblyError("BOM 草稿尚未產生");
-      const result=assemblyJson<AssemblyAnalysisResult|null>(analysis.result_json,null);
+      const denial=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
+      const result=await currentBomResult(tx,pkg,analysis,!denial,configuration);
       const overrides=assemblyJson<Record<string,Record<string,Partial<AssemblyBomRow>>>>(analysis.overrides_json,{});
       const comparison=assemblyJson<BomComparison|null>(analysis.comparison_json,null);
       const projected=assemblyBomProjection(result,overrides,configuration,comparison,true);
       if (!projected) assemblyError("指定組態的資料尚未產生",404);
-      const denial=await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");
       const motherCandidates=denial?[]:await readAssemblyMotherCandidates(tx,work);
+      if (pkg.active_at && !pkg.superseded_at && !projected.parentPart && motherCandidates.length===1) {
+        projected.parentPart={...motherCandidates[0],sourceEvidence:{matchBasis:"unique_manufacturing"}};
+      }
       if(denial) {
         projected.parentPart=null;
         projected.rows=projected.rows.map(({partId:_partId,partNumber:_partNumber,partRecordStatus:_partRecordStatus,suggestedPartId:_suggestedId,suggestedPartNumber:_suggestedNumber,...row})=>({...row,disposition:row.disposition==="excluded"?"excluded":"needs_mapping"}));

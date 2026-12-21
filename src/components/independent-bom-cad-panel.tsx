@@ -1,4 +1,5 @@
 "use client";
+import { bomReferenceLabel } from "./bom-reference-evidence";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -110,6 +111,7 @@ export function IndependentBomCadPanel({ bomId, workId, payload, editable, busy,
       <h3>{payload.source.revisionLabel} · {payload.source.configuration}</h3>
       {payload.source.candidates.map(item=><div className={styles.cadRow} key={item.key}>
         <strong>{item.number || "待指定料號"}</strong> {item.name} · {item.quantity ?? "待確認"} {item.unit}
+        {item.partId && bomReferenceLabel(item) && <small>料號依據：{bomReferenceLabel(item)}</small>}
       </div>)}
     </aside>}
     {open && preview && <div className={styles.cadChanges}>

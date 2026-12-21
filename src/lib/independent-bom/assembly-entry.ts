@@ -49,10 +49,14 @@ export class IndependentBomAssemblyEntry {
       FROM ai_pdm_core.pdm_boms bom JOIN ai_pdm_core.part_numbers part ON part.company_id=bom.company_id AND part.id=bom.mother_part_id
       WHERE bom.company_id=:companyId AND bom.mother_part_id=ANY(:ids::text[])`, { companyId: this.bom.companyId, ids }) : [];
     const groups = await this.bom.groups(masters);
+    const suggestedMotherId = typeof explicitMother === "string"
+      ? eligibleIds.has(explicitMother) ? explicitMother : null
+      : linked.length === 1 && eligibleIds.has(linked[0].id) ? linked[0].id : null;
+    const motherBasis = suggestedMotherId ? explicitMother ? "manual" as const : "unique_manufacturing" as const : null;
     return { selection, configurations, revisionLabel: revision.revision, drawingId: revision.drawing_id,
       mothers: eligible.sort((a, b) => a.number.localeCompare(b.number)).map(part =>
         ({ part, bom: groups.find(group => group.mother.partId === part.partId) ?? null })),
-      suggestedMotherId: typeof explicitMother === "string" && eligibleIds.has(explicitMother) ? explicitMother : linked.length === 1 ? linked[0].id : null,
+      suggestedMotherId, motherBasis,
       legacySelection: adopted ? null : legacySelection,
       sourceReady: Boolean(analysis && ['complete','needs_input'].includes(analysis.status) && result && result.status !== 'blocked' && result.configurations?.some(config => config.name === selection.configuration)), rights: await this.bom.rights() };
   }

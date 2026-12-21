@@ -12,7 +12,8 @@ import { WorkbenchEditLease } from "./workbench-edit-lease";
 import { workbenchEditHeaders, type WorkbenchEditProof } from "./workbench-edit-contract";
 import {assemblyCrc32} from "./assembly-archive";
 import {DrawingAssemblyPackageService,readAssemblyPackage,bindAssemblyPackageMain,assemblyJson} from "./drawing-assembly-package";
-import {projectAssemblyAnalysisResult,addAssemblyQuantities} from "./drawing-assembly-bom";
+import {projectAssemblyAnalysisResult,addAssemblyQuantities,type AssemblyAnalysisResult} from "./drawing-assembly-bom";
+import {applyReferenceMaterials} from "./assembly-reference-material";
 import {assemblySubmitAvailability,currentAssemblySubmission,freezeAssemblyReview,approveAssemblyReview,readAssemblyReviewSnapshot,readAssemblyEffectiveSnapshot,assemblyFrozenResponse} from "./drawing-assembly-review";
 import type {DrawingWorkRow,DrawingRevisionWorkAsyncRepository as CanonicalWorkRepository} from "./repositories/drawing-revision-work-async-repository";
 import type {VerifiedPrincipalRequest} from "./jenfu-principal-request-guard";
@@ -1305,7 +1306,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           // CAD lane below uses the actual reader against the same fixed bytes.
           const completed = { ...fixtureResult, status: "complete", configurations: [{ ...fixtureResult.configurations[0],
             references: { status: "passed", issues: [] }, structure: { rows: [{ ...raw, entryKey: imported.entryKey }], externalReferences: [] },
-            bom: { rows: [{ ...raw, rowKey: raw.occurrenceKey, entryKey: imported.entryKey }] } }] };
+            bom: { rows: [{ ...raw, rowKey: raw.occurrenceKey, entryKey: imported.entryKey, includedInBom:true,
+              disposition:"suggested",sourceEvidence:{ packageId:stored.id, archiveSha256:stored.archive_sha256,
+                mainEntryKey:stored.main_entry_key,configuration,matchBasis:"exact_manifest_filename" } }] } }] };
           if (runNative) {
             const receivedPath = path.join(process.env.PDM_REPOSITORY_DIR!, "reference-repaired.zip");
             await fs.writeFile(receivedPath, Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer()));
@@ -1358,6 +1361,41 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect(await extractAssemblyArchiveEntry(sourceOf(downloaded), nextManifest, imported.entryKey, sourceBytes.length)).toEqual(sourceBytes);
       expect(nextManifest.entries.find(entry => entry.entryKey === pkg.main_entry_key)?.sha256).toBe(manifest.entries.find(entry=>entry.entryKey===pkg.main_entry_key)?.sha256);
       expect(assemblyJson<ReferenceManifest>(next.manifest_json, null!).referenceImports?.[0]).toMatchObject({ assetId: "reference-child-A", lifecycleState: "preparing", contentHash: source.sha256 });
+      if (!nativeInput) {
+        await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES
+          ('ref-parent','company','A0053-P01','Draft'),('ref-child','company','A0029-P01','Draft');
+          INSERT INTO drawing_part_links(part_number_id,drawing_number_id) VALUES
+          ('ref-parent','reference-number'),('ref-child','child-number')`);
+        const readMaterials = async () => (await service().bom("fixture", req(), "reference-work", nextId, configuration)).data;
+        const bom = await readMaterials();
+        expect(bom.parentPart).toMatchObject({partNumber:"A0053-P01",sourceEvidence:{matchBasis:"unique_manufacturing"}});
+        expect(bom.rows).toMatchObject([{partId:"ref-child",partNumber:"A0029-P01",quantity:"1",unit:"EA",includedInBom:true,
+          disposition:"matched",sourceEvidence:{matchBasis:"confirmed_reference"}}]);
+        expect(await readMaterials()).toEqual(bom);
+        // Exercise both SQL branches in one batch with an already aggregated attachment row.
+        await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status)
+          VALUES ('ref-purchased','company','A0033-P01','Draft');
+          INSERT INTO file_assets(id,file_name,file_size,content_hash,linked_entity_type,linked_entity_id,document_category)
+          VALUES ('ref-asset','A0033.SLDPRT',274042,repeat('b',64),'part_number','ref-purchased','other')`);
+        const pair = assemblyJson<ReferenceManifest>(next.manifest_json, null!);
+        const attachment = { ...pair.referenceImports![0], sourceKind:"part_attachment" as const, drawingId:"ref-purchased",
+          drawingNumber:"A0033-P01",workId:null,bindingId:"part:ref-asset",revisionId:"ref-asset",assetId:"ref-asset",
+          entryKey:"3".repeat(64),relativePath:"Assembly/A0033.SLDPRT",fileName:"A0033.SLDPRT",contentHash:"b".repeat(64) };
+        pair.referenceImports!.push(attachment);
+        pair.entries.push({...imported,entryKey:attachment.entryKey,relativePath:attachment.relativePath,sha256:attachment.contentHash});
+        const saved = (await state.client.queryOne<{result_json:string}>("SELECT result_json FROM drawing_assembly_analysis WHERE package_id=:id",{id:nextId}))!;
+        const parsed = assemblyJson<AssemblyAnalysisResult>(saved.result_json,null!);
+        const rows = parsed.configurations[0].bom.rows;
+        rows.push({...rows[0],rowKey:"second",entryKey:attachment.entryKey,quantity:"2",reference:attachment.fileName});
+        const resolved = await applyReferenceMaterials(state.client,{...next,manifest_json:JSON.stringify(pair)},parsed,configuration);
+        expect(resolved.configurations[0].bom.rows).toMatchObject([
+          {partNumber:"A0029-P01",quantity:"1",unit:"EA",disposition:"matched"},
+          {partNumber:"A0033-P01",quantity:"2",unit:"EA",disposition:"matched"}]);
+        await state.client.execute("UPDATE part_numbers SET record_status='Obsolete' WHERE id IN ('ref-parent','ref-child')");
+        const invalid = await readMaterials();
+        expect(invalid.parentPart).toBeNull();
+        expect(invalid.rows[0]).toMatchObject({partId:null,disposition:"conflict"});
+      }
       expectSameArchive(Buffer.from(await (await service().download("fixture", req(), "reference-work", id)).arrayBuffer()), original);
       await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('reference-review','company','drawing_revision','drawing','reference-drawing','reference-work',NULL,'reviewer','cycle','{}','reference-review-hash','pending',1)`);
       const work = (await state.client.queryOne<DrawingWorkRow>("SELECT * FROM drawing_revision_works WHERE id='reference-work'"))!;
