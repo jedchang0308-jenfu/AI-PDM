@@ -181,7 +181,7 @@ function WorkspaceFileDownload({ fileName, originalHref, archive }: {
     const href = originalHref || archive?.href;
     if (!href) return null;
     return <a className="dev079-file-action" href={href} download={originalHref ? true : archive?.fileName}
-      aria-label={originalHref ? `下載 ${fileName}` : "下載組立包"}>
+      aria-label={originalHref ? `下載 ${fileName}` : "下載整組檔案"}>
       <Download size={14} aria-hidden="true" />下載
     </a>;
   }
@@ -205,7 +205,7 @@ function WorkspaceFileDownload({ fileName, originalHref, archive }: {
       if (menu) menu.open = false;
     }}>
       <a href={originalHref} download>下載原檔</a>
-      <a href={archive.href} download={archive.fileName}>下載組立包</a>
+      <a href={archive.href} download={archive.fileName}>下載整組檔案</a>
     </div>
   </details>;
 }
@@ -887,7 +887,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     } else if (recognitionDirty) {
       section = "dev079-recognition-heading"; message = "請先儲存智慧辨識欄位。";
     } else if (!filesReady || !formalFilesReady || assemblyBlocked) {
-      message = !filesReady ? "請補齊本版 2D 與 3D 主檔。" : !formalFilesReady ? "請確認正式版 PDF 與 DWG。" : "請先完成組立包設定。";
+      message = !filesReady ? "請補齊本版 2D 與 3D 主檔。" : !formalFilesReady ? "請確認正式版 PDF 與 DWG。" : "請先完成組立檔案設定。";
     } else if (!fffReady) {
       section = "dev079-impact-heading"; message = "請完成本版的 FFF 判定。";
     } else if (isFormal && !hasManufacturingPart) {

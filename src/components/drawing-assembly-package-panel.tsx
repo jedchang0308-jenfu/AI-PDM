@@ -25,7 +25,7 @@ type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null}
 const messages:Record<string,string>={uploading:"傳輸中",queued:"等待 Windows 解析",running:"正在檢查參照與建立 BOM",needs_input:"需要選擇",blocked:"組立解析受阻",complete:"參照檢查通過"};
 const ongoing=new Set(["queued","running","uploading"]);
 const diagnostics:Record<string,string>={
-  "工作原登入或來源已失效，請重新登入後重新解析本版內容。":"前次解析未通過授權或來源檢查。請核對目前的組立包及操作權限。",
+  "工作原登入或來源已失效，請重新登入後重新解析本版內容。":"前次解析未通過授權或來源檢查。請核對目前的組立檔案及操作權限。",
   assembly_main_selection_required:"有多個可能的主組立，請選擇包內檔案。",
   assembly_active_configuration_unknown:"無法判定儲存時的組態，請選擇要交付的 SOLIDWORKS 組態。",
   assembly_document_manager_license_missing:"解析裝置尚未取得 Document Manager 授權。",
@@ -41,7 +41,7 @@ const diagnostics:Record<string,string>={
   assembly_external_reference_result_incomplete:"未能讀完整外部參照",
   assembly_external_reference_reader_unavailable:"解析裝置無法讀取此檔的外部參照",
   assembly_reference_missing:"缺少必要子檔",
-  assembly_external_reference_outside_package:"必要參照位於組立包外",
+  assembly_external_reference_outside_package:"必要參照位於組立檔案外",
   assembly_virtual_component_reader_unverified:"內嵌虛擬件的參照尚未確認",
   assembly_child_configuration_missing:"缺少子件引用的組態",
   assembly_external_reference_configuration_unknown:"無法確認外部參照使用的組態"
@@ -97,7 +97,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
         if (!abort.signal.aborted) {
           const denied=reason instanceof AssemblyHttpError && (reason.status===401 || reason.status===403);
           if (denied) {setCollection({data:null});setLoaded(false);}
-          setLoadError(reason instanceof AssemblyHttpError && reason.status===403 ? "目前無權限讀取組立包。" : reason instanceof Error?reason.message:"無法讀取組立包");
+          setLoadError(reason instanceof AssemblyHttpError && reason.status===403 ? "目前無權限讀取組立檔案。" : reason instanceof Error?reason.message:"無法讀取組立檔案");
           if (!denied) timer=setTimeout(()=>void poll(),15000);
         }
       }
@@ -129,8 +129,8 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     try {await fn();}
     catch (reason) {
       if (reason instanceof AssemblyHttpError && reason.status===409 && reason.message.includes("組立包選擇已更新"))
-        setActionError("組立包選擇已變更。請核對最新狀態，系統未自動重送。");
-      else setActionError(reason instanceof Error?reason.message:"組立包操作失敗");
+        setActionError("組立檔案選擇已變更。請核對最新狀態，系統未自動重送。");
+      else setActionError(reason instanceof Error?reason.message:"組立檔案操作失敗");
     }
     finally {
       mutating.current=false;
@@ -147,12 +147,12 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
   const archive = downloadable ? { href: url(downloadable)+"/download", fileName: downloadable.fileName } : null;
   const download = archive && <a className="secondary-button dev129-package-download"
     href={archive.href} download={archive.fileName} title={archive.fileName}>
-    <Download size={14} aria-hidden="true"/>下載組立包
+    <Download size={14} aria-hidden="true"/>下載整組檔案
   </a>;
   const canEditRelation = editable && !frozen && pkg?.active === true;
   const reparseAction = canEditRelation && pkg && !ongoing.has(pkg.status)
     ? <button type="button" className="secondary-button" disabled={locked}
-        onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立包中</LoadingIndicator> : "重新解析組立包"}</button> : null;
+        onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立檔案中</LoadingIndicator> : "重新解析"}</button> : null;
   const error = loadError || actionError;
   const relation = <div className="dev129-assembly-relation">
     {error ? <p role="alert">{error}</p> : !loaded ? <LoadingIndicator>正在讀取組立</LoadingIndicator> :

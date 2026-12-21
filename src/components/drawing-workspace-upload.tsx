@@ -79,14 +79,21 @@ export function DrawingWorkspaceUpload(props: Props) {
     try {
       const selected = await files;
       if (!selected.length) { callbacks.current.onPendingChange(false); return; }
-      let existingArchive: File | undefined;
-      if (props.downloadHref && !selected.some(item => /\.zip$/iu.test(item.path))) {
+      const loadExisting = async () => {
+        if (!props.downloadHref) throw new Error("本版組立檔案無法下載，請確認權限後重試。");
         const response = await pdmPermissionFetch(props.downloadHref, { cache: "no-store" });
-        if (!response.ok) throw new Error("無法讀取本版組立包，請確認下載權限後重試。");
-        existingArchive = new File([await response.blob()], props.archiveName || "assembly.zip");
-      }
-      const prepared = await prepareDrawingUpload(selected, { code: props.code, existingArchive });
+        if (!response.ok) throw new Error("無法讀取本版組立檔案，請確認下載權限後重試。");
+        return new File([await response.blob()], props.archiveName || "assembly.zip");
+      };
+      const mixedZip = selected.some(item => /\.zip$/iu.test(item.path));
+      const prepared = await prepareDrawingUpload(selected, { code: props.code,
+        existingArchive: props.downloadHref && !mixedZip ? await loadExisting() : undefined,
+        loadExisting: props.downloadHref && mixedZip ? loadExisting : undefined });
       if (!mounted.current) return;
+      if (props.activePackageId && prepared.replacesGroup &&
+        !window.confirm("這份 ZIP 含組立檔，將取代本版整組檔案。未包含的原檔不會保留在本版。若只需補件，請改選零件檔或不含組立檔的 ZIP。確定取代？")) {
+        callbacks.current.onPendingChange(false); return;
+      }
       setDrawing(suggested(prepared.drawingChoices, props.code, prepared.archive)); setPart(suggested(prepared.partChoices, props.code, prepared.archive));
       if (prepared.archive && unfinished && !window.confirm("重新上傳將捨棄「" + unfinished.fileName + "」的未完成進度。繼續嗎？")) {
         callbacks.current.onPendingChange(false); return;

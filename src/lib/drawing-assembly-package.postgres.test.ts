@@ -1082,7 +1082,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.goto(files.href);
           const [reparse]=await Promise.all([
             page.waitForResponse(response=>response.request().method()==="PATCH" && new URL(response.url()).pathname===base),
-            page.getByRole("button",{name:"重新解析組立包",exact:true}).click()
+            page.getByRole("button",{name:"重新解析",exact:true}).click()
           ]);
           expect(reparse.status()).toBe(200);
           await completeFileTreeReparse();
@@ -1146,6 +1146,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await installDev129SubmitFixture(state.client, "reference");
     await installDev129SubmitFixture(state.client, "child");
     await state.client.execute("ALTER TABLE drawings ADD COLUMN IF NOT EXISTS lifecycle_state text DEFAULT 'building'");
+    await state.client.execute(`ALTER TABLE part_roots ADD COLUMN IF NOT EXISTS record_status text DEFAULT 'Draft';
+      CREATE TABLE shared_cad_model_versions(id text PRIMARY KEY,company_id text,owner_scope text,owner_id text,
+        part_root_id text,part_number_id text,source_file_asset_id text,content_hash text,model_revision text,status text)`);
     state.realWorkRepo = true;
     try {
       const base = "/api/pdm/drawing-revision-works/reference-work/assembly-packages";
@@ -1237,6 +1240,31 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const find = () => packageGET(req("GET", "/" + id + "?" + new URLSearchParams(lookup)), params);
       const response = await find(); expect(response.status).toBe(200);
       const candidates = (await response.json()).data;
+      await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status,part_root_id)
+        VALUES ('cad-owner','company','CAD-P01','Draft','child-root'),('foreign-cad','other','CAD-P02','Draft','child-root');
+        INSERT INTO file_assets(id,file_name,file_size,content_hash,linked_entity_type,linked_entity_id,document_category)
+        VALUES ('cad-part','A0033.SLDPRT',274042,repeat('a',64),'part_number','cad-owner','other'),
+               ('cad-pdf','A0033.SLDPRT.pdf',8,repeat('a',64),'part_number','cad-owner','other'),
+               ('cad-blank','A0033.SLDPRT',8,NULL,'part_number','cad-owner','other'),
+               ('cad-foreign','CAD.SLDPRT',8,repeat('a',64),'part_number','foreign-cad','cad_3d'),
+               ('cad-root','CAD.SLDPRT',8,repeat('b',64),'part_root','child-root','cad_3d');
+        INSERT INTO shared_cad_model_versions VALUES
+          ('cad-model','company','part_root','child-root','child-root',NULL,'cad-root',repeat('b',64),'R2','Released'),
+          ('cad-stale','company','part_root','child-root','child-root',NULL,'cad-root',repeat('c',64),'R3','Released'),
+          ('cad-obsolete','company','part_root','child-root','child-root',NULL,'cad-root',repeat('b',64),'R1','Obsolete')`);
+      const searchCad = async () => {
+        const result = await packageGET(req("GET", "/" + id + "?" + new URLSearchParams({...lookup, query:"SLDPRT"})), params);
+        expect(result.status).toBe(200);
+        return (await result.json()).data.filter((row: {assetId:string}) => row.assetId.startsWith("cad-"));
+      };
+      const cad = await searchCad();
+      expect(cad).toHaveLength(2);
+      expect(cad).toEqual(expect.arrayContaining([
+        expect.objectContaining({sourceKind:"part_attachment",bindingId:"part:cad-part",drawingNumber:"CAD-P01",fileName:"A0033.SLDPRT",byteSize:274042,revision:"料號附件"}),
+        expect.objectContaining({sourceKind:"shared_model",bindingId:"model:cad-model",revision:"共用模型 R2"})
+      ]));
+      await state.client.execute("UPDATE file_assets SET deleted_at=CURRENT_TIMESTAMP WHERE id IN ('cad-root','cad-part')");
+      expect(await searchCad()).toEqual([]);
       expect(candidates).toHaveLength(1); expect(candidates[0]).toMatchObject({ assetId: "reference-child-A", revision: "0.1", lifecycleState: "preparing" });
       expect(candidates[0]).not.toHaveProperty("storage_key");
       await state.client.execute(`INSERT INTO drawing_revisions(id,company_id,drawing_id,revision)
@@ -1296,7 +1324,6 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         verify: async ({ page }: { page: import("playwright").Page }) => {
           await page.setViewportSize({ width: 1242, height: 678 });
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
-          await page.getByRole("button", { name: "從 PDM 補入", exact: true }).click();
           const radio = page.getByRole("radio").first(); await radio.waitFor(); await radio.check();
           await page.screenshot({ path: path.join(evidence, "select-draft.png"), fullPage: true });
           const applying = page.waitForResponse(response => response.request().method() === "PATCH");
