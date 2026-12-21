@@ -108,9 +108,10 @@ assertIncludes("retained test-admin launcher", localTestAdminLauncher, [
 ]);
 
 assertIncludes("Next config watch scope", nextConfig, [
-  'distDir === ".next" ? "tsconfig.next.json"',
+  'if (explicit || distDir === ".next") return explicit || "tsconfig.next.json"',
   'path.resolve(projectRoot, ".tmp")',
-  'path.join(temporaryRoot, "next-tsconfig")',
+  'path.resolve(projectRoot, distDir).startsWith(`${tmp}${path.sep}`)',
+  'path.join(tmp, "next-tsconfig")',
   "PDM_NEXT_TSCONFIG_PATH",
   "Custom PDM_NEXT_DIST_DIR must stay under .tmp"
 ]);
