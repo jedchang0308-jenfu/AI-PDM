@@ -128,9 +128,13 @@ type ReviewPackageBody = {
 };
 
 type SingleReviewPackage = ReviewPackageBody & { schemaVersion: typeof PDM_REVIEW_PACKAGE_SCHEMA };
+export type JointBom = {
+  bomId: string; workId: string; version: number; hash: string; motherId: string; number: string;
+  configuration: string; childIds: string[]; lines: { partId: string; number: string; quantity: string; unit: string }[];
+};
 export type FormalReleasePackage = ReviewPackageBody & {
   schemaVersion: typeof PDM_FORMAL_RELEASE_PACKAGE_SCHEMA;
-  manufacturing: { members: FormalReleaseMember[]; scopeHash: string };
+  manufacturing: { members: FormalReleaseMember[]; scopeHash: string; bom?: JointBom };
 };
 export type ReviewPackageEnvelope = SingleReviewPackage | FormalReleasePackage;
 
@@ -269,11 +273,20 @@ function validDecisionBasis(value: unknown): value is ReviewPackageDecisionBasis
 }
 
 function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, matrix: ReviewPackageMatrix, targets: ReviewPackageTarget[]) {
-  if (!object(value) || !exactKeys(value, ["members", "scopeHash"]) || typeof value.scopeHash !== "string"
+  if (!object(value) || !exactKeys(value, "bom" in value ? ["members", "scopeHash", "bom"] : ["members", "scopeHash"]) || typeof value.scopeHash !== "string"
     || !SHA256.test(value.scopeHash) || !Array.isArray(value.members) || !value.members.length) return false;
   const manufacturingAxes = new Set(matrix.cells.filter(cell => cell.drawingNumberId === primary.axisId
     && cell.relationType === "manufacturing_basis").map(cell => cell.partNumberId));
-  if (value.members.length !== manufacturingAxes.size) return false;
+  const bom = value.bom;
+  if ("bom" in value && (!object(bom) || !exactKeys(bom, ["bomId","workId","version","hash","motherId","number","configuration","childIds","lines"])
+    || ![bom.bomId,bom.workId,bom.motherId,bom.number,bom.configuration].every(v => typeof v === "string" && v)
+    || !Number.isSafeInteger(bom.version) || typeof bom.hash !== "string" || !SHA256.test(bom.hash)
+    || !Array.isArray(bom.lines) || !bom.lines.every(line => object(line) && exactKeys(line, ["partId","number","quantity","unit"])
+      && Object.values(line).every(v => typeof v === "string" && v))
+    || !Array.isArray(bom.childIds) || !bom.childIds.every(id => typeof id === "string" && (bom.lines as JointBom["lines"]).some(line => line.partId === id))
+    || !value.members.some(member => member.partId === bom.motherId))) return false;
+  const children = new Set((bom as JointBom | undefined)?.childIds ?? []);
+  if (value.members.length !== manufacturingAxes.size + children.size) return false;
   const parts = new Map(targets.filter(target => target.workspace.kind === "part").map(target => [target.workspace.entityId, target]));
   const workIds = new Set<string>();
   const submitted = new Set([primary.targetKey]);
@@ -281,7 +294,8 @@ function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, m
     if (!object(member) || !exactKeys(member, ["partId", "masterStatus", "workspaceHash", "firstRelease"])
       || typeof member.partId !== "string") return false;
     const part = parts.get(member.partId);
-    if (!part || !manufacturingAxes.delete(part.axisId) || part.evidenceHash !== member.workspaceHash) return false;
+    if (!part || !(children.delete(member.partId) ? member.masterStatus === "Draft" && !manufacturingAxes.has(part.axisId)
+      : manufacturingAxes.delete(part.axisId)) || part.evidenceHash !== member.workspaceHash) return false;
     if (member.masterStatus === "Active" || member.masterStatus === "Released") {
       if (member.firstRelease !== null) return false;
       continue;
@@ -299,7 +313,7 @@ function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, m
     workIds.add(first.workId);
     submitted.add(part.targetKey);
   }
-  return targets.every(target => submitted.has(target.targetKey) === (target.scope === "submitted"));
+  return !children.size && !manufacturingAxes.size && targets.every(target => submitted.has(target.targetKey) === (target.scope === "submitted"));
 }
 
 export function parseReviewPackageSnapshot(value: unknown): ReviewPackageParseResult {

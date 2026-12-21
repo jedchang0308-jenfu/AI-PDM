@@ -16,6 +16,7 @@ import { normalizePdmApprovalReturnTo } from "@/lib/pdm-review-navigation";
 
 type ShellTarget = { targetKey: ReviewPackageTargetKey; targetId: string; entityType: ReviewPackageEntityType; number: string; identity: Record<string, unknown>; revision: string | null; scope: ReviewPackageScope; markers: ReviewPackageMarkerFacts; evidenceHash: string; fileCount: number; attachmentCount: number };
 export type CanonicalReviewPackageShell = {
+  jointBom?: import("@/lib/pdm-review-package-contract").JointBom;
   schemaVersion: "pdm-review-package-v2" | "pdm-review-package-v3"; requestId: string; requestKind: string; entityType: ReviewPackageEntityType; entityId: string; rowVersion: number; packageHash: string; submittedAt: string;
   initialTarget?: Target;
   lifecycle?: ReviewPackageLifecycleBasis | null;
@@ -176,7 +177,9 @@ export function CanonicalReviewPackageWorkspace({ requestId, returnTo, initialSh
     {comparison ? <div className="canonical-review-comparison" ref={comparisonRef}><ReviewSnapshotCompare snapshot={comparison.snapshot} current={comparison.current} snapshotHash={target?.evidenceHash ?? ""} currentHash={comparison.comparison.currentEvidenceHash} changedSections={comparison.comparison.changedSections} onClose={closeComparison} /></div> : null}
     {targetLoading || !target ? <div className="dev079-workspace-loading" role="status"><LoaderCircle className="spin" size={18} />正在載入快照明細...</div> : <div className="canonical-review-content" hidden={Boolean(comparison)} inert={busy}><CanonicalReviewTargetWorkspace key={target.targetKey} target={target} requestId={requestId} returnTo={safeReturn} rowVersion={shell.rowVersion} actions={shell.actions} relationView={relationView} headerActions={headerActions} /></div>}
     <footer className="pdm-edit-page-action-dock canonical-review-decision-dock" aria-label="審核決策">
-      {batch ? <details><summary>核准範圍（{submitted.length}）</summary>
+      {batch ? <details><summary>核准範圍（{submitted.length}{shell.jointBom ? " ＋ 用料 BOM" : ""}）</summary>
+        {shell.jointBom && <section><strong>{shell.jointBom.number} 用料 BOM · {shell.jointBom.configuration}</strong>
+          {shell.jointBom.lines.map((line,i)=><div key={i}>{line.number} × {line.quantity} {line.unit}</div>)}</section>}
         {submitted.map(item => <button type="button" className="secondary-button" key={item.targetKey} disabled={busy}
           onClick={() => selectTarget(item.targetKey)}>{item.number}</button>)}</details>
         : shell.lifecycle?.intent === "first_release" || shell.lifecycle?.intent === "production_release"

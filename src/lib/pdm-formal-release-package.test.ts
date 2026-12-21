@@ -72,3 +72,17 @@ describe("formal drawing release scope", () => {
     expect(() => verifyReviewPackageIntegrity(sealed, sealed.packageHash)).toThrow("首次發布基準驗證失敗");
   });
 });
+
+it("seals A0054 usage separately from manufacturing links and rejects tampered quantities", () => {
+  const {envelope,parts,draft} = fixture();
+  const childIds = ["A0030-P01","A0033-P01"];
+  const bom = {bomId:"bom", workId:"bom-work", version:1, hash:"c".repeat(64), motherId:"draft-a",
+    number:"A0054-P01",configuration:"預設",childIds,
+    lines:childIds.map((partId,i)=>({partId,number:partId,quantity:String(i+1),unit:"EA"}))};
+  const joint = sealFormalDrawingReview(envelope,[...parts,...childIds.map(draft)],bom,childIds.map(id=>target("part",id).workspace));
+  expect(joint.matrix.cells).toEqual(envelope.matrix.cells);
+  expect(joint.targets.filter(t=>childIds.includes(t.workspace.entityId) && t.scope==="submitted")).toHaveLength(2);
+  expect(verifyReviewPackageIntegrity(joint,joint.packageHash).packageHash).toBe(joint.packageHash);
+  joint.manufacturing.bom!.lines[1].quantity="1";
+  expect(()=>verifyReviewPackageIntegrity(joint,joint.packageHash)).toThrow();
+});

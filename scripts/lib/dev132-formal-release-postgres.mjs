@@ -1,3 +1,6 @@
+import { jointTargets, jointTransition } from '../../src/lib/drawing-joint-bom.ts'
+import { IndependentBomReviewService } from '../../src/lib/independent-bom/review.ts'
+import { IndependentBomService } from '../../src/lib/independent-bom/service.ts'
 import assert from 'node:assert/strict'
 import { DrawingRevisionWorkAsyncRepository } from '../../src/lib/repositories/drawing-revision-work-async-repository.ts'
 import { PdmWorkReviewAsyncRepository } from '../../src/lib/repositories/pdm-work-review-async-repository.ts'
@@ -102,11 +105,11 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   assert.deepEqual(finalWork.proposed_payload.recognitionPartSelection,{partId:null})
   assert.equal(Number(finalWork.row_version),Number(restoredWork.row_version)+1)
   await database.transaction(tx => new WorkbenchEditLease(tx).release(editScope, verified, drawingProof))
-  async function submit(tx) {
+  async function submit(tx, joint = null) {
     const work = await drawings.readWork(tx, companyId, formal.workId, true)
-    const plan = await planFormalReleaseParts(tx, { companyId, drawingId, ownerUserId: userId, canEditNonOwned: false, inspect: false })
+    const plan = await planFormalReleaseParts(tx, { companyId, drawingId, ownerUserId: userId, canEditNonOwned: false, inspect: false, ...joint })
     const parts = await prepareFormalReleaseParts(tx, companyId, userId, plan.parts)
-    assert.equal(parts.length, 3)
+    assert.equal(parts.length, joint ? 5 : 3)
     const changeImpact = await validateDrawingChangeImpactForWork(tx, { companyId, drawingId, revisionId: work.revision_id,
       predecessorRevisionId: work.predecessor_revision_id, impact: { formState:'no_impact', fitState:'no_impact', functionState:'no_impact' }, mode:'submit' })
     const payload = { ...work.proposed_payload, changeImpact }
@@ -115,13 +118,48 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
     const basis = { payload, lifecycle, revisionId: work.revision_id, claimId: work.target_claim_id, workRowVersion: Number(work.row_version) }
     const input = { companyId, requestKind:'drawing_revision', entityType:'drawing', canonicalEntityId:drawingId, workId:work.id, branchId:work.branch_id }
     const single = await buildReviewPackage(tx, { ...input, decisionBasis: { ...basis, hash:reviewDecisionBasisHash(basis) } })
-    const envelope = sealFormalDrawingReview(single, parts)
+    const envelope = sealFormalDrawingReview(single, parts, plan.bom,await jointTargets(tx,companyId,plan.bom,parts))
     const result = await reviews.create(tx, { ...input, reviewerUserId: userId, snapshotPayload: envelope, snapshotHash: envelope.packageHash })
     const review = await reviews.get(tx, { companyId, requestId:result.id }, true)
+    if (joint) await jointTransition(tx,joint.actor,review.id,plan.bom,"submit")
     await setFormalReleaseHandling(tx, review, envelope, false)
     await tx.execute("UPDATE canonical_workbench_states SET handling='review_owner' WHERE work_id=:id", { id:work.id })
     return { review, envelope: verifyReviewPackageIntegrity(review.snapshotPayload, review.snapshotHash) }
   }
+  const actor = {...verified,permissions:{version:1,resolutionVersion:2,sourceVersion:'isolated',assignmentVersion:2,
+    assignmentVersionId:'publication-2',catalogVersion:'ai-pdm.role-catalog.2026-10-10.v7',employeeName:null,
+    scopes:[['global',null]],permissions:{},applicationAdministrator:[0,true,'application_system_admin','exact-app-grant']}}
+  const children = []
+  for (const name of ['A0030','A0033']) {
+    const created = await allocation.createNumberingRecord({...bundleInput,coreName:'Joint '+name,drawingOnly:false})
+    children.push(created.partNumber.id)
+  }
+  const complete = new Error('discard joint verification transaction')
+  for (const action of ['return','approve']) await assert.rejects(database.transaction(async tx=>{
+    const source={drawingId,archiveSha256:'a'.repeat(64),mainEntryKey:'entry',configuration:'default'}
+    const motherId=selected.partNumberId
+    const payload={version:1,mother:{partId:motherId},source,sourceDecisions:[],noChildrenConfirmed:false,
+      lines:children.map((partId,i)=>({partId,id:String(i),parentId:null,quantity:String(i+1),unit:'EA',included:true,origin:'manual',sourceKey:null}))}
+    await tx.execute("INSERT INTO pdm_boms(id,company_id,mother_part_id,created_by) VALUES('joint',:companyId,:motherId,:userId)",{companyId,motherId,userId})
+    await tx.execute("INSERT INTO pdm_bom_works(id,company_id,bom_id,major,minor,payload,created_by,updated_by) VALUES('joint-work',:companyId,'joint',0,1,:payload,:userId,:userId)",{companyId,payload:JSON.stringify(payload),userId})
+    const joint={actor,assembly:{...source,deliveryConfigurations:['default']}}
+    const {review,envelope}=await submit(tx,joint)
+    const scope=envelope.manufacturing.bom
+    assert.deepEqual(scope.lines.map(l=>l.quantity),['1','2'])
+    await assert.rejects(new IndependentBomReviewService(new IndependentBomService(tx,actor)).pending('joint',review.id,{expectedAttempt:1,expectedRowVersion:1}),/同案/u)
+    if(action==='approve'){
+      const parts=await validateFormalReleaseWorks(tx,companyId,drawingId,envelope)
+      const work=await drawings.readWork(tx,companyId,formal.workId,true)
+      await beginDev087Approval(tx,review)
+      await drawings.formalize(tx,{companyId,work,expectedWorkRowVersion:Number(work.row_version),lifecycleBasis:envelope.decisionBasis.lifecycle})
+      await publishFormalReleaseWorks(tx,review,envelope,parts,{reviewerProfileId:userId,reviewerPrincipalId:'qc-principal'})
+    } else await setFormalReleaseHandling(tx,review,envelope,true)
+    await jointTransition(tx,actor,review.id,scope,action)
+    assert.equal((await tx.queryOne("SELECT status FROM pdm_bom_works WHERE id='joint-work'")).status,action==='approve'?'released':'editing')
+    assert.equal(Boolean(await tx.queryOne("SELECT 1 FROM pdm_bom_effective WHERE bom_id='joint'")),action==='approve')
+    throw complete
+  }),e=>{if(e!==complete) throw e;return true})
+  assert.equal(await database.queryOne("SELECT 1 FROM pdm_bom_effective WHERE bom_id='joint'"),null)
   const initial = await database.transaction(submit)
   const member = initial.envelope.manufacturing.members[1]
   await database.transaction(async tx => {

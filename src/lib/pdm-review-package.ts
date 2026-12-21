@@ -719,13 +719,22 @@ export type FormalReleasePartInput =
   | { partId: string; masterStatus: "Draft"; workId: string; workRowVersion: number;
       lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
 
-export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[]): FormalReleasePackage {
+export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[], bom?: import("./pdm-review-package-contract").JointBom, children: ReviewPackageWorkspaceSnapshot[] = []): FormalReleasePackage {
   if (envelope.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA || envelope.requestKind !== "drawing_revision"
     || envelope.targets.some(target => target.scope === "submitted" && target.targetKey !== envelope.primaryTargetKey)) {
     throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_PACKAGE_INVALID", "圖面送審基準無效", 409);
   }
   verifyReviewPackageIntegrity(envelope, envelope.packageHash);
   const targets = new Map(envelope.targets.map(target => [target.targetKey, target]));
+  const { evidenceHash: _oldMatrixHash, ...matrixBody } = envelope.matrix;
+  matrixBody.parts = [...matrixBody.parts];
+  for (const workspace of children) {
+    const axisId = workspace.entityId, targetKey = `part:${axisId}` as const;
+    if (targets.has(targetKey)) continue;
+    matrixBody.parts.push({ axisId, targetKey, code: workspace.identity.code, revision: null });
+    targets.set(targetKey, { targetKey, axisId, workspace, evidenceHash: reviewPackageWorkspaceEvidenceHash(workspace),
+      scope: "context_only", markers: { submitted: false, risk: null, change: null } });
+  }
   const members: FormalReleaseMember[] = [...parts].sort((left, right) => left.partId.localeCompare(right.partId)).map(part => {
     const key = reviewPackageTargetKey("part", part.partId);
     const target = targets.get(key);
@@ -744,7 +753,8 @@ export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: 
   });
   const { packageHash: _previous, ...original } = envelope;
   const body = { ...original, schemaVersion: PDM_FORMAL_RELEASE_PACKAGE_SCHEMA, targets: [...targets.values()],
-    manufacturing: { members, scopeHash: formalReleaseScopeHash(envelope, members) } };
+    matrix: { ...matrixBody, evidenceHash: reviewPackageHash(matrixBody) },
+    manufacturing: { members, ...(bom ? { bom } : {}), scopeHash: formalReleaseScopeHash(envelope, members) } };
   const sealed = { ...body, packageHash: reviewPackageHash(body) };
   if (Buffer.byteLength(JSON.stringify(sealed), "utf8") > PDM_REVIEW_PACKAGE_MAX_BYTES) {
     throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "審核包內容大小超過上限", 422);

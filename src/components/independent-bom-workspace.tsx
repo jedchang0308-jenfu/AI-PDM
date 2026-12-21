@@ -382,7 +382,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
           {view?.review ? <details><summary>{currentMother?.status === "Draft" ? "母件料號尚未發行" : currentMother ? bomPartStatusLabel(currentMother.status) : "無法確認現行料號狀態"}</summary>
             <small>送審時：{bomPartStatusLabel(draft.mother.status)}</small></details>
             : motherIssue ? <span className={styles.missing}>{motherIssue.message}</span>
-            : draft.mother.status === "Draft" && <small>母件料號尚未發行</small>}
+            : null}
           {view?.selector.kind === "revision" && draft.noChildrenConfirmed && <small>已確認本母件無下階用料</small>}
           </div>} selected={selected} onSelect={setSelected}
           onToggleSelect={id => setSelected(value => value === id ? null : id)} kind="bom" />

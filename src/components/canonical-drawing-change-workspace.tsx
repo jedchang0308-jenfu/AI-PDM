@@ -528,7 +528,21 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         if (!saved.ok) { setTerminalTransition(false); setBusy(false); commandPending.current = false; return "工作內容尚未儲存，未送審。"; }
         rowVersion = saved.rowVersion;
       }
+      let basis: string | undefined;
+      if (kind === "submit" && isFormal) {
+        const inspection = await fetch(`${base}/submit?batch=check`, {method:"POST", headers:{"x-pdm-inspect":"editor","content-type":"application/json"},body:"{}"});
+        const result = await inspection.json();
+        const check = result.data;
+        if (!inspection.ok || !check?.basis || !localDraft.isCurrent() ||
+            (check.bom && !window.confirm(["確認同案送審", "用料 BOM　" + check.bom, "首次發行料號　" + (check.parts.join("、") || "無")].join("\n")))) {
+          setTerminalTransition(false); setBusy(false); commandPending.current = false;
+          if (!inspection.ok || !check?.basis) setError(nestedErrorMessage(result,"請重新確認送審範圍"));
+          return null;
+        }
+        basis = check.basis;
+      }
       const response = await fetch(`${base}/${kind}`, { method: "POST", headers: { ...headers(rowVersion),
+        ...(basis ? {"x-drawing-check":basis} : {}),
         ...(kind === "cancel" && !editableWork ? { "x-pdm-cancel-source": "saved-work" } : {}) }, body: "{}" });
       const body = await response.json().catch(() => null);
       if (!localDraft.isCurrent()) return "身分已變更，請重新開啟工作資料。";

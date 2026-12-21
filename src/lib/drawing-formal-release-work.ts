@@ -1,3 +1,6 @@
+import { planJointBom } from "./drawing-joint-bom";
+import type { AssemblyReviewSnapshot } from "./drawing-assembly-review";
+import type { VerifiedPrincipalRequest } from "./jenfu-principal-request-guard";
 import { assertReviewAvailable } from "@/lib/repositories/pdm-work-review-async-repository";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { requireDrawingReleaseParts } from "@/lib/drawing-formal-release-scope";
@@ -25,11 +28,20 @@ export async function lockDrawingReleaseMembers(tx: AsyncDatabaseClient, company
 
 type PartPlan = FormalReleasePartInput | { partId: string; masterStatus: "Draft"; createFrom: number; payload: ReturnType<typeof rowPayload> };
 export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
-  companyId: string; drawingId: string; ownerUserId: string; canEditNonOwned: boolean; inspect: boolean;
+  companyId: string; drawingId: string; ownerUserId: string; canEditNonOwned: boolean; inspect: boolean; assembly?: AssemblyReviewSnapshot | null; actor?: VerifiedPrincipalRequest;
 }) {
   const { companyId, drawingId, ownerUserId } = input;
   const members = input.inspect ? await requireDrawingReleaseParts(tx, companyId, drawingId)
     : (await lockDrawingReleaseMembers(tx, companyId, drawingId)).members;
+  const bom = input.assembly && input.actor ? await planJointBom(tx,input.actor,drawingId,input.assembly,members,input.inspect) : undefined;
+  if (bom?.childIds.length) {
+    const children = await tx.query<{id:string; number:string; record_status:string}>(
+      `SELECT id,part_number AS number,record_status FROM part_numbers WHERE company_id=:companyId
+      AND id=ANY(:ids::text[]) AND record_status='Draft' ORDER BY id${input.inspect ? "" : " FOR UPDATE"}`,
+      {companyId,ids:bom.childIds});
+    if (children.length !== bom.childIds.length) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","用料狀態已變更",409);
+    members.push(...children);
+  }
   if (members.length + 1 > PDM_REVIEW_PACKAGE_MAX_TARGETS)
     throw new CanonicalWorkbenchError("REVIEW_PACKAGE_LIMIT_EXCEEDED", "圖面與製造料號超過審核包上限", 422);
   const lock = input.inspect ? "" : " FOR UPDATE";
@@ -72,7 +84,7 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     const payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
     parts.push({ partId: part.id, masterStatus: "Draft", workId, workRowVersion: Number(work.row_version), lifecycle, payload });
   }
-  return { members, parts };
+  return { members, parts, bom };
 }
 
 export async function prepareFormalReleaseParts(tx: AsyncDatabaseClient, companyId: string, ownerUserId: string, plan: PartPlan[]) {
@@ -117,6 +129,11 @@ export async function validateFormalReleaseWorks(tx: AsyncDatabaseClient, compan
   const drift = () => new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "圖料關聯或料號內容已變更，請退回修改後重新送審。", 409);
   const { members, rootId } = await lockDrawingReleaseMembers(tx, companyId, drawingId);
   const statuses = new Map(members.map(member => [member.id, member.record_status]));
+  const childIds = envelope.manufacturing.bom?.childIds;
+  if (childIds?.length) {
+    const rows = await tx.query<{id:string;record_status:string}>("SELECT id,record_status FROM part_numbers WHERE company_id=:companyId AND id=ANY(:childIds::text[]) ORDER BY id FOR UPDATE",{companyId,childIds});
+    for (const row of rows) statuses.set(row.id,row.record_status);
+  }
   if (rootId !== envelope.root.id || statuses.size !== envelope.manufacturing.members.length) throw drift();
   const repository = new PartChangeWorkAsyncRepository(tx);
   const works = [];
@@ -147,14 +164,15 @@ export async function publishFormalReleaseWorks(tx: AsyncDatabaseClient, review:
     await repository.formalize(tx, { ...work, companyId: review.companyId, reviewCycleId: review.reviewCycleId,
       approval: { requestId: review.id, packageHash: envelope.packageHash, ...actor } });
   }
-  const before = envelope.manufacturing.members.map(member => ({ partId: member.partId, status: member.masterStatus,
+  const manufacturing = envelope.manufacturing.members.filter(m => !envelope.manufacturing.bom?.childIds.includes(m.partId));
+  const before = manufacturing.map(member => ({ partId: member.partId, status: member.masterStatus,
     workId: member.firstRelease?.workId ?? null, workspaceHash: member.workspaceHash }));
   const drawing = envelope.targets.find(target => target.targetKey === envelope.primaryTargetKey)!.workspace;
   const basis = { schemaVersion: "pdm-formal-drawing-part-usage-v1", companyId: review.companyId, requestId: review.id,
     reviewCycleId: review.reviewCycleId, ...actor, drawingId: envelope.primaryTargetKey.slice("drawing:".length),
     revisionId: envelope.decisionBasis.revisionId, drawingNumber: drawing.identity.code, revision: drawing.identity.revision,
     usage: "manufacturing_basis", scopeHash: envelope.manufacturing.scopeHash, packageHash: envelope.packageHash,
-    parts: envelope.manufacturing.members.map(member => ({ partId: member.partId, workspaceHash: member.workspaceHash,
+    parts: manufacturing.map(member => ({ partId: member.partId, workspaceHash: member.workspaceHash,
       status: member.firstRelease ? "Released" : member.masterStatus, firstReleaseHash: member.firstRelease?.decisionHash ?? null })) };
   await tx.execute(`INSERT INTO relation_approved_change_snapshots
     (id, company_id, root_id, before_tree, after_tree, content_hash, formalized_at)

@@ -39,6 +39,8 @@ export class IndependentBomReviewService {
   async pending(bomId: string, reviewId: string, context: BomReviewCommandContext) {
     await this.bom.master(bomId, true);
     const review = await this.row(bomId, reviewId, true);
+    if (await this.bom.tx.queryOne("SELECT 1 FROM pdm_work_review_requests WHERE company_id=:companyId AND id=:reviewId AND request_status='pending'", { companyId: this.bom.companyId, reviewId }))
+      fail("請從同案圖面審核處理整案", 409);
     if (review.status !== "reviewing") fail("這件審核案已處理，請重新開啟目前狀態", 409);
     if (Number(review.row_version) !== context.expectedRowVersion) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "審核案已更新，請重新核對", 409);
     if (!Number.isSafeInteger(context.expectedAttempt) || context.expectedAttempt !== Number(review.current_attempt)) fail("這份送審內容已被重送版本取代，請開啟最新一次送審", 409);
@@ -153,6 +155,12 @@ export class IndependentBomReviewService {
         await this.bom.event(bomId, "returned", { reviewId, workId: workId! }, { attempt: Number(review.current_attempt), reason: reason.trim() });
         return { bomId, reviewId, workId, status: "returned", rowVersion: Number(review.row_version) + 1 };
       }
+      return this.publishApproved(review, attempt, work, reason);
+    });
+  }
+
+  async publishApproved(review: BomReviewRow, attempt: Attempt, work: Awaited<ReturnType<IndependentBomReviewService["associatedWork"]>>, reason: string) {
+      const { id: reviewId, bom_id: bomId } = review;
       const issues = bomSubmissionIssues(await this.bom.hydrate(attempt.payload, true), review.purpose);
       if (issues.length) throw new BomValidationError(issues);
       // A parent's release pins each child BOM's effective formal definition,
@@ -185,7 +193,6 @@ export class IndependentBomReviewService {
       await this.updateStatus(review, "released");
       await this.bom.event(bomId, "released", { reviewId, revisionId, ...(work ? { workId: work.id } : {}) }, { attempt: Number(review.current_attempt), purpose: review.purpose, label: bomVersionLabel(major, minor), reason: reason.trim() });
       return { bomId, reviewId, revisionId, label: bomVersionLabel(major, minor), status: "released" };
-    });
   }
   async withdraw(bomId: string, reviewId: string, reason: string, context: BomReviewCommandContext) {
     await this.bom.require("numbering.candidate.review.submit");

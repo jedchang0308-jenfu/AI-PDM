@@ -627,6 +627,8 @@ try {
   assert.deepEqual(approvedImpact.affectedPartNumberIds, [earlyAllocation.partNumber.id])
   mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
 
+  for (const name of ['109_dev129_assembly_packages.sql','112_dev129_bom_source_comparison.sql','119_dev129_independent_bom.sql'])
+    await admin.query(fs.readFileSync(path.join(pgDir,name),'utf8'))
   const { checkFormalRelease } = await import('./lib/dev132-formal-release-postgres.mjs')
   const published = await checkFormalRelease(database, allocationRepository, bundleInput, owner)
   mark('DEV-132 native drawing plus three Parts return on drift, rollback on second Part failure, then publish one exact usage snapshot')
