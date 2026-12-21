@@ -1,4 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { dev087RequestHash } from "@/lib/pdm-canonical-command";
@@ -10,7 +11,7 @@ function invalid(): never {
 }
 
 // Narrow v1 records lack a signed attachment inventory. Only the original
-// assignee can return the single work. Never project live files into the snapshot.
+// assignee or platform administrator can return the single work. Never project live files into the snapshot.
 export async function legacyReturnTarget(tx: AsyncDatabaseClient, actor: VerifiedPrincipalRequest,
   item: PdmWorkReviewRequestRecord, lock = false) {
   const raw = item.snapshotPayload;
@@ -18,7 +19,7 @@ export async function legacyReturnTarget(tx: AsyncDatabaseClient, actor: Verifie
   const isVoid = item.requestKind === "drawing_rd_void";
   const group = part ? "part" : "drawing";
   if (item.companyId !== actor.profile.companyId || !item.reviewerUserId ||
-      item.reviewerUserId !== actor.profile.pdmUserId || item.requestStatus !== "pending" ||
+      !canAccessWorkReviewAssignment(item, actor.profile.pdmUserId, actor) || item.requestStatus !== "pending" ||
       item.entityType !== group || (!part && !isVoid && item.requestKind !== "drawing_revision") ||
       !raw || typeof raw !== "object" || Array.isArray(raw) || "schemaVersion" in raw ||
       !Object.keys(raw).length || dev087RequestHash(raw) !== item.snapshotHash) invalid();

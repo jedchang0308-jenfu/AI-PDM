@@ -98,7 +98,7 @@ export async function authorizeAssemblyReview(client:AsyncDatabaseClient,verifie
   if(!frozen?.reviewAssignment) assemblyError("審核組立包不存在",404);
   const current=await new PdmWorkReviewAsyncRepository(client).get(client,{companyId:verified.profile.companyId,requestId});
   const item=current??frozen.reviewAssignment;
-  if(item.requestKind!=="drawing_revision" || item.entityType!=="drawing" || item.id!==requestId || item.companyId!==verified.profile.companyId || !canAccessWorkReviewAssignment(item,verified.profile.pdmUserId) || item.snapshotHash!==frozen.reviewSnapshotHash) assemblyError("審核組立包不存在",404);
+  if(item.requestKind!=="drawing_revision" || item.entityType!=="drawing" || item.id!==requestId || item.companyId!==verified.profile.companyId || !canAccessWorkReviewAssignment(item,verified.profile.pdmUserId, verified) || item.snapshotHash!==frozen.reviewSnapshotHash) assemblyError("審核組立包不存在",404);
   const permissions=item.reviewerUserId===null?["approval.inbox.view"]:["approval.inbox.view","approval.request.decide"];
   const decisions=await evaluatePrincipalWorkspacePermissionsInSnapshot(client,verified,permissions.map(permissionCode=>({permissionKind:"action",permissionCode})));
   if(decisions.length!==permissions.length || decisions.some(value=>!value.allowed)) assemblyError("無權限讀取審核組立包",403);

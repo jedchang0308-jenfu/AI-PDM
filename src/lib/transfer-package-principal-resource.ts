@@ -14,7 +14,7 @@ export async function principalCanManageTransferPackageInSnapshot(input: {
   if (!input.actorPrincipalId || !decision?.allowed ||
       decision.principalId !== input.actorPrincipalId ||
       decision.permissionCode !== input.permissionCode) return false;
-  if (["rd_manager", "pdm_admin", "system_admin"].includes(decision.roleCode ?? "")) return true;
+  if (decision.platformSuperAdmin || ["rd_manager", "pdm_admin", "system_admin"].includes(decision.roleCode ?? "")) return true;
   const owner = await input.client.query<{ principal_id: string }>(
     `SELECT account.principal_id FROM ai_pdm_core.principal_accounts account
      WHERE account.pdm_user_id = :ownerId AND account.company_id = :companyId

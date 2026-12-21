@@ -817,9 +817,12 @@ export async function submitTransferPackageReview(input: {
         throw new TransferPackageError(readiness.firstBlocker?.code ?? "TRANSFER_NOT_READY", readiness.firstBlocker?.message ?? "技轉包尚未準備完成。", 409);
       }
       const reviewer = sharedWorkReviewWritesEnabled() ? null : await selectPrincipalReviewerIdentityInSnapshot(client, {
+        fallback: principalDecision?.platformSuperAdmin ? {
+          profileId: input.metadata.actor.pdmUserId, principalId: input.metadata.actor.principalId
+        } : undefined,
         companyId, ownerUserId: row.owner_id, resourceGroup: 'transfer'
       });
-      if (reviewer?.profileId === row.owner_id) {
+      if (reviewer?.profileId === row.owner_id && !principalDecision?.platformSuperAdmin) {
         throw new TransferPackageError("TRANSFER_REVIEWER_REQUIRED", "技轉包負責人不可審核自己的送審。", 409);
       }
       const requestId = id("APR-TRF");
@@ -1050,7 +1053,7 @@ export async function decideTransferPackageReview(input: {
       if (!request) throw new TransferPackageError("APPROVAL_REQUEST_NOT_FOUND", "找不到審核申請。", 404);
       if (request.request_status !== "pending") throw new TransferPackageError("APPROVAL_REQUEST_ALREADY_DECIDED", "審核申請已有決定。", 409);
       const payload = requireTransferReviewPayload(request.payload_json);
-      if ((payload.reviewer && (payload.reviewer.principalId !== input.metadata.actor.principalId ||
+      if ((payload.reviewer && !principalDecision?.platformSuperAdmin && (payload.reviewer.principalId !== input.metadata.actor.principalId ||
           payload.reviewer.profileId !== input.metadata.actor.pdmUserId)) ||
           !principalDecision?.allowed || principalDecision.principalId !== input.metadata.actor.principalId ||
           principalDecision.permissionCode !== "approval.request.decide") {

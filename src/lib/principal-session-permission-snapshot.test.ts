@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
+import { principalCanManageTransferPackageInSnapshot } from "@/lib/transfer-package-principal-resource";
 import catalogV7 from "../../config/access-control/jenfu-role-catalog.v7.json";
 
 const mocks = vi.hoisted(() => ({
@@ -120,6 +122,28 @@ it("keeps v2 administrator capability within the validated global company scope"
   const { snapshot } = await createPrincipalSessionPermissions(
     client, actor, "human_personal", undefined, "session-hash");
   expect(snapshot).not.toHaveProperty("nextExpiry");
+  for (const platformGrantId of [undefined, "other-grant", "admin-grant"]) {
+    mocks.readAssignments.mockResolvedValueOnce({
+      assignments: [administrator], platformGrantId, sourceVersion: "source", evaluatedAt: "2026-12-01T00:00:00Z"
+    });
+    const { snapshot: permissions } = await createPrincipalSessionPermissions(
+      client, actor, "human_personal", undefined, "session-hash");
+    const full = platformGrantId === "admin-grant";
+    const verified = { permissions, session: {principalId:actor.principalId}, profile: { companyId: actor.companyId, pdmUserId: "self" } } as
+      import("@/lib/jenfu-principal-request-guard").VerifiedPrincipalRequest;
+    const assigned = { reviewerUserId:"other", companyId:actor.companyId } as
+      import("@/lib/repositories/pdm-work-review-async-repository").PdmWorkReviewRequestRecord;
+    expect(canAccessWorkReviewAssignment(assigned, "self", verified)).toBe(full);
+    expect(canAccessWorkReviewAssignment({ ...assigned, companyId:"other" }, "self", verified)).toBe(false);
+    expect(canAccessWorkReviewAssignment({ ...assigned, reviewerUserId:null }, "self", verified)).toBe(false);
+    const permissionCode = "transfer.package.review.submit";
+    const [decision] = resolvePrincipalSessionPermissions(permissions, actor, [{permissionKind:"action",permissionCode}], {});
+    expect(!!decision.platformSuperAdmin).toBe(full);
+    expect(await principalCanManageTransferPackageInSnapshot({
+      client: {query:async()=>[]} as unknown as AsyncDatabaseClient, companyId:actor.companyId,
+      actorPrincipalId:actor.principalId, ownerProfileId:"other", permissionCode, decision
+    })).toBe(full);
+  }
   const requested = [{ permissionKind: "action" as const, permissionCode: "future.application.action" }];
   expect(resolvePrincipalSessionPermissions(snapshot, actor, requested, {})
     [0]).toMatchObject({ allowed: true, assignmentId: "admin-grant" });

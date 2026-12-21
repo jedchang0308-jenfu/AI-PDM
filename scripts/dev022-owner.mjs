@@ -36,6 +36,16 @@ export async function verifyPdm(fixture, {alpha, beta, ordinary}) {
     for (const user of [alpha,beta,ordinary]) {
       const actor = {...user, identityIssuer:user.issuer, identitySubject:user.subject,
         localPrincipalId:user.principalId, companyId:'company-jenfu'}
+      const authority = await db.queryOne(`SELECT contract_version,source_version,evaluated_at::text,next_boundary::text,accounts,grants
+        FROM orgmaster_contract.read_ai_pdm_session_authority_v1(:principalId,:employeeId)`, {
+          principalId:user.principalId, employeeId:user.employeeId })
+      const session = await repo.readAssignments(actor,true,authority,'isolated')
+      if (user !== ordinary) {
+        const prepared = repo.preparePermissions(actor,session.assignments,rolePriority,new Date(session.evaluatedAt))
+        const admin = prepared.preparedAssignments.find(row=>row.assignment.roleCode==='application_system_admin')
+        assert.ok(session.platformGrantId)
+        assert.equal(session.platformGrantId,admin.assignment.assignmentId)
+      } else assert.equal(session.platformGrantId,undefined)
       if (user === ordinary) {
         const assignments = await repo.listEffectiveAssignments(actor)
         assert.equal(assignments.some(row => row.roleCode === 'application_system_admin'), false)

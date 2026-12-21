@@ -303,6 +303,7 @@ type ApprovalPlatformInboxFilter = {
 };
 
 export type SharedReviewInboxAccess = {
+  allAssigned?: boolean;
   bom?: boolean;
   drawing: boolean;
   part: boolean;
@@ -1108,15 +1109,16 @@ export class AsyncApprovalPlatformRepository {
         AND request.request_status = 'pending'
         AND (
           (:includeAssigned AND request.payload_json->'reviewer'->>'version' = '1'
-           AND request.payload_json->'reviewer'->>'principalId' = :principalId
-           AND request.payload_json->'reviewer'->>'profileId' = :actorId)
+           AND (:allAssigned OR (request.payload_json->'reviewer'->>'principalId' = :principalId
+           AND request.payload_json->'reviewer'->>'profileId' = :actorId)))
           ${input.sharedAccess?.transfer ? `OR (request.payload_json->>'reviewMode' = 'shared'
             AND request.payload_json->'reviewer' IS NULL)` : ""}
         )
         ${search.sql}
       ORDER BY request.requested_at DESC, request.id DESC
     `, params: { companyId: input.companyId, principalId: input.principalId,
-      actorId: input.actorId, includeAssigned: input.includeAssigned !== false, ...search.params } };
+      actorId: input.actorId, includeAssigned: input.includeAssigned !== false,
+      allAssigned: input.sharedAccess?.allAssigned === true, ...search.params } };
   }
 
   private listPrincipalTransferReviewInboxRows(rows: PrincipalTransferReviewRow[]): ApprovalPlatformInboxItem[] {
@@ -1529,7 +1531,8 @@ export class AsyncApprovalPlatformRepository {
       LEFT JOIN users requester
         ON requester.id = ${requesterId}
       WHERE review.company_id = :companyId
-        AND (${shared ? `(:includeAssigned AND review.reviewer_user_id = :actorId) OR (
+        AND (${shared ? `(:includeAssigned AND (review.reviewer_user_id = :actorId OR
+          (:allAssigned AND review.reviewer_user_id IS NOT NULL))) OR (
           review.reviewer_user_id IS NULL AND review.submitted_by IS NOT NULL
           AND (NOT review.requires_model_review OR :sharedModel)
           AND (review.snapshot_payload->>'schemaVersion' IS DISTINCT FROM 'pdm-review-package-v3'
@@ -1555,6 +1558,7 @@ export class AsyncApprovalPlatformRepository {
         ...search.params,
         ...(shared ? {
           includeAssigned: input.includeAssigned !== false,
+          allAssigned: shared.allAssigned === true,
           sharedDrawing: shared.drawing, sharedPart: shared.part, sharedModel: shared.model,
           sharedPublishDrawing: shared.publishDrawing, sharedPublishPart: shared.publishPart
         } : {}),

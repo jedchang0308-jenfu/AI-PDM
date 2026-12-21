@@ -62,7 +62,7 @@ async function principalDecision(request: Request, params: Promise<{ requestId: 
         return Response.json({ code: "principal_review_kind_not_migrated" },
           { status: 503, headers: { "cache-control": "no-store" } });
       }
-      if (!canAccessWorkReviewAssignment(item, verified.profile.pdmUserId)) {
+      if (!canAccessWorkReviewAssignment(item, verified.profile.pdmUserId, verified)) {
         throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "審核項目不存在", 404);
       }
       const result = item.requestKind === "drawing_revision" ||

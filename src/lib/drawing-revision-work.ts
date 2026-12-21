@@ -20,6 +20,7 @@ import { DrawingRevisionWorkAsyncRepository, parseCanonicalRevision, type Drawin
 import { PdmWorkReviewAsyncRepository, type PdmWorkReviewRequestRecord } from "@/lib/repositories/pdm-work-review-async-repository";
 import { legacyReturnTarget } from "@/lib/legacy-review-return";
 import { RelationFormalAuthorityRepository } from "@/lib/repositories/relation-formal-authority-async-repository";
+import { platformReviewer } from "@/lib/platform-reviewer";
 import { selectPrincipalReviewerInSnapshot } from "@/lib/repositories/pdm-principal-reviewer-selector";
 import { resolvePrincipalReviewResourceGroupsInSnapshot,
   requirePrincipalReviewResourceCapabilitiesInSnapshot, sharedWorkReviewAssignment } from "@/lib/pdm-principal-review-resource";
@@ -820,6 +821,7 @@ export class DrawingRevisionWorkService {
         }, principalOwnerId!)
         : { reviewerUserId: principalOnly
           ? await selectPrincipalReviewerInSnapshot(tx, {
+            fallback: platformReviewer(verified),
             companyId, ownerUserId: locked.owner_user_id, resourceGroup: "drawing",
             resourceGroups: await resolvePrincipalReviewResourceGroupsInSnapshot(tx, {
               companyId, requestKind: "drawing_revision", entityType: "drawing",
@@ -923,6 +925,7 @@ export class DrawingRevisionWorkService {
           entityType: "drawing", entityId: locked.drawing_id, workId: null, envelope: reviewPackage
         }, profile.profileId)
         : { reviewerUserId: await selectPrincipalReviewerInSnapshot(tx, {
+          fallback: platformReviewer(verified),
           companyId: profile.companyId, ownerUserId: profile.profileId,
           resourceGroup: "drawing",
           resourceGroups: await resolvePrincipalReviewResourceGroupsInSnapshot(tx, {
@@ -1013,7 +1016,7 @@ export class DrawingRevisionWorkService {
       const reviews = new PdmWorkReviewAsyncRepository(tx);
       const locked = await reviews.get(tx, { companyId: profile.companyId, requestId }, true);
       if (!locked || !["drawing_revision", "drawing_rd_void"].includes(locked.requestKind) ||
-          !canAccessWorkReviewAssignment(locked, profile.profileId) || locked.requestStatus !== "pending" ||
+          !canAccessWorkReviewAssignment(locked, profile.profileId, verified) || locked.requestStatus !== "pending" ||
           locked.rowVersion !== context.expectedRowVersion ||
           (locked.requestKind === "drawing_revision" && !locked.workId) ||
           (locked.requestKind === "drawing_rd_void" &&

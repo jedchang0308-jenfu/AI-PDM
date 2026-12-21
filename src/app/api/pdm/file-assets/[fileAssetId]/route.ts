@@ -530,7 +530,7 @@ async function principalFileRead(request: Request, token: string, input: {
         const actorId = verified.profile.pdmUserId;
         const review = await new PdmWorkReviewAsyncRepository(tx).get(tx,
           { companyId, requestId: input.reviewRequestId });
-        if (!review || !canAccessWorkReviewAssignment(review, actorId) || review.requestStatus !== "pending" ||
+        if (!review || !canAccessWorkReviewAssignment(review, actorId, verified) || review.requestStatus !== "pending" ||
             (review.requestKind !== "part_change" && review.requestKind !== "drawing_revision" &&
               !(review.requestKind === "drawing_rd_void" && review.reviewerUserId === null)) ||
             !["v2", "v3"].includes(parseReviewPackageSnapshot(review.snapshotPayload).kind)) return null;

@@ -45,6 +45,7 @@ type AssignmentRow = {
   catalog_version: string;
   source_assignment_id: string | null;
   source_grant_id: string | null;
+  platform_super_admin?: boolean;
   admin_catalog_sha256: string | null;
   role_definition_hash: string | null;
 };
@@ -228,7 +229,13 @@ export class JenfuEntitlementRepository {
         adminCatalogSha256: row.admin_catalog_sha256, roleDefinitionHash: row.role_definition_hash
       });
     }
-    return { assignments, sourceVersion, nextBoundary, evaluatedAt };
+    const inherited = sessionAuthority ? rows.filter(row => row.platform_super_admin === true) : [];
+    if (inherited.length > 1 || inherited.some(row => row.stable_role_id !== "role-application-system-admin" ||
+        !row.source_grant_id || row.source_grant_id !== row.assignment_id)) {
+      throw new JenfuEntitlementRepositoryError("entitlement_contract_mismatch");
+    }
+    return { assignments, sourceVersion, nextBoundary, evaluatedAt,
+      ...(inherited.length ? { platformGrantId: inherited[0].source_grant_id } : {}) };
   }
 
   async evaluatePermissions(inputs: readonly JenfuEnforcedPermissionInput[], decisionAt = new Date()) {

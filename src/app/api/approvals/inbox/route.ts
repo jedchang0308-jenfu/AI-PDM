@@ -65,6 +65,7 @@ export async function GET(request: Request) {
           { status: 503, headers: { "cache-control": "no-store" } });
       }
       const sharedAccess = await readSharedAccess(snapshot, verified);
+      if (sharedAccess && decision.allowed && decision.platformSuperAdmin) sharedAccess.allAssigned = true;
       if (!decision.allowed && !(sharedAccess?.drawing || sharedAccess?.part || sharedAccess?.transfer)) {
         return jenfuEntitlementFailureResponse(decision.decisionCode);
       }

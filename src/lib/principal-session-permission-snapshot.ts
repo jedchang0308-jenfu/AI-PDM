@@ -26,6 +26,7 @@ export type PrincipalSessionPermissions = {
   employeeName: string | null;
   canManageRolePolicy?: boolean;
   applicationAdministrator?: Candidate;
+  platformGrantId?: string;
   sharedDailyJobReadActions?: string[];
   scopes: Scope[];
   permissions: Record<string, Candidate[]>;
@@ -46,7 +47,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
   if (catalogLocked?.locked !== true) throw new Error("PRINCIPAL_SESSION_CATALOG_UNAVAILABLE");
   const rolePriority = await new AsyncAccessControlRepository(client).getEnforcedRolePriority([]);
   const entitlement = new JenfuEntitlementRepository(client, catalog);
-  const { assignments, sourceVersion, evaluatedAt } =
+  const { assignments, sourceVersion, evaluatedAt, platformGrantId } =
     await entitlement.readAssignments(actor, true, provisionAuthority, sessionHash);
   const decisionAt = new Date(evaluatedAt ?? "");
   if (!sourceVersion || !Number.isFinite(decisionAt.getTime())) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
@@ -125,6 +126,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
     canManageRolePolicy: manager, sharedDailyJobReadActions,
+    ...(platformGrantId && administrator?.assignment.assignmentId === platformGrantId ? { platformGrantId } : {}),
     applicationAdministrator: administrator
       ? [administratorScope, true, "application_system_admin", administrator.assignment.assignmentId] : undefined,
     scopes, permissions
@@ -161,6 +163,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
         : candidates.length ? "entitlement_scope_mismatch" : "permission_not_granted",
       roleCode: match?.[1] === true ? match[2] : null,
       assignmentId: match?.[1] === true ? match[3] : null,
+      ...(match?.[1] && match === snapshot.applicationAdministrator && match[3] === snapshot.platformGrantId
+        ? { platformSuperAdmin: true } : {}),
       principalId: actor.principalId, publishedAssignmentVersion: snapshot.assignmentVersion
     };
   });

@@ -49,6 +49,7 @@ export type PrincipalReviewerSelection = Readonly<{ principalId: string; profile
 export async function selectPrincipalReviewerInSnapshot(
   tx: AsyncDatabaseClient,
   input: { companyId: string; ownerUserId: string; requirePublish?: boolean;
+    fallback?: PrincipalReviewerSelection;
     resourceGroup?: 'drawing' | 'part' | 'transfer';
     resourceGroups?: readonly ('drawing' | 'part' | 'model' | 'transfer')[] }
 ): Promise<string> {
@@ -59,6 +60,7 @@ export async function selectPrincipalReviewerInSnapshot(
 export async function selectPrincipalReviewerIdentityInSnapshot(
   tx: AsyncDatabaseClient,
   input: { companyId: string; ownerUserId: string; requirePublish?: boolean;
+    fallback?: PrincipalReviewerSelection;
     resourceGroup?: 'drawing' | 'part' | 'transfer';
     resourceGroups?: readonly ('drawing' | 'part' | 'model' | 'transfer')[] }
 ): Promise<PrincipalReviewerSelection> {
@@ -188,6 +190,7 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
   eligible.sort((a, b) => a.rank - b.rank ||
     a.principalId.localeCompare(b.principalId));
   if (!eligible[0]) {
+    if (input.fallback?.principalId && input.fallback.profileId) return input.fallback;
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "找不到可指派的審核負責人", 409);
   }
   if (projected) {

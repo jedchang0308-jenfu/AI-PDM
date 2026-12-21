@@ -15,6 +15,7 @@ import { beginDev087Approval, canAccessWorkReviewAssignment, dev087FaultHandling
 import { PartChangeWorkAsyncRepository, validatePartChangePayload, type PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
 import { PdmWorkReviewAsyncRepository } from "@/lib/repositories/pdm-work-review-async-repository";
 import { legacyReturnTarget } from "@/lib/legacy-review-return";
+import { platformReviewer } from "@/lib/platform-reviewer";
 import { selectPrincipalReviewerInSnapshot } from "@/lib/repositories/pdm-principal-reviewer-selector";
 import { resolvePrincipalReviewResourceGroupsInSnapshot,
   requirePrincipalReviewResourceCapabilitiesInSnapshot, sharedWorkReviewAssignment } from "@/lib/pdm-principal-review-resource";
@@ -311,6 +312,7 @@ export class PartChangeWorkService {
       }, principalOwnerId!)
       : { reviewerUserId: principalOnly
         ? await selectPrincipalReviewerInSnapshot(tx, {
+          fallback: platformReviewer(editor?.verified),
           companyId, ownerUserId: locked.owner_user_id, resourceGroup: "part",
           resourceGroups: await resolvePrincipalReviewResourceGroupsInSnapshot(tx, {
             companyId, requestKind: "part_change", entityType: "part",
@@ -415,7 +417,7 @@ export class PartChangeWorkService {
     const reviewRepository = new PdmWorkReviewAsyncRepository(tx);
     const locked = await reviewRepository.get(tx, { companyId, requestId }, true);
     if (!locked || locked.requestKind !== "part_change" ||
-        !(principalOnly ? canAccessWorkReviewAssignment(locked, actorId) : locked.reviewerUserId === actorId) ||
+        !(principalOnly ? canAccessWorkReviewAssignment(locked, actorId, verified) : locked.reviewerUserId === actorId) ||
         locked.requestStatus !== "pending" ||
         locked.rowVersion !== expectedRowVersion) {
       throw new CanonicalWorkbenchError("WORKBENCH_REVIEW_REQUEST_STALE", "重新開啟目前審核項目", 409);
