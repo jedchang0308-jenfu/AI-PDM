@@ -140,7 +140,7 @@ export async function verifyAssemblyPackageBrowser(dispatch, archivePath, {workI
     }
     catch(error){throw new Error(JSON.stringify({message:error.message,pageErrors,calls,pageText:(await page.locator("body").innerText()).slice(-1600)}));}
     const downloading=page.waitForEvent("download");
-    await page.getByRole("link",{name:"下載組立包"}).click();
+    await page.getByRole("link",{name:"下載整組檔案"}).click();
     const download=await downloading;
     assert.equal(download.suggestedFilename(),expectedFileName);
     const downloaded=await fs.readFile(await download.path());

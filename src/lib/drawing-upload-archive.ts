@@ -3,7 +3,7 @@ import { drawingUploadPath, type DrawingUploadFile } from "@/lib/drawing-upload-
 
 export const DRAWING_UPLOAD_LIMITS = { archiveBytes: 256 * 1024 * 1024, expandedBytes: 2 * 1024 * 1024 * 1024, entries: 10_000 };
 type Source = { path: string; size: number; pipe: (consume: (bytes: Uint8Array) => void) => Promise<void> };
-export type PreparedDrawingUpload = { archive: File | null; files: DrawingUploadFile[]; drawingChoices: DrawingUploadFile[]; partChoices: DrawingUploadFile[]; fileCount: number };
+export type PreparedDrawingUpload = { archive: File | null; files: DrawingUploadFile[]; drawingChoices: DrawingUploadFile[]; partChoices: DrawingUploadFile[]; fileCount: number; replacesGroup?:boolean };
 const crcTable = Array.from({ length: 256 }, (_, i) => { let crc = i; for (let j = 0; j < 8; j++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); return crc >>> 0; });
 function crc32(bytes: Uint8Array, previous = 0) { let crc = previous ^ 0xffffffff; for (const byte of bytes) crc = crc >>> 8 ^ crcTable[(crc ^ byte) & 255]; return (crc ^ 0xffffffff) >>> 0; }
 const badZip = () => new Error("ZIP 無法讀取，請確認檔案完整且未加密。");
@@ -87,12 +87,11 @@ async function sourceFile(source: Source) {
   return { path: source.path, file: new File(chunks, source.path.split("/").at(-1)!, { lastModified: 0 }) };
 }
 
-export async function prepareDrawingUpload(selected: DrawingUploadFile[], options: { code: string; existingArchive?: File; onProgress?: (label: string) => void }): Promise<PreparedDrawingUpload> {
+export async function prepareDrawingUpload(selected: DrawingUploadFile[], options: { code: string; existingArchive?: File; loadExisting?:()=>Promise<File>; onProgress?: (label: string) => void }): Promise<PreparedDrawingUpload> {
   if (!selected.length || selected.length > DRAWING_UPLOAD_LIMITS.entries) throw new Error("請選擇檔案或資料夾。");
   const explicitZips = selected.filter(item => /\.zip$/iu.test(item.path));
   const entries = new Map<string, Source>();
   const add = (source: Source) => { entries.set(source.path.toUpperCase(), source); };
-  if (!explicitZips.length && options.existingArchive) for (const entry of await drawingZipSources(options.existingArchive)) add(entry);
   const fresh = new Set<string>();
   for (const zip of explicitZips) for (const entry of await drawingZipSources(zip.file)) {
     const key = entry.path.toUpperCase();
@@ -101,6 +100,11 @@ export async function prepareDrawingUpload(selected: DrawingUploadFile[], option
   }
   const rawPaths = new Set<string>(), explicitMasters = new Set<string>();
   const hasSelectedAssembly = selected.some(item => /\.sldasm$/iu.test(item.path));
+  const replacesGroup = [...fresh].some(path => path.endsWith(".SLDASM"));
+  const existing = replacesGroup ? undefined : options.existingArchive ?? await options.loadExisting?.();
+  if (existing) for (const entry of await drawingZipSources(existing)) {
+    if (!fresh.has(entry.path.toUpperCase())) add(entry);
+  }
   for (const item of selected.filter(item => !/\.zip$/iu.test(item.path))) {
     let path = drawingUploadPath(item.path);
     if (!path.includes("/")) {
@@ -128,13 +132,13 @@ export async function prepareDrawingUpload(selected: DrawingUploadFile[], option
   for (const source of ordinary) files.push(await sourceFile(source));
   let archive: File | null = null;
   if (hasAssembly) {
-    if (selected.length === 1 && explicitZips.length === 1) archive = explicitZips[0].file;
+    if (!existing && selected.length === 1 && explicitZips.length === 1) archive = explicitZips[0].file;
     else {
       const chunks: BlobPart[] = []; let size = 0, failure: Error | null = null;
       const zip = new Zip((error, chunk) => {
         if (error) { failure = error; return; }
         size += chunk.length;
-        if (size > DRAWING_UPLOAD_LIMITS.archiveBytes) throw new Error("組立包超過 256 MiB 上限。");
+        if (size > DRAWING_UPLOAD_LIMITS.archiveBytes) throw new Error("整組檔案超過 256 MiB 上限。");
         chunks.push(new Uint8Array(chunk));
       });
       for (const source of sources) {
@@ -149,6 +153,6 @@ export async function prepareDrawingUpload(selected: DrawingUploadFile[], option
     }
   }
   if (!archive && !files.length) throw new Error("沒有可用的組立、圖面或 3D 檔案。");
-  return { archive, files: files.filter(item => !/\.(slddrw|sldprt)$/iu.test(item.path) && isMasterCandidate(item)), drawingChoices: files.filter(item => /\.slddrw$/iu.test(item.path) && isMasterCandidate(item)),
+  return { archive, replacesGroup, files: files.filter(item => !/\.(slddrw|sldprt)$/iu.test(item.path) && isMasterCandidate(item)), drawingChoices: files.filter(item => /\.slddrw$/iu.test(item.path) && isMasterCandidate(item)),
     partChoices: files.filter(item => /\.sldprt$/iu.test(item.path)), fileCount: sources.length };
 }

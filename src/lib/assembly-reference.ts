@@ -8,6 +8,7 @@ import { CanonicalWorkbenchError } from "./pdm-canonical-workbench-contract";
 import { drawingUploadRoleForExtension } from "./pdm-file-ownership";
 
 export type AssemblyReferenceImport = {
+  sourceKind?: "part_attachment" | "shared_model";
   entryKey: string; relativePath: string; reference: string; configuration: string; rowKey: string;
   sourcePackageId: string; drawingId: string; drawingNumber: string; revisionId: string;
   revision: string; lifecycleState: string; workId: string | null; bindingId: string;

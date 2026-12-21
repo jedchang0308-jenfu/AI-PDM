@@ -30,6 +30,14 @@ async function choose(label = "加入本版檔案", files = [new File(["input"],
 }
 function button(text: string) { return [...host.querySelectorAll("button")].find(node => node.textContent === text)!; }
 describe("unified drawing upload", () => {
+  it("explains a full replacement before starting, leaving the existing upload intact on cancel",async()=>{
+    const confirm=vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm",confirm);plan.replacesGroup=true;
+    await render("/current/download");await choose();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("取代本版整組檔案"));
+    expect(begin).not.toHaveBeenCalled();expect(mocked.upload).not.toHaveBeenCalled();
+    expect(mocked.fetch).not.toHaveBeenCalled();expect(pending).toHaveBeenLastCalledWith(false);
+  });
   const unfinished={packageId:"old",fileName:"A0054.zip",nextOffset:3,byteSize:7};
   it("reselects identical names only after explicit discard and readback, keeping the active source",async()=>{
     vi.stubGlobal("confirm",vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
