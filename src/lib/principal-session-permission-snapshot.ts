@@ -140,8 +140,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
     const selected = resourceGroups ?? (resourceGroup ? [resourceGroup] : undefined);
     const mask = selected?.reduce((bits, group) => bits | (1 << groups.indexOf(group)), 0);
     const candidates: Candidate[] = mask === undefined || (mask > 0 && mask < 16)
-      ? [...(snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? []),
-        ...(snapshot.applicationAdministrator ? [snapshot.applicationAdministrator] : [])]
+      ? [...(snapshot.applicationAdministrator ? [snapshot.applicationAdministrator] : []),
+        ...(snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? [])]
       : [];
     const sameCompany = (resource.workspaceCode ?? actor.companyId) === actor.companyId;
     const unboundSharedDrawing = resource.projectCode == null && sameCompany &&
@@ -152,8 +152,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
       if (kind === "project") return sameCompany && !!key && (unboundSharedDrawing || key === resource.projectCode);
       return actor.companyId === "company-jenfu" && sameCompany && (key === "current" || key === actor.companyId);
     });
-    // Role order is attribution-only. Any in-scope allow contributes to the
-    // actor's effective capability; an explicit deny is not a deny override.
+    // Downstream ownership filters consume the winning role. Prefer the
+    // verified full grant over a narrower job, still within the same company.
     const match = matching.find(([, allowed]) => allowed) ?? matching[0];
     return {
       allowed: match?.[1] === true, permissionCode,

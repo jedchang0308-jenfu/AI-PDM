@@ -39,7 +39,20 @@ describe("all registered PDM principal operations", () => {
     expect(resolvePrincipalSessionPermissions(snapshot, actor, requested, { workspaceCode: "another-company" })
       .every(decision => !decision.allowed)).toBe(true);
   });
-  it.each(["ordinary", "read-only", "other-app-administrator", "platform-super-admin"])("%s alone receives no implicit PDM operations", () => {
+  it("keeps the effective administrator scope when a narrower job assignment also allows the action", () => {
+    const read = { permissionKind: "action", permissionCode: "submission.view" } as const;
+    const mixed: PrincipalSessionPermissions = {
+      ...snapshot,
+      permissions: { "action:submission.view": [[0, true, "rd", "job-assignment"]] },
+    };
+    // List and detail filters use the winning role to determine ownership restrictions.
+    const decide = (s: PrincipalSessionPermissions) =>
+      resolvePrincipalSessionPermissions(s, actor, [read], { projectCode: "another-project" })[0];
+    expect(decide(mixed)).toEqual(decide(snapshot));
+    expect(decide({ ...mixed, applicationAdministrator: undefined }))
+      .toMatchObject({ allowed: true, roleCode: "rd", assignmentId: "job-assignment" });
+  });
+  it.each(["ordinary", "read-only", "other-app-administrator", "unverified platform role label"])("%s alone receives no implicit PDM operations", () => {
     const withoutGrant = { ...snapshot, applicationAdministrator: undefined };
     expect(resolvePrincipalSessionPermissions(withoutGrant, actor, [...operations.values()], {})
       .every(decision => !decision.allowed)).toBe(true);
