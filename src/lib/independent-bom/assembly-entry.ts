@@ -1,16 +1,20 @@
 import { assemblyJson, readAssemblyAnalysis, readAssemblyPackage } from "@/lib/drawing-assembly-records";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
+import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
 import { IndependentBomCadService, type BomCadSelection } from "@/lib/independent-bom/cad-source";
 import { IndependentBomLegacyService, type LegacySelection } from "@/lib/independent-bom/legacy";
-import { IndependentBomService, type BomMasterRow } from "@/lib/independent-bom/service";
+import { bomHash, IndependentBomService, type BomMasterRow } from "@/lib/independent-bom/service";
+import { importBomCad } from "./cad";
+import type { BomPayload } from "./contract";
 
 /** Secondary assembly entry. Read/search never creates a BOM or a draft, and
  * the owning drawing work's editable state is deliberately not consulted. */
 export class IndependentBomAssemblyEntry {
   constructor(readonly bom: IndependentBomService) {}
-  async read(selection: BomCadSelection, additionalMotherId?: string) {
-    await new IndependentBomCadService(this.bom).requireRead();
-    const pkg = await readAssemblyPackage(this.bom.tx, this.bom.companyId, selection.packageId);
+  async read(selection: BomCadSelection, additionalMotherId?: string, lock = false) {
+    const cad = new IndependentBomCadService(this.bom);
+    await cad.requireRead();
+    const pkg = await readAssemblyPackage(this.bom.tx, this.bom.companyId, selection.packageId, { lock });
     if (!pkg || pkg.status !== "accepted") throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "找不到組立來源", 404);
     const revision = await this.bom.tx.queryOne<{ drawing_id: string; revision: string }>(`SELECT drawing_id,revision FROM ai_pdm_core.drawing_revisions
       WHERE company_id=:companyId AND id=:revisionId`, { companyId: this.bom.companyId, revisionId: pkg.revision_id });
@@ -53,12 +57,33 @@ export class IndependentBomAssemblyEntry {
       ? eligibleIds.has(explicitMother) ? explicitMother : null
       : linked.length === 1 && eligibleIds.has(linked[0].id) ? linked[0].id : null;
     const motherBasis = suggestedMotherId ? explicitMother ? "manual" as const : "unique_manufacturing" as const : null;
+    const rights = await this.bom.rights();
+    if ((rights.create || rights.edit) && await authorizeDynamicResourceCapabilityInSnapshot(this.bom.tx, this.bom.actor, ["part"], "edit")) {
+      rights.create = rights.edit = false;
+    }
+    const sourceReady = Boolean(pkg.active_at && !pkg.superseded_at && analysis && ["complete","needs_input"].includes(analysis.status) &&
+      result && result.status !== "blocked" && result.configurations?.some(config => config.name === configuration) &&
+      assemblyJson<string[]>(pkg.configurations_json, []).includes(configuration));
+    const mother = parts.get(additionalMotherId || suggestedMotherId || "");
+    const existing = groups.find(group => group.mother.partId === mother?.partId);
+    const editing = existing?.rows.find(row => row.selector.kind === "work" && !row.readonly);
+    const sameSource = editing ? await this.bom.tx.queryOne<{ id: string }>(`SELECT id FROM ai_pdm_core.pdm_bom_works
+      WHERE company_id=:companyId AND id=:workId AND payload->'source'->>'packageId'=:packageId
+        AND payload->'source'->>'configuration'=:configuration`,
+    { companyId: this.bom.companyId, workId: editing.selector.id, packageId: pkg.id, configuration }) : null;
+    let initial: { preview?: BomPayload; sourceToken?: string } = {};
+    if (sourceReady && mother && !existing?.rows.length && (!legacySelection || adopted) && rights.create && rights.edit) {
+      const source = await cad.project(selection, pkg, analysis, revision);
+      const empty: BomPayload = { version: 1, mother, lines: [], source: null, sourceDecisions: [], noChildrenConfirmed: false };
+      const preview = await this.bom.hydrate(importBomCad(empty, source, source.candidates.map(row => row.key), key => `cad:${key}`));
+      initial = { preview, sourceToken: bomHash({ preview, suggestedMotherId, motherBasis, masterId: existing?.bomId ?? null }) };
+    }
     return { selection, configurations, revisionLabel: revision.revision, drawingId: revision.drawing_id,
       mothers: eligible.sort((a, b) => a.number.localeCompare(b.number)).map(part =>
         ({ part, bom: groups.find(group => group.mother.partId === part.partId) ?? null })),
-      suggestedMotherId, motherBasis,
+      suggestedMotherId, motherBasis, ...(sameSource ? { suggestedWorkId: sameSource.id } : {}),
       legacySelection: adopted ? null : legacySelection,
-      sourceReady: Boolean(analysis && ['complete','needs_input'].includes(analysis.status) && result && result.status !== 'blocked' && result.configurations?.some(config => config.name === selection.configuration)), rights: await this.bom.rights() };
+      sourceReady, rights, ...initial };
   }
 }
 export type BomAssemblyEntryView = Awaited<ReturnType<IndependentBomAssemblyEntry["read"]>>;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { middleware } from "@/middleware";
+import { POST as createBom } from "@/app/api/pdm/boms/route";
 import { POST as startUpload } from "@/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/route";
 import { POST as claimJob } from "@/app/api/assembly-analysis-jobs/claim/route";
 import { PATCH as saveBom } from "@/app/api/pdm/drawing-revision-works/[workId]/assembly-packages/[id]/bom/route";
@@ -19,7 +20,14 @@ function throughGate(method: string, path: string, mode = "official-numbering-dr
 afterEach(() => vi.unstubAllEnvs());
 
 describe("assembly upload and shared parser production routes", () => {
+  it("routes a first BOM save to the authenticated handler", async () => {
+    const { request, response } = throughGate("POST", "/api/pdm/boms");
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect((await createBom(request)).status).toBe(401);
+  });
   it.each([
+    ["POST", "/api/pdm/boms"], ["PATCH", "/api/pdm/boms/b/works/w"],
+    ["POST", "/api/pdm/boms/b/works/w/cad"],
     ["POST", collection], ["PUT", pkg + "/content"], ["POST", pkg + "/finalize"],
     ["DELETE", pkg + "/upload"], ["PATCH", pkg], ["PATCH", pkg + "/bom"], ["POST", jobs + "/claim"],
     ["POST", jobs + "/test-job/heartbeat"], ["POST", jobs + "/test-job/complete"],
@@ -30,6 +38,8 @@ describe("assembly upload and shared parser production routes", () => {
 
   it.each([
     ["DELETE", collection], ["POST", pkg + "/content"], ["PUT", pkg + "/finalize"],
+    ["DELETE", "/api/pdm/boms"], ["POST", "/api/pdm/boms/b/works/w"],
+    ["PATCH", "/api/pdm/boms/b/works/w/unknown"], ["POST", "/api/pdm/boms/b/works/w/cad/extra"],
     ["POST", pkg + "/upload"], ["DELETE", pkg], ["POST", jobs + "/test-job/content"],
     ["POST", jobs + "/test-job/complete/extra"], ["PATCH", jobs + "/test-job/heartbeat"],
     ["PUT", pkg + "/bom"], ["PATCH", pkg + "/bom/extra"],
