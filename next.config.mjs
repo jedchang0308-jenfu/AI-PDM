@@ -15,43 +15,32 @@ export function localHostDevelopmentEntries(env = process.env) {
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const distDir = process.env.PDM_NEXT_DIST_DIR?.trim() || ".next";
-const outputFileTracingExcludes = [
-  "./data/**/*",
-  "./output/**/*",
-  "./backups/**/*",
-  "./tmp/**/*",
-  "./.tmp/**/*"
-];
+const outputFileTracingExcludes = ["./data/**/*", "./output/**/*", "./backups/**/*", "./tmp/**/*", "./.tmp/**/*"];
+const entries = localHostDevelopmentEntries();
 
-// Keep every temporary Next runtime from rewriting the canonical TypeScript configs.
-function ensureIsolatedNextTsconfig(customDistDir) {
-  const resolvedDistDir = path.resolve(projectRoot, customDistDir);
-  const temporaryRoot = path.resolve(projectRoot, ".tmp");
-  if (!resolvedDistDir.startsWith(`${temporaryRoot}${path.sep}`)) {
+function resolveNextTsconfigPath() {
+  const explicit = process.env.PDM_NEXT_TSCONFIG_PATH?.trim();
+  if (explicit || distDir === ".next") return explicit || "tsconfig.next.json";
+  const tmp = path.resolve(projectRoot, ".tmp");
+  if (!path.resolve(projectRoot, distDir).startsWith(`${tmp}${path.sep}`)) {
     throw new Error("Custom PDM_NEXT_DIST_DIR must stay under .tmp or provide PDM_NEXT_TSCONFIG_PATH.");
   }
 
-  const configDir = path.join(temporaryRoot, "next-tsconfig");
-  const configKey = crypto.createHash("sha256").update(customDistDir).digest("hex").slice(0, 16);
-  const configPath = path.join(configDir, `${configKey}.json`);
-  const normalizedDistDir = customDistDir.replaceAll("\\", "/");
+  const configDir = path.join(tmp, "next-tsconfig");
+  const key = crypto.createHash("sha256").update(distDir).digest("hex").slice(0, 16);
+  const configPath = path.join(configDir, `${key}.json`);
+  const dir = distDir.replaceAll("\\", "/");
   const config = {
     extends: "../../tsconfig.next.json",
-    compilerOptions: {
-      incremental: false
-    },
+    compilerOptions: { incremental: false },
     include: [
       "../../next-env.d.ts",
       "../../src/**/*.ts",
       "../../src/**/*.tsx",
-      `../../${normalizedDistDir}/types/**/*.ts`,
-      `../../${normalizedDistDir}/dev/types/**/*.ts`
+      `../../${dir}/types/**/*.ts`,
+      `../../${dir}/dev/types/**/*.ts`
     ],
-    exclude: [
-      "../../node_modules",
-      "../../output",
-      "../../backups"
-    ]
+    exclude: ["../../node_modules", "../../output", "../../backups"]
   };
 
   fs.mkdirSync(configDir, { recursive: true });
@@ -59,22 +48,21 @@ function ensureIsolatedNextTsconfig(customDistDir) {
   return path.relative(projectRoot, configPath).replaceAll("\\", "/");
 }
 
-function resolveNextTsconfigPath() {
-  const explicitPath = process.env.PDM_NEXT_TSCONFIG_PATH?.trim();
-  if (explicitPath) return explicitPath;
-  return distDir === ".next" ? "tsconfig.next.json" : ensureIsolatedNextTsconfig(distDir);
-}
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir,
-  ...(localHostDevelopmentEntries() ? { onDemandEntries: localHostDevelopmentEntries() } : {}),
+  ...(entries && { onDemandEntries: entries }),
+  ...(entries && process.env.PDM_LOCAL_HOST_MODE === "integrated" && {
+    webpack(config, { isServer }) {
+      const maps = !isServer && config.plugins.find(p => p?.constructor?.name === "EvalSourceMapDevToolPlugin");
+      if (maps?.options && !maps.options.exclude) maps.options.exclude = /[\\/]node_modules[\\/]/;
+      return config;
+    }
+  }),
   // The Node PDF parser loads its sibling worker dynamically. Preserve that
   // package boundary instead of bundling it into each server route.
   serverExternalPackages: ["pdfjs-dist"],
-  typescript: {
-    tsconfigPath: resolveNextTsconfigPath()
-  },
+  typescript: { tsconfigPath: resolveNextTsconfigPath() },
   devIndicators: false,
   output: "standalone",
   poweredByHeader: false,
