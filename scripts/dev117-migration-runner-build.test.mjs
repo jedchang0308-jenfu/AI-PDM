@@ -20,7 +20,7 @@ function copy(relative) {
   fs.mkdirSync(path.dirname(path.join(fixtureRoot, relative)), { recursive: true })
   fs.cpSync(path.join(repositoryRoot, relative), path.join(fixtureRoot, relative), { recursive: true })
 }
-for (const relative of ['scripts/lib', 'config', 'db',
+for (const relative of ['scripts/lib', 'scripts/dev121-principal-only-recovery-server.mjs', 'config', 'db',
   'infra/google-cloud/dev-117-production-release/migration-runner.Dockerfile',
   'infra/google-cloud/dev-117-production-release/migration-runner-cloudbuild.yaml',
   'infra/google-cloud/dev-117-production-release/migration-runner',
