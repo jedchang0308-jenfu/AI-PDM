@@ -31,6 +31,19 @@ function fail(message: string, status: 400 | 403 | 404 | 409 | 422 = 422): never
   throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", message, status);
 }
 function asPayload(value: BomPayload | string): BomPayload { return typeof value === "string" ? JSON.parse(value) as BomPayload : value; }
+function parseEdits(body: Record<string, unknown>) {
+  let lines: BomLine[];
+  try { lines = parseBomLineEdits(body.lines); } catch { fail("用料資料格式無效，請核對用量與階層"); }
+  if (typeof body.noChildrenConfirmed !== "boolean") fail("請核對無下階用料的確認值");
+  return { lines, noChildrenConfirmed: body.noChildrenConfirmed };
+}
+function checkOrigins(payload: BomPayload, lines: BomLine[]) {
+  const previous = new Map(payload.lines.map(line => [line.id, line]));
+  for (const line of lines) {
+    const old = previous.get(line.id);
+    if (old ? old.origin !== line.origin || old.sourceKey !== line.sourceKey : line.origin !== "manual" || line.sourceKey !== null) fail("CAD 來源須透過匯入或差異操作變更");
+  }
+}
 
 /** Domain owner for independent BOM records. All methods run in the verified
  * Principal transaction supplied by the route, never a nested DB connection. */
@@ -140,26 +153,43 @@ export class IndependentBomService {
     return { bomId, workId, label: bomVersionLabel(major, minor), rowVersion: 1 };
   }
 
-  async create(motherPartId: string, context: BomCommandContext, cadSource?: BomCadSelection) {
+  async create(motherPartId: string, context: BomCommandContext, cadSource?: BomCadSelection, initial?: Record<string, unknown>) {
     await this.require("numbering.workspace.create", "edit");
-    return this.command("create", { motherPartId, ...(cadSource ? { cadSource } : {}) }, context, async () => {
+    if (initial) {
+      await this.require("numbering.workspace.update", "edit");
+      if (!cadSource || typeof initial.sourceToken !== "string" || !initial.sourceToken || initial.sourceToken.length > 200) fail("請重新讀取組立用料", 400);
+    }
+    const edits = initial ? { ...parseEdits(initial), sourceToken: initial.sourceToken } : undefined;
+    return this.command("create", { motherPartId, ...(cadSource ? { cadSource } : {}), ...edits }, context, async () => {
       const part = await this.tx.queryOne<{ id: string }>(`SELECT id FROM ai_pdm_core.part_numbers
         WHERE company_id=:companyId AND id=:partId AND record_status<>'Obsolete' FOR UPDATE`, { companyId: this.companyId, partId: motherPartId });
       if (!part) fail("請選擇有效且可操作的母件料號", 404);
       let master = await this.tx.queryOne<{ id: string }>("SELECT id FROM ai_pdm_core.pdm_boms WHERE company_id=:companyId AND mother_part_id=:partId FOR UPDATE",
         { companyId: this.companyId, partId: motherPartId });
+      let firstSave: BomPayload | undefined;
+      if (edits && cadSource) {
+        const { IndependentBomAssemblyEntry } = await import("./assembly-entry");
+        const entry = await new IndependentBomAssemblyEntry(this).read(cadSource, motherPartId, true);
+        if (!entry.preview || entry.sourceToken !== edits.sourceToken) fail("組立來源或 BOM 已變更，請重新讀取並核對用料", 409);
+        checkOrigins(entry.preview, edits.lines);
+        firstSave = await this.hydrate({ ...entry.preview, lines: edits.lines,
+          noChildrenConfirmed: edits.noChildrenConfirmed && effectiveBomLines(edits.lines).length === 0 }, true);
+      }
       if (!master) {
         master = { id: randomUUID() };
         await this.tx.execute("INSERT INTO ai_pdm_core.pdm_boms(id,company_id,mother_part_id,created_by) VALUES(:id,:companyId,:partId,:actorId)",
           { id: master.id, companyId: this.companyId, partId: motherPartId, actorId: this.userId });
       }
       const existing = await this.openDraft(master.id);
+      if (firstSave && existing) fail("母件已建立草稿，請重新讀取", 409);
       if (existing) return { bomId: master.id, workId: existing.id, existing: true };
       // A released definition is opened read-only. Creating a new draft from it
       // is the explicit revise operation, never an effect of create/view/search.
       const released = await this.tx.queryOne<{ id: string }>(`SELECT id FROM ai_pdm_core.pdm_bom_revisions WHERE company_id=:companyId AND bom_id=:bomId
         AND kind IN ('formal','research') ORDER BY CASE WHEN kind='formal' THEN 0 ELSE 1 END,major DESC,minor DESC LIMIT 1`, { companyId: this.companyId, bomId: master.id });
+      if (firstSave && released) fail("母件已有發布版本，請重新讀取", 409);
       if (released) return { bomId: master.id, revisionId: released.id, existing: true };
+      if (firstSave) return this.insertWork(master.id, 0, firstSave, null);
       const mother = (await this.parts([motherPartId])).get(motherPartId)!;
       let payload: BomPayload = { version: 1, mother, lines: [], noChildrenConfirmed: false, source: null, sourceDecisions: [] };
       if (cadSource) {
@@ -168,6 +198,14 @@ export class IndependentBomService {
         payload = await this.hydrate(importBomCad(payload, source, source.candidates.map(row => row.key), () => randomUUID()));
       }
       return this.insertWork(master.id, 0, payload, null);
+    }).catch((error: unknown) => {
+      // Concurrent serializable writers can each see an absent master until
+      // the unique constraint or snapshot conflict rejects the second insert.
+      if (edits && error && typeof error === "object" && "code" in error &&
+          (error.code === "23505" || error.code === "40001" || error.code === "40P01")) {
+        fail("BOM 已由其他操作變更，請重新讀取並核對用料", 409);
+      }
+      throw error;
     });
   }
 
@@ -206,19 +244,14 @@ export class IndependentBomService {
   async save(bomId: string, workId: string, input: unknown, context: BomCommandContext) {
     await this.require("numbering.workspace.update", "edit");
     const body = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    let lines: BomLine[];
-    try { lines = parseBomLineEdits(body.lines); } catch { fail("用料資料格式無效，請核對用量與階層"); }
-    if (typeof body.noChildrenConfirmed !== "boolean") fail("請核對無下階用料的確認值");
+    const { lines } = parseEdits(body);
     const autoIds = body.autoFilledLineIds;
     if (autoIds !== undefined && (!Array.isArray(autoIds) || autoIds.length > lines.length ||
         autoIds.some(value => typeof value !== "string") || new Set(autoIds).size !== autoIds.length)) fail("請重新核對自動配對的用料列");
     return this.command("save", { bomId, workId, version: context.expectedRowVersion, lines, noChildrenConfirmed: body.noChildrenConfirmed,
       ...(autoIds !== undefined ? { autoFilledLineIds: autoIds } : {}) }, context, async () => {
-      const work = await this.editable(bomId, workId, context), previous = new Map(work.payload.lines.map(line => [line.id, line]));
-      for (const line of lines) {
-        const old = previous.get(line.id);
-        if (old ? old.origin !== line.origin || old.sourceKey !== line.sourceKey : line.origin !== "manual" || line.sourceKey !== null) fail("CAD 來源須透過匯入或差異操作變更");
-      }
+      const work = await this.editable(bomId, workId, context);
+      checkOrigins(work.payload, lines);
       let sourceDecisions = work.payload.sourceDecisions;
       if (Array.isArray(autoIds)) {
         const pending = await this.pendingReferences(work, true);

@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as capabilities from "@/lib/principal-resource-capability";
+import { IndependentBomAssemblyEntry } from "./assembly-entry";
 import { IndependentBomService, type BomWorkRow } from "./service";
 import { IndependentBomCadService } from "./cad-source";
 import { compareBomCad, fillPendingReferenceLines, importBomCad, planBomCadImport, resolveBomCad, restoreBomCadManualQuantity } from "./cad";
@@ -15,6 +17,81 @@ const manual = (id: string, patch: Partial<BomLine> = {}): BomLine => ({ id, par
   partStatus: "Released", quantity: "2.5", unit: "g", included: true, origin: "manual", sourceKey: null, ...patch });
 const idFor = (key: string) => `line:${key}`;
 const imported = () => importBomCad(empty(), source([candidate("gear")]), ["gear"], idFor);
+
+describe("first save from an assembly", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  function fixture() {
+    const current = source([candidate("A0029-P01", { quantity: "1", unit: "EA" }), candidate("A0033-P01", { unit: "EA" })]);
+    const pkg = { status: "accepted", active_at: "now", id: current.packageId, configurations_json: ["預設"] };
+    const tx = { kind: "postgres", transactionScope: "postgres", execute: vi.fn(),
+      query: vi.fn(async (sql: string) => sql.includes("drawing_part_links") ? [{ id: "mother" }] : []),
+      queryOne: vi.fn(async (sql: string) => {
+        if (sql.includes("drawing_assembly_packages")) return pkg;
+        if (sql.includes("drawing_revisions")) return { drawing_id: "drawing", revision: "0.1" };
+        if (sql.includes("drawing_assembly_analysis")) return { status: "complete", result_json: { configurations: [{ name: "預設" }] } };
+        return sql.includes("part_numbers") ? { id: "mother" } : null;
+      }) };
+    const service = new IndependentBomService(tx as never, { profile: { companyId: "company", pdmUserId: "user" } } as never);
+    const permission = vi.spyOn(capabilities, "authorizeDynamicResourceCapabilityInSnapshot").mockResolvedValue(null);
+    vi.spyOn(IndependentBomCadService.prototype, "requireRead").mockResolvedValue(undefined);
+    vi.spyOn(IndependentBomCadService.prototype, "project").mockResolvedValue(current);
+    const insertWork = vi.fn().mockResolvedValue({ workId: "work" });
+    const requireAccess = vi.fn();
+    Object.assign(service, { require: requireAccess, rights: async () => ({ create: true, edit: true }), insertWork,
+      parts: async (ids: string[]) => new Map(ids.map(id => [id, { ...empty().mother, partId: id, number: id === "mother" ? "A0053-P01" : id }])),
+      command: async (_name: string, _body: unknown, _ctx: unknown, run: () => unknown) => run() });
+    const entry = new IndependentBomAssemblyEntry(service);
+    const selection = { packageId: current.packageId, configuration: current.configuration };
+    const save = (input: Record<string, unknown>) => service.create("mother", { idempotencyKey: "save" }, selection, input);
+    return { service, permission, requireAccess, tx, insertWork, current, pkg, read: () => entry.read(selection), save };
+  }
+  it("reads without writes and creates one edited, rehydrated payload", async () => {
+    const f = fixture(), { preview, sourceToken } = await f.read();
+    expect(preview?.mother.number).toBe("A0053-P01");
+    expect(preview?.lines.map(row => [row.number, row.quantity, row.unit])).toEqual([["A0029-P01","1","EA"],["A0033-P01","2","EA"]]);
+    expect((await f.read()).sourceToken).toBe(sourceToken);
+    expect(f.tx.execute).not.toHaveBeenCalled();
+    const lines = [...preview!.lines.map(line => ({ ...line, number: "forged", quantity: "6" })), manual("extra")];
+    await f.save({ sourceToken, lines, noChildrenConfirmed: false });
+    expect(f.requireAccess.mock.calls).toEqual([["numbering.workspace.create", "edit"], ["numbering.workspace.update", "edit"]]);
+    expect(f.insertWork).toHaveBeenCalledTimes(1);
+    const saved = f.insertWork.mock.calls[0][2] as BomPayload;
+    expect(saved.lines.map(row => [row.number, row.quantity])).toEqual([["A0029-P01","6"],["A0033-P01","6"],["extra","2.5"]]);
+    expect(saved.source).toEqual(f.current);
+  });
+  it("rejects forged CAD links, changed references, superseded sources and missing edit capability", async () => {
+    const f = fixture(), { preview, sourceToken } = await f.read();
+    const body = { sourceToken, lines: preview!.lines, noChildrenConfirmed: false };
+    await expect(f.save({ ...body, sourceToken: undefined })).rejects.toMatchObject({ status: 400 });
+    await expect(f.save({ ...body, lines: [{ ...body.lines[0], sourceKey: "other" }] })).rejects.toMatchObject({ status: 422 });
+    f.current.candidates[0].partId = "new";
+    await expect(f.save(body)).rejects.toMatchObject({ status: 409 });
+    f.pkg.active_at = "";
+    expect((await f.read()).preview).toBeUndefined();
+    f.permission.mockResolvedValue({} as never);
+    expect((await f.read()).rights.create).toBe(false);
+    f.requireAccess.mockRejectedValueOnce({ status: 403 });
+    await expect(f.save(body)).rejects.toMatchObject({ status: 403 });
+    expect(f.tx.execute).not.toHaveBeenCalled();
+    expect(f.insertWork).not.toHaveBeenCalled();
+  });
+  it("refuses a competing draft and reopens only the same package and configuration", async () => {
+    const f = fixture(), { preview, sourceToken } = await f.read();
+    Object.assign(f.service, { groups: async () => [{ mother: preview!.mother, bomId: "bom", rows: [{ selector: { kind: "work", id: "other" }, readonly: false }] }] });
+    expect((await f.read()).suggestedWorkId).toBeUndefined();
+    await expect(f.save({ sourceToken, lines: preview!.lines, noChildrenConfirmed: false })).rejects.toMatchObject({ status: 409 });
+    expect(f.tx.execute).not.toHaveBeenCalled();
+    const original = f.tx.queryOne.getMockImplementation()!;
+    f.tx.queryOne.mockImplementation(async sql => sql.includes("pdm_bom_works") ? { id: "other" } : original(sql));
+    expect((await f.read()).suggestedWorkId).toBe("other");
+  });
+  it("reports a conflicting master insert without saving a second draft", async () => {
+    const f = fixture(), { preview, sourceToken } = await f.read();
+    f.tx.execute.mockRejectedValueOnce({ code: "23505" });
+    await expect(f.save({ sourceToken, lines: preview!.lines, noChildrenConfirmed: false })).rejects.toMatchObject({ status: 409 });
+    expect(f.insertWork).not.toHaveBeenCalled();
+  });
+});
 
 describe("confirmed references on a pending independent BOM", () => {
   const current = source(["A0029-P01", "A0033-P01"].map((number, i) =>

@@ -26,7 +26,7 @@ const render = () => act(async () => root.render(<IndependentBomAssemblyEntry {.
 function click(label:string) {
   return act(async () => [...container.querySelectorAll("button")].find(button=>button.textContent===label)!.click());
 }
-it("carries the unique manufacturing mother into explicit creation without a selection step",async()=>{
+it("retains explicit creation for users who can create but cannot edit lines",async()=>{
   const fetcher=vi.fn(async (_url:string,init?:RequestInit)=>Response.json({data:init?.method==="POST"?
     {bomId:"new",workId:"w"}:{...entry,mothers:[{part,bom:null}],suggestedMotherId:part.partId,motherBasis:"unique_manufacturing"}}));
   vi.stubGlobal("fetch",fetcher);await render();
@@ -41,6 +41,17 @@ it("does not preselect the only historical mother without current manufacturing 
   await render();
   expect(container.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(false);
   expect([...container.querySelectorAll("button")].find(b=>b.textContent==="建立用料 BOM")?.disabled).toBe(true);
+});
+it("reopens only the identified work for this mother and source, with version choices still accessible",async()=>{
+  const work={selector:{kind:"work",id:"matched"},label:"0.1",status:"editing",readonly:false};
+  const fetcher=vi.fn(async(_url:string,_init?:RequestInit)=>Response.json({data:{...entry,suggestedWorkId:work.selector.id,suggestedMotherId:part.partId,
+    mothers:[{part,bom:{bomId:"bom",rows:[revision,work],reviews:[]}}]}}));
+  vi.stubGlobal("fetch",fetcher);
+  await render();
+  expect(container.textContent).toContain("bom work matched");
+  await click("選擇其他 BOM");
+  expect(container.textContent).toContain("查看已發布 BOM");
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
 });
 it("opens the exact issued revision without creating a draft and can return to its source",async()=>{
   const draft = {selector:{kind:"work",id:"next"},label:"3.1",status:"editing",readonly:false};
