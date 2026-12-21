@@ -107,6 +107,14 @@ export class IndependentBomCadService {
     const analysis = await this.bom.tx.queryOne<AssemblyAnalysisRow>(`SELECT * FROM ai_pdm_core.drawing_assembly_analysis
       WHERE company_id=:companyId AND package_id=:packageId AND selection_version=:selectionVersion${lock ? " FOR SHARE" : ""}`,
     { companyId: this.bom.companyId, packageId: pkg.id, selectionVersion: Number(pkg.selection_version) });
+    const revision = await this.bom.tx.queryOne<{ drawing_id: string; revision: string }>(`SELECT drawing_id,revision FROM ai_pdm_core.drawing_revisions
+      WHERE company_id=:companyId AND id=:revisionId`, { companyId: this.bom.companyId, revisionId: pkg.revision_id });
+    if (!revision) fail("找不到 CAD 來源的圖號版次", 404);
+    return this.project(selection, pkg, analysis, revision);
+  }
+  /** Both callers have already authorized the same company-scoped CAD snapshot. */
+  async project(selection: BomCadSelection, pkg: AssemblyPackageRow, analysis: AssemblyAnalysisRow | null | undefined,
+    revision: { drawing_id: string; revision: string }): Promise<BomCadSource> {
     const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
     if (!analysis || !["complete", "needs_input"].includes(analysis.status) || !result || result.status === "blocked" ||
       !isSupportedAssemblyParserVersion(result.parserVersion) || !analysis.result_digest || result.mainEntryKey !== pkg.main_entry_key) fail("CAD 來源尚未完成可用解析，請先處理來源狀態", 409);
@@ -115,9 +123,6 @@ export class IndependentBomCadService {
     const projected = assemblyBomProjection(resolved, {}, selection.configuration, null, true);
     const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg.manifest_json, null);
     if (!projected || !manifest || manifest.sha256 !== pkg.archive_sha256 || !pkg.main_entry_key) fail("CAD 來源內容不一致，請重新解析", 409);
-    const revision = await this.bom.tx.queryOne<{ drawing_id: string; revision: string }>(`SELECT drawing_id,revision FROM ai_pdm_core.drawing_revisions
-      WHERE company_id=:companyId AND id=:revisionId`, { companyId: this.bom.companyId, revisionId: pkg.revision_id });
-    if (!revision) fail("找不到 CAD 來源的圖號版次", 404);
     return { packageId: pkg.id, workId: pkg.work_id, analysisId: analysis.id, drawingId: revision.drawing_id,
       revisionId: pkg.revision_id, revisionLabel: revision.revision, configuration: selection.configuration,
       selectionVersion: Number(pkg.selection_version), draftVersion: Number(analysis.draft_version), archiveSha256: pkg.archive_sha256!,

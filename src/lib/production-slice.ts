@@ -60,6 +60,9 @@ const alwaysAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp 
 
 const editSessionPath = /^\/api\/pdm\/edit-sessions\/(?:drawing|part|bom)\/[^/]+$/u;
 const sliceAllowedApiMutationMatchers: Array<{ method: string; pattern: RegExp }> = [
+  { method: "POST", pattern: /^\/api\/pdm\/boms$/u },
+  { method: "PATCH", pattern: /^\/api\/pdm\/boms\/[^/]+\/works\/[^/]+$/u },
+  { method: "POST", pattern: /^\/api\/pdm\/boms\/[^/]+\/works\/[^/]+\/cad$/u },
   // Only dispatch the V1 transport. Its handler authenticates the workload
   // and applies this same slice to the resolved native mutation.
   { method: "POST", pattern: /^\/api\/ai\/v1\/(?:sessions|invoke|operations\/readback|connections\/revoke)$/u },

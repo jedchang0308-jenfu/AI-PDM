@@ -6,8 +6,14 @@ export class BomHttpError extends Error {
 }
 export async function bomRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await pdmPermissionFetch(url, { cache: "no-store", ...init });
-  const body = await response.json() as { data?: T; error?: { message?: string; code?: string; issues?: BomIssue[] } };
-  if (!response.ok || body.data === undefined) throw new BomHttpError(body.error?.message || "BOM 操作尚未完成，請重試", response.status,
-    body.error?.code || "BOM_REQUEST_FAILED", body.error?.issues ?? []);
+  const body = await response.json() as { data?: T; code?: string; error?: string | { message?: string; code?: string; issues?: BomIssue[] } };
+  if (!response.ok || body.data === undefined) {
+    const detail = typeof body.error === "string" ? { code: body.error } : body.error;
+    const code = detail?.code || body.code || "BOM_REQUEST_FAILED";
+    const message = code === "feature_not_open_in_production_slice" ? "正式環境尚未開放這項 BOM 操作，請聯絡系統管理員。"
+      : response.status === 403 ? "沒有執行這項 BOM 操作的權限。"
+      : response.status === 401 ? "登入已失效，請重新登入。" : "BOM 操作尚未完成，請重試";
+    throw new BomHttpError(detail?.message || message, response.status, code, detail?.issues ?? []);
+  }
   return body.data;
 }

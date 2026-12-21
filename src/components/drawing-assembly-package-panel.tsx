@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Download } from "lucide-react";
+import { Download, RotateCw } from "lucide-react";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { AssemblyHttpError, assemblyRequest } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomDraft } from "./drawing-assembly-bom-draft";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
+import styles from "./drawing-assembly-package-panel.module.css";
 
 export type PackageSummary = {
   queueNotice?: string | null;
@@ -151,20 +152,24 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
   </a>;
   const canEditRelation = editable && !frozen && pkg?.active === true;
   const reparseAction = canEditRelation && pkg && !ongoing.has(pkg.status)
-    ? <button type="button" className="secondary-button" disabled={locked}
-        onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立檔案中</LoadingIndicator> : "重新解析"}</button> : null;
+    ? <button type="button" className={styles.reparse} disabled={locked}
+        onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立檔案中</LoadingIndicator> :
+        <><RotateCw size={14} aria-hidden="true"/>重新解析</>}</button> : null;
+  const diagnosticText = diagnostic ? diagnostics[diagnostic] ?? diagnostic : null;
   const error = loadError || actionError;
   const relation = <div className="dev129-assembly-relation">
     {error ? <p role="alert">{error}</p> : !loaded ? <LoadingIndicator>正在讀取組立</LoadingIndicator> :
       !pkg ? <p>此檔案沒有可查看的組立關聯。</p> : null}
     {pkg && <>
       {ongoing.has(pkg.status) ? <LoadingIndicator>{messages[pkg.status]}</LoadingIndicator> :
-        (!configs.length || pkg.status==="needs_input") && <p role="status">{messages[pkg.status]??"尚無解析結果"}</p>}
+        pkg.status==="blocked" ? <div className={styles.blocked}>
+          <span role="status">{messages.blocked}{diagnosticText && ` · ${diagnosticText}`}</span>
+          {reparseAction}
+        </div> : (!configs.length || pkg.status==="needs_input") && <p role="status">{messages[pkg.status]??"尚無解析結果"}</p>}
       {pkg.queueNotice && <p role="status">{pkg.queueNotice} <a href="/settings/windows-service">查看解析服務</a></p>}
       {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
-      {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
-      {pkg.status==="blocked" && reparseAction}
+      {diagnosticText && pkg.status!=="blocked" && <p>{diagnosticText}</p>}
       {pkg.status==="uploading" && !uploadControl && editable && !locked && <button type="button" className="ghost-button"
         onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE",headers:editHeaders?.()}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
@@ -174,7 +179,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
         onClick={()=>select({acceptPrimaryReplacement:true,conflictingPrimaryBindingId:pkg.conflictingPrimaryBindingId})}>改用包內主檔</button></p>}
       {configs.length>0 && <AssemblyBomDraft editHeaders={editHeaders} key={pkg.packageId+":"+pkg.selectionVersion}
         reparseAction={pkg.status==="blocked" ? null : reparseAction}
-        url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation}
+        url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation && !locked && !ongoing.has(pkg.status)}
         mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph initialView="files"
         independentPackageId={frozen ? undefined : pkg.packageId}
         view={view} onViewChange={onViewChange} showViewSwitch={showViewSwitch}

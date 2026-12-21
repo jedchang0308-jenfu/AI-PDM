@@ -19,11 +19,15 @@ import { bomComparisonTree } from "@/lib/independent-bom/comparison";
 import styles from "./independent-bom-workspace.module.css";
 import { bomReferenceLabel } from "./bom-reference-evidence";
 
-export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numbering/assembly-boms", onBack, onChooseAnother, startEditing = true }: {
-  bomId: string; selector?: BomViewSelector; returnTo?: string; onBack?: () => void; onChooseAnother?: () => void; startEditing?: boolean;
+type WorkspaceSource = {bomId:string; selector?:BomViewSelector; preview?:never} | {
+  bomId?:never; selector?:never; preview: {payload:BomPayload; sourceToken:string; source:{packageId:string;configuration:string};
+    automaticMother:boolean; onCreated:(bomId:string, selector:BomViewSelector)=>void};
+};
+export function IndependentBomWorkspace({ bomId = "", selector, preview, returnTo = "/numbering/assembly-boms", onBack, onChooseAnother, startEditing = true }: WorkspaceSource & {
+  returnTo?: string; onBack?: () => void; onChooseAnother?: () => void; startEditing?: boolean;
 }) {
   const router = useRouter(), [current, setCurrent] = useState(selector), [view, setView] = useState<BomView | null>(null);
-  const [draft, setDraft] = useState<BomPayload | null>(null), [saved, setSaved] = useState<BomPayload | null>(null);
+  const [draft, setDraft] = useState<BomPayload | null>(preview?.payload ?? null), [saved, setSaved] = useState<BomPayload | null>(preview?.payload ?? null);
   const [selected, setSelected] = useState<string | null>(null), [showExcluded, setShowExcluded] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [issues, setIssues] = useState<BomIssue[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -79,12 +83,13 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
     }
     return labels;
   }, [draft]);
-  const editable = Boolean(view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling);
+  const editable = Boolean(preview || (view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling));
   useEffect(() => { setCurrent(propKind && propId ? { kind: propKind, id: propId } : undefined); setReviewAttempt(undefined); setCompareFormal(false); }, [bomId, propKind, propId]);
   const read = useCallback((target?: BomViewSelector, signal?: AbortSignal, attemptNumber?: number, formal = false) => bomRequest<BomView>(target?.kind === "review" ?
     `/api/pdm/boms/${encodeURIComponent(bomId)}/reviews/${encodeURIComponent(target.id)}${attemptNumber || formal ? "?" + new URLSearchParams({ ...(attemptNumber ? {attempt:String(attemptNumber)} : {}), ...(formal ? {compare:"formal"} : {}) }) : ""}` :
     `/api/pdm/boms/${encodeURIComponent(bomId)}?` + new URLSearchParams(target ? { kind: target.kind, id: target.id } : {}), { signal }), [bomId]);
   useEffect(() => {
+    if (preview) return;
     const abort = new AbortController(); setView(null); setError(""); setIssues([]); setHistory(null); setRecovery(null); setConflicts([]); setReconciling(false); setChangedOnly(false);
     void read(currentKind && currentId ? { kind: currentKind, id: currentId } : undefined, abort.signal, reviewAttempt, compareFormal).then(value => { if (!abort.signal.aborted) { setView(value); setDraft(value.payload); setSaved(value.payload); setPurpose(value.purpose ?? "research"); } })
       .catch(reason => {
@@ -94,7 +99,7 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
           : reason instanceof Error ? reason.message : "無法開啟 BOM");
       });
     return () => abort.abort();
-  }, [read, currentKind, currentId, reviewAttempt, compareFormal, reload]);
+  }, [read, currentKind, currentId, reviewAttempt, compareFormal, reload, preview]);
 
   // Keep reloads on the resolved BOM target. Embedded views own no URL.
   useEffect(() => {
@@ -148,7 +153,27 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
     } finally { setBusy(false); }
   }, [bomId, draft, view, editable, busy, leaseHeaders, loseLease, autoFilled]);
   const leave = useCallback(() => { if (onBack) onBack(); else router.push(returnTo); }, [onBack, returnTo, router]);
-  const saveForReturn = useCallback(async () => Boolean(await save()), [save]);
+  async function firstSave(leaving = false) {
+    if (!draft || !preview || busy) return false;
+    const body = {motherPartId:draft.mother.partId,source:preview.source,sourceToken:preview.sourceToken,
+      lines:draft.lines,noChildrenConfirmed:draft.noChildrenConfirmed};
+    setBusy(true); setError(""); setIssues([]);
+    try {
+      const created = await bomRequest<{bomId:string;workId:string}>("/api/pdm/boms", {
+        method:"POST",headers:{"content-type":"application/json","idempotency-key":attempt("create",body,null)},body:JSON.stringify(body)});
+      if (!created.bomId || !created.workId) throw new Error("缺少草稿識別");
+      if (!leaving) preview.onCreated(created.bomId,{kind:"work",id:created.workId});
+      return true;
+    } catch (reason) {
+      if (reason instanceof BomHttpError) {
+        setIssues(reason.issues);
+        setError(reason.status === 409 ? reason.message + " 請保留修改並從「選擇其他 BOM」重新讀取最新資料。" :
+          reason.status === 403 ? "無權建立此母件的 BOM，請確認建立權限。" : reason.message);
+      } else setError("無法確認草稿是否已儲存。請從「選擇其他 BOM」查看儲存結果，輸入仍保留在此頁。");
+      return false;
+    } finally { setBusy(false); }
+  }
+  const saveForReturn = async () => preview ? firstSave(true) : Boolean(await save());
   const navigation = useWorkbenchReturn({ dirty, save: saveForReturn, release: lease.release, leave });
   const parentLeaveRef = useContext(EmbeddedWorkbenchLeave);
   const requestLeave = navigation.request;
@@ -294,10 +319,13 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
   const leaseNotice = view && !view.readonly && !lease.canEdit ? lease.phase === "checking" || lease.phase === "acquiring" ? "正在確認編輯權…" :
     lease.status?.editor && !lease.status.owned ? `${lease.status.editor.name} 正在編輯，目前為唯讀。` : lease.error : null;
   return <PdmEditPageFrame className="bom-workspace" returnHref={returnTo} onReturn={navigation.request} embedded={Boolean(onBack)} eyebrow="用料 BOM"
-    title={view ? `${view.payload.mother.number} · ${view.label}` : "用料 BOM"} subtitle={view?.payload.mother.name}
-    status={view ? "ready" : error ? "error" : "loading"} notice={leaseNotice} error={error || navigation.error}
+    title={view ? `${view.payload.mother.number} · ${view.label}` : preview?.payload.mother.number ?? "用料 BOM"} subtitle={draft?.mother.name}
+    status={view || preview ? "ready" : error ? "error" : "loading"} notice={leaseNotice} error={error || navigation.error}
     identity={view && <span>{bomStatusLabel(view.status)}</span>}
-    actionDock={view && <>
+    actionDock={preview ? <>
+      <span className="workbench-save-state" role="status">{busy ? "儲存中…" : "尚未儲存"}</span>
+      <button className="primary-button" disabled={busy} onClick={() => void firstSave()}>儲存</button>
+    </> : view && <>
       {editable && <span className="workbench-save-state" role="status">{dirty ? busy ? "儲存中…" : autoFilled?.length ? `已帶入 ${autoFilled.length} 列料號，尚未儲存` : "尚未儲存" : "已儲存"}</span>}
       {!view.readonly && (lease.canEdit ? <button className="primary-button" disabled={busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
         view.rights.edit && (!lease.status?.editor || lease.status.owned) && <button className="primary-button" disabled={lease.phase === "acquiring" || lease.phase === "checking"} onClick={() => void lease.acquire()}>{lease.phase === "lost" ? "繼續編輯" : "編輯草稿"}</button>)}
@@ -318,10 +346,11 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
     </>}>
     {draft && <div className={styles.workspace}>
       <div className={styles.toolbar}>
+        {preview && <small>{preview.source.configuration} · {preview.automaticMother ? "依唯一製造關聯帶入母件" : "已指定母件"} · 儲存後建立草稿</small>}
         {view?.selector.kind === "revision" && <a className="ghost-button" download
           href={`/api/pdm/boms/${encodeURIComponent(bomId)}?${new URLSearchParams({kind:"revision",id:view.selector.id,download:"csv"})}`}>下載此版 BOM</a>}
-        {onChooseAnother && <button className="ghost-button" type="button" onClick={() => navigation.request(onChooseAnother)}>選擇其他 BOM</button>}
-        {onBack && <button className="ghost-button" type="button" onClick={() => navigation.request()}><ArrowLeft size={15} />返回組立圖</button>}
+        {onChooseAnother && <button className="ghost-button" disabled={busy} type="button" onClick={() => navigation.request(onChooseAnother)}>選擇其他 BOM</button>}
+        {onBack && <button className="ghost-button" disabled={busy} type="button" onClick={() => navigation.request()}><ArrowLeft size={15} />返回組立圖</button>}
         {editable && !chosen && <button className="secondary-button" type="button" disabled={busy} onClick={() => add(null)}><Plus size={15} />加入用料</button>}
         <label><input type="checkbox" checked={showExcluded} onChange={event => setShowExcluded(event.target.checked)} />顯示未納入項目</label>
         {view?.review?.comparison && <label><input type="checkbox" checked={changedOnly} onChange={event => setChangedOnly(event.target.checked)} />只看變更</label>}
@@ -393,11 +422,11 @@ export function IndependentBomWorkspace({ bomId, selector, returnTo = "/numberin
             .map(issue => <span className={styles.missing} key={issue.field + issue.message}>{issue.message}</span>)}
         </aside>}
       </div>
-      <details className={styles.history} onToggle={event => { if (event.currentTarget.open) void openHistory(); }}><summary>歷史版本</summary>
+      {view && <details className={styles.history} onToggle={event => { if (event.currentTarget.open) void openHistory(); }}><summary>歷史版本</summary>
         {historyLoading && <small role="status">載入中…</small>}
         {history?.revisions.length === 0 && <small>尚無歷史版本</small>}
         {history && <ul>{history.revisions.map(item => <li key={item.id}><button className="ghost-button" onClick={() => navigation.request(() => { setCurrent({ kind: "revision", id: item.id }); })}>{item.label} · {bomStatusLabel(item.kind)}</button></li>)}</ul>}
-      </details>
+      </details>}
     </div>}
     <WorkbenchReturnDialog state={navigation} />
   </PdmEditPageFrame>;

@@ -1,0 +1,34 @@
+.blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.blocked > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+button.reparse {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  justify-self: start;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #087671;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.blocked > .reparse { align-self: center; }
+.reparse:enabled:hover { background: #e5f5f3; }
+.reparse:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.reparse:disabled { cursor: wait; opacity: .7; }

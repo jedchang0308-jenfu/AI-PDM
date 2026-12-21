@@ -63,11 +63,11 @@ describe("assembly reparse",()=>{
       .mockResolvedValueOnce({data:[{bindingId:"b",assetId:"asset",drawingNumber:"A0033-P01",revision:"料號附件",fileName:"A0033.SLDPRT"}]});
     await mount(true,true,"files");
     expect(request).toHaveBeenCalledTimes(2);
-    const button=container.querySelector<HTMLButtonElement>('[aria-label="從 PDM 補檔"] button')!;
-    expect(button.textContent).toContain("× 2");
+    expect(container.querySelector('[aria-label="從 PDM 補檔"]')).toBeNull();
+    const button=container.querySelector<HTMLButtonElement>('[aria-label="開啟明細 A0033.SLDPRT"]')!;
     await act(async()=>button.click());
     expect(container.textContent).toContain("A0033-P01 · 料號附件");
-    expect(button.textContent).toContain("A0033.SLDPRT × 2");
+    expect(container.querySelector<HTMLInputElement>('input[type=radio]')?.checked).toBe(true);
     expect(container.textContent).toMatch(/同一檔案有\s*2\s*個實例/u);
     expect(container.querySelector('[data-bom-key] [aria-label="2 個實例"]')).not.toBeNull();
     expect(request).toHaveBeenCalledTimes(2);

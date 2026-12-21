@@ -33,7 +33,7 @@ describe("local test administrator login", () => {
     window.history.replaceState({}, "", "/login?auth_error=sso_reauthentication_required&returnTo=%2Fparts%3Ftab%3Drecent");
     const request = vi.fn(async () => Response.json(authMode(false)));
     vi.stubGlobal("fetch", request);
-    await act(async () => { root.render(<LoginPage />); });
+    await act(async () => root.render(<React.StrictMode><LoginPage /></React.StrictMode>));
     const link = container.querySelector<HTMLAnchorElement>(".google-auth-choice a.primary-button")!;
     expect(link.textContent).toContain("重新驗證 Google 帳號");
     expect(link.getAttribute("href")).toBe("/api/auth/jenfu-sso/start?reauth=1&returnTo=%2Fparts%3Ftab%3Drecent");
