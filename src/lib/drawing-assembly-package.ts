@@ -228,6 +228,16 @@ export class DrawingAssemblyPackageService {
   }
   async get(token: string, request: Request, workId: string, id?: string) {
     return this.scope(token, request, workId, false, async (tx, verified, work) => {
+      const lookup = !id && request.headers.get("x-pdm-upload-lookup");
+      if (lookup) {
+        const row = await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages
+          WHERE company_id=:companyId AND work_id=:workId AND initiator_principal_id=:principalId AND idempotency_key=:key`,
+          { companyId: work.company_id, workId, principalId: verified.session.principalId, key: lookup });
+        if (!row || row.superseded_at || work.handling !== "owner" || row.status !== "uploading")
+          throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "上傳狀態仍待確認，請勿重複送出", 409);
+        return { data: { ...await assemblyPackageSummary(tx, row, false), matchedUpload: true, canFinalize:false, editable:false, stalled:false },
+          previousActive: null, limits: ASSEMBLY_PACKAGE_LIMITS };
+      }
       const pkg = id ? await this.owned(tx, work, id) : await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND (status='uploading' OR (active_at IS NOT NULL AND superseded_at IS NULL)) ORDER BY CASE WHEN status='uploading' THEN 0 ELSE 1 END,created_at DESC LIMIT 1`, { companyId: work.company_id, workId });
       const previous = !id && pkg?.status === "uploading" ? await tx.queryOne<AssemblyPackageRow>(`SELECT * FROM drawing_assembly_packages WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, {companyId:work.company_id,workId}) : null;
       const canReadParts=!(pkg||previous) || !await authorizeDynamicResourceCapabilityInSnapshot(tx,verified,["part"],"view");

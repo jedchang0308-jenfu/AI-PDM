@@ -287,6 +287,22 @@ describe("principal-first PDM command actor", () => {
       expect(result).toEqual({ reusedFromCommandReceipt: true, result: { approved: true } });
       expect(queryOne).toHaveBeenCalledExactlyOnceWith("SELECT current_setting('transaction_isolation') AS isolation_level");
       expect(execute).not.toHaveBeenCalled();
+      saved.mockResolvedValue({ completed: false });
+      request.headers.set("x-pdm-receipt-only", "1");
+      const claim = vi.spyOn(PlatformOutboxAsyncRepository.prototype, "claimCommand");
+      try {
+        await expect(executePdmCommandWithOutbox({
+          client, command: createPdmCommand({
+            commandName: "pdm.transfer.decide_package_review", actor: actor(),
+            idempotencyKey: "snapshot-review", payload: { requestId, decision: "approved" }
+          }), principalRequest, principalAuthorization: {
+            request, routePath, method: "POST", permissionCode: "approval.request.decide",
+            discriminator: "approval_decision:transfer_package"
+          }, inVerifiedSnapshot: (_input, run) => run(client, verified), execute, event: () => []
+        })).rejects.toThrow("PLATFORM_COMMAND_UNCONFIRMED");
+        expect(claim).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      } finally { claim.mockRestore(); }
     } finally { saved.mockRestore(); }
   });
 

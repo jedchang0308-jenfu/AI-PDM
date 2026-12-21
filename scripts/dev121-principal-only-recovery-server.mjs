@@ -2,20 +2,24 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const body = '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-PDM 維護中</title><body><main><h1>AI-PDM 暫時維護中</h1><p>系統正在進行身分架構切換，請稍後再試。</p></main></body></html>'
+export function recoveryResponse(method, pathname, probe = '/login') {
+  const body = '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60;url=/"><title>AI-PDM 維護中</title><body><main><h1>AI-PDM 暫時維護中</h1><p>系統更新中，目前暫停儲存。每分鐘自動檢查一次。</p><a href="/">立即重試</a></main></body></html>'
 
-export function recoveryResponse(method, pathname) {
-  const startupProbe = method === 'GET' && pathname === '/login'
+  const api = pathname.startsWith('/api/')
+  const now = Date.now()
+  const startupProbe = method === 'GET' && pathname === probe
   return {
     status: startupProbe ? 200 : 503,
     headers: {
       'cache-control': 'no-store',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
-      'content-type': 'text/html; charset=utf-8',
+      'content-type': api ? 'application/json' : 'text/html; charset=utf-8',
       'retry-after': '60',
       'x-content-type-options': 'nosniff',
     },
-    body,
+    body: api ? JSON.stringify({ code: 'SERVICE_MAINTENANCE', retryAfterSeconds: 60,
+      ...(pathname === '/api/service-status' ? { version: 1, state: 'maintenance', scope: 'all', eventId: 'pdm-maintenance',
+        updatedAt: new Date(now).toISOString(), expiresAt: new Date(now + 90000).toISOString() } : {}) }) : body,
   }
 }
 

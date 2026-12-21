@@ -1,4 +1,4 @@
-import { invalidatePdmPermissions, pdmPermissionFetch } from "./pdm-permission-client";
+import { pdmPermissionFetch } from "./pdm-permission-client";
 
 export type AssemblyUpload = {packageId:string;fileName:string;status:string;nextOffset:number;chunkBytes:number};
 type Options = { stopRequested?:()=>boolean; onStart?:(id:string)=>void; onRetry?:()=>void; editHeaders?:Record<string,string>; signal?:AbortSignal; onProgress?:(bytes:number)=>void; fetcher?:typeof fetch; idempotencyKey?:string };
@@ -21,26 +21,21 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
   const request = <T>(url:string, init:RequestInit={})=>assemblyRequest<T>(url,{...init,signal},fetcher);
   // A chunk only advances the durable byte offset. Refresh permissions on a
   // denial, and let finalize invalidate the workspace after the ZIP is accepted.
-  const transfer:typeof fetch = fetcher ?? (async(input,init)=>{
-    const response=await fetch(input,init);
-    if (response.status===401) invalidatePdmPermissions("unauthenticated");
-    if (response.status===403) invalidatePdmPermissions("forbidden");
-    return response;
-  });
+  const transfer:typeof fetch = fetcher ?? ((input, init) => pdmPermissionFetch(input, init, { businessMutation:false }));
   const key = options.idempotencyKey ?? crypto.randomUUID();
   const start = {method:"POST",headers:{...editHeaders,"content-type":"application/json","idempotency-key":key},
     body:JSON.stringify({fileName:file.name,byteSize:file.size,activePackageId})};
   let session:AssemblyUpload;
-  for (let attempt=0;;attempt++) {
-    try { session=(await request<{data:AssemblyUpload}>(base,{...start,headers:{...start.headers,"x-pdm-upload-retry":String(attempt)}})).data;break; }
-    catch (error) {
-      if (signal?.aborted || attempt>=2 || !recoverable(error)) throw error;
-      options.onRetry?.();
-      await wait(attempt);
-      // Only the idempotent POST can prove this is our operation, even for identical file names.
-      await request(base);
-      if (options.stopRequested?.()) throw new DOMException("已取消傳輸","AbortError");
-    }
+  try {
+    session=(await request<{data:AssemblyUpload}>(base,start)).data;
+  } catch (error) {
+    if (signal?.aborted || !recoverable(error)) throw error;
+    options.onRetry?.();
+    const lookup = await request<{data:AssemblyUpload & {matchedUpload?:boolean;byteSize:number}}>(base,
+      {headers:{"x-pdm-upload-lookup":key}});
+    if (!lookup.data?.matchedUpload || lookup.data.fileName !== file.name.trim() || lookup.data.byteSize !== file.size ||
+        lookup.data.status !== "uploading") throw new Error("上傳結果仍待確認，請保留原檔，勿重複送出。");
+    session = lookup.data;
   }
   options.onStart?.(session.packageId);
   const url = base+"/"+encodeURIComponent(session.packageId);
@@ -67,6 +62,7 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
       const state=await get();
       if (state.status!=="uploading") throw error;
       next=state.nextOffset;
+      if (next === offset) throw new Error("尚無法確認分段上傳進度，請保留原檔。");
     }
     if (!Number.isSafeInteger(next) || next<offset || next>end) throw new Error("組立包續傳位置無效");
     retries=next===offset ? retries+1 : 0;
@@ -74,17 +70,14 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
     offset=next;
     onProgress?.(offset);
   }
-  for (let attempt=0;;attempt++) {
-    checkStop();
-    try { await request(url+"/finalize",{method:"POST",headers:{...editHeaders,"x-pdm-upload-retry":String(attempt)}}); break; }
-    catch (error) {
-      if (signal?.aborted || !recoverable(error)) throw error;
-      options.onRetry?.();
-      const readback = await get();
-      if (["complete","queued","running","needs_input","blocked"].includes(readback.status)) break;
-      if (readback.status!=="uploading" || attempt>=3) throw error;
-      await wait(attempt);
-    }
+  checkStop();
+  try { await request(url+"/finalize",{method:"POST",headers:editHeaders}); }
+  catch (error) {
+    if (signal?.aborted || !recoverable(error)) throw error;
+    options.onRetry?.();
+    const readback = await get();
+    if (!["complete","queued","running","needs_input","blocked"].includes(readback.status))
+      throw new Error("正在確認上傳結果，請保留原檔，勿重複送出。");
   }
   return session.packageId;
 }

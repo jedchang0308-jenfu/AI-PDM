@@ -2,7 +2,7 @@ import { describe,expect,it } from "vitest";
 import { uploadAssemblyPackage } from "./assembly-package-upload-client";
 
 describe("one file selection uploads and finalizes a package",()=>{
-  it("reads back after a lost create reply and retries only with the original key",async()=>{
+  it("looks up a lost create reply by its original key without replay",async()=>{
     const calls:string[]=[];
     await uploadAssemblyPackage("/packages",new File(["abc"],"assembly.zip"),null,{
       idempotencyKey:"selection",
@@ -14,10 +14,14 @@ describe("one file selection uploads and finalizes a package",()=>{
           if(calls.length===1) throw new TypeError("reply lost");
           return Response.json({data:{packageId:"original",nextOffset:3,chunkBytes:3}});
         }
+        if(method==="GET"){
+          expect(new Headers(init?.headers).get("x-pdm-upload-lookup")).toBe("selection");
+          return Response.json({data:{matchedUpload:true,packageId:"original",status:"uploading",fileName:"assembly.zip",byteSize:3,nextOffset:3,chunkBytes:3}});
+        }
         return Response.json({data:{}});
       }
     });
-    expect(calls).toEqual(["POST /packages","GET /packages","POST /packages","POST /packages/original/finalize"]);
+    expect(calls).toEqual(["POST /packages","GET /packages","POST /packages/original/finalize"]);
   });
   it("never repeats a business conflict or sends another chunk after cancellation",async()=>{
     const file=new File(["abcdef"],"assembly.zip");

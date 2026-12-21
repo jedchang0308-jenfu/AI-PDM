@@ -12,7 +12,7 @@ export async function bomRequest<T>(url: string, init: RequestInit = {}): Promis
     const code = detail?.code || body.code || "BOM_REQUEST_FAILED";
     const message = code === "feature_not_open_in_production_slice" ? "正式環境尚未開放這項 BOM 操作，請聯絡系統管理員。"
       : response.status === 403 ? "沒有執行這項 BOM 操作的權限。"
-      : response.status === 401 ? "登入已失效，請重新登入。" : "BOM 操作尚未完成，請重試";
+      : response.status === 401 ? "正在確認登入狀態，請保留此頁面。" : "BOM 操作尚未完成，請重試";
     throw new BomHttpError(detail?.message || message, response.status, code, detail?.issues ?? []);
   }
   return body.data;

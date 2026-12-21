@@ -52,3 +52,12 @@ test('recovery image is source-labeled, pinned and isolated from app/database de
   assert.match(cloudBuild, /SOURCE_REVISION=\$\{_SOURCE_REVISION\}/u)
   assert.match(cloudBuild, /\$\{_IMAGE_URI\}:dev121-recovery-\$\{_SOURCE_REVISION\}/u)
 })
+
+test('maintenance API and status remain public and DB-free', () => {
+  const status = recoveryResponse('GET', '/api/service-status')
+  assert.equal(status.status, 503)
+  assert.equal(status.headers['content-type'], 'application/json')
+  assert.equal(JSON.parse(status.body).state, 'maintenance')
+  assert.equal(JSON.parse(recoveryResponse('POST', '/api/numbering/records').body).code, 'SERVICE_MAINTENANCE')
+  assert.match(recoveryResponse('GET','/').body, /立即重試/)
+})

@@ -394,6 +394,10 @@ async function executeWithinClient<TPayload, TResult>(
     const existing = await outbox.findCompletedCommand<TResult>(command, input.idempotencyPayload);
     if (existing.completed) return { result: existing.result, reusedFromCommandReceipt: true };
 
+    // The lookup endpoint uses the original route's policy, actor and payload
+    // binding, but must never fall through to claim, allocation or outbox writes.
+    if (input.principalAuthorization?.request.headers.get("x-pdm-receipt-only") === "1")
+      throw new Error("PLATFORM_COMMAND_UNCONFIRMED");
     const claimed = await outbox.claimCommand(command, input.idempotencyPayload);
     if (!claimed) {
       const completed = await outbox.findCompletedCommand<TResult>(command, input.idempotencyPayload);

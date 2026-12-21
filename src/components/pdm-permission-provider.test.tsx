@@ -38,6 +38,20 @@ describe("combined session projection", () => {
   async function renderShell() {
     await act(async () => root.render(<StrictMode><PdmPermissionProvider combineSession><Consumer /></PdmPermissionProvider></StrictMode>));
   }
+  it("coalesces business 401s, masks the original component, and restores it only on native identity proof", async () => {
+    let finish!: (value: Response) => void;
+    const fetcher = vi.fn(async (url: string) => url === "/api/auth/me" ? new Promise<Response>(resolve => { finish = resolve; }) : json({}, 401))
+      .mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    const original = container.querySelector("button");
+    await act(async () => { await Promise.all([pdmPermissionFetch("/one"), pdmPermissionFetch("/two")]); });
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/auth/me")).toHaveLength(2);
+    expect(original?.closest("[hidden]")).toBeTruthy();
+    await act(async () => finish(shell(true)));
+    expect(container.querySelector("button")).toBe(original);
+    expect(original?.closest("[hidden]")).toBeNull();
+  });
   it("shares the account response, refreshes on denial and clears protected children on logout", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(json(projection(false)))
       .mockResolvedValueOnce(shell(false));

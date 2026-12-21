@@ -1,9 +1,11 @@
+import { writesPaused } from "./pdm-service-status";
 import {
   NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES,
   type PdmPermissionProjectionV1
 } from "./numbering-permission-codes";
 
-export type PdmPermissionInvalidationReason = "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
+let generation = 0;
+export type PdmPermissionInvalidationReason = "verify" | "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
 const listeners = new Set<(reason: PdmPermissionInvalidationReason) => void>();
 const mutationListeners = new Set<() => void>();
 export function subscribePdmMutationInvalidation(listener: () => void) {
@@ -11,6 +13,7 @@ export function subscribePdmMutationInvalidation(listener: () => void) {
   return () => { mutationListeners.delete(listener); };
 }
 export function invalidatePdmPermissions(reason: PdmPermissionInvalidationReason) {
+  if (["logout", "account-changed", "unauthenticated"].includes(reason)) generation++;
   listeners.forEach(listener => listener(reason));
 }
 export function subscribePdmPermissionInvalidation(listener: (reason: PdmPermissionInvalidationReason) => void) {
@@ -21,16 +24,21 @@ export function subscribePdmPermissionInvalidation(listener: (reason: PdmPermiss
 /** Notify the shell without replaying the original request or consuming its body. */
 export async function pdmPermissionFetch(input: RequestInfo | URL, init?: RequestInit,
   options: { businessMutation?: boolean } = {}) {
+  const started = generation;
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const url = typeof input === "string" ? input : "";
   // Exact same-origin preview endpoint only. Real commands still invalidate twice.
   const inspection = method === "POST" && /^\/api\/pdm\/drawing-revision-works\/[\w-]+\/submit\?batch=check-many$/.test(url);
-  const mutating = options.businessMutation !== false && method !== "GET" && method !== "HEAD" && !inspection;
+  const mutating = options.businessMutation !== false && method !== "GET" && method !== "HEAD" && !inspection && url !== "/api/numbering/receipt";
+  if (mutating && writesPaused() && !url.startsWith("/api/auth/"))
+    return Response.json({ code: "SERVICE_MAINTENANCE", notSent: true }, { status: 503 });
   // Invalidate before a write, including failures with an unknown server outcome.
   if (mutating) mutationListeners.forEach(listener => listener());
   try {
     const response = await fetch(input, init);
-    if (response.status === 401) invalidatePdmPermissions("unauthenticated");
+    if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
+    if (response.status === 503 && typeof window !== "undefined") window.dispatchEvent(new Event("pdm-service-check"));
+    if (response.status === 401) invalidatePdmPermissions("verify");
     else if (response.status === 403) invalidatePdmPermissions("forbidden");
     return response;
   } finally {
@@ -164,7 +172,7 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
       if (reason === "account-changed") verified = false;
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
-      if (reason === "forbidden" && (flight || retryTimer !== null) && flightReason === "forbidden") return;
+      if ((reason === "forbidden" || reason === "verify") && (flight || retryTimer !== null) && (flightReason === reason || flightReason === "verify")) return;
       clear(); void load(reason);
     },
     dispose() { clear(); publish({ kind: "unauthenticated" }); }

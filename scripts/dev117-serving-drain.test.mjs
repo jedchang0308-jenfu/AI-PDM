@@ -55,7 +55,7 @@ test('old traffic remains until the DB-free handler is verified, then waits for 
     return { createServer(fn) { callback = fn; return { listen(port) { assert.equal(port, 8080) } } } }
   } })
   for (const [url, expected] of [['/healthz', 200], ['/api/auth/me', 503], ['/', 503]]) {
-    callback({ url }, { writeHead(status) { assert.equal(status, expected) }, end() {} })
+    callback({ url, method: "GET" }, { writeHead(status) { assert.equal(status, expected) }, end() {} })
   }
 })
 
