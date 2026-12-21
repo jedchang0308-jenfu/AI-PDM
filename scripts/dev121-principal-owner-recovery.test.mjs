@@ -440,7 +440,7 @@ function ordinaryAbortFixture() {
   return { profile, transport, objects, put, service, revisions, calls, anchor, failed, controlCore, control, ownerRun,
     helperInput: { profile, transport, baselineIntentRef: failed.intentRow.ref }, h, runtime, modes, release }
 }
-test('drained login rollback requires restored traffic, exact migration and failed owner before fresh prepare', async () => {
+for (const code of ['PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED', 'PRINCIPAL_SMOKE_REDIRECT_INVALID']) test(`drained login rollback requires restored traffic, exact migration and failed owner before fresh prepare: ${code}`, async () => {
   const h = ordinaryAbortFixture()
   h.profile.migrations = { ledger: 'ai_pdm_core.schema_migrations', migrationBootstrap: true, principalContractLedgerFloor: 27 }
   const { seal, candidate, migration, migrationAdmission } = h.failed
@@ -455,12 +455,16 @@ test('drained login rollback requires restored traffic, exact migration and fail
   const facts = { result: 'ROLLED_BACK', previousRevision, databaseDisposition: 'FORWARD_APPLIED',
     migrationAdmissionRef: migrationAdmission.ref, migrationEvidenceRef: migration.ref,
     entrypointRecovery: { changed: false, result: 'BASELINE_ALREADY_ACTIVE' },
-    failureSignal: { code: 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED', family: 'PRINCIPAL' } }
+    failureSignal: { code, family: 'PRINCIPAL' } }
   const rollback = seal('rollback', { ...facts, recoveryOrder: ['TRAFFIC_ROLLBACK','TAG_CLEANUP','ENTRYPOINT_BASELINE_RESTORE'] }, entry.ref)
   seal('terminal', facts, rollback.ref)
   const next = await ordinaryNextRelease(h)
   assert.equal(next.values.readiness.preActivationAbortBasis.rollbackRef.sha256, rollback.ref.sha256)
   await executeOwnerStage(next.input)
+  const other = code === 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED' ? 'PRINCIPAL_SMOKE_REDIRECT_INVALID' : 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED'
+  seal('terminal', { ...facts, failureSignal: { code: other, family: 'PRINCIPAL' } }, rollback.ref)
+  await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /CONTINUATION_INVALID/)
+  seal('terminal', facts, rollback.ref)
   h.ownerRun.conclusion = 'success'
   await assert.rejects(readPreActivationAbortContinuation(h.helperInput), /CONTINUATION_INVALID/)
   h.ownerRun.conclusion = 'failure'

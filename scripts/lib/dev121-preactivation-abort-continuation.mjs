@@ -79,9 +79,13 @@ async function readDrainRollback({ profile, transport, baselineIntentRef, intent
     || entryFacts.changed !== false || facts.entrypointRecovery?.changed !== false
     || facts.entrypointRecovery.result !== 'BASELINE_ALREADY_ACTIVE'
     || !same(facts.entrypointRecovery, terminalFacts.entrypointRecovery)) fail()
+  // Only admit a fresh prepare after matching rollback receipts. The next
+  // candidate must still pass the complete SSO redirect and session checks.
+  if (!same(facts.failureSignal, terminalFacts.failureSignal)) fail()
   for (const row of [facts, terminalFacts]) {
     if (row.result !== 'ROLLED_BACK' || row.databaseDisposition !== 'FORWARD_APPLIED' || row.previousRevision !== previousRevision
-      || row.failureSignal?.code !== 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED' || row.failureSignal.family !== 'PRINCIPAL'
+      || !['PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED', 'PRINCIPAL_SMOKE_REDIRECT_INVALID'].includes(row.failureSignal?.code)
+      || row.failureSignal.family !== 'PRINCIPAL'
       || !same(row.migrationEvidenceRef, migration.ref) || !same(row.migrationAdmissionRef, admission.ref)) fail()
   }
   assertMigration(migration.value, ownerApplicationId, profile.migrations, sourceRevision, intent.migrationManifestSha256)
