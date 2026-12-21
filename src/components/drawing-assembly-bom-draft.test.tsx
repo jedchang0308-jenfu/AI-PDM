@@ -3,6 +3,8 @@ import {afterEach,describe,it,expect,vi} from "vitest";
 import React,{act} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {AssemblyBomDraft} from "./drawing-assembly-bom-draft";
+import {DrawingAssemblyPackagePanel} from "./drawing-assembly-package-panel";
+import {AssemblyHttpError} from "@/lib/assembly-package-upload-client";
 const request=vi.hoisted(()=>vi.fn());
 vi.mock("@/lib/assembly-package-upload-client",()=>({assemblyRequest:request,AssemblyHttpError:class extends Error {status=409;}}));
 let root:Root|undefined,container:HTMLDivElement;
@@ -53,6 +55,39 @@ async function mount(editable:boolean,graph=false,initialView:"files"|"bom"="bom
   await act(async()=>root!.render(<AssemblyBomDraft url="/bom" configurations={["Default"]} editable={editable} graph={graph} mainEntryKey="main" initialView={initialView} initialSelected={graph && initialView==="bom"?"r":undefined}/>));
 }
 afterEach(async()=>{await act(async()=>root?.unmount());container?.remove();root=undefined;request.mockReset();});
+describe("assembly reparse",()=>{
+  const pkg={packageId:"pack",active:true,status:"blocked",selectionVersion:2,deliveryConfigurations:["預設"],
+    diagnostic:"工作原登入或來源已失效，請重新登入後重新解析本版內容。"};
+  async function panel(){
+    container=document.createElement("div");document.body.append(container);root=createRoot(container);
+    await act(async()=>root!.render(<DrawingAssemblyPackagePanel base="/packs" editable/>));
+  }
+  it.each(["complete","blocked"])("has one action for missing structure and preview (%s)",async status=>{
+    request.mockResolvedValueOnce({data:{...pkg,status,bomConfigurations:[{name:"預設"}]}})
+      .mockResolvedValueOnce({data:{configuration:"預設",selectionVersion:2,draftVersion:1,rows:[],previewCaptureAvailable:false}});
+    await panel();
+    expect(container.textContent).toContain("此版未保存完整圖檔結構");
+    expect(container.textContent).not.toContain("重新登入");
+    expect([...container.querySelectorAll("button")].filter(b=>/重新解析|取得 3D 預覽/.test(b.textContent!))).toHaveLength(1);
+  });
+  it("reads back a conflict without replaying a double click or accepting stale input",async()=>{
+    let read!: (value:unknown)=>void;
+    request.mockResolvedValueOnce({data:pkg})
+      .mockRejectedValueOnce(new AssemblyHttpError("組立包選擇已更新，請重新讀取",409))
+      .mockReturnValueOnce(new Promise(resolve=>{read=resolve;}));
+    await panel();
+    const retry=container.querySelector("button")!;
+    await act(async()=>{retry.click();retry.click();});
+    expect(retry.disabled).toBe(true);
+    expect(request.mock.calls.map(([url])=>url)).toEqual(["/packs","/packs/pack","/packs"]);
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({selectionVersion:2,retryAnalysis:true});
+    await act(async()=>read({data:{...pkg,status:"queued",diagnostic:null,selectionVersion:3}}));
+    expect(container.textContent).toContain("系統未自動重送");
+    expect(container.textContent).toContain("等待 Windows 解析");
+    expect(container.querySelector("button")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+});
 describe("draft Part use is advisory",()=>{
   it.each([false,true])("hides excluded BOM rows, retains unknown rows and restores excluded rows without writing (graph=%s)",async graph=>{
     const rows=[{rowKey:"r",entryKey:"excluded",reference:"Excluded.SLDPRT",disposition:"excluded",includedInBom:false},

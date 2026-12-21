@@ -49,6 +49,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
   await admin.query(sql('109_dev129_assembly_packages.sql'));
   await admin.query(sql('112_dev129_bom_source_comparison.sql'));
   await admin.query(sql('119_dev129_independent_bom.sql'));
+  await admin.query(sql('120_dev129_assembly_job_login.sql'));
   const appPort=await freePort(), platformPort=await freePort();
   const origin=`http://127.0.0.1:${appPort}`, generation=randomUUID();
   const sandboxRoot=path.join(taskRoot,'http-sandbox');

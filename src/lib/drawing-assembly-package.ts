@@ -48,10 +48,25 @@ type ReferencePlan = {
 export function assemblyError(message: string, status = 409): never {
   throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", message, ([400,403,404,409,410,413,422,500,503].includes(status)?status:503) as 409);
 }
-export async function queueAssemblyAnalysis(client: AsyncDatabaseClient, pkg: AssemblyPackageRow) {
-  await client.execute(`INSERT INTO drawing_assembly_analysis(id,company_id,package_id,selection_version,initiator_principal_id,status)
-    VALUES(:id,:companyId,:packageId,:selectionVersion,:principalId,'queued') ON CONFLICT(company_id,package_id,selection_version) DO NOTHING`,
-  { id: crypto.randomUUID(), companyId: pkg.company_id, packageId: pkg.id, selectionVersion: Number(pkg.selection_version), principalId: pkg.initiator_principal_id });
+export async function queueAssemblyAnalysis(client: AsyncDatabaseClient, pkg: AssemblyPackageRow, verified: VerifiedPrincipalRequest) {
+  const initiator = principalJobInitiatorFromVerifiedRequest(verified);
+  const authority = JSON.stringify(initiator);
+  await client.execute(`INSERT INTO drawing_assembly_analysis(id,company_id,package_id,selection_version,initiator_principal_id,initiator_authority_json,status)
+    VALUES(:id,:companyId,:packageId,:selectionVersion,:principalId,:authority,'queued') ON CONFLICT(company_id,package_id,selection_version) DO NOTHING`,
+  { id: crypto.randomUUID(), companyId: pkg.company_id, packageId: pkg.id, selectionVersion: Number(pkg.selection_version), principalId: initiator.principalId, authority });
+  return assemblyJobContext(pkg,{initiator_principal_id:initiator.principalId,initiator_authority_json:authority});
+}
+// Preserve the uploader on the archive. Only pre-migration analyses may use its original login.
+export function assemblyJobContext(pkg: AssemblyPackageRow, job: Pick<AssemblyAnalysisRow, "initiator_principal_id" | "initiator_authority_json">) {
+  if (job.initiator_authority_json == null) {
+    if (job.initiator_principal_id !== pkg.initiator_principal_id) assemblyError("組立工作缺少原登入關聯", 403);
+    return pkg;
+  }
+  const actor = parsePrincipalJobInitiator(job.initiator_authority_json);
+  if (!actor || actor.companyId !== pkg.company_id || actor.principalId !== job.initiator_principal_id)
+    assemblyError("組立工作發起者資料無效", 403);
+  return { ...pkg, created_by: actor.pdmUserId, initiator_principal_id: actor.principalId,
+    initiator_authority_json: job.initiator_authority_json };
 }
 export async function requireAssemblyPackageJobAuthority(client: AsyncDatabaseClient, pkg: AssemblyPackageRow) {
   const initiator = parsePrincipalJobInitiator(pkg.initiator_authority_json);
@@ -110,7 +125,7 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
         SELECT 1 FROM windows_service_devices WHERE company_id=:companyId AND owner_principal_id=:principalId
           AND status='active' AND NOT is_company_parser AND instance_id IS NOT NULL
           AND last_seen_at>CURRENT_TIMESTAMP-INTERVAL '30 seconds') AS online`,
-      { companyId: pkg.company_id, principalId: pkg.initiator_principal_id }) : null;
+      { companyId: pkg.company_id, principalId: analysis?.initiator_principal_id ?? pkg.initiator_principal_id }) : null;
   return { packageId: pkg.id, fileName: pkg.file_name, byteSize: Number(pkg.byte_size), nextOffset: Number(pkg.next_offset),
     transferBusy: pkg.status === "uploading" && Boolean(pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now()),
     queueNotice: personalWorker && !personalWorker.online ? "解析機尚未連線到此環境，工作仍在排隊。請到 Windows 解析服務確認連線。" : null,
@@ -412,8 +427,9 @@ export class DrawingAssemblyPackageService {
         await tx.execute(`UPDATE drawing_assembly_packages SET superseded_at=CURRENT_TIMESTAMP WHERE company_id=:companyId AND work_id=:workId AND active_at IS NOT NULL AND superseded_at IS NULL`, { companyId: work.company_id, workId });
         const mainEntryKey = reference ? reference.pkg.main_entry_key : manifest.assemblyEntryKeys.length === 1 ? manifest.assemblyEntryKeys[0] : null;
         await tx.execute(`UPDATE drawing_assembly_packages SET status='accepted',storage_object_json=:object,manifest_json=:manifest,archive_sha256=:hash,main_entry_key=:main,configurations_json=:configs,next_offset=:size,active_at=CURRENT_TIMESTAMP,upload_lease_token=NULL,upload_lease_expires_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`, { id, object: JSON.stringify(status.object), manifest: JSON.stringify(manifest), hash: manifest.sha256, main: mainEntryKey, configs: reference ? reference.pkg.configurations_json : '[]', size: Number(pkg.byte_size) });
-        await queueAssemblyAnalysis(tx, (await readAssemblyPackage(tx, work.company_id, id))!);
-        if (previousPackage) await captureAssemblyBomSource(tx, (await readAssemblyPackage(tx, work.company_id, id))!, previousAnalysis, previousPackage.id);
+        const accepted = (await readAssemblyPackage(tx, work.company_id, id))!;
+        await queueAssemblyAnalysis(tx, accepted, verified);
+        if (previousPackage) await captureAssemblyBomSource(tx, accepted, previousAnalysis, previousPackage.id);
       });
       return this.get(token, request, workId, id);
     } catch (error) {
@@ -489,8 +505,13 @@ export class DrawingAssemblyPackageService {
       if (main!==null && (typeof main!=="string" || !manifest.assemblyEntryKeys.includes(main))) assemblyError("主組立不在此包內",422);
       const previousAnalysis=await readAssemblyAnalysis(tx,pkg);
       const currentResult=assemblyJson<AssemblyAnalysisResult|null>(previousAnalysis?.result_json,null);
-      const configurations=input.deliveryConfigurations===undefined ? assemblyJson<string[]>(pkg.configurations_json,[]) : input.deliveryConfigurations;
+      const saved = assemblyJson<string[]>(pkg.configurations_json,[]);
+      const configurations=input.deliveryConfigurations===undefined ? saved : input.deliveryConfigurations;
       const known=new Set([...(currentResult?.configurations.map(value=>value.name)??[]),...(currentResult?.configurationNames??[])]);
+      if (input.retryAnalysis === true && previousAnalysis?.status === "blocked" && !currentResult &&
+          main === pkg.main_entry_key && input.deliveryConfigurations === undefined) {
+        for (const name of saved) known.add(name);
+      }
       if (!Array.isArray(configurations) || configurations.length>64 || configurations.some(value=>typeof value!=="string" || !known.has(value)) || new Set(configurations).size!==configurations.length) assemblyError("請選擇已辨識的交付組態",422);
       const retry=input.retryAnalysis===true;
       const needsStructure=currentResult?.configurations.some(config=>!config.structure);
@@ -500,10 +521,11 @@ export class DrawingAssemblyPackageService {
       if (changed) {
         await tx.execute(`UPDATE drawing_assembly_packages SET main_entry_key=:main,configurations_json=:configs,selection_version=selection_version+1,primary_binding_id=NULL,primary_asset_id=NULL,primary_conflict=0,primary_conflict_binding_id=NULL,diagnostic=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=:id`,{id,main,configs:JSON.stringify(configurations)});
         const next=(await readAssemblyPackage(tx,work.company_id,id))!;
-        await queueAssemblyAnalysis(tx,next);
+        await requireAssemblyBytesCapabilities(tx,verified);
+        const context = await queueAssemblyAnalysis(tx,next,verified);
         await captureAssemblyBomSource(tx,next,previousAnalysis,pkg.id);
         // Preserve same-source manual values even when upgrading the reader.
-        await deriveAssemblySelectionFromCache(tx,next,previousAnalysis,retry);
+        await deriveAssemblySelectionFromCache(tx,context,previousAnalysis,retry);
       }
       return {selectionVersion:Number(pkg.selection_version)+(changed?1:0),mainEntryKey:main,acceptPrimaryReplacement:input.acceptPrimaryReplacement===true,observedBindingId:pkg.primary_conflict_binding_id};
     }).then(selection => ({ ...selection, editor: verified })));
@@ -577,8 +599,11 @@ export async function assemblyDownloadResponse(pkg: Pick<AssemblyPackageRow,"sta
 export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;companyId:string;packageId:string;selectionVersion:number;mainEntryKey:string;confirmPrimaryReplacement?:boolean;observedBindingId?:string|null;
   requireCurrentLease?:(tx:AsyncDatabaseClient)=>Promise<void>}) {
   const {client,companyId,packageId}=input;
-  const pkg=await readAssemblyPackage(client,companyId,packageId);
-  if(!pkg || Number(pkg.selection_version)!==input.selectionVersion || pkg.main_entry_key!==input.mainEntryKey) assemblyError("組立包來源已改變");
+  const archive=await readAssemblyPackage(client,companyId,packageId);
+  if(!archive || Number(archive.selection_version)!==input.selectionVersion || archive.main_entry_key!==input.mainEntryKey) assemblyError("組立包來源已改變");
+  const analysis = await readAssemblyAnalysis(client,archive);
+  if (!analysis) assemblyError("找不到目前的解析工作");
+  const pkg = assemblyJobContext(archive,analysis);
   await client.transaction(tx=>requireAssemblyPackageJobAuthority(tx,pkg),{isolationLevel:"repeatable_read"});
   const manifest=assemblyJson<AssemblyArchiveManifest>(pkg.manifest_json,null!);
   const entry=manifest?.entries.find(value=>value.entryKey===input.mainEntryKey);
@@ -610,7 +635,7 @@ export async function bindAssemblyPackageMain(input:{client:AsyncDatabaseClient;
     context:{idempotencyKey:`assembly-primary:${packageId}:${input.selectionVersion}:${entry.sha256}`,contractToken:await issueCanonicalWorkbenchContract(client,{companyId,actorId:pkg.created_by}),expectedRowVersion:Number(work.row_version)},
     packageBinding:{packageId,selectionVersion:input.selectionVersion,mainEntryKey:input.mainEntryKey,confirmPrimaryReplacement:input.confirmPrimaryReplacement===true,expectedPrimaryBindingId:pkg.primary_conflict_binding_id},
     packageInitiator:parsePrincipalJobInitiator(pkg.initiator_authority_json)??undefined,
-    validatePackageAuthority:async tx=>{const active=await readAssemblyPackage(tx,companyId,packageId);if(!active) assemblyError("組立包不存在",404);await requireAssemblyPackageJobAuthority(tx,active);await input.requireCurrentLease?.(tx);}
+    validatePackageAuthority:async tx=>{const active=await readAssemblyPackage(tx,companyId,packageId);if(!active || Number(active.selection_version)!==input.selectionVersion) assemblyError("組立包來源已改變");await requireAssemblyPackageJobAuthority(tx,assemblyJobContext(active,analysis));await input.requireCurrentLease?.(tx);}
   });
   return {bound:true,conflict:false};
 }

@@ -111,7 +111,17 @@ describe("claimed preview source boundary",()=> {
   await expect(readClaimedPreviewSourceAsync(client,input)).rejects.toMatchObject({status:503});
   expect(mocks.read).not.toHaveBeenCalled();
  });
- it.each(["claim", "source", "credential", "heartbeat", "complete"])("requires download as well as view before preview %s",async operation=>{
+ it("renews only the original holder's current preview lease without rechecking login",async()=>{
+   mocks.authority.mockRejectedValue(new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED",403));
+   expect(await heartbeatPreviewJobAsync(client,input)).toBe(true);
+   expect(await heartbeatPreviewJobAsync(client,{...input,ownerPrincipalId:"another"})).toBe(false);
+   expect(mocks.authority).not.toHaveBeenCalled();
+   expect(await hasClaimedPreviewSourceAccessAsync(client,input)).toBe(false);
+   source.content_hash="changed";
+   expect(await heartbeatPreviewJobAsync(client,input)).toBe(false);
+   expect(queryOne.mock.calls.filter(([sql])=>sql.includes("UPDATE preview_jobs"))).toHaveLength(1);
+ });
+ it.each(["claim", "source", "credential", "complete"])("requires download as well as view before preview %s",async operation=>{
   mocks.authority.mockImplementation(async (_snapshot, _initiator, resource) => {
    if(resource.action === "view_and_download") throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_RESOURCE_VIEW_DENIED",403);
   });
@@ -123,14 +133,12 @@ describe("claimed preview source boundary",()=> {
    await expect(readClaimedPreviewSourceAsync(client,input)).rejects.toThrow("PREVIEW_JOB_CLAIM_LOST");
   } else if(operation === "credential") {
    expect(await hasClaimedPreviewSourceAccessAsync(client,input)).toBe(false);
-  } else if(operation === "heartbeat") {
-   expect(await heartbeatPreviewJobAsync(client,input)).toBe(false);
   } else {
    expect(await completePreviewJobAsync(client,{...input,status:"failed",errorCode:"reader_failed",errorSummary:"Reader failed"}))
     .toEqual({accepted:false,derivativeIds:[]});
   }
   if(operation==="claim") expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}));
-  else expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}), {lock:operation==="heartbeat"});
+  else expect(mocks.authority).toHaveBeenCalledWith(snapshot,initiator,expect.objectContaining({action:"view_and_download"}), {lock:false});
   expect(mocks.read).not.toHaveBeenCalled();expect(mocks.putObject).not.toHaveBeenCalled();
   expect(queryOne.mock.calls.some(([sql])=>/^\s*(UPDATE|INSERT|DELETE)/u.test(sql))).toBe(false);
   expect(job.attempt_count).toBe(1);

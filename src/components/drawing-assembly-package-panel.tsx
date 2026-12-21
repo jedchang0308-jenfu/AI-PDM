@@ -22,9 +22,10 @@ export type PackageSummary = {
   }[]}|null;
 };
 type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null};
-const messages:Record<string,string>={uploading:"傳輸中",queued:"等待 Windows 解析",running:"正在檢查參照與建立 BOM",needs_input:"需要選擇",blocked:"參照待處理",complete:"參照檢查通過"};
+const messages:Record<string,string>={uploading:"傳輸中",queued:"等待 Windows 解析",running:"正在檢查參照與建立 BOM",needs_input:"需要選擇",blocked:"組立解析受阻",complete:"參照檢查通過"};
 const ongoing=new Set(["queued","running","uploading"]);
 const diagnostics:Record<string,string>={
+  "工作原登入或來源已失效，請重新登入後重新解析本版內容。":"前次解析未通過授權或來源檢查。請核對目前的組立包及操作權限。",
   assembly_main_selection_required:"有多個可能的主組立，請選擇包內檔案。",
   assembly_active_configuration_unknown:"無法判定儲存時的組態，請選擇要交付的 SOLIDWORKS 組態。",
   assembly_document_manager_license_missing:"解析裝置尚未取得 Document Manager 授權。",
@@ -61,6 +62,9 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
   const [actionError, setActionError] = useState("");
   const [loaded,setLoaded]=useState(false);
   const [busy,setBusy]=useState(false);
+  const mutating=useRef(false);
+  const [awaitingReadback,setAwaitingReadback]=useState(false);
+  const locked=busy || awaitingReadback;
   const [draftRevision,setDraftRevision]=useState(0);
   const onChangeRef=useRef(onChange);
   useEffect(()=>{onChangeRef.current=onChange;},[onChange]);
@@ -71,7 +75,8 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
       if (frozen && reason instanceof AssemblyHttpError && reason.status===404) response={data:null};
       else throw reason;
     }
-    if (signal.aborted) return null;
+    if (signal.aborted || mutating.current) return null;
+    setAwaitingReadback(false);
     setCollection(response);setLoaded(true);setLoadError("");
     const pkg=response.data;
     if (!frozen) onChangeRef.current?.(!!pkg && (pkg.status!=="complete" || !pkg.primaryBindingId || !!pkg.primaryConflict),pkg?.primaryBindingId??null);
@@ -118,11 +123,21 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     else issueGroups.set(key,[issue]);
   }
   async function run(fn:()=>Promise<unknown>) {
-    if (busy) return;
+    if (locked || mutating.current) return;
+    mutating.current=true;
     setBusy(true);setActionError("");
     try {await fn();}
-    catch (reason) {setActionError(reason instanceof Error?reason.message:"組立包操作失敗");}
-    finally {setBusy(false);}
+    catch (reason) {
+      if (reason instanceof AssemblyHttpError && reason.status===409 && reason.message.includes("組立包選擇已更新"))
+        setActionError("組立包選擇已變更。請核對最新狀態，系統未自動重送。");
+      else setActionError(reason instanceof Error?reason.message:"組立包操作失敗");
+    }
+    finally {
+      mutating.current=false;
+      setAwaitingReadback(true);
+      setBusy(false);
+      setDraftRevision(value=>value+1);
+    }
   }
   function select(change:Record<string,unknown>) {
     if (!pkg) return;
@@ -135,6 +150,9 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     <Download size={14} aria-hidden="true"/>下載組立包
   </a>;
   const canEditRelation = editable && !frozen && pkg?.active === true;
+  const reparseAction = canEditRelation && pkg && !ongoing.has(pkg.status)
+    ? <button type="button" className="secondary-button" disabled={locked}
+        onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立包中</LoadingIndicator> : "重新解析組立包"}</button> : null;
   const error = loadError || actionError;
   const relation = <div className="dev129-assembly-relation">
     {error ? <p role="alert">{error}</p> : !loaded ? <LoadingIndicator>正在讀取組立</LoadingIndicator> :
@@ -146,23 +164,23 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
       {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
       {diagnostic && <p>{diagnostics[diagnostic]??diagnostic}</p>}
-      {pkg.status==="blocked" && editable && <button type="button" className="secondary-button" disabled={busy}
-        onClick={()=>select({retryAnalysis:true})}>重新解析</button>}
-      {pkg.status==="uploading" && !uploadControl && editable && !busy && <button type="button" className="ghost-button"
+      {pkg.status==="blocked" && reparseAction}
+      {pkg.status==="uploading" && !uploadControl && editable && !locked && <button type="button" className="ghost-button"
         onClick={()=>void run(()=>assemblyRequest(url(pkg)+"/upload",{method:"DELETE",headers:editHeaders?.()}))}>取消未完成的上傳</button>}
       {pkg.status==="needs_input" && !pkg.mainEntryKey && editable && <label>主組立
-        <select defaultValue="" disabled={busy} onChange={e=>select({mainEntryKey:e.target.value})}><option value="" disabled>選擇主組立</option>
+        <select defaultValue="" disabled={locked} onChange={e=>select({mainEntryKey:e.target.value})}><option value="" disabled>選擇主組立</option>
           {pkg.mainCandidates?.filter(item=>!pkg.result?.mainCandidates?.length || pkg.result.mainCandidates.includes(item.entryKey)).map(item=><option key={item.entryKey} value={item.entryKey}>{item.relativePath}</option>)}</select></label>}
-      {pkg.primaryConflict && editable && <p role="status">現有 3D 主檔與 {mainPath} 內容不同。 <button type="button" disabled={busy}
+      {pkg.primaryConflict && editable && <p role="status">現有 3D 主檔與 {mainPath} 內容不同。 <button type="button" disabled={locked}
         onClick={()=>select({acceptPrimaryReplacement:true,conflictingPrimaryBindingId:pkg.conflictingPrimaryBindingId})}>改用包內主檔</button></p>}
       {configs.length>0 && <AssemblyBomDraft editHeaders={editHeaders} key={pkg.packageId+":"+pkg.selectionVersion}
+        reparseAction={pkg.status==="blocked" ? null : reparseAction}
         url={url(pkg)+"/bom"} configurations={configs} editable={canEditRelation}
         mainEntryKey={pkg.mainEntryKey} mainLabel={mainPath} graph initialView="files"
         independentPackageId={frozen ? undefined : pkg.packageId}
         view={view} onViewChange={onViewChange} showViewSwitch={showViewSwitch}
         onSaved={()=>setDraftRevision(value=>value+1)}/>}
       {choices.length>0 && editable ? <section className="dev129-delivery-configurations" aria-label="要交付的 SOLIDWORKS 組態"><p><strong>要交付的 SOLIDWORKS 組態</strong></p>
-        {choices.map(name=><label key={name}><input type="checkbox" disabled={busy || (pkg.deliveryConfigurations.length===1 && pkg.deliveryConfigurations[0]===name)}
+        {choices.map(name=><label key={name}><input type="checkbox" disabled={locked || (pkg.deliveryConfigurations.length===1 && pkg.deliveryConfigurations[0]===name)}
           checked={pkg.deliveryConfigurations.includes(name)} onChange={e=>select({deliveryConfigurations:e.target.checked?[...pkg.deliveryConfigurations,name]:pkg.deliveryConfigurations.filter(n=>n!==name)})}/>{name}</label>)}</section>:null}
       {!configs.length && issueGroups.size>0 && <ul>{Array.from(issueGroups,([key,group])=>{
         const issue=group.find(item=>item.code==="assembly_component_reference_ambiguous" || item.code==="assembly_reference_missing")??group[0];
@@ -181,7 +199,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
     {editable && uploadControl?.({
       unfinished:collection.data?.status==="uploading"?collection.data:undefined,
       activePackageId:collection.data?.active?collection.data.packageId:collection.previousActive?.packageId??null,
-      downloadHref:downloadable?url(downloadable)+"/download":null,archiveName:downloadable?.fileName,ready:loaded,setBusy})}
+      downloadHref:downloadable?url(downloadable)+"/download":null,archiveName:downloadable?.fileName,ready:loaded && !awaitingReadback,setBusy})}
     {error && (!relationTarget || relationTarget.hidden) && <p role="alert">{error}</p>}
     {downloadTarget ? createPortal(renderFileDownload ? renderFileDownload(archive) : download, downloadTarget) : download}
     {relationTarget && createPortal(relation, relationTarget)}

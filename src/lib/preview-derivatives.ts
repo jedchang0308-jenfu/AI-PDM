@@ -596,7 +596,7 @@ export async function claimPreviewJobAsync(
         if (!initiator) {
           await transactionClient.execute(`UPDATE preview_jobs SET status='failed',
             error_code='PRINCIPAL_JOB_LOGIN_RETRY_REQUIRED',
-            error_summary='此工作缺少原登入關聯，請重新登入後重送預覽。',completed_at=CURRENT_TIMESTAMP
+            error_summary='此工作缺少原登入關聯，請重新產生預覽。',completed_at=CURRENT_TIMESTAMP
             WHERE id=:id AND status='queued'`, {id:selected.id});
           skipCandidate("initiator_login_retry_required");
           continue;
@@ -619,7 +619,9 @@ export async function claimPreviewJobAsync(
           if (!(error instanceof PrincipalJobAuthorityError) || error.status !== 403 ||
             (!input.companyParser && error.code !== "PRINCIPAL_JOB_INITIATOR_REVOKED")) throw error;
           await transactionClient.execute(`UPDATE preview_jobs SET status='failed', error_code=:errorCode,
-            error_summary='此工作已無原檔讀取權限。', completed_at=CURRENT_TIMESTAMP WHERE id=:id`,
+            error_summary=CASE WHEN :errorCode='PRINCIPAL_JOB_INITIATOR_REVOKED'
+              THEN '前次工作的登入已失效，請重新產生預覽。' ELSE '此工作已無原檔讀取權限。' END,
+            completed_at=CURRENT_TIMESTAMP WHERE id=:id`,
           { id: selected.id, errorCode: error.code });
           skipCandidate("initiator_authority_denied");
           continue;
@@ -777,7 +779,8 @@ export async function heartbeatPreviewJobAsync(client: AsyncDatabaseClient, inpu
   return client.transaction(async transaction => {
     const owned = await readPreviewLease(transaction, input, true);
     if (!owned) return false;
-    if (transaction.kind === "postgres" && !await readClaimedPreviewSourceInSnapshot(transaction, input)) return false;
+    // Renewal grants no access to bytes or results. Match the owner locally.
+    if (transaction.kind === "postgres" && !previewLeaseInitiator(owned.job, input)) return false;
     const updated = await transaction.queryOne<{ id: string }>(`UPDATE preview_jobs AS job SET updated_at=:now
       WHERE ${previewLeasePredicate()} AND job.updated_at=:previousUpdatedAt
         ${previewWriteFreshnessPredicate(transaction, true)} RETURNING id`,
@@ -903,7 +906,7 @@ export async function completePreviewJobAsync(client: AsyncDatabaseClient, input
       const owned = await readPreviewLease(transactionClient, input, true);
       if (!owned || sourceSnapshot(owned.source) !== sourceSnapshot(observed.source)) return null;
       if (transactionClient.kind === "postgres") {
-        const current = await readClaimedPreviewSourceInSnapshot(transactionClient, input);
+        const current = await readClaimedPreviewSourceInSnapshot(transactionClient, input, true, owned);
         const original = previewJobInitiatorFromMetadata(observed.job.metadata_json);
         if (!current || !original || JSON.stringify(current.initiator) !== JSON.stringify(original)) return null;
       }
@@ -1179,7 +1182,7 @@ async function finishPreviewJob(client: AsyncDatabaseClient, input: Exclude<Prev
   return client.transaction(async transaction => {
     const owned = await readPreviewLease(transaction, input, true);
     if (!owned) return false;
-    if (transaction.kind === "postgres" && !await readClaimedPreviewSourceInSnapshot(transaction, input)) return false;
+    if (transaction.kind === "postgres" && !await readClaimedPreviewSourceInSnapshot(transaction, input, true, owned)) return false;
     const cancelled = input.status === "cancelled";
     const completionTime = (await previewClock(transaction)).iso;
     const updated = await transaction.queryOne<{ id: string }>(`UPDATE preview_jobs AS job
@@ -1441,14 +1444,23 @@ function previewSourceCapabilityRole(source: PreviewSourceRow) {
   return source.capability_role ?? source.document_category;
 }
 
-async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient, input: PreviewLeaseInput, lock = true): Promise<ClaimedPreviewSourceSnapshot | null> {
-  if (snapshot.kind !== "postgres") return null;
-  const owned = await readPreviewLease(snapshot, input);
-  if (!owned) return null;
-  const { job } = owned;
+type OwnedPreviewLease = NonNullable<Awaited<ReturnType<typeof readPreviewLease>>>;
+
+function previewLeaseInitiator(job: OwnedPreviewLease["job"], input: PreviewLeaseInput) {
   const initiator = previewJobInitiatorFromMetadata(job.metadata_json);
   if (!initiator || initiator.companyId !== job.company_id ||
       (!input.companyParser && (!input.ownerPrincipalId || initiator.principalId !== input.ownerPrincipalId))) return null;
+  return initiator;
+}
+
+async function readClaimedPreviewSourceInSnapshot(snapshot: AsyncDatabaseClient, input: PreviewLeaseInput,
+  lock = true, lockedLease?: OwnedPreviewLease): Promise<ClaimedPreviewSourceSnapshot | null> {
+  if (snapshot.kind !== "postgres") return null;
+  const owned = lockedLease ?? await readPreviewLease(snapshot, input);
+  if (!owned) return null;
+  const { job } = owned;
+  const initiator = previewLeaseInitiator(job, input);
+  if (!initiator) return null;
   const source = await snapshot.queryOne<PreviewSourceRow>(
     `SELECT fa.*,job.company_id AS company_id,
         COALESCE(

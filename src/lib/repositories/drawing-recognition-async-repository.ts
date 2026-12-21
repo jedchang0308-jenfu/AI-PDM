@@ -1148,9 +1148,14 @@ export class DrawingRecognitionAsyncRepository {
       if (!session || (client.kind === "postgres" && !await recognitionLeaseOwnerMatches(client, session, input, true))) {
         throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409);
       }
-      if (client.kind === "postgres") await requireRecognitionJobAuthority(client, session,
-        { requireCurrentPolicy: !input.workerId.startsWith("browser-baseline-") });
-      if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
+      // Renew only the same live lease. Source delivery and completion still
+      // require the original login's permissions independently.
+      if (client.kind === "postgres") {
+        await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
+        if (!session.heartbeat_at || !(new Date(session.heartbeat_at).getTime() >= Date.now() - 60_000)) {
+          throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409);
+        }
+      }
       const updated = await client.queryOne<{ id: string }>(
         `UPDATE drawing_recognition_sessions SET heartbeat_at=:timestamp,updated_at=:timestamp
          WHERE id=:sessionId AND company_id=:companyId AND status='extracting' AND locked_by=:workerId

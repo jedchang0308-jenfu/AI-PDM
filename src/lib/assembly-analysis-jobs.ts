@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { VerifiedWindowsServiceDevice } from "./windows-service-device-auth";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "./db-async-provider";
 import {
-  assemblyJson, assemblyDownloadResponse, bindAssemblyPackageMain,
+  assemblyJobContext, assemblyJson, assemblyDownloadResponse, bindAssemblyPackageMain,
   readAssemblyPackage, requireAssemblyPackageJobAuthority, type AssemblyPackageRow
 } from "./drawing-assembly-package";
 import type { AssemblyArchiveManifest } from "./assembly-archive";
@@ -16,7 +16,7 @@ import { personalCompanyParserClaimFilter, readCompanyParserLeaseGeneration } fr
 
 type Actor = Pick<VerifiedWindowsServiceDevice, "id" | "companyId" | "ownerPrincipalId" | "companyParser">;
 type Job = {
-  id: string; package_id: string; selection_version: number; status: string; lease_version: number; initiator_principal_id: string;
+  id: string; package_id: string; selection_version: number; status: string; lease_version: number; initiator_principal_id: string; initiator_authority_json: string | null;
   lease_token: string | null; lease_owner_id: string | null; live: boolean; result_digest: string | null;
 };
 export type AssemblyLease = { token: string; version: number; packageId: string; selectionVersion: number; archiveSha256: string };
@@ -44,10 +44,10 @@ async function ownedJob(tx: AsyncDatabaseClient, actor: Actor, id: string, lock 
       ? "company_dispatch_lease_generation=:generation" : "initiator_principal_id=:principal"}${lock ? " FOR UPDATE" : ""}`,
     {id, companyId: actor.companyId, principal: actor.ownerPrincipalId ?? null, generation});
 }
-async function checked(tx: AsyncDatabaseClient, actor: Actor, id: string, lease: AssemblyLease, lock = false) {
+async function checkedLease(tx: AsyncDatabaseClient, actor: Actor, id: string, lease: AssemblyLease, lock = false) {
   if (lock) {
     const identity = await readAssemblyPackage(tx, actor.companyId, lease.packageId);
-    if (!identity || (!actor.companyParser && identity.initiator_principal_id !== actor.ownerPrincipalId)) reject("ASSEMBLY_LEASE_INVALID",403);
+    if (!identity) reject("ASSEMBLY_LEASE_INVALID",403);
     await new DrawingRevisionWorkAsyncRepository(tx).readWork(tx,actor.companyId,identity.work_id,true);
   }
   const pkg = await readAssemblyPackage(tx, actor.companyId, lease.packageId, {lock});
@@ -55,9 +55,14 @@ async function checked(tx: AsyncDatabaseClient, actor: Actor, id: string, lease:
   if (!pkg || !job || job.status !== "running" || !job.live || job.lease_owner_id !== actor.id ||
       job.lease_token !== lease.token || job.lease_version !== lease.version || job.package_id !== pkg.id ||
       job.selection_version !== lease.selectionVersion || pkg.selection_version !== job.selection_version ||
-      pkg.archive_sha256 !== lease.archiveSha256 || pkg.initiator_principal_id !== job.initiator_principal_id) reject("ASSEMBLY_LEASE_INVALID", 403);
-  await requireAssemblyPackageJobAuthority(tx, pkg);
-  return pkg;
+      pkg.archive_sha256 !== lease.archiveSha256 || !pkg.active_at || pkg.superseded_at || pkg.status !== 'accepted') reject("ASSEMBLY_LEASE_INVALID", 403);
+  return {pkg,job};
+}
+async function checked(tx: AsyncDatabaseClient, actor: Actor, id: string, lease: AssemblyLease, lock = false) {
+  const {pkg,job} = await checkedLease(tx,actor,id,lease,lock);
+  const context = assemblyJobContext(pkg,job);
+  await requireAssemblyPackageJobAuthority(tx, context);
+  return context;
 }
 export function verifyAssemblyLease(actor: Actor, id: string, lease: AssemblyLease) {
   return getAsyncDatabaseClient().transaction(tx => checked(tx, actor, id, lease), {isolationLevel:"repeatable_read"});
@@ -79,15 +84,20 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
       await new DrawingRevisionWorkAsyncRepository(tx).readWork(tx,actor.companyId,candidate.work_id,true);
       const pkg = await readAssemblyPackage(tx, actor.companyId, candidate.package_id,{lock:true});
       if (!pkg || !pkg.active_at || pkg.superseded_at) continue;
-      const available = await tx.queryOne<{attempts:number;initiator_principal_id:string}>(`SELECT attempts,initiator_principal_id FROM drawing_assembly_analysis
+      const available = await tx.queryOne<{attempts:number;initiator_principal_id:string;initiator_authority_json:string|null}>(`SELECT attempts,initiator_principal_id,initiator_authority_json FROM drawing_assembly_analysis
         WHERE id=:id AND selection_version=:version AND (status='queued' OR (status='running' AND lease_expires_at<=CURRENT_TIMESTAMP))
         FOR UPDATE SKIP LOCKED`,{id:candidate.id,version:pkg.selection_version});
-      if (!available || available.initiator_principal_id !== pkg.initiator_principal_id) continue;
-      try { await requireAssemblyPackageJobAuthority(tx, pkg); }
+      if (!available || (!actor.companyParser && available.initiator_principal_id !== actor.ownerPrincipalId)) continue;
+      try { await requireAssemblyPackageJobAuthority(tx, assemblyJobContext(pkg,available)); }
       catch (error) {
         if (![403,404,409].includes(Number((error as {status?:number}).status))) throw error;
         await tx.execute("UPDATE drawing_assembly_analysis SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=:id", {id:candidate.id});
-        await tx.execute("UPDATE drawing_assembly_packages SET diagnostic='工作原登入或來源已失效，請重新登入後重新解析本版內容。' WHERE id=:id", {id:pkg.id});
+        const { code, status } = error as {code?:string;status:number};
+        const diagnostic = code === "PRINCIPAL_JOB_INITIATOR_REVOKED"
+          ? "先前解析工作的登入已失效。可使用目前的登入重新解析。"
+          : status === 403 ? "解析工作缺少有效的發起者或檔案權限，請確認圖面編輯與原檔下載權限。"
+          : "解析來源或圖面基準已變更，請重新讀取圖面。";
+        await tx.execute("UPDATE drawing_assembly_packages SET diagnostic=:diagnostic WHERE id=:id", {id:pkg.id,diagnostic});
         continue;
       }
       if (available.attempts >= 4) {
@@ -116,7 +126,7 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
 }
 export async function pulseAssembly(actor: Actor, id: string, lease: AssemblyLease) {
   return getAsyncDatabaseClient().transaction(async tx => {
-    await checked(tx,actor,id,lease,true);
+    await checkedLease(tx,actor,id,lease,true);
     await tx.execute("UPDATE drawing_assembly_analysis SET lease_expires_at=CURRENT_TIMESTAMP+interval '90 seconds' WHERE id=:id",{id});
     return {ok:true};
   });

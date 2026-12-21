@@ -35,7 +35,7 @@ const verified={session:{sessionId:"assembly-pg-original-login",contractVersion:
 vi.mock("@/lib/db-async-provider",async original=>({...await original<typeof import("./db-async-provider")>(),getAsyncDatabaseClient:()=>state.client}));
 vi.mock("@/lib/jenfu-principal-http",async original=>({...await original<typeof import("./jenfu-principal-http")>(),principalRequestInput:async(token:string)=>({fixtureToken:token}),principalSessionTokenFromRequest:(request:Request)=>request.headers.get("x-fixture-principal")}));
 vi.mock("@/lib/jenfu-principal-request-guard",async original=>({...await original<typeof import("./jenfu-principal-request-guard")>(),withVerifiedJenfuPrincipalRequest:async(input:{database?:AsyncDatabaseClient;fixtureToken?:string},execute:(tx:AsyncDatabaseClient,actor:VerifiedPrincipalRequest)=>unknown,options:unknown)=>{
-  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
+  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal',sessionId:'reviewer-login'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
   return (input.database??state.client).transaction(tx=>execute(tx,actor),options as never);
 }}));
 vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluatePrincipalWorkspacePermissionsInSnapshot:async(_tx:unknown,actor:VerifiedPrincipalRequest,permissions:{permissionCode:string}[])=>permissions.map(p=>{
@@ -178,6 +178,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute(await fs.readFile("db/postgres/118_dev134_workbench_edit_leases.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/109_dev129_assembly_packages.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/112_dev129_bom_source_comparison.sql","utf8"));
+    await state.client.execute(await fs.readFile("db/postgres/120_dev129_assembly_job_login.sql","utf8"));
     await state.client.execute(`CREATE ROLE jenfu_platform_runtime; CREATE ROLE jenfu_orgmaster_runtime;
       CREATE ROLE jenfu_r1_verifier; SET ROLE jenfu_ai_pdm_migrator;
       CREATE TABLE principal_accounts(principal_id text PRIMARY KEY);
@@ -279,7 +280,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect((await service().get("fixture",request(),workId)).data).toMatchObject({stalled:false,canFinalize:true,nextOffset:payload.length});
       await releaseFixtureEdit(workId,verified,nextProof);
       await state.client.execute("INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING");
-      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal"},
+      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},
         profile:{...verified.profile,pdmUserId:"reviewer"}};
       await acquireFixtureEdit(workId,otherEditor,crypto.randomUUID());
       await expect(service().cancel("fixture",request("DELETE",url+"/upload",undefined,workbenchEditHeaders(nextProof)),workId,id))
@@ -440,6 +441,41 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       archiveSha256:receipt.downloadSha256,byteSize:receipt.uploadedBytes,nextOffset:receipt.uploadedBytes});
     console.log(JSON.stringify({browserReceipt:receipt}));
   },90000);
+  it("reissues a blocked A0053 selection under the new editor without changing the original job",async()=>{
+    const current=await service().get("fixture",request(),"work");
+    const bytes=zip("reparse-main");
+    const start=await service().start("fixture",request(),"work",{fileName:"A0053-M01.zip",byteSize:bytes.length,activePackageId:current.data?.packageId??null},"reparse-start");
+    const id=start.data!.packageId;
+    await service().content("fixture",request(),"work",id,`bytes 0-${bytes.length-1}/${bytes.length}`,bytes);
+    await service().finalize("fixture",request(),"work",id);
+    await state.client.execute("UPDATE drawing_assembly_packages SET configurations_json=:configs WHERE id=:id",{id,configs:JSON.stringify(["預設"])});
+    await state.client.execute("UPDATE drawing_assembly_analysis SET status='blocked' WHERE package_id=:id",{id});
+    await expect(state.client.execute("UPDATE drawing_assembly_analysis SET initiator_authority_json=NULL WHERE package_id=:id",{id})).rejects.toThrow();
+    const proof=await acquireFixtureEdit("work");
+    await releaseFixtureEdit("work",verified,proof);
+    const next={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+    await acquireFixtureEdit("work",next);
+    const input={selectionVersion:1,retryAnalysis:true};
+    const retry=(key:string,extra={})=>service().select("reviewer",request(),"work",id,{...input,...extra},key);
+    await expect(retry("unknown",{deliveryConfigurations:["forged"]})).rejects.toMatchObject({status:422});
+    state.bytes=false;
+    await expect(retry("denied")).rejects.toMatchObject({status:403});
+    state.bytes=true;
+    await retry("retry-ok");
+    await expect(retry("stale")).rejects.toMatchObject({status:409});
+    const jobs=await state.client.query<{initiator_principal_id:string;initiator_authority_json:string}>("SELECT * FROM drawing_assembly_analysis WHERE package_id=:id ORDER BY selection_version",{id});
+    expect(jobs.map(j=>j.initiator_principal_id)).toEqual(["principal","reviewer-principal"]);
+    expect(JSON.parse(jobs[1].initiator_authority_json)).toEqual(principalJobInitiatorFromVerifiedRequest(next));
+    expect((await readAssemblyPackage(state.client,"company",id))?.initiator_principal_id).toBe("principal");
+    const owner={id:"test-device:instance",companyId:"company",ownerPrincipalId:"reviewer-principal"};
+    const job=await claimAssemblyAnalysis(owner,"solidworks-document-manager.assembly.v2");
+    expect(job?.packageId).toBe(id);
+    const lease={...job!.leaseBasis,archiveSha256:job!.archiveSha256!};
+    state.revoked=true;
+    await pulseAssembly(owner,job!.jobId,lease);
+    await expect(verifyAssemblyLease(owner,job!.jobId,lease)).rejects.toThrow("REVOKED");
+    state.revoked=false;
+  });
   it("limits a claimed ZIP to the current device lease and preserves completion readback",async()=>{
     const current=await service().get("fixture",request(),"work");
     const bytes=zip("worker-fixture");
@@ -482,7 +518,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
     const trace = process.env.DEV121_MEASURE_ASSEMBLY === "1" ? vi.spyOn(pg.Client.prototype, "query") : null;
     try {
-      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
       const sessionProof=await acquireFixtureEdit("work");
       for (const token of ["fixture", "reviewer"]) {
         if (token==="reviewer") {
