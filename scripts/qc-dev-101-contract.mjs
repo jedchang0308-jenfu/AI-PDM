@@ -46,8 +46,10 @@ check("DEV101-CONTRACT-007", "target and comparison endpoints are present and re
   principalReviewTarget.includes("evaluatePrincipalWorkspacePermissionsInSnapshot") &&
   principalReviewTarget.includes('permissionCode: "approval.request.decide"') &&
   principalReviewTarget.includes("if (!decision?.allowed)") &&
-  principalReviewTarget.includes("canAccessWorkReviewAssignment(item, verified.profile.pdmUserId)") &&
-  workReview.includes("request.reviewerUserId === null ? Boolean(request.submission) : request.reviewerUserId === actorId") &&
+  principalReviewTarget.includes("!canAccessWorkReviewAssignment(item, verified.profile.pdmUserId, verified)") &&
+  workReview.includes("if (request.reviewerUserId === null) return Boolean(request.submission);") &&
+  workReview.includes("if (request.reviewerUserId === actorId) return true;") &&
+  workReview.includes("return Boolean(verified && verified.profile.companyId === request.companyId && platformReviewer(verified)?.profileId === actorId);") &&
   principalReviewTarget.includes("verified.profile.companyId") &&
   principalReviewTarget.includes("parseReviewPackageSnapshot") &&
   principalReviewTarget.includes("verifyReviewPackageIntegrity") &&
