@@ -99,3 +99,36 @@ test('unknown traffic outcome is never resubmitted and recovery first reads serv
   assert.equal((await f.run(true)).retired, 'ai-pdm-prod-000000000000')
   assert.deepEqual(f.mutations, ['template', 'traffic'])
 })
+
+test('only a sealed notice operation can use the candidate job and a cancelled notice cannot be published again', async () => {
+  const { noticePaths } = await import('./lib/dev012-production-migration-runner.mjs')
+  const { publishServiceNotice } = await import('./lib/dev012-owner-stage-executor.mjs')
+  const profile = { artifact: {releaseBucket:'jenfu-platform-prod-aipdm-release'}, migrations:{ entries:{60:{path:'db/postgres/121_dev025_service_notice.sql'}} } }
+  const intent = {releaseId:'RELEASE-01',sourceRevision:'a'.repeat(40)}
+  const deployment = { value:{releaseIntentSha256:'b'.repeat(64)} }
+  const rows = new Map(), calls = []
+  let operation
+  const transport = {
+    async readBytes(uri) {
+      if (!rows.has(uri)) throw Object.assign(new Error(),{code:'MISSING'})
+      return {bytes:Buffer.from(JSON.stringify(rows.get(uri))),ref:{uri}}
+    },
+    async putJson(uri,value) {
+      assert.equal(uri,noticePaths(value).input)
+      assert.throws(()=>noticePaths({...value,sql:'invalid'}))
+      operation=value
+      return {ref:{uri,sha256:'c'.repeat(64)}}
+    },
+    async runMigrationJob({outputUri}) {
+      assert.equal(outputUri,noticePaths(operation).output)
+      calls.push(operation.phase)
+      rows.set(outputUri,{...operation,state:{startsAt:new Date(Date.now()+90000).toISOString(),revision:operation.revision+1,cancelled:operation.phase==='cancel'}})
+    }
+  }
+  const options={transport,profile,intent,deployment,wait:async ms=>assert.ok(ms>=60000)}
+  await publishServiceNotice(options)
+  await publishServiceNotice({...options,cancel:true})
+  await publishServiceNotice({...options,cancel:true})
+  await assert.rejects(publishServiceNotice(options),/SERVICE_NOTICE_CANCELLED/)
+  assert.deepEqual(calls,['schedule','cancel'])
+})

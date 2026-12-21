@@ -1,6 +1,7 @@
 import { migrationNumber } from './dev134-migration-version.mjs'
 import { assertProgramOnlyPolicy, deriveProgramOnlyBundles, programOnlyNativeUri, programOnlyHash, sealProgramOnlyEvidence, readProgramOnlyAssociation, readProgramOnlyReleasedBaseline, PROGRAM_ONLY_DISPOSITION } from './dev117-ai-pdm-program-only-baseline.mjs'
-import { assertMigrationBundle } from './dev012-production-migration-runner.mjs'
+import { setTimeout as waitForNotice } from "node:timers/promises"
+import { assertMigrationBundle, NOTICE_OPERATION, noticePaths } from './dev012-production-migration-runner.mjs'
 import { UNLINKED_PROFILE_CLEANUP_PREFIX, assertUnlinkedProfileCleanupRef, assertUnlinkedProfileCleanupEntry, assertUnlinkedProfileCleanupBundleBinding, readUnlinkedProfileCleanupOperation, assertUnlinkedProfileCleanupReceipt } from './dev121-unlinked-profile-cleanup.mjs'
 import { readPrincipalOnlyRepairBaseline } from './dev121-principal-forward-repair.mjs'
 import { readPreActivationAbortContinuation } from './dev121-preactivation-abort-continuation.mjs'
@@ -381,6 +382,43 @@ async function readNamedJson(transport, uri, profile, expectedSha256 = null, pre
 
 async function optionalNamedJson(transport, uri, profile, prefixes = ['receipts']) {
   try { return await readNamedJson(transport, uri, profile, null, prefixes) } catch (error) { if (error?.code === 'MISSING') return null; throw error }
+}
+
+// Only the fixed owner candidate and its recovery use the announcement job.
+export async function publishServiceNotice({transport, profile, intent, deployment, cancel = false, wait = waitForNotice}) {
+  if (profile.migrations?.entries?.[60]?.path !== 'db/postgres/121_dev025_service_notice.sql' ||
+      deployment.value.programOnlyBaseline) return
+  const base = {schemaVersion:NOTICE_OPERATION, releaseId:intent.releaseId, owner:deployment.value.releaseIntentSha256,
+    sourceRevision:intent.sourceRevision}
+  async function phase(name, revision, readOnly = false) {
+    const operation = {...base,phase:name,revision}
+    const paths = noticePaths(operation)
+    let result = await optionalNamedJson(transport,paths.output,profile)
+    if (!result && readOnly) return null
+    if (!result) {
+      const input = await transport.putJson(paths.input, operation, {bucket:paths.bucket,prefix:'source',ifGenerationMatch:'0'})
+      const migrationBundleRef = {uri:input.ref.uri,sha256:input.ref.sha256}
+      await transport.runMigrationJob({profile,deployment:{...deployment.value,migrationBundleRef},
+        outputUri:paths.output,deadlineAt:intent.deadlineAt})
+      result = await readNamedJson(transport,paths.output,profile)
+    }
+    const {state,...actual} = result.value
+    if (canonicalize(operation) !== canonicalize(actual) || state?.revision !== revision+1 ||
+        state.cancelled !== (name === 'cancel') || !Number.isFinite(Date.parse(state.startsAt))) fail('SERVICE_NOTICE_RECEIPT_INVALID')
+    return state
+  }
+  let state = await phase('schedule',0,cancel)
+  if (!state) return
+  const remaining = () => Date.parse(state.startsAt)-Date.now()
+  if (cancel) {
+    state = await phase('extend',1,true) ?? state
+    if (remaining()>0) await phase('cancel',state.revision)
+    return
+  }
+  if (await phase('cancel',1,true) || await phase('cancel',2,true)) fail('SERVICE_NOTICE_CANCELLED')
+  if (remaining()<60000) state = await phase('extend',1)
+  if (remaining()<60000 || remaining()>120000) fail('SERVICE_NOTICE_WINDOW_INVALID')
+  await wait(remaining())
 }
 
 async function readStage(transport, paths, profile, intent, stage) {
@@ -1199,6 +1237,7 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
     const runtimeConfig = assertPreparedReleaseEvidence(prepare, profile, intent, releaseMode).runtimeConfig
     assertRuntimeConfig(profile, runtimeConfig)
     if (Object.hasOwn(intent, 'appliedMigrationContinuation')) assertAppliedContinuationRuntimeBinding(runtimeConfig, intent)
+    if (exclusive) await publishServiceNotice({transport,profile,intent,deployment})
     const drain = exclusive ? await drainServingRevision({ transport, profile, intent, fingerprint, image: deployment.value.artifactDigest }) : null
     const candidate = await transport.createCandidate({ profile, artifactDigest: deployment.value.artifactDigest, runtimeConfig, fingerprint, deadlineAt: intent.deadlineAt, principalOnly: requiresPrincipalOnlyRuntimeAuthority(intent), drain })
     if (drain) candidate.drain = drain
@@ -1377,6 +1416,10 @@ export async function executeOwnerStage({ stage, capsuleRef, capsuleSha256, prof
       await transport.setTraffic({ profile, revision: rollbackRevision, deadlineAt: intent.deadlineAt,
         expectedActive: drained.maintenance, expectedEtag: drained.etag })
       if (candidate) disposition = 'ROLLED_BACK'
+    } else if (!candidate) {
+      // Recovery has priority. Notices self-expire even if the Job is unreachable.
+      try { await publishServiceNotice({transport,profile,intent,deployment,cancel:true}) }
+      catch { process.stderr.write('SERVICE_NOTICE_CANCELLATION_UNCONFIRMED\n') }
     }
   }
   if (candidate) {

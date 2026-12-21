@@ -52,6 +52,17 @@ describe("combined session projection", () => {
     expect(container.querySelector("button")).toBe(original);
     expect(original?.closest("[hidden]")).toBeNull();
   });
+  it("removes protected content when native verification confirms the invalid session", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true))
+      .mockResolvedValueOnce(json({code:"auth_session_invalid"},401))
+      .mockResolvedValueOnce(json({code:"auth_session_invalid"},401));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => { await pdmPermissionFetch("/assembly"); });
+    expect(fetcher.mock.calls.map(([url])=>url)).toEqual(["/api/auth/me","/assembly","/api/auth/me"]);
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain("登入已失效");
+  });
   it("shares the account response, refreshes on denial and clears protected children on logout", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(json(projection(false)))
       .mockResolvedValueOnce(shell(false));

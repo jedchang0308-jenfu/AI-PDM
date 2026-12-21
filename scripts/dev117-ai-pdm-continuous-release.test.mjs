@@ -427,7 +427,7 @@ test('S1B-20 AI-PDM historical migration prefix and forward-only owner additions
   assert.equal(bundle.bundle.entries.length, profile.migrations.entries.length)
   assert.equal(bundle.bundle.baselineCount, 15)
   assert.deepEqual(bundle.bundle.entries.slice(17).map((entry) => entry.version),
-    ['ai-pdm-067', 'ai-pdm-068', 'ai-pdm-069', 'ai-pdm-070', 'ai-pdm-071', 'ai-pdm-072', 'ai-pdm-073', 'ai-pdm-074', 'ai-pdm-075', 'ai-pdm-076', 'ai-pdm-078', 'ai-pdm-079', 'ai-pdm-080', 'ai-pdm-081', 'ai-pdm-082', 'ai-pdm-083', 'ai-pdm-084', 'ai-pdm-085', 'ai-pdm-086', 'ai-pdm-087', 'ai-pdm-088', 'ai-pdm-089', 'ai-pdm-090', 'ai-pdm-096', 'ai-pdm-101', 'ai-pdm-102', 'ai-pdm-103', 'ai-pdm-104', 'ai-pdm-105', 'ai-pdm-106', 'ai-pdm-107', 'ai-pdm-108','ai-pdm-109', 'ai-pdm-111', 'ai-pdm-112', 'ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115', 'ai-pdm-116', 'ai-pdm-117', 'ai-pdm-118', 'ai-pdm-119', 'ai-pdm-120'])
+    ['ai-pdm-067', 'ai-pdm-068', 'ai-pdm-069', 'ai-pdm-070', 'ai-pdm-071', 'ai-pdm-072', 'ai-pdm-073', 'ai-pdm-074', 'ai-pdm-075', 'ai-pdm-076', 'ai-pdm-078', 'ai-pdm-079', 'ai-pdm-080', 'ai-pdm-081', 'ai-pdm-082', 'ai-pdm-083', 'ai-pdm-084', 'ai-pdm-085', 'ai-pdm-086', 'ai-pdm-087', 'ai-pdm-088', 'ai-pdm-089', 'ai-pdm-090', 'ai-pdm-096', 'ai-pdm-101', 'ai-pdm-102', 'ai-pdm-103', 'ai-pdm-104', 'ai-pdm-105', 'ai-pdm-106', 'ai-pdm-107', 'ai-pdm-108','ai-pdm-109', 'ai-pdm-111', 'ai-pdm-112', 'ai-pdm-113', 'ai-pdm-114', 'ai-pdm-115', 'ai-pdm-116', 'ai-pdm-117', 'ai-pdm-118', 'ai-pdm-119', 'ai-pdm-120', 'ai-pdm-121'])
   assert.deepEqual(profile.migrations.entries[29], { order: 30,
     path: 'db/postgres/080_dev122_settings_secret_activation_intents.sql',
     sha256: '5584b7f933f61b59331f5aeb87a5fe647f52d6cb30c462c63549d017522a9713' })
@@ -480,10 +480,10 @@ test('S1B-20 AI-PDM historical migration prefix and forward-only owner additions
   const profilePath = 'config/release/dev117-ai-pdm-independent-production-v3.json'
   const archiveFiles = new Map([[profilePath, Buffer.from(`${canonicalize(profile)}\n`)],
     ...profile.migrations.entries.map(entry => [entry.path, fs.readFileSync(new URL(`../${entry.path}`, import.meta.url))])])
-  assert.equal(assertAiPdmMigrationContent({ files: archiveFiles, bundle: bundle.bundle, sourceRevision: 'a'.repeat(40), deadlineAt: '2999-01-01T00:00:00.000Z' }).migrations.entries.length, 60)
+  assert.equal(assertAiPdmMigrationContent({ files: archiveFiles, bundle: bundle.bundle, sourceRevision: 'a'.repeat(40), deadlineAt: '2999-01-01T00:00:00.000Z' }).migrations.entries.length, 61)
   assert.equal(bundle.bundle.entries[55].appliedSha256, 'b7dbff15543296b9d4556f1dafc10352bfa58d8340f4ccea89b89a4f59ff044f')
   assert.equal(bundle.bundle.entries[56].appliedSha256, '80b39ea867392f52f0a970f20438d8702fa8215af9afc6c9dac37233199e54ff')
-  for (const index of [55, 56, 57, 58, 59]) {
+  for (const index of [55, 56, 57, 58, 59, 60]) {
     const tampered = structuredClone(bundle.bundle)
     tampered.entries[index].sqlBase64 = Buffer.from('SELECT 1;\n').toString('base64')
     tampered.entries[index].appliedSha256 = sha256(Buffer.from('SELECT 1;\n'))

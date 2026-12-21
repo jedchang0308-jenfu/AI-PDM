@@ -6,7 +6,7 @@ import pg from 'pg'
 import { DEV127_OPERATION } from './lib/dev127-role-policy-upgrade.mjs'
 import { runDev127CatalogJob } from './lib/dev127-catalog-job.mjs'
 import {
-  assertMigrationBundle,
+  assertMigrationBundle, NOTICE_OPERATION, noticePaths, assertStageReceipt,
   assertRunnerTarget,
   canonicalize,
   executeProductionMigration,
@@ -102,6 +102,54 @@ async function runPermissionStateReadback({ argv, environment, fetchImpl, Client
   }
 }
 
+export async function applyNotice(database, {owner, phase, revision}) {
+  await database.query('BEGIN')
+  try {
+    await database.query('SET LOCAL ROLE jenfu_ai_pdm_migrator')
+    const rows = await database.query(phase === 'schedule' ? `
+      INSERT INTO ai_pdm_core.service_notice AS n(owner_digest,event_id,revision,starts_at,updated_at,expires_at)
+      SELECT $1,gen_random_uuid(),1,t+interval '100 seconds',t,t+interval '100 seconds'
+      FROM (SELECT statement_timestamp() AS t) AS times
+      ON CONFLICT(singleton) DO UPDATE SET owner_digest=excluded.owner_digest,event_id=excluded.event_id,
+        revision=1,starts_at=excluded.starts_at,updated_at=excluded.updated_at,expires_at=excluded.expires_at,cancelled=false
+      WHERE n.owner_digest<>excluded.owner_digest AND (n.cancelled OR n.expires_at<=statement_timestamp())
+      RETURNING revision, starts_at, cancelled` : `
+      UPDATE ai_pdm_core.service_notice SET revision=revision+1,updated_at=statement_timestamp(),cancelled=$3,
+        starts_at=statement_timestamp()+interval '100 seconds',expires_at=statement_timestamp()+interval '100 seconds'
+      WHERE owner_digest=$1 AND revision=$2 AND NOT cancelled AND ($3 OR expires_at>statement_timestamp())
+      RETURNING revision, starts_at, cancelled`,
+    phase === 'schedule' ? [owner] : [owner,revision,phase === 'cancel'])
+    if (rows.rowCount !== 1) throw new Error('SERVICE_NOTICE_CONFLICT')
+    await database.query('COMMIT')
+    return {revision:rows.rows[0].revision, startsAt:rows.rows[0].starts_at.toISOString(), cancelled:rows.rows[0].cancelled}
+  } catch (error) { await database.query('ROLLBACK').catch(() => {}); throw error }
+}
+
+async function runNoticeJob({value, object, args, environment, token, fetchImpl, Client}) {
+  const paths = noticePaths(value)
+  if (paths.input !== args.bundleRef || paths.output !== args.outputRef || value.sourceRevision !== args.sourceRevision ||
+      sha256(object.bytes) !== args.bundleSha256 || environment.CLOUD_RUN_TASK_INDEX !== '0' ||
+      environment.CLOUD_RUN_TASK_ATTEMPT !== '0') throw new Error('SERVICE_NOTICE_JOB_INVALID')
+  const read = async name => {
+    const file = await readGcsObject({uri:paths.root+'/'+name+'.json',expectedBucket:paths.bucket,expectedPrefix:'receipts/releases',token,fetchImpl})
+    return { value:JSON.parse(file.bytes.toString('utf8')), sha256:sha256(file.bytes) }
+  }
+  const [deployment, admission] = await Promise.all([read('deployment-capsule'),read('migration-admission')])
+  assertStageReceipt(admission.value, {ownerApplicationId:'ai-pdm', releaseId:value.releaseId, sourceRevision:value.sourceRevision, stage:'migrate'})
+  if (deployment.value.releaseIntentSha256 !== value.owner || deployment.value.ownerApplicationId !== 'ai-pdm' ||
+      deployment.value.sourceRevision !== value.sourceRevision || deployment.value.migrationRunnerSourceRevision !== environment.PDM_SOURCE_REVISION ||
+      admission.value.previousReceiptRef?.uri !== paths.root+'/deployment-capsule.json' || admission.value.previousReceiptRef.sha256 !== deployment.sha256 ||
+      !(Date.parse(deployment.value.deadlineAt) > Date.now() + (value.phase === 'cancel' ? 0 : 100000)))
+    throw new Error('SERVICE_NOTICE_ADMISSION_INVALID')
+  const db = new Client(databaseOptions(environment, token))
+  await db.connect()
+  let state
+  try { state = await applyNotice(db, value) } finally { await db.end() }
+  const receipt = { ...value, state }
+  await publishGcsJson({uri:paths.output,expectedBucket:paths.bucket,expectedPrefix:'receipts',value:receipt,token,fetchImpl})
+  return receipt
+}
+
 export async function runMain({ argv = process.argv.slice(2), environment = process.env, fetchImpl = fetch, Client = pg.Client } = {}) {
   if (argv[0] === '--permission-operation-ref') return runPermissionStateReadback({ argv, environment, fetchImpl, Client })
   const args = parseRunnerArgs(argv)
@@ -113,6 +161,8 @@ export async function runMain({ argv = process.argv.slice(2), environment = proc
   let value
   try { value = JSON.parse(object.bytes.toString('utf8')) } catch { throw new Error('MIGRATION_BUNDLE_JSON_INVALID') }
   if (value?.schemaVersion === DEV127_OPERATION) return runDev127CatalogJob({value,object,args,environment,token,fetchImpl,Client,databaseOptions})
+  if (value?.schemaVersion === NOTICE_OPERATION)
+    return runNoticeJob({ value, object, args, environment, token, fetchImpl, Client })
   const bundle = assertMigrationBundle(value, { target: TARGET, sourceRevision: args.sourceRevision, bundleSha256: args.bundleSha256, bytes: object.bytes })
   const cleanupEntry = assertUnlinkedProfileCleanupBundleBinding(bundle)
   const cleanup = cleanupEntry ? await readUnlinkedProfileCleanupOperation({
