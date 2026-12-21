@@ -67,7 +67,7 @@ function fakeFlow({ badCallback = false, targetAuthRejected = false, partRespons
     if (url.pathname === '/api/auth/jenfu-sso/callback') {
       assert.match(init.headers.cookie, /^__Host-jenfu_sso_tx=/u)
       if (targetAuthRejected) return redirect(`${canonical}/login?auth_error=auth_token_invalid`)
-      return redirect(`${canonical}/`, [
+      return redirect(`${canonical}/numbering/search`, [
         '__Host-jenfu_sso_tx=; Max-Age=0; Secure',
         '__session=opaque-cookie-secret-value; HttpOnly; Secure',
         'pdm_session=opaque-cookie-secret-value; HttpOnly; Secure'

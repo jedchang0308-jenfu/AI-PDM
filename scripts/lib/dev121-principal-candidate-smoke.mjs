@@ -139,7 +139,7 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
       fail('PRINCIPAL_SMOKE_TARGET_AUTH_TOKEN_INVALID')
     }
   }
-  location(exchanged, profile.target.canonicalOrigin, '/')
+  location(exchanged, profile.target.canonicalOrigin, '/numbering/search')
   const targetCookie = cookiePair(exchanged, 'pdm_session')
   const me = await call(new URL(definition.mePath, target), { headers: { cookie: targetCookie } })
   if (me.status !== 200 || typeof (await me.json().catch(() => null))?.session?.principalId !== 'string') {
