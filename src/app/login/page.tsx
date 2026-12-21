@@ -124,8 +124,7 @@ export default function LoginPage() {
   }
 
   const loadAuthMode = useCallback(async () => {
-    const generation = modeRequestGeneration.current + 1;
-    modeRequestGeneration.current = generation;
+    const generation = ++modeRequestGeneration.current;
     modeAbortController.current?.abort();
     const controller = new AbortController();
     modeAbortController.current = controller;
@@ -144,6 +143,8 @@ export default function LoginPage() {
     setLocalHostPeople([]);
     setSsoHandoffEnabled(false);
     try {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
       const response = await fetch("/api/auth/mode", { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error("AUTH_MODE_UNAVAILABLE");
       const body: unknown = await response.json();
@@ -161,9 +162,7 @@ export default function LoginPage() {
         if (generation !== modeRequestGeneration.current) return;
         setLocalHostPeople(payload.people);
       }
-      if (body.localTestAdmin === true && new URLSearchParams(window.location.search).get("auth_error")?.startsWith("sso_")) {
-        setError("");
-      }
+      if (body.localTestAdmin === true && new URLSearchParams(window.location.search).get("auth_error")?.startsWith("sso_")) setError("");
       if (body.ssoHandoffEnabled && !body.localHostStandalone && !body.localPrincipalSandbox && !body.localTestAdmin && fromPlatformLaunch()) {
         window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(loginReturnTo()));
         return;
@@ -203,12 +202,9 @@ export default function LoginPage() {
     const authError = params.get("auth_error");
     setReauthenticate(authError === "sso_reauthentication_required");
     if (authError) setError(googleErrorMessages[authError] ?? googleErrorMessages.google_failed);
-    const accountKey = params.get("account");
-    if (!accountKey) return;
-
-    const account = TEST_ACCOUNTS.find(
-      (item) => item.role.toLowerCase() === accountKey.toLowerCase() || item.email.toLowerCase() === accountKey.toLowerCase()
-    );
+    const key = params.get("account")?.toLowerCase();
+    if (!key) return;
+    const account = TEST_ACCOUNTS.find(item => item.role.toLowerCase() === key || item.email.toLowerCase() === key);
     if (account) fillTestAccount(account);
   }, []);
 
