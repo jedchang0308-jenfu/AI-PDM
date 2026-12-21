@@ -20,7 +20,6 @@ it("requires explicit version confirmation and sends the saved asset fingerprint
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<AssemblyReferencePicker url="/package" configuration="Default" rowKey="missing"
     reference="Child.SLDPRT" selectionVersion={2} draftVersion={3} onAdopted={() => {}} />));
-  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await act(async () => vi.advanceTimersByTimeAsync(250));
   expect(host.textContent).toContain("A0030-M01 · 0.2");
   expect(request.mock.calls.filter(call => call[1]?.method === "PATCH")).toHaveLength(0);

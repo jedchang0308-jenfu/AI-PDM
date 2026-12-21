@@ -3,6 +3,8 @@ import {afterEach,describe,it,expect,vi} from "vitest";
 import React,{act} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {AssemblyBomDraft} from "./drawing-assembly-bom-draft";
+import {DrawingAssemblyPackagePanel} from "./drawing-assembly-package-panel";
+import {AssemblyHttpError} from "@/lib/assembly-package-upload-client";
 const request=vi.hoisted(()=>vi.fn());
 vi.mock("@/lib/assembly-package-upload-client",()=>({assemblyRequest:request,AssemblyHttpError:class extends Error {status=409;}}));
 let root:Root|undefined,container:HTMLDivElement;
@@ -53,6 +55,64 @@ async function mount(editable:boolean,graph=false,initialView:"files"|"bom"="bom
   await act(async()=>root!.render(<AssemblyBomDraft url="/bom" configurations={["Default"]} editable={editable} graph={graph} mainEntryKey="main" initialView={initialView} initialSelected={graph && initialView==="bom"?"r":undefined}/>));
 }
 afterEach(async()=>{await act(async()=>root?.unmount());container?.remove();root=undefined;request.mockReset();});
+describe("assembly reparse",()=>{
+  it("searches repeated instances once and waits for version confirmation",async()=>{
+    const missing={parentKey:"main",entryKey:null,reference:"A0033.SLDPRT",configuration:"Default",quantity:"1",unit:"EA",disposition:"missing"};
+    request.mockResolvedValueOnce({data:{selectionVersion:3,draftVersion:1,rows:[],structure:{
+      rows:["left","right"].map(occurrenceKey=>({...missing,occurrenceKey})),externalReferences:[missing,missing]}}})
+      .mockResolvedValueOnce({data:[{bindingId:"b",assetId:"asset",drawingNumber:"A0033-P01",revision:"料號附件",fileName:"A0033.SLDPRT"}]});
+    await mount(true,true,"files");
+    expect(request).toHaveBeenCalledTimes(2);
+    const button=container.querySelector<HTMLButtonElement>('[aria-label="從 PDM 補檔"] button')!;
+    expect(button.textContent).toContain("× 2");
+    await act(async()=>button.click());
+    expect(container.textContent).toContain("A0033-P01 · 料號附件");
+    expect(button.textContent).toContain("A0033.SLDPRT × 2");
+    expect(container.textContent).toMatch(/同一檔案有\s*2\s*個實例/u);
+    expect(container.querySelector('[data-bom-key] [aria-label="2 個實例"]')).not.toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it("lists known v2 missing files with an upgrade hint, without inventing a tree",async()=>{
+    request.mockResolvedValueOnce({data:{selectionVersion:2,draftVersion:1,rows:[],references:{issues:[
+      {code:"assembly_reference_missing",reference:"A0029.SLDPRT"}]}}});
+    await mount(false,true,"files");
+    expect(container.textContent).toContain("缺檔 · A0029.SLDPRT");
+    expect(container.textContent).toContain("Windows 解析服務");
+    expect(container.querySelector("[data-bom-key]")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  const pkg={packageId:"pack",active:true,status:"blocked",selectionVersion:2,deliveryConfigurations:["預設"],
+    diagnostic:"工作原登入或來源已失效，請重新登入後重新解析本版內容。"};
+  async function panel(){
+    container=document.createElement("div");document.body.append(container);root=createRoot(container);
+    await act(async()=>root!.render(<DrawingAssemblyPackagePanel base="/packs" editable/>));
+  }
+  it.each(["complete","blocked"])("has one action for missing structure and preview (%s)",async status=>{
+    request.mockResolvedValueOnce({data:{...pkg,status,bomConfigurations:[{name:"預設"}]}})
+      .mockResolvedValueOnce({data:{configuration:"預設",selectionVersion:2,draftVersion:1,rows:[],previewCaptureAvailable:false}});
+    await panel();
+    expect(container.textContent).toContain("此版未保存完整圖檔結構");
+    expect(container.textContent).not.toContain("重新登入");
+    expect([...container.querySelectorAll("button")].filter(b=>/重新解析|取得 3D 預覽/.test(b.textContent!))).toHaveLength(1);
+  });
+  it("reads back a conflict without replaying a double click or accepting stale input",async()=>{
+    let read!: (value:unknown)=>void;
+    request.mockResolvedValueOnce({data:pkg})
+      .mockRejectedValueOnce(new AssemblyHttpError("組立包選擇已更新，請重新讀取",409))
+      .mockReturnValueOnce(new Promise(resolve=>{read=resolve;}));
+    await panel();
+    const retry=container.querySelector("button")!;
+    await act(async()=>{retry.click();retry.click();});
+    expect(retry.disabled).toBe(true);
+    expect(request.mock.calls.map(([url])=>url)).toEqual(["/packs","/packs/pack","/packs"]);
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({selectionVersion:2,retryAnalysis:true});
+    await act(async()=>read({data:{...pkg,status:"queued",diagnostic:null,selectionVersion:3}}));
+    expect(container.textContent).toContain("系統未自動重送");
+    expect(container.textContent).toContain("等待 Windows 解析");
+    expect(container.querySelector("button")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+});
 describe("draft Part use is advisory",()=>{
   it.each([false,true])("hides excluded BOM rows, retains unknown rows and restores excluded rows without writing (graph=%s)",async graph=>{
     const rows=[{rowKey:"r",entryKey:"excluded",reference:"Excluded.SLDPRT",disposition:"excluded",includedInBom:false},

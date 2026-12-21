@@ -1,7 +1,7 @@
 "use client";
 
 import { IndependentBomAssemblyEntry } from "@/components/independent-bom-assembly-entry";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, TriangleAlert } from "lucide-react";
 import { assemblyRequest } from "@/lib/assembly-package-upload-client";
 import { AssemblyBomTree } from "@/components/assembly-bom-tree";
@@ -11,16 +11,17 @@ import { bomNeedsAttention, bomUnitLabel, type BomTreeRow } from "@/lib/assembly
 import { assemblyFileRows, assemblyFileView } from "@/lib/assembly-file-tree";
 import type { AssemblyStructure } from "@/lib/assembly-analysis-result";
 import type { AssemblyReferenceImport } from "@/lib/assembly-reference";
-import { AssemblyReferencePicker } from "./assembly-reference-picker";
+import { AssemblyReferencePicker, missingTargets, useReferenceSearch } from "./assembly-reference-picker";
 import { AssemblyModelPreview } from "./assembly-model-preview";
 import type { AssemblyModelPreviewDescriptor } from "@/lib/assembly-model-previews";
+import { bomReferenceLabel, type BomReferenceEvidence } from "./bom-reference-evidence";
 
 function ReferenceSource({source}:{source:AssemblyReferenceImport}) {
   const [open,setOpen]=useState(false);
   const [status,setStatus]=useState("");
   const [sourceHref,setSourceHref]=useState("");
   useEffect(()=>{
-    if(!open || !source.drawingId || !source.revisionId)return;
+    if(!open || !source.drawingId || !source.revisionId || source.sourceKind==="part_attachment" || source.sourceKind==="shared_model")return;
     const controller=new AbortController();
     setStatus("核對來源中…");
     setSourceHref("");
@@ -49,6 +50,7 @@ function ReferenceSource({source}:{source:AssemblyReferenceImport}) {
 }
 
 type Row={rowKey:string;parentKey:string|null;entryKey:string|null;configuration:string;occurrenceKey?:string;reference?:string;componentName?:string;occurrences?:unknown[];virtual?:boolean;
+  partId?:string|null;sourceEvidence?:BomReferenceEvidence;
   cadPartNumber?:string;drawingNumber?:string;quantity:string|null;unit:string|null;partNumber?:string;partRecordStatus?:string|null;disposition:string;
   suggestedPartId?:string|null;suggestedPartNumber?:string|null;includedInBom?:boolean|null;
   cadQuantity?:string|null;cadUnit?:string|null;quantityChange?:{previousQuantity:string|null;previousUnit:string|null;reason:string;resolved?:boolean}|null};
@@ -57,7 +59,7 @@ type Draft={rows:Row[];draftVersion:number;selectionVersion:number;configuration
   motherCandidates?:{partId:string;partNumber:string;partName?:string}[];
   partAccess?:boolean;
   referenceImports?:AssemblyReferenceImport[];
-  structure?:AssemblyStructure|null;parentPart?:{partId?:string|null;partNumber?:string|null;partRecordStatus?:string|null;partName?:string}|null;
+  structure?:AssemblyStructure|null;parentPart?:{partId?:string|null;partNumber?:string|null;partRecordStatus?:string|null;partName?:string;sourceEvidence?:BomReferenceEvidence}|null;
   issues?:{parentKey:string;reference:string;code:string}[];
   references?:{status?:string;issues:{parentKey:string;reference:string;code:string}[]}|null};
 const statuses:Record<string,string>={matched:"實際用料（已配對）",excluded:"不納入用料 BOM（圖檔保留）",needs_record:"實際用料（待建檔）",needs_number:"實際用料（待編號）",
@@ -69,7 +71,8 @@ function rowLabel(row:Row) {
   const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
   return row.partNumber || (placeholder ? fileName : cadNumber) || row.drawingNumber || instanceName || row.reference || row.occurrenceKey || row.entryKey || "內嵌件";
 }
-export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,initialView="bom",view:controlledView,onViewChange,showViewSwitch=true,independentPackageId}:{
+export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,initialView="bom",view:controlledView,onViewChange,showViewSwitch=true,independentPackageId,reparseAction}:{
+  reparseAction?:React.ReactNode;
   editHeaders?:()=>Record<string,string>;url:string;configurations:string[];editable:boolean;mainEntryKey?:string|null;mainLabel?:string;onSaved?:()=>void;
   graph?:boolean;initialConfiguration?:string;focusAttention?:boolean;
   initialSelected?:string;
@@ -113,7 +116,11 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
   if (mainEntryKey && mainLabel) parents.set(mainEntryKey,mainLabel);
   const bomRows=draft?.rows.filter(row=>showExcluded || (row.includedInBom!==false && row.disposition!=="excluded"))??[];
   const selected=bomRows.find(row=>row.rowKey===editing);
-  const fileRows=draft?.structure && mainEntryKey?assemblyFileRows(draft.structure,mainEntryKey):[];
+  const fileRows=useMemo(()=>draft?.structure && mainEntryKey?assemblyFileRows(draft.structure,mainEntryKey):[],[draft,mainEntryKey]);
+  const targets=useMemo(()=>graph && editable && view==="files"?missingTargets(fileRows):[],[graph,editable,view,fileRows]);
+  const target=targets.find(group=>fileKey && group.keys.includes(fileKey));
+  const packageUrl=url.replace(/\/bom$/u,"");
+  const candidates=useReferenceSearch(targets,packageUrl,name,draft?.selectionVersion??0);
   const fileView=assemblyFileView(fileRows,mainEntryKey??"");
   const selectedFile:BomTreeRow|undefined=fileKey && fileKey===mainEntryKey
     ? {rowKey:fileKey,parentKey:null,entryKey:fileKey,configuration:name,reference:mainLabel||"主組立",fileStatus:"found",quantity:null,unit:null,disposition:"matched"}
@@ -183,6 +190,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
         <div><small>建議料號</small><strong>{row.suggestedPartNumber}</strong></div>
       </div>}
       <p>{statuses[row.disposition]??row.disposition}</p>
+      {row.partId && row.disposition==="matched" && bomReferenceLabel(row.sourceEvidence) && <small>料號依據：{bomReferenceLabel(row.sourceEvidence)}</small>}
       </>}
       {(row.disposition==="excluded" || row.includedInBom===false) && <p>不納入用料 BOM（圖檔保留）</p>}
       {(preview || referenceName || row.cadQuantity!==undefined || sourceKeys.length>0) && <details className={styles.cadDetails}>
@@ -217,11 +225,24 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
       {configurations.map(n=><option key={n}>{n}</option>)}</select></label>}
     {error && <p role="alert">{error}</p>}
     {!draft && !error && <LoadingIndicator>正在讀取 BOM</LoadingIndicator>}
-    {graph && draft && view==="files" && !draft.structure && <p>此版未保存完整圖檔結構。{shortcut}
-      {editable && <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>重新解析組立包</button>}
-      {reparsing && <LoadingIndicator>正在派送解析</LoadingIndicator>}</p>}
-    {graph && draft && view==="files" && editable && draft.previewCaptureAvailable===false && <button type="button" className="ghost-button"
-      disabled={reparsing} onClick={()=>void reparse()}>{reparsing?<LoadingIndicator>取得 3D 預覽中…</LoadingIndicator>:"取得 3D 預覽"}</button>}
+    {graph && draft && view==="files" && !draft.structure && <div>
+      <p>此版未保存完整圖檔結構。請更新 <a href="/settings/windows-service">Windows 解析服務</a> 至支援 v3 的版本，再從可編輯的圖面重新解析。{shortcut}</p>
+      {draft.references?.issues.length ? <ul aria-label="已知參照問題">{[...new Set(draft.references.issues.map(issue=>
+        (issue.code==="assembly_reference_missing" ? "缺檔 · " : "待核對 · ")+issue.reference))].map(label=><li key={label}>{label}</li>)}</ul>:null}
+    </div>}
+    {!!targets.length && <div className={styles.missingTargets} role="group" aria-label="從 PDM 補檔">
+      {targets.slice(0,24).map(({row,keys,instances})=>{
+        const result=candidates?.get(row.rowKey);
+        return <button type="button" key={row.rowKey} aria-pressed={Boolean(fileKey && keys.includes(fileKey))}
+          onClick={()=>setFileKey(row.rowKey)}>{result?.relativePath||row.reference}{instances>1?" × "+instances:""} · {result ? result.data.length ? "查看候選" : "另行查找" : "查找檔案"}</button>;
+      })}
+      {targets.length>24 && <small>其餘缺檔請在結構中點選查找。</small>}
+    </div>}
+    {graph && draft && view==="files" && editable && (!draft.structure || draft.previewCaptureAvailable===false) &&
+      (reparseAction !== undefined ? reparseAction :
+        <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>
+          {reparsing?<LoadingIndicator>正在派送解析</LoadingIndicator>:"重新解析"}
+        </button>)}
     {graph && draft && (view==="bom" || draft.structure) && <div className={styles.body}>
       <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={view==="files"?fileKey:editing}
         previewHref={previewHref}
@@ -233,6 +254,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
               {mother && <> <strong>{mother.partNumber}</strong></>}
             </div>
             {mother?.partName && <span className={styles.motherName} title={mother.partName}>{mother.partName}</span>}
+            {draft.parentPart?.sourceEvidence?.matchBasis==="unique_manufacturing" && <small>依唯一製造關聯帶入母件</small>}
           </div>
         </div> : undefined}
         attentionAvailable={view==="files" || draft.partAccess!==false}
@@ -260,9 +282,10 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
         {selectedFile.fileStatus==="missing" && <div className={styles.fileWarning}>
           <strong>{warning}缺檔 · {fileName}</strong>
           <div>尚無法檢查此檔案的下層參照。</div>
-          {editable && /\.(?:sldprt|sldasm|step|stp|iges|igs|igf|x_t|x_b|sat|stl|jt)$/iu.test(selectedFile.reference??"") ?
-            <AssemblyReferencePicker editHeaders={editHeaders} url={url.replace(/\/bom$/u,"")} configuration={name}
-              rowKey={selectedFile.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
+          {target ?
+            <AssemblyReferencePicker editHeaders={editHeaders} url={packageUrl} configuration={name}
+              initial={candidates?.get(target.row.rowKey)} count={target.instances}
+              rowKey={target.row.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
               onAdopted={packageId=>{onSaved?.();onSourceChanged?.(packageId);}}/> :
             editable ? <small>請從「加入其他檔案」補檔。</small> : <small>唯讀，請由編輯者補檔。</small>}
         </div>}
@@ -296,6 +319,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
     </div>}
     {!graph && draft && <>{excludedVisibility}<p>{bomRows.length} 列 · {exceptions} 列待處理</p><ul className="canonical-record-list">
       {bomRows.map(row=><li key={row.rowKey}><strong>{rowLabel(row)}</strong> <span>{row.quantity??"用量待確認"} {bomUnitLabel(row.unit)} · {statuses[row.disposition]??row.disposition}</span>
+        {row.partId && row.disposition==="matched" && bomReferenceLabel(row.sourceEvidence) && <small>料號依據：{bomReferenceLabel(row.sourceEvidence)}</small>}
         {row.partNumber && row.disposition!=="excluded" && ["Draft","NeedInfo"].includes(row.partRecordStatus??"") && <span className="status-badge warning" title="可供研發、試製及領料使用；正式用途請先核對發布狀態。">料號尚未正式發布</span>}
         <small>{row.reference && rowLabel(row)!==row.reference && `${row.reference} · `}{row.parentKey && `父件 ${parents.get(row.parentKey)??row.parentKey} · `}模型組態：{row.configuration}</small>
       </li>)}</ul></>}

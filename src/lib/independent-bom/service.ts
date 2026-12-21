@@ -10,7 +10,7 @@ import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import { encodePdmWorkbenchCursor, decodePdmWorkbenchCursor, pdmWorkbenchFilterHash } from "@/lib/pdm-workbench-cursor";
 import type { WorkbenchEditProof } from "@/lib/workbench-edit-contract";
 import type { BomCadSelection } from "@/lib/independent-bom/cad-source";
-import { importBomCad } from "@/lib/independent-bom/cad";
+import { fillPendingReferenceLines, importBomCad } from "@/lib/independent-bom/cad";
 import { bomVersionLabel, parseBomLineEdits, effectiveBomLines, type BomPart, type BomPayload, type BomLine,
   type BomView, type BomViewSelector, type BomIssue, type BomListGroup } from "@/lib/independent-bom/contract";
 
@@ -31,6 +31,19 @@ function fail(message: string, status: 400 | 403 | 404 | 409 | 422 = 422): never
   throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", message, status);
 }
 function asPayload(value: BomPayload | string): BomPayload { return typeof value === "string" ? JSON.parse(value) as BomPayload : value; }
+function parseEdits(body: Record<string, unknown>) {
+  let lines: BomLine[];
+  try { lines = parseBomLineEdits(body.lines); } catch { fail("用料資料格式無效，請核對用量與階層"); }
+  if (typeof body.noChildrenConfirmed !== "boolean") fail("請核對無下階用料的確認值");
+  return { lines, noChildrenConfirmed: body.noChildrenConfirmed };
+}
+function checkOrigins(payload: BomPayload, lines: BomLine[]) {
+  const previous = new Map(payload.lines.map(line => [line.id, line]));
+  for (const line of lines) {
+    const old = previous.get(line.id);
+    if (old ? old.origin !== line.origin || old.sourceKey !== line.sourceKey : line.origin !== "manual" || line.sourceKey !== null) fail("CAD 來源須透過匯入或差異操作變更");
+  }
+}
 
 /** Domain owner for independent BOM records. All methods run in the verified
  * Principal transaction supplied by the route, never a nested DB connection. */
@@ -140,26 +153,43 @@ export class IndependentBomService {
     return { bomId, workId, label: bomVersionLabel(major, minor), rowVersion: 1 };
   }
 
-  async create(motherPartId: string, context: BomCommandContext, cadSource?: BomCadSelection) {
+  async create(motherPartId: string, context: BomCommandContext, cadSource?: BomCadSelection, initial?: Record<string, unknown>) {
     await this.require("numbering.workspace.create", "edit");
-    return this.command("create", { motherPartId, ...(cadSource ? { cadSource } : {}) }, context, async () => {
+    if (initial) {
+      await this.require("numbering.workspace.update", "edit");
+      if (!cadSource || typeof initial.sourceToken !== "string" || !initial.sourceToken || initial.sourceToken.length > 200) fail("請重新讀取組立用料", 400);
+    }
+    const edits = initial ? { ...parseEdits(initial), sourceToken: initial.sourceToken } : undefined;
+    return this.command("create", { motherPartId, ...(cadSource ? { cadSource } : {}), ...edits }, context, async () => {
       const part = await this.tx.queryOne<{ id: string }>(`SELECT id FROM ai_pdm_core.part_numbers
         WHERE company_id=:companyId AND id=:partId AND record_status<>'Obsolete' FOR UPDATE`, { companyId: this.companyId, partId: motherPartId });
       if (!part) fail("請選擇有效且可操作的母件料號", 404);
       let master = await this.tx.queryOne<{ id: string }>("SELECT id FROM ai_pdm_core.pdm_boms WHERE company_id=:companyId AND mother_part_id=:partId FOR UPDATE",
         { companyId: this.companyId, partId: motherPartId });
+      let firstSave: BomPayload | undefined;
+      if (edits && cadSource) {
+        const { IndependentBomAssemblyEntry } = await import("./assembly-entry");
+        const entry = await new IndependentBomAssemblyEntry(this).read(cadSource, motherPartId, true);
+        if (!entry.preview || entry.sourceToken !== edits.sourceToken) fail("組立來源或 BOM 已變更，請重新讀取並核對用料", 409);
+        checkOrigins(entry.preview, edits.lines);
+        firstSave = await this.hydrate({ ...entry.preview, lines: edits.lines,
+          noChildrenConfirmed: edits.noChildrenConfirmed && effectiveBomLines(edits.lines).length === 0 }, true);
+      }
       if (!master) {
         master = { id: randomUUID() };
         await this.tx.execute("INSERT INTO ai_pdm_core.pdm_boms(id,company_id,mother_part_id,created_by) VALUES(:id,:companyId,:partId,:actorId)",
           { id: master.id, companyId: this.companyId, partId: motherPartId, actorId: this.userId });
       }
       const existing = await this.openDraft(master.id);
+      if (firstSave && existing) fail("母件已建立草稿，請重新讀取", 409);
       if (existing) return { bomId: master.id, workId: existing.id, existing: true };
       // A released definition is opened read-only. Creating a new draft from it
       // is the explicit revise operation, never an effect of create/view/search.
       const released = await this.tx.queryOne<{ id: string }>(`SELECT id FROM ai_pdm_core.pdm_bom_revisions WHERE company_id=:companyId AND bom_id=:bomId
         AND kind IN ('formal','research') ORDER BY CASE WHEN kind='formal' THEN 0 ELSE 1 END,major DESC,minor DESC LIMIT 1`, { companyId: this.companyId, bomId: master.id });
+      if (firstSave && released) fail("母件已有發布版本，請重新讀取", 409);
       if (released) return { bomId: master.id, revisionId: released.id, existing: true };
+      if (firstSave) return this.insertWork(master.id, 0, firstSave, null);
       const mother = (await this.parts([motherPartId])).get(motherPartId)!;
       let payload: BomPayload = { version: 1, mother, lines: [], noChildrenConfirmed: false, source: null, sourceDecisions: [] };
       if (cadSource) {
@@ -168,6 +198,14 @@ export class IndependentBomService {
         payload = await this.hydrate(importBomCad(payload, source, source.candidates.map(row => row.key), () => randomUUID()));
       }
       return this.insertWork(master.id, 0, payload, null);
+    }).catch((error: unknown) => {
+      // Concurrent serializable writers can each see an absent master until
+      // the unique constraint or snapshot conflict rejects the second insert.
+      if (edits && error && typeof error === "object" && "code" in error &&
+          (error.code === "23505" || error.code === "40001" || error.code === "40P01")) {
+        fail("BOM 已由其他操作變更，請重新讀取並核對用料", 409);
+      }
+      throw error;
     });
   }
 
@@ -184,19 +222,50 @@ export class IndependentBomService {
     });
   }
 
+  private async pendingReferences(work: BomWorkRow, lock = false) {
+    const unchanged = { payload: work.payload, autoFilledLineIds: [] as string[] };
+    const source = work.payload.source;
+    if (!source || work.work_kind !== "draft" || work.status !== "editing" ||
+      !work.payload.lines.some(line => line.origin === "cad" && line.sourceKey && !line.partId && line.included !== false)) return unchanged;
+    const reviewed = await this.tx.queryOne(`SELECT id FROM ai_pdm_core.pdm_bom_reviews
+      WHERE company_id=:companyId AND bom_id=:bomId AND source_work_id=:workId LIMIT 1`,
+    { companyId: this.companyId, bomId: work.bom_id, workId: work.id });
+    if (reviewed) return unchanged;
+    const { IndependentBomCadService } = await import("@/lib/independent-bom/cad-source");
+    try {
+      const current = await new IndependentBomCadService(this).load(source, lock);
+      return fillPendingReferenceLines(work.payload, current);
+    } catch (error) {
+      // An unavailable CAD source must not take away access to the saved BOM.
+      if (error instanceof CanonicalWorkbenchError && [403,404,409,422].includes(error.status)) return unchanged;
+      throw error;
+    }
+  }
   async save(bomId: string, workId: string, input: unknown, context: BomCommandContext) {
     await this.require("numbering.workspace.update", "edit");
     const body = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    let lines: BomLine[];
-    try { lines = parseBomLineEdits(body.lines); } catch { fail("用料資料格式無效，請核對用量與階層"); }
-    if (typeof body.noChildrenConfirmed !== "boolean") fail("請核對無下階用料的確認值");
-    return this.command("save", { bomId, workId, version: context.expectedRowVersion, lines, noChildrenConfirmed: body.noChildrenConfirmed }, context, async () => {
-      const work = await this.editable(bomId, workId, context), previous = new Map(work.payload.lines.map(line => [line.id, line]));
-      for (const line of lines) {
-        const old = previous.get(line.id);
-        if (old ? old.origin !== line.origin || old.sourceKey !== line.sourceKey : line.origin !== "manual" || line.sourceKey !== null) fail("CAD 來源須透過匯入或差異操作變更");
+    const { lines } = parseEdits(body);
+    const autoIds = body.autoFilledLineIds;
+    if (autoIds !== undefined && (!Array.isArray(autoIds) || autoIds.length > lines.length ||
+        autoIds.some(value => typeof value !== "string") || new Set(autoIds).size !== autoIds.length)) fail("請重新核對自動配對的用料列");
+    return this.command("save", { bomId, workId, version: context.expectedRowVersion, lines, noChildrenConfirmed: body.noChildrenConfirmed,
+      ...(autoIds !== undefined ? { autoFilledLineIds: autoIds } : {}) }, context, async () => {
+      const work = await this.editable(bomId, workId, context);
+      checkOrigins(work.payload, lines);
+      let sourceDecisions = work.payload.sourceDecisions;
+      if (Array.isArray(autoIds)) {
+        const pending = await this.pendingReferences(work, true);
+        const pendingIds = new Set(pending.autoFilledLineIds);
+        const submitted = new Map(lines.map(line => [line.id, line]));
+        const expected = new Map(pending.payload.lines.map(line => [line.id, line]));
+        if (autoIds.some(id => !pendingIds.has(id) || expected.get(id)?.partId !== submitted.get(id)?.partId)) {
+          fail("引用料號已變更，請重新讀取並核對用料", 409);
+        }
+        const adopted = new Set(autoIds.map(id => expected.get(id)?.sourceKey));
+        sourceDecisions = [...sourceDecisions, ...pending.payload.sourceDecisions.slice(sourceDecisions.length)
+          .map(decision => adopted.has(decision.key) ? decision : { ...decision, decision: "keep" as const })];
       }
-      const payload = await this.hydrate({ ...work.payload, lines, noChildrenConfirmed: body.noChildrenConfirmed === true && effectiveBomLines(lines).length === 0 });
+      const payload = await this.hydrate({ ...work.payload, lines, sourceDecisions, noChildrenConfirmed: body.noChildrenConfirmed === true && effectiveBomLines(lines).length === 0 });
       const rowVersion = await this.setWork(work, { payload });
       await this.event(bomId, "saved", { workId }, { rowVersion });
       return { bomId, workId, rowVersion, payload };
@@ -248,8 +317,10 @@ export class IndependentBomService {
       const review = await this.tx.queryOne<{ id: string; purpose: "research" | "formal"; status: string; current_attempt: number }>(`SELECT id,purpose,status,current_attempt FROM ai_pdm_core.pdm_bom_reviews
         WHERE company_id=:companyId AND bom_id=:bomId AND status IN ('reviewing','returned')
           AND (source_work_id=:workId OR correction_work_id=:workId) ORDER BY created_at DESC LIMIT 1`, { companyId: this.companyId, bomId, workId: work.id });
+      const pending = rights.edit && !review ? await this.pendingReferences(work) : null;
       return { bomId, selector, label: bomVersionLabel(Number(work.major), Number(work.minor)), status: review?.status === "returned" ? "returned" : work.status,
-        rowVersion: Number(work.row_version), payload: work.status === "editing" ? await this.hydrate(work.payload) : work.payload,
+        ...(pending?.autoFilledLineIds.length ? { autoFilledLineIds: pending.autoFilledLineIds } : {}),
+        rowVersion: Number(work.row_version), payload: work.status === "editing" ? await this.hydrate(pending?.payload ?? work.payload) : work.payload,
         readonly: work.status !== "editing" || !rights.edit, openingRevisionId: work.opening_revision_id, workKind: work.work_kind, reviewId: review?.id,
         purpose: review?.purpose, reviewAttempt: review ? Number(review.current_attempt) : undefined, rights };
     }

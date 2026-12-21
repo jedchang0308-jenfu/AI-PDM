@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { applyReferenceMaterials } from "./assembly-reference-material";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { parsePrincipalJobInitiator, PrincipalJobAuthorityError, requirePrincipalJobPermissions } from "@/lib/principal-job-authority";
 import type { AssemblyPackageRow } from "@/lib/drawing-assembly-package";
@@ -140,7 +141,7 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
     }
   }
   const source = { ...pkg, main_entry_key: raw.mainEntryKey ?? pkg.main_entry_key };
-  return { ...raw, configurations: raw.configurations.map(config => {
+  const projected = { ...raw, configurations: raw.configurations.map(config => {
     const keyMap = new Map(config.bom.rows.map(row => [row.occurrenceKey, assemblyBomRowKey(source, config.name, row)]));
     const rows:AssemblyBomRow[] = config.bom.rows.map(row => {
       let quantity: string | null;
@@ -161,11 +162,16 @@ export async function projectAssemblyAnalysisResult(client: AsyncDatabaseClient,
         partRecordStatus: excluded ? null : match?.record_status ?? null,
         suggestedPartId: excluded || match ? null : candidate?.id ?? null,
         suggestedPartNumber: excluded || match ? null : candidate?.part_number ?? null,
+        ...(row.disposition==="needs_purpose"?{cadIncludedInBom:null}:{}),
         disposition, sourceEvidence: { packageId: pkg.id, archiveSha256: pkg.archive_sha256, mainEntryKey: source.main_entry_key, configuration: config.name, occurrencePath: row.occurrenceKey,
           ...(candidate && filename ? { matchBasis: "exact_manifest_filename", matchedFilename: filename } : {}) } };
     });
-    return { ...config, bom: { ...config.bom, rows:aggregateAssemblyBomRows(rows,[pkg.archive_sha256,source.main_entry_key,config.name]) } };
+    return { ...config, bom: { ...config.bom, rows } };
   }) };
+  const matched = canReadParts ? await applyReferenceMaterials(client,source,projected) : projected;
+  return { ...matched, configurations: matched.configurations.map(config => ({
+    ...config, bom:{ ...config.bom, rows:aggregateAssemblyBomRows(config.bom.rows,[pkg.archive_sha256,source.main_entry_key,config.name]) }
+  })) };
 }
 
 export function assemblyBomProjection(result: AssemblyAnalysisResult | null, overrides: Record<string, Record<string, Partial<AssemblyBomRow>>>, configuration: string, comparison?: BomComparison | null, currentDraft = false) {
@@ -174,11 +180,18 @@ export function assemblyBomProjection(result: AssemblyAnalysisResult | null, ove
   const changes=comparison && Object.hasOwn(comparison.changes,configuration)?comparison.changes[configuration]:{};
   return config ? { ...config.bom, parentPart: Object.hasOwn(edits,"$mother") ? edits.$mother : null, rows: config.bom.rows.map(row => {
     const edit = Object.hasOwn(edits,row.rowKey) ? edits[row.rowKey] : {};
-    const legacySuggestion = currentDraft && !edit.partId && row.partId && !row.cadPartNumber;
+    const confirmed = (row.sourceEvidence as {matchBasis?:string}|undefined)?.matchBasis === "confirmed_reference";
+    const legacySuggestion = currentDraft && !confirmed && !edit.partId && row.partId && !row.cadPartNumber;
     const base = legacySuggestion ? { ...row, partId:null, partNumber:null, partRecordStatus:null,
       suggestedPartId:row.partId, suggestedPartNumber:row.partNumber,
       disposition:row.disposition === "matched" ? "suggested" : row.disposition } : row;
     const adopted={...base,...edit};
+    if(confirmed && adopted.partId!==row.partId) {
+      const evidence={...row.sourceEvidence as Record<string,unknown>};
+      delete evidence.matchBasis;
+      delete evidence.sourceKind;
+      adopted.sourceEvidence=evidence;
+    }
     if(adopted.disposition==="matched" && !adopted.partId) adopted.disposition=adopted.suggestedPartId?"suggested":"needs_mapping";
     const includedInBom=edit.includedInBom!==undefined?edit.includedInBom:edit.disposition==="excluded"?false:edit.disposition==="needs_purpose"?null:
       (["material","needs_number"].includes(edit.disposition??"") || edit.disposition==="matched" && !edit.partId)?true:cadBomInclusion(row);

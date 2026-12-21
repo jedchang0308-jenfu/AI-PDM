@@ -1,5 +1,6 @@
 "use client";
 
+import { AccountMenu, AgentLink, useMobileHeader } from "./account-menu";
 import { isLinkedPortal, watchSignedOut } from '../lib/platformLogout'
 import { agentManagementUrl, requestPlatformLogout } from '../lib/platformLogout'
 import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount } from "@/lib/pdm-current-user-client";
@@ -21,7 +22,6 @@ import {
   FlaskConical,
   KeyRound,
   LogIn,
-  LogOut,
   Menu,
   MonitorCog,
   PackageSearch,
@@ -242,7 +242,30 @@ export function SidebarNav() {
     };
   }, [collapsed]);
 
+  const mobile = useMobileHeader()
   const agentUrl = currentUser ? agentManagementUrl() : null
+
+  const settings = navSections.flatMap(section => section.items).filter(item =>
+    item.href.startsWith('/settings') && isVisibleItem(item, permissions, productionSlice) &&
+    isOpenInProductionSlice(item, productionSlice))
+  const account = currentUser && <>
+    {mobile && agentUrl && <AgentLink href={agentUrl} />}
+    <AccountMenu
+      name={principalHeaderDisplayName(currentUser)}
+      sidebar={!mobile}
+      compact={!mobile && collapsed}
+      profile={<>{currentUser.email && <p>{currentUser.email}</p>}<Link href="/account/security">我的帳號安全</Link></>}
+      settings={<>
+        <button type="button" data-close-account onClick={() => { if (mobile) setMobileNavOpen(true); else setCollapsed(!collapsed) }}>
+          {mobile ? '展開主導覽' : collapsed ? '展開側欄' : '收合側欄'}
+        </button>
+        {!permissionPending && settings.map(item => <Link key={item.href} href={item.href}>{item.label}</Link>)}
+      </>}
+      signOut={logout}
+      busy={logoutState === 'processing'}
+    />
+    {!mobile && agentUrl && <AgentLink href={agentUrl} />}
+  </>
 
   async function logout() {
     if (requestPlatformLogout()) return;
@@ -292,6 +315,7 @@ export function SidebarNav() {
         >
           {mobileNavOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
         </button>
+        {mobile && account}
       </div>
       {currentUser?.default_company?.companyKind === "production_smoke" ? (
         <div
@@ -306,16 +330,10 @@ export function SidebarNav() {
         </div>
       ) : null}
       <nav id="primary-navigation" className={mobileNavOpen ? "nav mobile-open" : "nav"} aria-label="主導覽">
-        {agentUrl && <div className="agent-entry">
-          <a href={agentUrl} className="nav-agent" title="管理我的 AI 代理人" aria-label="管理我的 AI 代理人" target="_blank" rel="noopener noreferrer">
-            <span className="nav-link-label">我的 AI 代理人</span>
-          </a>
-          <iframe src={new URL("/ai-connections/pet?app=ai_pdm", agentUrl).href}
-            width="40" height="40" title="AI 代理人狀態" aria-hidden="true" tabIndex={-1}
-            referrerPolicy="origin" sandbox="allow-scripts allow-same-origin" />
-        </div>}
         {navSections.map((section) => {
-          const visibleItems = section.items.filter((item) => permissionPending || isVisibleItem(item, permissions, productionSlice));
+          const visibleItems = section.items.filter((item) =>
+            !(currentUser && (item.href === '/login' || item.href === '/settings')) &&
+            (permissionPending || isVisibleItem(item, permissions, productionSlice)));
           if (visibleItems.length === 0) return null;
 
           return (
@@ -333,9 +351,8 @@ export function SidebarNav() {
                       <span className="nav-link-label">{item.label}</span>
                     </span>;
                   }
-                  const signedInEntry = item.href === "/login" && currentUser;
-                  const EntryIcon = signedInEntry ? LogOut : Icon;
-                  const label = signedInEntry ? principalHeaderDisplayName(currentUser) : item.label;
+                  const EntryIcon = item.icon;
+                  const label = item.label;
                   const active = hydrated && (pathname === item.href || pathname.startsWith(`${item.href}/`));
                   const badgeCount = item.badge === "approvalPending" ? pendingApprovalCount : null;
                   const hasBadge = typeof badgeCount === "number" && badgeCount > 0;
@@ -346,12 +363,6 @@ export function SidebarNav() {
                     : trackOnly ? "/approvals?view=submitted" : item.href === "/login" ? loginHref : item.href;
                   const itemTitle = unopened
                     ? `${label}，未開放：${productionSlice?.unopenedMessage ?? "此功能未納入本次開放。"}`
-                    : signedInEntry
-                      ? logoutState === "processing"
-                        ? `${label}，登出中`
-                        : logoutState === "failed"
-                          ? `${label}，登出未完成，請再試`
-                          : `${label}，登出 AI PDM`
                     : hasBadge
                       ? `${label}，${badgeCount} 件待審`
                       : label;
@@ -361,12 +372,6 @@ export function SidebarNav() {
                     <Link
                       className={className}
                       href={targetHref}
-                      prefetch={signedInEntry ? false : undefined}
-                      onClick={signedInEntry ? (event) => {
-                        event.preventDefault();
-                        void logout();
-                      } : undefined}
-                      aria-busy={signedInEntry && logoutState === "processing" ? true : undefined}
                       aria-current={active ? "page" : undefined}
                       aria-disabled={unopened ? true : undefined}
                       aria-label={itemTitle}
@@ -375,7 +380,6 @@ export function SidebarNav() {
                     >
                       {item.navGlyph ? <span className="nav-item-glyph" aria-hidden="true">{item.navGlyph}</span> : <EntryIcon size={18} aria-hidden="true" />}
                       <span className="nav-link-label">{label}</span>
-                      {signedInEntry ? <span className="nav-account-status nav-account-status--logout">{logoutState === "processing" ? <LoadingIndicator>處理中</LoadingIndicator> : logoutState === "failed" ? "重試" : "登出"}</span> : null}
                       {unopened ? <span className="nav-unopened-badge">未開放</span> : null}
                       {hasBadge ? <span className="nav-badge">{badgeCount > 99 ? "99+" : badgeCount}</span> : null}
                     </Link>
@@ -385,8 +389,9 @@ export function SidebarNav() {
             </div>
           );
         })}
-        {logoutState === "failed" ? <p className="nav-logout-error" role="alert">登出未完成，工作階段仍有效，請再試。</p> : null}
       </nav>
+      {!mobile && account}
+      {logoutState === "failed" && <p role="alert">登出未完成，工作階段仍有效，請再試。</p>}
     </aside>
   );
 }

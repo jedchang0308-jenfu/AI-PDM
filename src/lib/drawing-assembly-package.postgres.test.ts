@@ -12,7 +12,8 @@ import { WorkbenchEditLease } from "./workbench-edit-lease";
 import { workbenchEditHeaders, type WorkbenchEditProof } from "./workbench-edit-contract";
 import {assemblyCrc32} from "./assembly-archive";
 import {DrawingAssemblyPackageService,readAssemblyPackage,bindAssemblyPackageMain,assemblyJson} from "./drawing-assembly-package";
-import {projectAssemblyAnalysisResult,addAssemblyQuantities} from "./drawing-assembly-bom";
+import {projectAssemblyAnalysisResult,addAssemblyQuantities,type AssemblyAnalysisResult} from "./drawing-assembly-bom";
+import {applyReferenceMaterials} from "./assembly-reference-material";
 import {assemblySubmitAvailability,currentAssemblySubmission,freezeAssemblyReview,approveAssemblyReview,readAssemblyReviewSnapshot,readAssemblyEffectiveSnapshot,assemblyFrozenResponse} from "./drawing-assembly-review";
 import type {DrawingWorkRow,DrawingRevisionWorkAsyncRepository as CanonicalWorkRepository} from "./repositories/drawing-revision-work-async-repository";
 import type {VerifiedPrincipalRequest} from "./jenfu-principal-request-guard";
@@ -35,7 +36,7 @@ const verified={session:{sessionId:"assembly-pg-original-login",contractVersion:
 vi.mock("@/lib/db-async-provider",async original=>({...await original<typeof import("./db-async-provider")>(),getAsyncDatabaseClient:()=>state.client}));
 vi.mock("@/lib/jenfu-principal-http",async original=>({...await original<typeof import("./jenfu-principal-http")>(),principalRequestInput:async(token:string)=>({fixtureToken:token}),principalSessionTokenFromRequest:(request:Request)=>request.headers.get("x-fixture-principal")}));
 vi.mock("@/lib/jenfu-principal-request-guard",async original=>({...await original<typeof import("./jenfu-principal-request-guard")>(),withVerifiedJenfuPrincipalRequest:async(input:{database?:AsyncDatabaseClient;fixtureToken?:string},execute:(tx:AsyncDatabaseClient,actor:VerifiedPrincipalRequest)=>unknown,options:unknown)=>{
-  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
+  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal',sessionId:'assembly-reviewer-login'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
   return (input.database??state.client).transaction(tx=>execute(tx,actor),options as never);
 }}));
 vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluatePrincipalWorkspacePermissionsInSnapshot:async(_tx:unknown,actor:VerifiedPrincipalRequest,permissions:{permissionCode:string}[])=>permissions.map(p=>{
@@ -178,6 +179,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute(await fs.readFile("db/postgres/118_dev134_workbench_edit_leases.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/109_dev129_assembly_packages.sql","utf8"));
     await state.client.execute(await fs.readFile("db/postgres/112_dev129_bom_source_comparison.sql","utf8"));
+    await state.client.execute(await fs.readFile("db/postgres/120_dev129_assembly_job_login.sql","utf8"));
     await state.client.execute(`CREATE ROLE jenfu_platform_runtime; CREATE ROLE jenfu_orgmaster_runtime;
       CREATE ROLE jenfu_r1_verifier; SET ROLE jenfu_ai_pdm_migrator;
       CREATE TABLE principal_accounts(principal_id text PRIMARY KEY);
@@ -279,7 +281,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect((await service().get("fixture",request(),workId)).data).toMatchObject({stalled:false,canFinalize:true,nextOffset:payload.length});
       await releaseFixtureEdit(workId,verified,nextProof);
       await state.client.execute("INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING");
-      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal"},
+      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},
         profile:{...verified.profile,pdmUserId:"reviewer"}};
       await acquireFixtureEdit(workId,otherEditor,crypto.randomUUID());
       await expect(service().cancel("fixture",request("DELETE",url+"/upload",undefined,workbenchEditHeaders(nextProof)),workId,id))
@@ -440,6 +442,41 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       archiveSha256:receipt.downloadSha256,byteSize:receipt.uploadedBytes,nextOffset:receipt.uploadedBytes});
     console.log(JSON.stringify({browserReceipt:receipt}));
   },90000);
+  it("reissues a blocked A0053 selection under the new editor without changing the original job",async()=>{
+    const current=await service().get("fixture",request(),"work");
+    const bytes=zip("reparse-main");
+    const start=await service().start("fixture",request(),"work",{fileName:"A0053-M01.zip",byteSize:bytes.length,activePackageId:current.data?.packageId??null},"reparse-start");
+    const id=start.data!.packageId;
+    await service().content("fixture",request(),"work",id,`bytes 0-${bytes.length-1}/${bytes.length}`,bytes);
+    await service().finalize("fixture",request(),"work",id);
+    await state.client.execute("UPDATE drawing_assembly_packages SET configurations_json=:configs WHERE id=:id",{id,configs:JSON.stringify(["預設"])});
+    await state.client.execute("UPDATE drawing_assembly_analysis SET status='blocked' WHERE package_id=:id",{id});
+    await expect(state.client.execute("UPDATE drawing_assembly_analysis SET initiator_authority_json=NULL WHERE package_id=:id",{id})).rejects.toThrow();
+    const proof=await acquireFixtureEdit("work");
+    await releaseFixtureEdit("work",verified,proof);
+    const next={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+    await acquireFixtureEdit("work",next);
+    const input={selectionVersion:1,retryAnalysis:true};
+    const retry=(key:string,extra={})=>service().select("reviewer",request(),"work",id,{...input,...extra},key);
+    await expect(retry("unknown",{deliveryConfigurations:["forged"]})).rejects.toMatchObject({status:422});
+    state.bytes=false;
+    await expect(retry("denied")).rejects.toMatchObject({status:403});
+    state.bytes=true;
+    await retry("retry-ok");
+    await expect(retry("stale")).rejects.toMatchObject({status:409});
+    const jobs=await state.client.query<{initiator_principal_id:string;initiator_authority_json:string}>("SELECT * FROM drawing_assembly_analysis WHERE package_id=:id ORDER BY selection_version",{id});
+    expect(jobs.map(j=>j.initiator_principal_id)).toEqual(["principal","reviewer-principal"]);
+    expect(JSON.parse(jobs[1].initiator_authority_json)).toEqual(principalJobInitiatorFromVerifiedRequest(next));
+    expect((await readAssemblyPackage(state.client,"company",id))?.initiator_principal_id).toBe("principal");
+    const owner={id:"test-device:instance",companyId:"company",ownerPrincipalId:"reviewer-principal"};
+    const job=await claimAssemblyAnalysis(owner,"solidworks-document-manager.assembly.v2");
+    expect(job?.packageId).toBe(id);
+    const lease={...job!.leaseBasis,archiveSha256:job!.archiveSha256!};
+    state.revoked=true;
+    await pulseAssembly(owner,job!.jobId,lease);
+    await expect(verifyAssemblyLease(owner,job!.jobId,lease)).rejects.toThrow("REVOKED");
+    state.revoked=false;
+  });
   it("limits a claimed ZIP to the current device lease and preserves completion readback",async()=>{
     const current=await service().get("fixture",request(),"work");
     const bytes=zip("worker-fixture");
@@ -482,7 +519,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
     const trace = process.env.DEV121_MEASURE_ASSEMBLY === "1" ? vi.spyOn(pg.Client.prototype, "query") : null;
     try {
-      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
       const sessionProof=await acquireFixtureEdit("work");
       for (const token of ["fixture", "reviewer"]) {
         if (token==="reviewer") {
@@ -1046,7 +1083,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.goto(files.href);
           const [reparse]=await Promise.all([
             page.waitForResponse(response=>response.request().method()==="PATCH" && new URL(response.url()).pathname===base),
-            page.getByRole("button",{name:"重新解析組立包",exact:true}).click()
+            page.getByRole("button",{name:"重新解析",exact:true}).click()
           ]);
           expect(reparse.status()).toBe(200);
           await completeFileTreeReparse();
@@ -1110,6 +1147,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await installDev129SubmitFixture(state.client, "reference");
     await installDev129SubmitFixture(state.client, "child");
     await state.client.execute("ALTER TABLE drawings ADD COLUMN IF NOT EXISTS lifecycle_state text DEFAULT 'building'");
+    await state.client.execute(`ALTER TABLE part_roots ADD COLUMN IF NOT EXISTS record_status text DEFAULT 'Draft';
+      CREATE TABLE shared_cad_model_versions(id text PRIMARY KEY,company_id text,owner_scope text,owner_id text,
+        part_root_id text,part_number_id text,source_file_asset_id text,content_hash text,model_revision text,status text)`);
     state.realWorkRepo = true;
     try {
       const base = "/api/pdm/drawing-revision-works/reference-work/assembly-packages";
@@ -1201,6 +1241,31 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       const find = () => packageGET(req("GET", "/" + id + "?" + new URLSearchParams(lookup)), params);
       const response = await find(); expect(response.status).toBe(200);
       const candidates = (await response.json()).data;
+      await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status,part_root_id)
+        VALUES ('cad-owner','company','CAD-P01','Draft','child-root'),('foreign-cad','other','CAD-P02','Draft','child-root');
+        INSERT INTO file_assets(id,file_name,file_size,content_hash,linked_entity_type,linked_entity_id,document_category)
+        VALUES ('cad-part','A0033.SLDPRT',274042,repeat('a',64),'part_number','cad-owner','other'),
+               ('cad-pdf','A0033.SLDPRT.pdf',8,repeat('a',64),'part_number','cad-owner','other'),
+               ('cad-blank','A0033.SLDPRT',8,NULL,'part_number','cad-owner','other'),
+               ('cad-foreign','CAD.SLDPRT',8,repeat('a',64),'part_number','foreign-cad','cad_3d'),
+               ('cad-root','CAD.SLDPRT',8,repeat('b',64),'part_root','child-root','cad_3d');
+        INSERT INTO shared_cad_model_versions VALUES
+          ('cad-model','company','part_root','child-root','child-root',NULL,'cad-root',repeat('b',64),'R2','Released'),
+          ('cad-stale','company','part_root','child-root','child-root',NULL,'cad-root',repeat('c',64),'R3','Released'),
+          ('cad-obsolete','company','part_root','child-root','child-root',NULL,'cad-root',repeat('b',64),'R1','Obsolete')`);
+      const searchCad = async () => {
+        const result = await packageGET(req("GET", "/" + id + "?" + new URLSearchParams({...lookup, query:"SLDPRT"})), params);
+        expect(result.status).toBe(200);
+        return (await result.json()).data.filter((row: {assetId:string}) => row.assetId.startsWith("cad-"));
+      };
+      const cad = await searchCad();
+      expect(cad).toHaveLength(2);
+      expect(cad).toEqual(expect.arrayContaining([
+        expect.objectContaining({sourceKind:"part_attachment",bindingId:"part:cad-part",drawingNumber:"CAD-P01",fileName:"A0033.SLDPRT",byteSize:274042,revision:"料號附件"}),
+        expect.objectContaining({sourceKind:"shared_model",bindingId:"model:cad-model",revision:"共用模型 R2"})
+      ]));
+      await state.client.execute("UPDATE file_assets SET deleted_at=CURRENT_TIMESTAMP WHERE id IN ('cad-root','cad-part')");
+      expect(await searchCad()).toEqual([]);
       expect(candidates).toHaveLength(1); expect(candidates[0]).toMatchObject({ assetId: "reference-child-A", revision: "0.1", lifecycleState: "preparing" });
       expect(candidates[0]).not.toHaveProperty("storage_key");
       await state.client.execute(`INSERT INTO drawing_revisions(id,company_id,drawing_id,revision)
@@ -1241,7 +1306,9 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           // CAD lane below uses the actual reader against the same fixed bytes.
           const completed = { ...fixtureResult, status: "complete", configurations: [{ ...fixtureResult.configurations[0],
             references: { status: "passed", issues: [] }, structure: { rows: [{ ...raw, entryKey: imported.entryKey }], externalReferences: [] },
-            bom: { rows: [{ ...raw, rowKey: raw.occurrenceKey, entryKey: imported.entryKey }] } }] };
+            bom: { rows: [{ ...raw, rowKey: raw.occurrenceKey, entryKey: imported.entryKey, includedInBom:true,
+              disposition:"suggested",sourceEvidence:{ packageId:stored.id, archiveSha256:stored.archive_sha256,
+                mainEntryKey:stored.main_entry_key,configuration,matchBasis:"exact_manifest_filename" } }] } }] };
           if (runNative) {
             const receivedPath = path.join(process.env.PDM_REPOSITORY_DIR!, "reference-repaired.zip");
             await fs.writeFile(receivedPath, Buffer.from(await (await service().download("fixture", req(), "reference-work", nextId)).arrayBuffer()));
@@ -1260,7 +1327,6 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
         verify: async ({ page }: { page: import("playwright").Page }) => {
           await page.setViewportSize({ width: 1242, height: 678 });
           await page.getByRole("button", { name: "開啟明細 " + fileName, exact: true }).first().click();
-          await page.getByRole("button", { name: "從 PDM 補入", exact: true }).click();
           const radio = page.getByRole("radio").first(); await radio.waitFor(); await radio.check();
           await page.screenshot({ path: path.join(evidence, "select-draft.png"), fullPage: true });
           const applying = page.waitForResponse(response => response.request().method() === "PATCH");
@@ -1295,6 +1361,41 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect(await extractAssemblyArchiveEntry(sourceOf(downloaded), nextManifest, imported.entryKey, sourceBytes.length)).toEqual(sourceBytes);
       expect(nextManifest.entries.find(entry => entry.entryKey === pkg.main_entry_key)?.sha256).toBe(manifest.entries.find(entry=>entry.entryKey===pkg.main_entry_key)?.sha256);
       expect(assemblyJson<ReferenceManifest>(next.manifest_json, null!).referenceImports?.[0]).toMatchObject({ assetId: "reference-child-A", lifecycleState: "preparing", contentHash: source.sha256 });
+      if (!nativeInput) {
+        await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status) VALUES
+          ('ref-parent','company','A0053-P01','Draft'),('ref-child','company','A0029-P01','Draft');
+          INSERT INTO drawing_part_links(part_number_id,drawing_number_id) VALUES
+          ('ref-parent','reference-number'),('ref-child','child-number')`);
+        const readMaterials = async () => (await service().bom("fixture", req(), "reference-work", nextId, configuration)).data;
+        const bom = await readMaterials();
+        expect(bom.parentPart).toMatchObject({partNumber:"A0053-P01",sourceEvidence:{matchBasis:"unique_manufacturing"}});
+        expect(bom.rows).toMatchObject([{partId:"ref-child",partNumber:"A0029-P01",quantity:"1",unit:"EA",includedInBom:true,
+          disposition:"matched",sourceEvidence:{matchBasis:"confirmed_reference"}}]);
+        expect(await readMaterials()).toEqual(bom);
+        // Exercise both SQL branches in one batch with an already aggregated attachment row.
+        await state.client.execute(`INSERT INTO part_numbers(id,company_id,part_number,record_status)
+          VALUES ('ref-purchased','company','A0033-P01','Draft');
+          INSERT INTO file_assets(id,file_name,file_size,content_hash,linked_entity_type,linked_entity_id,document_category)
+          VALUES ('ref-asset','A0033.SLDPRT',274042,repeat('b',64),'part_number','ref-purchased','other')`);
+        const pair = assemblyJson<ReferenceManifest>(next.manifest_json, null!);
+        const attachment = { ...pair.referenceImports![0], sourceKind:"part_attachment" as const, drawingId:"ref-purchased",
+          drawingNumber:"A0033-P01",workId:null,bindingId:"part:ref-asset",revisionId:"ref-asset",assetId:"ref-asset",
+          entryKey:"3".repeat(64),relativePath:"Assembly/A0033.SLDPRT",fileName:"A0033.SLDPRT",contentHash:"b".repeat(64) };
+        pair.referenceImports!.push(attachment);
+        pair.entries.push({...imported,entryKey:attachment.entryKey,relativePath:attachment.relativePath,sha256:attachment.contentHash});
+        const saved = (await state.client.queryOne<{result_json:string}>("SELECT result_json FROM drawing_assembly_analysis WHERE package_id=:id",{id:nextId}))!;
+        const parsed = assemblyJson<AssemblyAnalysisResult>(saved.result_json,null!);
+        const rows = parsed.configurations[0].bom.rows;
+        rows.push({...rows[0],rowKey:"second",entryKey:attachment.entryKey,quantity:"2",reference:attachment.fileName});
+        const resolved = await applyReferenceMaterials(state.client,{...next,manifest_json:JSON.stringify(pair)},parsed,configuration);
+        expect(resolved.configurations[0].bom.rows).toMatchObject([
+          {partNumber:"A0029-P01",quantity:"1",unit:"EA",disposition:"matched"},
+          {partNumber:"A0033-P01",quantity:"2",unit:"EA",disposition:"matched"}]);
+        await state.client.execute("UPDATE part_numbers SET record_status='Obsolete' WHERE id IN ('ref-parent','ref-child')");
+        const invalid = await readMaterials();
+        expect(invalid.parentPart).toBeNull();
+        expect(invalid.rows[0]).toMatchObject({partId:null,disposition:"conflict"});
+      }
       expectSameArchive(Buffer.from(await (await service().download("fixture", req(), "reference-work", id)).arrayBuffer()), original);
       await state.client.execute(`INSERT INTO pdm_work_review_requests VALUES('reference-review','company','drawing_revision','drawing','reference-drawing','reference-work',NULL,'reviewer','cycle','{}','reference-review-hash','pending',1)`);
       const work = (await state.client.queryOne<DrawingWorkRow>("SELECT * FROM drawing_revision_works WHERE id='reference-work'"))!;

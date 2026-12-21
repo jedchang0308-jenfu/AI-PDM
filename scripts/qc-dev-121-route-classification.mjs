@@ -107,6 +107,7 @@ const identityProtocolRoutes = new Map([
 ]);
 const principalSessionRoutes = new Map([
   ["GET /api/numbering/permissions", ["principalSessionTokenFromRequest", "evaluatePrincipalWorkspacePermissions"]],
+  ["GET /api/auth/agent-status", ["principalSessionTokenFromRequest", "withVerifiedJenfuPrincipalRequest"]],
   ["GET /api/auth/me", ["principalSessionTokenFromRequest", "withVerifiedJenfuPrincipalRequest"]],
   ["GET /api/account/sessions", ["principalSessionTokenFromRequest", "withVerifiedJenfuPrincipalRequest"]],
   ["POST /api/account/sessions/[sessionId]/revoke",

@@ -29,7 +29,10 @@ export async function pendingWindowsWork(client: AsyncDatabaseClient, actor: Ver
           WHERE source.session_id=job.id AND source.company_id=job.company_id
             AND lower(replace(source.file_ext,'.','')) IN ('sldprt','sldasm','slddrw'))
     ) AS recognition, EXISTS (
-      SELECT FROM ai_pdm_core.drawing_assembly_analysis job WHERE :supportsAssembly AND job.company_id=:companyId
+      SELECT FROM ai_pdm_core.drawing_assembly_analysis job
+        JOIN ai_pdm_core.drawing_assembly_packages pkg ON pkg.company_id=job.company_id AND pkg.id=job.package_id
+          AND pkg.selection_version=job.selection_version AND pkg.active_at IS NOT NULL AND pkg.superseded_at IS NULL
+        WHERE :supportsAssembly AND job.company_id=:companyId
         AND (job.status='queued' OR (job.status='running' AND job.lease_expires_at<=CURRENT_TIMESTAMP))
         AND ${scope("job.initiator_principal_id")}
     ) AS assembly, EXISTS (

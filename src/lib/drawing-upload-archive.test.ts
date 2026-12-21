@@ -13,6 +13,16 @@ async function inspect(file: File) {
   return { manifest, contents: Object.fromEntries(await Promise.all(manifest.entries.filter(entry => !entry.directory).map(async entry => [entry.relativePath, (await extractAssemblyArchiveEntry(source, manifest, entry.entryKey, 1024 * 1024)).toString()])))};
 }
 describe("one drawing upload batch", () => {
+  it("merges a parts-only ZIP and identifies only a full assembly ZIP as replacement",async()=>{
+    const previous=archive({"A0053.SLDASM":"main","A0029.SLDPRT":"original"});
+    const file=archive({"A0033.SLDPRT":"extra"});
+    const plan=await prepareDrawingUpload([{path:file.name,file}],{code:"A0053",loadExisting:async()=>previous});
+    expect(plan.replacesGroup).toBe(false);
+    expect((await inspect(plan.archive!)).contents).toEqual({"A0053.SLDASM":"main","A0029.SLDPRT":"original","A0033.SLDPRT":"extra"});
+    const replacement=await prepareDrawingUpload([{path:previous.name,file:previous}],{code:"A0053",loadExisting:async()=>{throw Error("unexpected download");}});
+    expect(replacement.replacesGroup).toBe(true);
+    expect(replacement.archive).toBe(previous);
+  });
   it("packages a whole folder, preserves distinct same-name parts, and exposes 2D for automatic binding", async () => {
     const plan = await prepareDrawingUpload([raw("包/主件.SLDASM"), raw("包/左/件.SLDPRT", "left"), raw("包/右/件.SLDPRT", "right"), raw("包/主件.SLDDRW"), raw("包/主件.pdf")], { code: "A0054-M01" });
     expect(plan.archive).not.toBeNull(); expect(plan.fileCount).toBe(5);

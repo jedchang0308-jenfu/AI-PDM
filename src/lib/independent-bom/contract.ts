@@ -6,7 +6,10 @@ export type BomLine = {
   partStatus: string | null; quantity: string | null; unit: string;
   included: boolean | null; origin: "manual" | "cad"; sourceKey: string | null;
 };
-export type BomCadCandidate = Omit<BomLine, "id" | "parentId" | "origin" | "sourceKey"> & { key: string; parentKey: string | null };
+export type BomCadCandidate = Omit<BomLine, "id" | "parentId" | "origin" | "sourceKey"> & {
+  key: string; parentKey: string | null; matchBasis?: "confirmed_reference";
+  sourceKind?: "drawing" | "part_attachment" | "shared_model";
+};
 export type BomCadMaterialField = "parentKey" | "partId" | "quantity" | "unit" | "included";
 export type BomCadSource = {
   packageId: string; analysisId: string; drawingId: string; revisionId: string; revisionLabel: string; workId?: string;
@@ -34,6 +37,7 @@ export type BomPayload = {
 export type BomPurpose = "research" | "formal";
 export type BomViewSelector = { kind: "work" | "revision" | "review"; id: string };
 export type BomView = {
+  autoFilledLineIds?: string[];
   bomId: string; selector: BomViewSelector; label: string; status: string; rowVersion: number | null;
   payload: BomPayload; readonly: boolean; openingRevisionId: string | null;
   workKind?: "draft" | "correction"; reviewId?: string; reviewAttempt?: number; purpose?: BomPurpose;

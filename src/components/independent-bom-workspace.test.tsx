@@ -11,6 +11,7 @@ vi.mock("@/components/use-workbench-edit-session", () => ({ useWorkbenchEditSess
   phase: state.canEdit ? "editing" : "viewing", acquisition: 1, status: { rowVersion: 1, editor: state.canEdit ? null : { name: "乙工程師" } },
   headers: state.headers, lose: state.lose, release: state.release, acquire: state.acquire }) }));
 import { IndependentBomWorkspace } from "@/components/independent-bom-workspace";
+import { IndependentBomAssemblyEntry } from "@/components/independent-bom-assembly-entry";
 
 const basis: BomView = { bomId: "bom", selector: { kind: "work", id: "work" }, label: "0.1", status: "editing", rowVersion: 1,
   readonly: false, openingRevisionId: null, workKind: "draft", rights: { edit: true, create: true, submit: false, review: false, publish: false },
@@ -29,6 +30,68 @@ async function open() {
   const button = container.querySelector<HTMLButtonElement>('[data-bom-key="oil"] button'); expect(button).not.toBeNull();
   await act(async () => button!.click());
 }
+it.each([200,409])("opens editable assembly lines before any write and saves the exact preview once (status=%s)",async status=>{
+  state.canEdit = false;
+  const selection = {packageId:"pkg",configuration:"預設"};
+  const mother = {...basis.payload.mother,number:"A0053-P01"};
+  const lines = ["A0029-P01","A0033-P01"].map((number,i)=>({...basis.payload.lines[0],id:String(i),partId:"p"+i,number,quantity:String(i+1),unit:"EA",origin:"cad",sourceKey:"k"+i}));
+  const preview = {...basis.payload,mother,lines,source:{...selection,candidates:lines.map(line=>({...line,key:line.sourceKey,matchBasis:"confirmed_reference",sourceKind:"part_attachment"}))}};
+  fetcher.mockImplementation(async(url,init)=>{
+    if (url.includes("assembly-entry")) return Response.json({data:{selection,configurations:["預設"],sourceReady:true,rights:basis.rights,
+      suggestedMotherId:mother.partId,motherBasis:"unique_manufacturing",mothers:[{part:mother,bom:null}],preview,sourceToken:"snapshot"}});
+    if (init?.method==="POST") return status===409 ? Response.json({error:{message:"組態已變更"}},{status}) : Response.json({data:{bomId:"bom",workId:"work"}});
+    return Response.json({data:basis});
+  });
+  const back = vi.fn();
+  await act(async()=>root.render(<IndependentBomAssemblyEntry {...selection} configurations={["預設"]} onConfigurationChange={vi.fn()} onBack={back}/>));
+  expect(container.textContent).toContain("依唯一製造關聯帶入母件");
+  expect(container.textContent).toContain("料號附件");
+  expect(container.textContent).not.toMatch(/送出審核|歷史版本|建立用料 BOM/);
+  for (const line of lines) expect(container.textContent).toContain(line.number);
+  await act(async()=>container.querySelector<HTMLButtonElement>('[data-bom-key="1"] button')!.click());
+  const input = container.querySelector<HTMLInputElement>('[data-bom-field="quantity"]')!;
+  expect(input.value).toBe("2");
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"4");input.dispatchEvent(new Event("input",{bubbles:true}));});
+  const clickButton = (label:string)=>act(async()=>[...container.querySelectorAll("button")].find(b=>b.textContent===label)!.click());
+  await clickButton("返回組立圖");
+  expect(back).not.toHaveBeenCalled();
+  await clickButton("繼續編輯");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await clickButton("儲存");
+  const writes=fetcher.mock.calls.filter(([,init])=>init?.method==="POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe("/api/pdm/boms");
+  expect(JSON.parse(writes[0][1].body)).toEqual({motherPartId:mother.partId,source:selection,sourceToken:"snapshot",
+    lines:[lines[0],{...lines[1],quantity:"4"}],noChildrenConfirmed:false});
+  if(status===409) {
+    expect(container.textContent).toContain("組態已變更");
+    expect(container.querySelector<HTMLInputElement>('[data-bom-field="quantity"]')?.value).toBe("4");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } else expect(fetcher.mock.calls.some(([url])=>url==="/api/pdm/boms/bom?kind=work&id=work")).toBe(true);
+});
+it.each([true,false])("shows the pinned evidence and saves only the retained automatic matches (keep=%s)",async keep=>{
+  const line={...basis.payload.lines[0],origin:"cad",sourceKey:"pin",unit:"EA"};
+  const source={revisionLabel:"0.1",configuration:"預設",candidates:[{...line,key:"pin",parentKey:null,matchBasis:"confirmed_reference",sourceKind:"part_attachment"}]};
+  const payload={...basis.payload,lines:[line],source};
+  fetcher.mockImplementation(async(url,init)=>Response.json({data:url.endsWith("/cad")?{source,sourceToken:"s"}:
+    init?.method==="PATCH"?{rowVersion:2,payload:{...payload,lines:JSON.parse(init.body).lines}}:{...basis,payload,autoFilledLineIds:["oil"]}}));
+  await open();
+  expect(container.textContent).toContain("已帶入 1 列料號，尚未儲存");
+  expect(container.textContent).toContain("料號依據：料號附件");
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+  const button=(name:string)=>[...container.querySelectorAll("button")].find(b=>b.textContent===name)!;
+  if(!keep){
+    await act(async()=>button("清除料號").click());
+    expect(container.textContent).not.toContain("料號依據：料號附件");
+  }
+  await act(async()=>button("儲存").click());
+  const patches=fetcher.mock.calls.filter(([,init])=>init?.method==="PATCH");
+  expect(patches).toHaveLength(1);
+  const body=JSON.parse(patches[0][1].body);
+  expect(body.autoFilledLineIds).toEqual(keep?["oil"]:[]);
+  expect(body.lines[0]).toMatchObject({quantity:"2",unit:"EA",partId:keep?"part":null});
+  expect(container.textContent).toContain("已儲存");
+});
 it("explains forbidden BOM access without suggesting a retry or showing content", async () => {
   fetcher.mockResolvedValue(new Response(JSON.stringify({ code: "forbidden" }), { status: 403 }));
   await act(async () => root.render(<IndependentBomWorkspace bomId="bom" selector={{ kind: "work", id: "work" }} />));

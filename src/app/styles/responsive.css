@@ -379,6 +379,7 @@
   .virtual-table-wrap col:nth-child(8) { width: 26%; }
 
   .app-shell {
+    grid-template-rows: auto 1fr;
     grid-template-columns: minmax(0, 1fr);
   }
 

@@ -95,3 +95,6 @@
 .contextLink:hover { background: #e4f4f2; border-radius: 6px; }
 .viewSwitch small { font-weight: 400; color: #52657b; }
 .viewSwitch > :last-child { margin-inline-start: auto; }
+.missingTargets { display:flex; flex-wrap:wrap; gap:6px; max-height:105px; overflow:auto; }
+.missingTargets button { border:1px solid #b5c7d8; padding:5px 9px; color:#145568; background:white; border-radius:6px; font-size:13px; cursor:pointer; overflow-wrap:anywhere; }
+.missingTargets button[aria-pressed="true"] { background:#e4f4f2; border-color:#0f766e; }

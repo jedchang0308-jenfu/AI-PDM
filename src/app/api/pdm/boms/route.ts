@@ -15,6 +15,7 @@ export function POST(request: Request) {
   return withBomRoute(request, path, "POST", "numbering.workspace.create", async service => {
     const body = await bomJson(request);
     if (typeof body.motherPartId !== "string" || !body.motherPartId.trim() || body.motherPartId.length > 200) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "請先選擇母件料號", 400);
-    return service.create(body.motherPartId.trim(), bomCommandContext(request, false), body.source === undefined ? undefined : parseBomCadSelection(body.source));
+    const initial = "lines" in body || "noChildrenConfirmed" in body || "sourceToken" in body ? body : undefined;
+    return service.create(body.motherPartId.trim(), bomCommandContext(request, false), body.source === undefined ? undefined : parseBomCadSelection(body.source), initial);
   });
 }

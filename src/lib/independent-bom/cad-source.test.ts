@@ -24,6 +24,13 @@ describe("native CAD projection to stable independent BOM candidates", () => {
     const result = bomCadCandidates([row("suggested", { disposition: "suggested", partId: null, partNumber: null, suggestedPartId: "gear", suggestedPartNumber: "A0033-P01" })], manifest);
     expect(result[0]).toMatchObject({ partId: null, number: null });
   });
+  it("passes only verified reference evidence with actual matched material", () => {
+    const evidence = { matchBasis: "confirmed_reference", sourceKind: "drawing" };
+    expect(bomCadCandidates([row("item", { sourceEvidence: evidence })], manifest)[0])
+      .toMatchObject({ ...evidence, partId:"gear", number:"A0033-P01", quantity:"2", included:true });
+    expect(bomCadCandidates([row("pending", { sourceEvidence: evidence, disposition:"conflict", partId:null })], manifest)[0])
+      .not.toHaveProperty("matchBasis");
+  });
   it("rejects ambiguous or cyclic native parent structures instead of flattening their quantities", () => {
     expect(() => bomCadCandidates([row("a", { parentKey: "b" }), row("b", { parentKey: "a" })], manifest)).toThrow("循環");
     expect(() => bomCadCandidates([row("a"), row("b")], manifest)).toThrow("無法唯一對應");
