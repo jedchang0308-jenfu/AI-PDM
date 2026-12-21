@@ -20,7 +20,8 @@ export function IndependentBomAssemblyEntry({ packageId, configuration, configur
     const result = await bomRequest<BomAssemblyEntryView>("/api/pdm/boms/assembly-entry?" + new URLSearchParams({ packageId, configuration,
       ...(motherPartId ? { motherPartId } : {}) }), { signal });
     if (!signal?.aborted) {
-      setData(result); setError(""); setSelectedMother(motherPartId ?? result.suggestedMotherId ?? (result.mothers.length === 1 ? result.mothers[0].part.partId : ""));
+      const preferred = motherPartId ?? result.suggestedMotherId;
+      setData(result); setError(""); setSelectedMother(result.mothers.find(item => item.part.partId === preferred)?.part.partId ?? "");
     }
   }, [packageId, configuration]);
   useEffect(() => {
@@ -65,8 +66,10 @@ export function IndependentBomAssemblyEntry({ packageId, configuration, configur
     {error && <p className={styles.missing} role="alert">{error}</p>}
     {data && <>
       {data.mothers.map(item => <div key={item.part.partId} className={styles.cadRow}>
-        <label><input type="radio" name={`mother-${packageId}`} checked={selectedMother === item.part.partId} onChange={() => setSelectedMother(item.part.partId)} />
+        <label>{(data.mothers.length > 1 || !selectedMother) && <input type="radio" name={`mother-${packageId}`} checked={selectedMother === item.part.partId} onChange={() => setSelectedMother(item.part.partId)} />}
           <strong>{item.part.number}</strong> {item.part.name}</label>
+        {selectedMother===item.part.partId && <small>{data.suggestedMotherId===selectedMother && data.motherBasis==="unique_manufacturing"
+          ? "依唯一製造關聯帶入母件" : "已指定母件"}</small>}
         <div className={styles.cadHeading}>{item.bom?.rows.map(row => <button className="ghost-button" key={`${row.selector.kind}:${row.selector.id}`} onClick={() => open(item.bom!.bomId, row.selector)}>
           {row.selector.kind === "work" ? row.readonly ? "查看 BOM 草稿" : "開啟 BOM 草稿" : "查看已發布 BOM"} · {row.label} · {bomStatusLabel(row.status)}</button>)}
           {item.bom?.reviews.map(row => <button className="ghost-button" key={row.selector.id} onClick={() => open(item.bom!.bomId, row.selector)}>查看{row.status === "returned" ? "已退回" : "審核中"} BOM · {row.label}</button>)}</div>
@@ -74,7 +77,7 @@ export function IndependentBomAssemblyEntry({ packageId, configuration, configur
       <details open={!data.mothers.length}><summary>選擇其他母件料號</summary><PartLookup missing={!selectedMother} onChoose={part => refreshMothers(part.entityId)} /></details>
       {data.legacySelection && <IndependentBomLegacyPicker key={`${data.legacySelection.sourceId}:${data.legacySelection.sourceVersion}:${selectedMother}`} selection={data.legacySelection}
         initialMother={selected?.part} canCreate={data.rights.create} onOpen={open} />}
-      {!data.legacySelection && data.rights.create && (!selected?.bom || selected.bom.rows.length === 0) && <button className="secondary-button" disabled={!selectedMother || !data.sourceReady || busy}
+      {!data.legacySelection && data.rights.create && (!selected?.bom || selected.bom.rows.length === 0) && <button className="secondary-button" disabled={!selected || !data.sourceReady || busy}
         onClick={() => void create()}>建立用料 BOM</button>}
       {!data.sourceReady && <small className={styles.status}>這個模型組態尚未完成解析，現有 BOM 仍可獨立查看或編輯。</small>}
       <IndependentBomLegacySources packageId={packageId} canCreate={data.rights.create} onOpen={open} />

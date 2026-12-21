@@ -1,4 +1,5 @@
 import { normalizeAssemblyQuantity } from "@/lib/bom-quantity";
+import { effectiveBomLines } from "./contract";
 import type { BomCadCandidate, BomCadDecision, BomCadSource, BomLine, BomPayload, BomCadMaterialField } from "@/lib/independent-bom/contract";
 
 type MaterialField = BomCadMaterialField;
@@ -10,6 +11,39 @@ export function cadMaterialFingerprint(candidate: BomCadCandidate | null): strin
 export function cadSourceIdentity(source: BomCadSource) {
   const { candidates: _candidates, ...identity } = source;
   return identity;
+}
+
+/** Preview automatic reference decisions without changing the opening CAD
+ * snapshot or adding any rows. Only an ordinary save can persist them. */
+export function fillPendingReferenceLines(payload: BomPayload, current: BomCadSource) {
+  const source = payload.source;
+  const autoFilledLineIds: string[] = [];
+  if (!source || payload.noChildrenConfirmed ||
+      source.packageId !== current.packageId || source.revisionId !== current.revisionId ||
+      source.analysisId !== current.analysisId || source.selectionVersion !== current.selectionVersion ||
+      source.mainEntryKey !== current.mainEntryKey || source.configuration !== current.configuration ||
+      source.archiveSha256 !== current.archiveSha256 ||
+      (source.legacy ? source.draftVersion !== current.draftVersion : source.analysisDigest !== current.analysisDigest)) {
+    return { payload, autoFilledLineIds };
+  }
+  const before = new Map(source.candidates.map(row => [row.key, row]));
+  const latest = new Map(current.candidates.map(row => [row.key, row]));
+  const decisions = [...payload.sourceDecisions];
+  const resolved = new Set([...decisions, ...(source.reviewRequired ?? [])].map(item => item.key));
+  const active = new Set(effectiveBomLines(payload.lines));
+  const byId = new Map(payload.lines.map(line => [line.id, line]));
+  const lines = payload.lines.map(line => {
+    if (line.origin !== "cad" || !line.sourceKey || line.partId || !active.has(line) || resolved.has(line.sourceKey)) return line;
+    const old = before.get(line.sourceKey), row = latest.get(line.sourceKey);
+    if (!old || old.partId || old.included === false || row?.matchBasis !== "confirmed_reference" ||
+        !row.partId || row.included !== true || row.parentKey !== old.parentKey ||
+        (line.parentId ? byId.get(line.parentId)?.sourceKey : null) !== row.parentKey) return line;
+    autoFilledLineIds.push(line.id);
+    decisions.push({ key: row.key, decision: "adopt", candidate: row,
+      fingerprint: cadMaterialFingerprint(row), source: cadSourceIdentity(current) });
+    return { ...line, partId: row.partId, number: row.number, name: row.name, partStatus: row.partStatus, included: true };
+  });
+  return { payload: autoFilledLineIds.length ? { ...payload, lines, sourceDecisions: decisions } : payload, autoFilledLineIds };
 }
 export type BomCadDifference = {
   key: string; before: BomCadCandidate | null; after: BomCadCandidate | null;

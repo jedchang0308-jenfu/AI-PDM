@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { applyReferenceMaterials } from "@/lib/assembly-reference-material";
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
 import { isSupportedAssemblyParserVersion } from "@/lib/assembly-parser-version";
 import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
@@ -47,9 +48,14 @@ export function bomCadCandidates(rows: readonly AssemblyBomRow[], manifest: Asse
     const key = bomHash(["bom-cad-placement-v1", parentKey, local(row), group.length > 1 ? placement(row) : null]);
     keys.set(row.rowKey, key); return key;
   };
-  const candidates = rows.map(row => {
+  const candidates = rows.map((row): BomCadCandidate => {
     const parent = all.get(row.parentKey ?? "");
+    const evidence = row.sourceEvidence as Record<string, unknown> | undefined;
+    const kind = evidence?.sourceKind;
+    const confirmed = evidence?.matchBasis === "confirmed_reference" && row.partId && row.disposition === "matched";
     return { key: keyFor(row), parentKey: parent ? keyFor(parent) : null, partId: row.partId ?? null,
+      ...(confirmed ? { matchBasis: "confirmed_reference",
+        ...(kind === "drawing" || kind === "part_attachment" || kind === "shared_model" ? { sourceKind: kind } : {}) } : {}),
       number: row.partNumber ?? null, name: String(row.componentName ?? row.reference ?? (row.entryKey ? paths.get(row.entryKey) : "") ?? "未指定料號"),
       partStatus: row.partRecordStatus ?? null, quantity: row.quantity, unit: row.unit ?? "",
       included: typeof row.includedInBom === "boolean" ? row.includedInBom : row.includedInBom === null ? null : row.disposition === "excluded" ? false : true };
@@ -104,7 +110,9 @@ export class IndependentBomCadService {
     const result = assemblyJson<AssemblyAnalysisResult | null>(analysis?.result_json, null);
     if (!analysis || !["complete", "needs_input"].includes(analysis.status) || !result || result.status === "blocked" ||
       !isSupportedAssemblyParserVersion(result.parserVersion) || !analysis.result_digest || result.mainEntryKey !== pkg.main_entry_key) fail("CAD 來源尚未完成可用解析，請先處理來源狀態", 409);
-    const projected = assemblyBomProjection(result, {}, selection.configuration, null, true);
+    const resolved = pkg.active_at && !pkg.superseded_at
+      ? await applyReferenceMaterials(this.bom.tx, pkg, result, selection.configuration) : result;
+    const projected = assemblyBomProjection(resolved, {}, selection.configuration, null, true);
     const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg.manifest_json, null);
     if (!projected || !manifest || manifest.sha256 !== pkg.archive_sha256 || !pkg.main_entry_key) fail("CAD 來源內容不一致，請重新解析", 409);
     const revision = await this.bom.tx.queryOne<{ drawing_id: string; revision: string }>(`SELECT drawing_id,revision FROM ai_pdm_core.drawing_revisions

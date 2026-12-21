@@ -2111,6 +2111,7 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
   - **DEV-129-05 [已有實作] 版本與草稿生命週期**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-05)。依 DEV-129-01 與 DEV-134 實作共用草稿、保版、修訂、取消與版號管理。
   - **DEV-129-06 [已有實作] 審核與發行**　[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-06)。依 DEV-129-03、05 與 DEV-134 接研發／正式審核、退回重送、撤回與核准發行。同母件一次只審一案。CAD 情境另接 04。
   - **DEV-129-07 [已有實作] 審核比較與歷史查閱**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-07)。依 DEV-129-05、06 接比較基準、歷史下載及子 BOM 當時版本。
+  - **DEV-129 [本機自查完成]**　[已確認圖檔引用直接帶入用料 P0、P1](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#reference-bom)。聚焦 110 項、隔離 PostgreSQL 13 項通過，另 6 項專用情境未執行。正式 A0053-M01 母子件與用量另驗。
   - **DEV-129-08 [分層驗收] 整合驗收**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-08)。依 DEV-129-01～07 與 DEV-134 完成工作台／組立入口、遷移、授權及 B01～B14 全部情境，沿用仍有效的來源證據。
   - 2026-12-10 [BOM 母件建議與採用](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#bom-mother-selection) 首版 RD 開發與本機自查完成。唯一有效製造關聯可在樹根一鍵採用，候選附品名。6A 允許人工選有效且有權查看的既有料號。39 個不同聚焦／授權案例、隔離 PostgreSQL／Edge 11 案、型別、lint、DB 邊界及隔離建置通過；6 個原生或專用模式案例本輪未執行，依既有來源證據引用。1021 A0054 樹根建議已唯讀查核。測試環境與建置暫存已清理、容量預留已釋放。成果保留於本機既有未提交工作樹。
   - 2026-12-09 引導決策 3A／4B／5A 已實作：首版 BOM 不人工改掛父件；缺檔可確認採用同公司有權查看／下載的既有確切 CAD 版本，包含未核准研發草稿。固定採用時內容，產生新來源後重驗，不隨後續修改或進版變動。A0054 的原生 Windows worker／隔離 PostgreSQL／Edge／凍結下載完整流程通過，母件與人工用量保留；UJoint 補回子組立仍缺後代時維持 blocked。43 版本分頁及權限／版本衝突拒絕已驗。聚焦 88 案、PostgreSQL／Edge 預設 11 案、型別、lint、DB 邊界與隔離建置通過；詳見[固定版本引用實作與 V6 證據](specs/SPEC-PDM-ASSEMBLY-BOM-WORKSPACE-001.md#fixed-reference-validation)。保留所有既有未提交修改；未執行正式發布。

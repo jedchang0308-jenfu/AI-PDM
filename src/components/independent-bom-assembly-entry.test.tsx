@@ -26,6 +26,22 @@ const render = () => act(async () => root.render(<IndependentBomAssemblyEntry {.
 function click(label:string) {
   return act(async () => [...container.querySelectorAll("button")].find(button=>button.textContent===label)!.click());
 }
+it("carries the unique manufacturing mother into explicit creation without a selection step",async()=>{
+  const fetcher=vi.fn(async (_url:string,init?:RequestInit)=>Response.json({data:init?.method==="POST"?
+    {bomId:"new",workId:"w"}:{...entry,mothers:[{part,bom:null}],suggestedMotherId:part.partId,motherBasis:"unique_manufacturing"}}));
+  vi.stubGlobal("fetch",fetcher);await render();
+  expect(container.textContent).toContain("依唯一製造關聯帶入母件");
+  expect(container.querySelector('input[type="radio"]')).toBeNull();
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+  await click("建立用料 BOM");
+  expect(JSON.parse(String(fetcher.mock.calls.find(([,init])=>init?.method==="POST")![1]!.body))).toEqual({motherPartId:part.partId,source:selection});
+});
+it("does not preselect the only historical mother without current manufacturing evidence",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({data:{...entry,mothers:[{part,bom:null}],suggestedMotherId:null}})));
+  await render();
+  expect(container.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(false);
+  expect([...container.querySelectorAll("button")].find(b=>b.textContent==="建立用料 BOM")?.disabled).toBe(true);
+});
 it("opens the exact issued revision without creating a draft and can return to its source",async()=>{
   const draft = {selector:{kind:"work",id:"next"},label:"3.1",status:"editing",readonly:false};
   const updated = {...entry,mothers:[{part,bom:{bomId:"bom",rows:[revision,draft],reviews:[]}}]};

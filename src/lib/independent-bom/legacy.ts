@@ -1,4 +1,5 @@
 import type { AssemblyArchiveManifest } from "@/lib/assembly-archive";
+import { applyReferenceMaterials } from "@/lib/assembly-reference-material";
 import { isSupportedAssemblyParserVersion } from "@/lib/assembly-parser-version";
 import { assemblyJson, type AssemblyPackageRow } from "@/lib/drawing-assembly-records";
 import { assemblyBomProjection, type AssemblyAnalysisResult, type AssemblyBomRow } from "@/lib/drawing-assembly-bom";
@@ -90,14 +91,16 @@ export class IndependentBomLegacyService {
     const overrides = assemblyJson<Record<string, Record<string, Partial<AssemblyBomRow>>>>(raw.overrides, {});
     const comparison = assemblyJson<BomComparison | null>(raw.comparison, null);
     if (!result || !Array.isArray(result.configurations) || !isSupportedAssemblyParserVersion(result.parserVersion)) fail("原草稿尚未完成可承接的解析；原始記錄仍保留", 409);
-    const base = assemblyBomProjection(result, {}, selection.configuration, null, true);
-    const edited = assemblyBomProjection(result, overrides, selection.configuration, comparison, true);
-    if (!base || !edited) fail("原草稿沒有這個模型組態", 404);
     const pkg = await this.bom.tx.queryOne<AssemblyPackageRow>(`SELECT * FROM ai_pdm_core.drawing_assembly_packages
       WHERE company_id=:companyId AND id=:packageId`, { companyId: this.bom.companyId, packageId: row.source_package_id });
     const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg?.manifest_json, null);
     if (!pkg || pkg.status !== "accepted" || !manifest || manifest.sha256 !== pkg.archive_sha256 || !result.mainEntryKey ||
       !manifest.entries.some(entry => entry.entryKey === result.mainEntryKey)) fail("原組立來源暫時無法核對；原始記錄仍保留", 409);
+    const live = !row.captured && pkg.active_at && !pkg.superseded_at && Number(raw.selectionVersion) === Number(pkg.selection_version);
+    const resolved = live ? await applyReferenceMaterials(this.bom.tx, pkg, result, selection.configuration) : result;
+    const base = assemblyBomProjection(resolved, {}, selection.configuration, null, true);
+    const edited = assemblyBomProjection(resolved, overrides, selection.configuration, comparison, true);
+    if (!base || !edited) fail("原草稿沒有這個模型組態", 404);
     const revisionId = typeof raw.revisionId === "string" ? raw.revisionId : pkg.revision_id;
     const revision = await this.bom.tx.queryOne<{ drawing_id: string; revision: string }>(`SELECT drawing_id,revision FROM ai_pdm_core.drawing_revisions
       WHERE company_id=:companyId AND id=:revisionId`, { companyId: this.bom.companyId, revisionId });

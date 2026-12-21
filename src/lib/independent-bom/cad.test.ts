@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { compareBomCad, importBomCad, planBomCadImport, resolveBomCad, restoreBomCadManualQuantity } from "./cad";
+import { describe, expect, it, vi } from "vitest";
+import { IndependentBomService, type BomWorkRow } from "./service";
+import { IndependentBomCadService } from "./cad-source";
+import { compareBomCad, fillPendingReferenceLines, importBomCad, planBomCadImport, resolveBomCad, restoreBomCadManualQuantity } from "./cad";
 import type { BomCadCandidate, BomCadSource, BomLine, BomPayload } from "./contract";
 
 const candidate = (key: string, patch: Partial<BomCadCandidate> = {}): BomCadCandidate => ({ key, parentKey: null,
@@ -13,6 +15,77 @@ const manual = (id: string, patch: Partial<BomLine> = {}): BomLine => ({ id, par
   partStatus: "Released", quantity: "2.5", unit: "g", included: true, origin: "manual", sourceKey: null, ...patch });
 const idFor = (key: string) => `line:${key}`;
 const imported = () => importBomCad(empty(), source([candidate("gear")]), ["gear"], idFor);
+
+describe("confirmed references on a pending independent BOM", () => {
+  const current = source(["A0029-P01", "A0033-P01"].map((number, i) =>
+    candidate(number, { matchBasis: "confirmed_reference", sourceKind: "drawing", quantity: String(i+1), unit: "EA" })));
+  const pending = () => importBomCad(empty(), source(current.candidates.map(row => ({
+    ...row, matchBasis: undefined, partId: null, number: null, sourceKind: undefined
+  }))), current.candidates.map(row => row.key), idFor);
+  it("fills actual identities once, without mutating a read or changing the original quantities", () => {
+    const draft = pending();
+    const next = fillPendingReferenceLines(draft, current);
+    expect(next.payload.lines.map(line => [line.partId, line.quantity, line.unit, line.included]))
+      .toEqual([["A0029-P01","1","EA",true], ["A0033-P01","2","EA",true]]);
+    expect(next.autoFilledLineIds).toEqual(["line:A0029-P01","line:A0033-P01"]);
+    expect(draft.lines.every(line => !line.partId)).toBe(true);
+    expect(draft.sourceDecisions).toHaveLength(0);
+    expect(fillPendingReferenceLines(next.payload, current).autoFilledLineIds).toEqual([]);
+    expect(compareBomCad(next.payload, current)).toEqual([]);
+  });
+  it("respects explicit choices, clear, exclusion and manual quantity", () => {
+    const draft = pending();
+    draft.lines[0].partId="alternate";
+    draft.lines[1].quantity="4.5";
+    const next=fillPendingReferenceLines(draft,current);
+    expect(next.payload.lines[0].partId).toBe("alternate");
+    expect(next.payload.lines[1].quantity).toBe("4.5");
+    next.payload.lines[1].partId=null;
+    expect(fillPendingReferenceLines(next.payload,current).autoFilledLineIds).toEqual([]);
+    draft.lines[1].included=false;
+    expect(fillPendingReferenceLines(draft,current).autoFilledLineIds).toEqual([]);
+  });
+  it("refuses newer selection, unrelated analysis, and suggestions", () => {
+    for (const invalid of [{ ...current, selectionVersion:2 }, { ...current, analysisId:"another" },
+      { ...current, candidates:current.candidates.map(row => ({ ...row, matchBasis:undefined })) }]) {
+      expect(fillPendingReferenceLines(pending(),invalid).autoFilledLineIds).toEqual([]);
+    }
+  });
+  it("reads without writing, revalidates on save, and never projects into reviewed work", async () => {
+    const work = {id:"w",bom_id:"b",work_kind:"draft",status:"editing",major:0,minor:1,row_version:1,payload:pending()} as BomWorkRow;
+    const tx = { kind:"postgres", transactionScope:"postgres", queryOne:vi.fn().mockResolvedValue(null) };
+    const service = new IndependentBomService(tx as never,{profile:{companyId:"c",pdmUserId:"p"}} as never);
+    const load = vi.spyOn(IndependentBomCadService.prototype,"load").mockResolvedValue(current);
+    const setWork = vi.fn().mockResolvedValue(2);
+    Object.assign(service, { require:async()=>{}, rights:async()=>({edit:true}), master:async()=>({}),
+      work:async()=>work, editable:async()=>work, hydrate:async(payload:BomPayload)=>payload, setWork, event:async()=>{},
+      command:async(_name:string,_request:unknown,_context:unknown,run:()=>Promise<unknown>)=>run() });
+    try {
+      const read=()=>service.read("b",{kind:"work",id:"w"});
+      const first=await read();
+      expect(await read()).toEqual(first);
+      expect(setWork).not.toHaveBeenCalled();
+      const lines=first.payload.lines;
+      lines[0].quantity="8";
+      lines[1].partId=null;
+      const save=()=>service.save("b","w",{lines,noChildrenConfirmed:false,autoFilledLineIds:[lines[0].id]},{idempotencyKey:"save"});
+      load.mockResolvedValueOnce({...current, selectionVersion:4});
+      await expect(save()).rejects.toMatchObject({status:409});
+      expect(setWork).not.toHaveBeenCalled();
+      const saved=await save();
+      expect(saved.payload.lines[0]).toMatchObject({partId:"A0029-P01",quantity:"8"});
+      expect(saved.payload.sourceDecisions.map(item=>item.decision)).toEqual(["adopt","keep"]);
+      expect(load).toHaveBeenLastCalledWith(work.payload.source,true);
+      load.mockClear();
+      work.status="reviewing";
+      expect((await read()).payload).toEqual(work.payload);
+      work.status="editing";
+      tx.queryOne.mockResolvedValue({id:"previous-review"});
+      expect((await read()).payload).toEqual(work.payload);
+      expect(load).not.toHaveBeenCalled();
+    } finally { load.mockRestore(); }
+  });
+});
 
 describe("independent BOM fixed CAD source and deliberate per-row reconciliation", () => {
   it("keeps the original source immutable and imports unknown part IDs as pending", () => {
