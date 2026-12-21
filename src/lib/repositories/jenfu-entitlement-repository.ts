@@ -319,6 +319,12 @@ export class JenfuEntitlementRepository {
     if (assignments.some(assignment => assignment.stableRoleId === AI_PDM_ADMINISTRATIVE_PROFILE_ID) &&
         !effectivePriority.includes('application_system_admin')) effectivePriority.push('application_system_admin');
     const priorityRank = new Map(effectivePriority.map((roleCode, index) => [roleCode, index]));
+    // List/detail checks consume the winning role as well as the allow bit.
+    // Keep full access ahead of narrower jobs just as the session snapshot does.
+    if (assignments.some(a => a.stableRoleId === AI_PDM_ADMINISTRATIVE_PROFILE_ID &&
+        a.catalogVersion === AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION)) {
+      priorityRank.set("application_system_admin", -1);
+    }
     if (new Set(rolePriority).size !== rolePriority.length) {
       throw new JenfuEntitlementRepositoryError("entitlement_contract_mismatch");
     }

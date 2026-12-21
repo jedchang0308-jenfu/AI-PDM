@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION, AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256 } from "@/lib/administrative-capability-definition";
 import {
   JenfuEntitlementRepository,
   type JenfuEntitlementRoleCatalog
@@ -158,6 +159,21 @@ function submissionViewInput(rolePriority: string[]) {
 }
 
 describe("DEV-005 EntitlementRepository", () => {
+  it("attributes mixed job and administrator reads to the verified full grant", async () => {
+    const id = "10000000-0000-4000-8000-000000000001";
+    const full = {
+      ...assignment, assignment_id: id, source_assignment_id: id, source_grant_id: id,
+      subject_kind: "principal", target_principal_id: actor.principalId,
+      stable_role_id: "role-application-system-admin", role_code: "application_system_admin",
+      scope_kind: "global", scope_key: null, catalog_version: AI_PDM_ADMINISTRATIVE_DEFINITION_VERSION,
+      admin_catalog_sha256: AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256,
+      role_definition_hash: AI_PDM_ADMINISTRATIVE_DEFINITION_SHA256,
+    };
+    for (const rows of [[assignment, full], [full, assignment]]) {
+      const result = await repository({ assignmentRows: rows }).evaluatePermission(submissionViewInput(["rd"]));
+      expect(result.assignment?.assignmentId).toBe(id);
+    }
+  });
   it("rejects a historical v3 grant on the sole v4 authorization path", async () => {
     await expect(repository({ assignmentRows: [{ ...assignment,
       contract_version: "jenfu.orgmaster.ai-pdm-principal-grants.v3" }] })
