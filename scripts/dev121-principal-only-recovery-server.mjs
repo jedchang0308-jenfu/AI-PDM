@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export function recoveryResponse(method, pathname, probe = '/login') {
-  const body = '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60;url=/"><title>AI-PDM 維護中</title><body><main><h1>AI-PDM 暫時維護中</h1><p>系統更新中，目前暫停儲存。每分鐘自動檢查一次。</p><a href="/">立即重試</a></main></body></html>'
+  const body = '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-PDM 維護中</title><body><main><h1>AI-PDM 暫時維護中</h1><p>系統更新中，目前暫停儲存。每分鐘自動檢查一次。</p><a href="/">立即重試</a></main><script>let busy=false,timer;async function check(){;  if(busy||document.hidden)return;  busy=true;  clearTimeout(timer);  try{    const response=await fetch(\'/api/service-status\',{cache:\'no-store\',credentials:\'omit\',redirect:\'error\',signal:AbortSignal.timeout(8000)});    const status=await response.json();    if(response.ok&&status.version===1&&status.state===\'ready\'&&Date.parse(status.expiresAt)>Date.now()){;      location.replace(\'/\');      return;    }  }catch{};  busy=false;  timer=setTimeout(check,60000);};document.addEventListener(\'visibilitychange\',check);window.addEventListener(\'online\',check);window.addEventListener(\'pageshow\',check);check()</script></body></html>'
 
   const api = pathname.startsWith('/api/')
   const now = Date.now()
@@ -12,7 +12,7 @@ export function recoveryResponse(method, pathname, probe = '/login') {
     status: startupProbe ? 200 : 503,
     headers: {
       'cache-control': 'no-store',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+      'content-security-policy': "default-src 'none'; script-src 'sha256-UJMQFxLVc7wkfPM7MtVkjmM2ulxvXzXIDTlmGfQeRng='; connect-src 'self'; base-uri 'none'; form-action 'none'",
       'content-type': api ? 'application/json' : 'text/html; charset=utf-8',
       'retry-after': '60',
       'x-content-type-options': 'nosniff',
