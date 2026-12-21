@@ -123,6 +123,10 @@ function callbackFailure(config: ReturnType<typeof setup>, code: string, returnT
   const target = new URL("/login", config.base);
   target.searchParams.set("auth_error", code);
   if (returnTo !== undefined) target.searchParams.set("returnTo", returnTo);
+  return finishCallback(config, target);
+}
+
+function finishCallback(config: ReturnType<typeof setup>, target: URL) {
   const response = NextResponse.redirect(target, 303);
   response.headers.set("cache-control", "no-store");
   response.headers.set("referrer-policy", "no-referrer");
@@ -197,10 +201,7 @@ export function safeJenfuSsoReturnTo(value: string | null | undefined) {
 
 function callbackSuccess(config: ReturnType<typeof setup>, tx: Transaction, sessionToken: string,
   claims: JenfuPrincipalSessionClaims) {
-  const response = NextResponse.redirect(new URL(tx.returnTo, config.base), 303);
-  response.headers.set("cache-control", "no-store");
-  response.headers.set("referrer-policy", "no-referrer");
-  response.cookies.set(transactionCookieName(config), "", { httpOnly: true, sameSite: "lax", secure: config.base.startsWith("https://"), path: "/", maxAge: 0 });
+  const response = finishCallback(config, new URL(tx.returnTo === "/" ? "/numbering/search" : tx.returnTo, config.base));
   if (localHostMode()) response.headers.append("set-cookie", localHostSessionCookie(sessionToken,
     claims.expiresAt === null ? undefined : Math.max(0, claims.expiresAt - Math.floor(Date.now() / 1000))));
   else setJenfuPlatformSessionResponseCookie(response, sessionToken);
