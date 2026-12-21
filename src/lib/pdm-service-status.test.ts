@@ -67,3 +67,14 @@ it("keeps writes paused after 90s, unknown, read-only or an unconfirmed legacy r
     }
   } finally { stop(); vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
+
+it("allows server clock lead only on updatedAt, with a strictly valid interval", async () => {
+  const now = Date.now();
+  for (const [issued,end,accepted] of [[40,90000,true],[2000,90000,true],[2001,90000,false],
+    [1000,1000,false],[1000,999,false],[-1000,0,false]] as const) {
+    const data = { version:1, scope:"all", eventId:"pdm", updatedAt:new Date(now+issued), expiresAt:new Date(now+end) };
+    expect(await serviceMode(Response.json({...data,state:"ready"}),now)).toBe(accepted ? "ready" : "unknown");
+    const holding = Response.json({...data,state:"maintenance",code:"SERVICE_MAINTENANCE"},{status:503});
+    expect(await serviceMode(holding,now)).toBe(accepted ? "maintenance" : "unknown");
+  }
+});

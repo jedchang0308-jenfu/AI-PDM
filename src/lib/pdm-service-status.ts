@@ -18,10 +18,11 @@ export async function serviceMode(response: Response, now = Date.now()) {
   if (response.status === 503 && mime === "text/plain" && await response.text() === "AI-PDM 維護中，請稍後再試。") return "maintenance";
   if (mime !== "application/json") return "unknown";
   const data = await response.json().catch(() => null);
+  const updatedAt = Date.parse(data?.updatedAt), expiresAt = Date.parse(data?.expiresAt);
   if (data?.version !== 1 || !["all","writes"].includes(data.scope) || typeof data.eventId !== "string" || !data.eventId.trim() ||
-    !(Date.parse(data.updatedAt) <= now && now < Date.parse(data.expiresAt))) return "unknown";
+    !(updatedAt <= now + 2000 && updatedAt < expiresAt && expiresAt > now)) return "unknown";
   if (response.status === 200 && data.state === "scheduled" && Date.parse(data.startsAt) > now)
-    return {startsAt:Date.parse(data.startsAt), expiresAt:Date.parse(data.expiresAt),scope:data.scope};
+    return {startsAt:Date.parse(data.startsAt), expiresAt,scope:data.scope};
   if (response.status === 503 && data.state === "maintenance" && data.code === "SERVICE_MAINTENANCE") return "maintenance";
   if (response.status === 200 && data.state === "degraded" && data.scope === "writes") return "readOnly";
   if (response.status === 200 && data.state === "ready" && data.scope === "all") return "ready";

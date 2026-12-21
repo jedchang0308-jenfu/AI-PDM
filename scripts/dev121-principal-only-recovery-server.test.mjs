@@ -70,14 +70,16 @@ test('first visit waits through stale/read-only service and returns once without
   assert.ok(headers['content-security-policy'].includes('sha256-' + createHash('sha256').update(script).digest('base64')))
   let timer, calls = 0
   const redirects = []
-  let state = 'ready', expiresAt = new Date(0).toISOString()
+  const now = Date.now()
+  let state = 'ready', updatedAt = new Date(0), expiresAt = new Date(0).toISOString()
   const context = {
     window: { addEventListener() {} }, document: { addEventListener() {} },
     location: { replace: (url) => redirects.push(url) },
     clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal,
+    Date: { now: () => now, parse: Date.parse },
     fetch: async (url, options) => {
       if (url === '/api/service-status' && !options.method && options.cache === 'no-store') calls++
-      return Response.json({ version: 1, state, expiresAt, updatedAt: new Date(0), eventId:'test', scope:'all' })
+      return Response.json({ version: 1, state, expiresAt, updatedAt, eventId:'test', scope:'all' })
     },
   }
   await runInNewContext(script, context)
@@ -87,9 +89,17 @@ test('first visit waits through stale/read-only service and returns once without
   await timer()
   assert.deepEqual(redirects, [])
   state = 'ready'
+  for (const [issued,end] of [[2001,90000],[1000,1000],[1000,999],[-1000,0]]) {
+    updatedAt = new Date(now+issued)
+    expiresAt = new Date(now+end).toISOString()
+    await timer()
+    assert.deepEqual(redirects, [])
+  }
+  updatedAt = new Date(now+2000)
+  expiresAt = new Date(now+90000).toISOString()
   await timer()
   await timer()
-  assert.equal(calls, 3)
+  assert.equal(calls, 7)
   assert.deepEqual(redirects, ['/'])
 })
 
