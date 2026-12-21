@@ -30,7 +30,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ wor
           ids.some(id => typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
         return Response.json({ error: { message: "請重新選取圖號" } }, { status: 400 });
       }
-      const results = await service.checkSubmissions(ids, verified, capability);
+      const results = await service.checkSubmissions(ids, verified, capability, mode === "check" && request.headers.get("x-pdm-inspect") === "editor");
       if (mode === "check") {
         if (results[0].error) throw results[0].error;
         return dev087Success(results[0].check);

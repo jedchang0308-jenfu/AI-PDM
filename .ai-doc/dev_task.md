@@ -2036,6 +2036,7 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 <a id="dev-135-pdm-lifecycle"></a>
 
 - ◇ DEV-135 [交付點] [P0／已實作，1021 主流程與隔離建置通過，未發布] 三工作台流程精簡、管理辦法與舊架構退役
+  - [同案正式發行](specs/DEV-135-joint-release.md) 開發中，正式驗收待完成。
   - [發布前核對與驗證界線](specs/DEV-135-pdm-lifecycle-simplification.md#發布前核對)　FULL 32 組通過。非預設組態、v1 舊案與角色撤權的驗證環境分列，不視為 1021 全覆蓋。
   - 2026-12-15　[開發契約與驗收](specs/DEV-135-pdm-lifecycle-simplification.md)。[1021 實測與缺口](specs/DEV-135-pdm-lifecycle-simplification.md#dev135-evidence)。單一有效檔案清單、同物件一稿一案、唯讀預檢、獨立 BOM。沿用 DEV-129、130、132、134 共用編輯的原交付與驗收，以下為同一交付點的工作拆分。
   - **DEV-135-01 [P0] [進版與發行檔案](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-01)**　RD 先重現 1021 A0001-M01 0.2 → 1 三檔六筆綁定，驗重開、缺 DWG、替換、組立包及核准內容。

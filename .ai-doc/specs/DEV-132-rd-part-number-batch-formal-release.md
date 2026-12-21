@@ -1,5 +1,7 @@
 # DEV-132：研發提前領料號與正式圖料同批發布
 
+正式圖面搭配用料草稿時，適用 [DEV-135 同案發行修訂](DEV-135-joint-release.md)。
+
 Status: `Implementation Merged / Inactive Production Candidate Deployed / General Traffic Unchanged`
 Date: 2026-12-02
 Owner: Dev PM

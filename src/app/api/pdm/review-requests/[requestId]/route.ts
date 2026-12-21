@@ -182,6 +182,7 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
     return Response.json({ data: {
       ...(initialTarget ? { initialTarget } : {}),
       schemaVersion: packageValue.schemaVersion,
+      ...(packageValue.schemaVersion === "pdm-review-package-v3" && packageValue.manufacturing.bom ? { jointBom: packageValue.manufacturing.bom } : {}),
       requestId: item.id,
       requestKind: item.requestKind,
       entityType: item.entityType,

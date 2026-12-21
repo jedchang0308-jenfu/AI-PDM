@@ -120,16 +120,16 @@ export function effectiveBomLines(lines: readonly BomLine[]) {
   });
 }
 
-export function bomSubmissionIssues(payload: BomPayload, purpose: BomPurpose): BomIssue[] {
+export function bomSubmissionIssues(payload: BomPayload, purpose: BomPurpose, joint: ReadonlySet<string> = new Set()): BomIssue[] {
   const issues: BomIssue[] = [], live = effectiveBomLines(payload.lines), all = new Map(payload.lines.map(row => [row.id, row]));
   const released = (status: string | null) => status === "Released" || status === "Active";
   if (payload.mother.status === "Obsolete") issues.push({ lineId: null, field: "mother", message: "母件料號已作廢" });
-  if (purpose === "formal" && !released(payload.mother.status)) issues.push({ lineId: null, field: "mother", message: "母件料號尚未發行" });
+  if (purpose === "formal" && !released(payload.mother.status) && !(payload.mother.status === "Draft" && joint.has(payload.mother.partId))) issues.push({ lineId: null, field: "mother", message: "母件料號尚未發行" });
   for (const line of live) {
     if (line.included === null) issues.push({ lineId: line.id, field: "included", message: "請決定是否納入用料" });
     if (!line.partId) issues.push({ lineId: line.id, field: "partId", message: "待指定料號" });
     else if (line.partStatus === "Obsolete") issues.push({ lineId: line.id, field: "partId", message: "料號已失效，請重新指定" });
-    else if (purpose === "formal" && !released(line.partStatus)) issues.push({ lineId: line.id, field: "partId", message: "料號尚未發行" });
+    else if (purpose === "formal" && !released(line.partStatus) && !(line.partStatus === "Draft" && joint.has(line.partId))) issues.push({ lineId: line.id, field: "partId", message: "料號尚未發行" });
     try { if (!normalizeAssemblyQuantity(line.quantity)) issues.push({ lineId: line.id, field: "quantity", message: "請填正用量" }); }
     catch { issues.push({ lineId: line.id, field: "quantity", message: "用量須為正十進位數" }); }
     if (!line.unit) issues.push({ lineId: line.id, field: "unit", message: "請填單位" });

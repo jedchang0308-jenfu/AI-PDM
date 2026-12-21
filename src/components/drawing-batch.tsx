@@ -8,7 +8,7 @@ import styles from "./drawing-batch.module.css";
 
 const labels = { all: "全部", ready: "可送審", warning: "有提醒，仍可送審", blocked: "需補正", skip: "不適用", unchecked: "未完成檢查", failed: "未送審", sent: "已送審", unknown: "待確認", pending: "檢查中" };
 type Filter = keyof typeof labels;
-type Check = { rowVersion: number; formal: boolean; parts: string[]; partIds: string[]; warnings: string[]; basis: string };
+type Check = { bom?: string; rowVersion: number; formal: boolean; parts: string[]; partIds: string[]; warnings: string[]; basis: string };
 type Item = { page: number; row: CanonicalWorkbenchRowDto; url?: string; state: Exclude<Filter,"all">; check?: Check; message?: string; selected?: boolean };
 type Position = { y: number; filter: Filter; selected: Record<string,string> };
 const eligible = (item: Item) => item.state === "ready" || item.state === "warning";
@@ -235,6 +235,7 @@ export function DrawingBatch({ listUrl, exit }: { listUrl: string; exit: () => v
       <form onSubmit={e => { e.preventDefault(); void send(); }}>
         <h2>確認批次送審</h2>
         <p>研發版 {selected.filter(i=>!i.check?.formal).length} 筆　正式版 {selected.filter(i=>i.check?.formal).length} 筆</p>
+        {selected.map(item => item.check?.bom && <p key={item.url}>同案用料 BOM　{item.check.bom}</p>)}
         {parts.length > 0 && <p>一併送審的草稿料號　{parts.join("、")}</p>}
         <details open={selected.length <= 5}><summary>查看送審清單</summary>{selected.map(i => <p key={i.row.rowKey}>{identity(i)} {i.check?.parts.join("、")} {i.check?.warnings.join("、")}</p>)}</details>
         {selected.filter(i=>i.check?.formal).map(i=><p key={i.row.rowKey}>{i.row.code}　✓ 2D　✓ 3D　✓ PDF　✓ DWG</p>)}
