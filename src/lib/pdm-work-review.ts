@@ -1,12 +1,16 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { platformReviewer } from "@/lib/platform-reviewer";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { PdmWorkReviewAsyncRepository, type PdmWorkReviewRequestRecord } from "@/lib/repositories/pdm-work-review-async-repository";
 
 export type Dev087ReviewDecision = "approve" | "return_for_correction";
 
 /** The caller must separately verify the action, company and resource scope. */
-export function canAccessWorkReviewAssignment(request: PdmWorkReviewRequestRecord, actorId: string) {
-  return request.reviewerUserId === null ? Boolean(request.submission) : request.reviewerUserId === actorId;
+export function canAccessWorkReviewAssignment(request: PdmWorkReviewRequestRecord, actorId: string,
+  verified?: import("@/lib/jenfu-principal-request-guard").VerifiedPrincipalRequest) {
+  if (request.reviewerUserId === null) return Boolean(request.submission);
+  if (request.reviewerUserId === actorId) return true;
+  return Boolean(verified && verified.profile.companyId === request.companyId && platformReviewer(verified)?.profileId === actorId);
 }
 
 export function sharedWorkReviewWritesEnabled() {

@@ -153,6 +153,8 @@ function replayAuthority(verified:VerifiedPrincipalRequest) {
   const p=verified.permissions;
   const candidate=(row:readonly[number,boolean,string,string])=>[p?.scopes[row[0]],row[1],row[2]];
   return {companyId:verified.profile.companyId,profileId:verified.profile.pdmUserId,rights:digest({
+    ...(p?.platformGrantId && p.applicationAdministrator?.[3] === p.platformGrantId
+      ? {platformGrantId:p.platformGrantId} : {}),
     administrator:p?.applicationAdministrator?candidate(p.applicationAdministrator):null,manageRolePolicy:!!p?.canManageRolePolicy,
     permissions:Object.fromEntries(Object.entries(p?.permissions??{}).map(([key,rows])=>[key,rows.map(candidate)]))})};
 }

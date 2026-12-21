@@ -26,6 +26,7 @@ export type PrincipalSessionPermissions = {
   employeeName: string | null;
   canManageRolePolicy?: boolean;
   applicationAdministrator?: Candidate;
+  platformGrantId?: string;
   sharedDailyJobReadActions?: string[];
   scopes: Scope[];
   permissions: Record<string, Candidate[]>;
@@ -46,7 +47,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
   if (catalogLocked?.locked !== true) throw new Error("PRINCIPAL_SESSION_CATALOG_UNAVAILABLE");
   const rolePriority = await new AsyncAccessControlRepository(client).getEnforcedRolePriority([]);
   const entitlement = new JenfuEntitlementRepository(client, catalog);
-  const { assignments, sourceVersion, evaluatedAt } =
+  const { assignments, sourceVersion, evaluatedAt, platformGrantId } =
     await entitlement.readAssignments(actor, true, provisionAuthority, sessionHash);
   const decisionAt = new Date(evaluatedAt ?? "");
   if (!sourceVersion || !Number.isFinite(decisionAt.getTime())) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
@@ -125,6 +126,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
     canManageRolePolicy: manager, sharedDailyJobReadActions,
+    ...(platformGrantId && administrator?.assignment.assignmentId === platformGrantId ? { platformGrantId } : {}),
     applicationAdministrator: administrator
       ? [administratorScope, true, "application_system_admin", administrator.assignment.assignmentId] : undefined,
     scopes, permissions
@@ -140,8 +142,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
     const selected = resourceGroups ?? (resourceGroup ? [resourceGroup] : undefined);
     const mask = selected?.reduce((bits, group) => bits | (1 << groups.indexOf(group)), 0);
     const candidates: Candidate[] = mask === undefined || (mask > 0 && mask < 16)
-      ? [...(snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? []),
-        ...(snapshot.applicationAdministrator ? [snapshot.applicationAdministrator] : [])]
+      ? [...(snapshot.applicationAdministrator ? [snapshot.applicationAdministrator] : []),
+        ...(snapshot.permissions[`${permissionKind}:${permissionCode}${mask === undefined ? "" : `:${mask}`}`] ?? [])]
       : [];
     const sameCompany = (resource.workspaceCode ?? actor.companyId) === actor.companyId;
     const unboundSharedDrawing = resource.projectCode == null && sameCompany &&
@@ -152,8 +154,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
       if (kind === "project") return sameCompany && !!key && (unboundSharedDrawing || key === resource.projectCode);
       return actor.companyId === "company-jenfu" && sameCompany && (key === "current" || key === actor.companyId);
     });
-    // Role order is attribution-only. Any in-scope allow contributes to the
-    // actor's effective capability; an explicit deny is not a deny override.
+    // Downstream ownership filters consume the winning role. Prefer the
+    // verified full grant over a narrower job, still within the same company.
     const match = matching.find(([, allowed]) => allowed) ?? matching[0];
     return {
       allowed: match?.[1] === true, permissionCode,
@@ -161,6 +163,8 @@ export function resolvePrincipalSessionPermissions(snapshot: PrincipalSessionPer
         : candidates.length ? "entitlement_scope_mismatch" : "permission_not_granted",
       roleCode: match?.[1] === true ? match[2] : null,
       assignmentId: match?.[1] === true ? match[3] : null,
+      ...(match?.[1] && match === snapshot.applicationAdministrator && match[3] === snapshot.platformGrantId
+        ? { platformSuperAdmin: true } : {}),
       principalId: actor.principalId, publishedAssignmentVersion: snapshot.assignmentVersion
     };
   });

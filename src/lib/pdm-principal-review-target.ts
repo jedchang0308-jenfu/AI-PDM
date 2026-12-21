@@ -22,7 +22,7 @@ export async function readPrincipalReviewTarget(client: AsyncDatabaseClient,
   const companyId = verified.profile.companyId;
   const item = await new PdmWorkReviewAsyncRepository(client).get(client,
     { companyId, requestId: input.requestId });
-  if (!item || !canAccessWorkReviewAssignment(item, verified.profile.pdmUserId) ||
+  if (!item || !canAccessWorkReviewAssignment(item, verified.profile.pdmUserId, verified) ||
       item.requestStatus !== "pending") {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "審核對象不存在", 404);
   }

@@ -20,6 +20,7 @@ vi.mock("@/lib/repositories/jenfu-entitlement-repository", () => ({
   }
 }));
 
+import { platformReviewer } from "@/lib/platform-reviewer";
 import { selectPrincipalReviewerIdentityInSnapshot, selectPrincipalReviewerInSnapshot } from
   "@/lib/repositories/pdm-principal-reviewer-selector";
 import { JenfuEntitlementRepositoryError } from
@@ -54,6 +55,18 @@ describe("principal reviewer selection", () => {
       .resolves.toBe("app-admin-profile");
     await expect(selectPrincipalReviewerInSnapshot(client([candidate("app-administrator", input.ownerUserId)]), input))
       .rejects.toMatchObject({ status: 409 });
+  });
+
+  it("keeps the normal reviewer and supports an inherited owner when no other reviewer exists", async () => {
+    const fallback = platformReviewer({ profile:{pdmUserId:input.ownerUserId,companyId:input.companyId},
+      session:{principalId:"root"}, permissions:{platformGrantId:"root-grant",
+        applicationAdministrator:[0,true,"application_system_admin","root-grant"]} } as
+        import("@/lib/jenfu-principal-request-guard").VerifiedPrincipalRequest);
+    expect(fallback).toEqual({principalId:"root",profileId:input.ownerUserId});
+    await expect(selectPrincipalReviewerInSnapshot(client([]),{...input,fallback})).resolves.toBe(input.ownerUserId);
+    mocks.entitlement.mockResolvedValue([{decisionCode:"allowed",role:{roleCode:"rd_manager"}}]);
+    await expect(selectPrincipalReviewerInSnapshot(client([candidate("other","other-profile")]),
+      {...input,fallback})).resolves.toBe("other-profile");
   });
 
   it("uses current principal account and typed producer candidates in the caller snapshot", async () => {

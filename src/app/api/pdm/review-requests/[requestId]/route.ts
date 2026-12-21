@@ -48,7 +48,7 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
   const actor = { id: verified.profile.pdmUserId, companyId: verified.profile.companyId };
   try {
     const item = await new PdmWorkReviewAsyncRepository(client).get(client, { companyId: actor.companyId, requestId });
-    if (!item || !canAccessWorkReviewAssignment(item, actor.id) || item.requestStatus !== "pending") return Response.json({ error: { code: "NOT_FOUND", message: "審核項目不存在", correlationId: crypto.randomUUID() } }, { status: 404 });
+    if (!item || !canAccessWorkReviewAssignment(item, actor.id, verified) || item.requestStatus !== "pending") return Response.json({ error: { code: "NOT_FOUND", message: "審核項目不存在", correlationId: crypto.randomUUID() } }, { status: 404 });
     if (!["part_change", "drawing_revision", "drawing_rd_void"].includes(item.requestKind)) {
       return Response.json({ code: "principal_review_kind_not_migrated" },
         { status: 503, headers: { "cache-control": "no-store" } });

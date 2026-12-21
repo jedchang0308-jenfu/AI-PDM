@@ -24,6 +24,7 @@ export type PrincipalWorkspacePermission = {
 export type PrincipalResourceScope = { workspaceCode?: string | null; projectCode?: string | null };
 
 export type PrincipalWorkspaceDecision = {
+  platformSuperAdmin?: boolean;
   allowed: boolean;
   permissionCode: string;
   decisionCode: string;
