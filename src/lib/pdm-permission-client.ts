@@ -172,7 +172,8 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
       if (reason === "account-changed") verified = false;
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
-      if ((reason === "forbidden" || reason === "verify") && (flight || retryTimer !== null) && (flightReason === reason || flightReason === "verify")) return;
+      if (reason === "forbidden" && (flight || retryTimer !== null) && (flightReason === "forbidden" || flightReason === "verify")) return;
+      if (reason === "verify" && flight && flightReason === "verify") return;
       clear(); void load(reason);
     },
     dispose() { clear(); publish({ kind: "unauthenticated" }); }

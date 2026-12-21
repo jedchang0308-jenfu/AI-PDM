@@ -24,13 +24,13 @@ export function observeService(show: (message: string) => void) {
     clearTimeout(timer);
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 5000);
-    let delay = 60_000;
+    let delay = 60_000, serverDelay = false;
     try {
       const response = await fetch("/api/service-status", { cache: "no-store", credentials: "omit", signal: controller.signal });
       const mode = await serviceMode(response);
       if (!active) return;
       const retry = Number(response.headers.get("retry-after"));
-      if (Number.isSafeInteger(retry) && retry > 0) delay = retry * 1000;
+      if (Number.isSafeInteger(retry) && retry > 0) { delay = Math.min(2_147_483_647, retry * 1000); serverDelay = true; }
       if (mode === "unknown") throw new Error();
       failures = 0;
       clearTimeout(clearNotice);
@@ -48,7 +48,7 @@ export function observeService(show: (message: string) => void) {
       if (!active) return;
       clearTimeout(clearNotice);
       if (interrupted || !navigator.onLine) show("目前無法確認系統狀態，請保留此頁面。");
-      if (delay === 60_000) delay = Math.min(60_000, 4000 * 2 ** failures++ + Math.random() * 1000);
+      if (!serverDelay) delay = Math.min(60_000, 4000 * 2 ** failures++ + Math.random() * 1000);
     } finally {
       clearTimeout(timeout);
       running = false;

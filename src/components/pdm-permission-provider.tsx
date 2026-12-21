@@ -53,7 +53,7 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     else void store.ensure();
     const unsubscribe = subscribePdmPermissionInvalidation(reason => {
       if (reason === "verify" && (store.getSnapshot().kind === "loading" || publicPage)) return;
-      if (reason === "verify" && store.getSnapshot().kind !== "unavailable") refreshPdmIdentity();
+      if (reason === "verify") refreshPdmIdentity();
       workbenchCache.clear();
       if (reason !== "forbidden") deniedHrefs.clear();
       previewImageCache.clear();

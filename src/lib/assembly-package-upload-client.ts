@@ -43,7 +43,6 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
   if (!Number.isSafeInteger(session.chunkBytes) || session.chunkBytes<=0 || !Number.isSafeInteger(session.nextOffset) || session.nextOffset<0 || session.nextOffset>file.size) throw new Error("組立包分段大小或位置無效");
   onProgress?.(session.nextOffset);
   let offset=session.nextOffset;
-  let retries=0;
   const checkStop = () => {
     if (options.stopRequested?.()) throw new DOMException("已取消傳輸","AbortError");
   };
@@ -53,20 +52,19 @@ export async function uploadAssemblyPackage(base:string,file:File,activePackageI
     let next:number;
     try {
       const res=await assemblyRequest<{nextOffset:number}>(url+"/content",{method:"PUT",signal,
-        headers:{...editHeaders,"x-pdm-upload-retry":String(retries),"content-range":`bytes ${offset}-${end-1}/${file.size}`,"content-type":"application/octet-stream"},body:file.slice(offset,end)},transfer);
+        headers:{...editHeaders,"x-pdm-upload-retry":"0","content-range":`bytes ${offset}-${end-1}/${file.size}`,"content-type":"application/octet-stream"},body:file.slice(offset,end)},transfer);
       next=res.nextOffset;
     } catch (error) {
-      if (signal?.aborted || retries>=3 || !recoverable(error)) throw error;
+      if (signal?.aborted || !recoverable(error)) throw error;
       options.onRetry?.();
-      await wait(retries);
+      await wait(0);
       const state=await get();
       if (state.status!=="uploading") throw error;
       next=state.nextOffset;
       if (next === offset) throw new Error("尚無法確認分段上傳進度，請保留原檔。");
     }
     if (!Number.isSafeInteger(next) || next<offset || next>end) throw new Error("組立包續傳位置無效");
-    retries=next===offset ? retries+1 : 0;
-    if (retries>3) throw new Error("傳輸中斷，請重試");
+    if (next === offset) throw new Error("上傳進度未更新，請核對原檔。");
     offset=next;
     onProgress?.(offset);
   }

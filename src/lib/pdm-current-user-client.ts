@@ -52,7 +52,7 @@ export function refreshPdmIdentity() {
 
 export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: RequestInit) {
   const generation = identityGeneration;
-  const cancel = () => { if (generation === identityGeneration) clearCurrentPdmUser(); };
+  const cancel = () => { if (generation === identityGeneration) refreshPdmIdentity(); };
   init?.signal?.addEventListener("abort", cancel, { once: true });
   let body;
   try {

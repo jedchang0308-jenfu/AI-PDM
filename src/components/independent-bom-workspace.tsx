@@ -139,7 +139,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
     return commandAttempts.current.get(fingerprint)!;
   }
   const save = useCallback(async (): Promise<BomView | null> => {
-    if (!draft || !view || view.selector.kind !== "work" || (!editable && !pendingSave) || busy) return null;
+    if (!draft || !view || view.rowVersion === null || view.selector.kind !== "work" || (!editable && !pendingSave) || busy) return null;
     if (!pendingSave && writesPaused()) { setError("系統更新中，尚未送出。請保留此頁。"); return null; }
     const endpoint = "/api/pdm/boms/" + bomId + "/works/" + view.selector.id;
     if (pendingSave && pendingSave.endpoint !== endpoint) return null;
@@ -153,6 +153,8 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
             "if-match":String(pendingSave.version), "x-pdm-numbering-endpoint":endpoint }, body:pendingSave.body
         } : { method: "PATCH", headers: { "content-type": "application/json", "idempotency-key": key,
           "if-match": String(view.rowVersion), ...leaseHeaders() }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+      if (!result?.payload || !Number.isSafeInteger(result.rowVersion) || result.rowVersion <= view.rowVersion)
+        throw new Error("BOM_RECEIPT_INVALID");
       setPendingSave(null);
       const acknowledged = { ...view, autoFilledLineIds:undefined, rowVersion: result.rowVersion, payload: result.payload };
       setDraft(currentDraft => currentDraft === draft ? result.payload : currentDraft);
