@@ -17,12 +17,14 @@ function search(url:string,configuration:string,rowKey:string,selectionVersion:n
 }
 export function missingTargets(rows:BomTreeRow[]) {
   const parents=new Map(rows.map(row=>[row.rowKey,row.entryKey]));
-  const groups=new Map<string,{row:BomTreeRow;keys:string[]}>();
+  const groups=new Map<string,{row:BomTreeRow;keys:string[];instances:number}>();
   for(const row of rows){
     if(row.fileStatus!=="missing" || !row.reference || !/\.(?:sldprt|sldasm|step|stp|iges|igs|igf|x_t|x_b|sat|stl|jt)$/iu.test(row.reference)) continue;
     const parent=row.parentKey && parents.get(row.parentKey) || row.parentKey;
     const key=JSON.stringify([parent,row.reference.replaceAll("\\","/").toUpperCase(),row.configuration]);
-    const group=groups.get(key)??{row,keys:[]};
+    const group=groups.get(key)??{row,keys:[],instances:0};
+    // Geometry edges remain selectable but do not represent additional components.
+    if(row.referenceKind!=="geometry") group.instances++;
     group.keys.push(row.rowKey);
     groups.set(key,group);
   }
