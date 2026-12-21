@@ -11,7 +11,7 @@ import { bomNeedsAttention, bomUnitLabel, type BomTreeRow } from "@/lib/assembly
 import { assemblyFileRows, assemblyFileView } from "@/lib/assembly-file-tree";
 import type { AssemblyStructure } from "@/lib/assembly-analysis-result";
 import type { AssemblyReferenceImport } from "@/lib/assembly-reference";
-import { AssemblyReferencePicker, missingTargets, useReferenceSearch } from "./assembly-reference-picker";
+import { AssemblyReferencePicker, missingTargets, useReferenceSearch, useVerifiedReference } from "./assembly-reference-picker";
 import { AssemblyModelPreview } from "./assembly-model-preview";
 import type { AssemblyModelPreviewDescriptor } from "@/lib/assembly-model-previews";
 import { bomReferenceLabel, type BomReferenceEvidence } from "./bom-reference-evidence";
@@ -121,6 +121,9 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
   const target=targets.find(group=>fileKey && group.keys.includes(fileKey));
   const packageUrl=url.replace(/\/bom$/u,"");
   const candidates=useReferenceSearch(targets,packageUrl,name,draft?.selectionVersion??0);
+  const adopted=(id:string)=>{onSaved?.();onSourceChanged?.(id);};
+  const auto=useVerifiedReference(targets,candidates,packageUrl,name,draft?.selectionVersion??0,draft?.draftVersion??0,
+    editHeaders,Boolean(editable && view==="files" && independentPackageId && draft && !fileKey && !reparsing && onSaved),adopted);
   const fileView=assemblyFileView(fileRows,mainEntryKey??"");
   const selectedFile:BomTreeRow|undefined=fileKey && fileKey===mainEntryKey
     ? {rowKey:fileKey,parentKey:null,entryKey:fileKey,configuration:name,reference:mainLabel||"主組立",fileStatus:"found",quantity:null,unit:null,disposition:"matched"}
@@ -230,14 +233,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
       {draft.references?.issues.length ? <ul aria-label="已知參照問題">{[...new Set(draft.references.issues.map(issue=>
         (issue.code==="assembly_reference_missing" ? "缺檔 · " : "待核對 · ")+issue.reference))].map(label=><li key={label}>{label}</li>)}</ul>:null}
     </div>}
-    {!!targets.length && <div className={styles.missingTargets} role="group" aria-label="從 PDM 補檔">
-      {targets.slice(0,24).map(({row,keys,instances})=>{
-        const result=candidates?.get(row.rowKey);
-        return <button type="button" key={row.rowKey} aria-pressed={Boolean(fileKey && keys.includes(fileKey))}
-          onClick={()=>setFileKey(row.rowKey)}>{result?.relativePath||row.reference}{instances>1?" × "+instances:""} · {result ? result.data.length ? "查看候選" : "另行查找" : "查找檔案"}</button>;
-      })}
-      {targets.length>24 && <small>其餘缺檔請在結構中點選查找。</small>}
-    </div>}
+    {auto && <small role={auto.failed?"alert":"status"}>{auto.message}</small>}
     {graph && draft && view==="files" && editable && (!draft.structure || draft.previewCaptureAvailable===false) &&
       (reparseAction !== undefined ? reparseAction :
         <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>
@@ -280,13 +276,12 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
             : <small className={styles.fileAlert}>{warning}來源待確認</small>)}
         {selectedFile.fileStatus==="suppressed" && <small>本組態已抑制</small>}
         {selectedFile.fileStatus==="missing" && <div className={styles.fileWarning}>
-          <strong>{warning}缺檔 · {fileName}</strong>
-          <div>尚無法檢查此檔案的下層參照。</div>
-          {target ?
-            <AssemblyReferencePicker editHeaders={editHeaders} url={packageUrl} configuration={name}
+          <strong>{warning}{target?"缺檔 · 從 PDM 補入":"缺檔 · "+fileName}</strong>
+          {auto && !auto.failed ? null : target ?
+            <AssemblyReferencePicker key={target.row.rowKey} editHeaders={editHeaders} url={packageUrl} configuration={name}
               initial={candidates?.get(target.row.rowKey)} count={target.instances}
               rowKey={target.row.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
-              onAdopted={packageId=>{onSaved?.();onSourceChanged?.(packageId);}}/> :
+              onAdopted={adopted}/> :
             editable ? <small>請從「加入其他檔案」補檔。</small> : <small>唯讀，請由編輯者補檔。</small>}
         </div>}
         {fileDependencies.length>0 && <details className={missingDependencies.length?styles.fileWarning:undefined} open={missingDependencies.length>0}>

@@ -76,18 +76,42 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const attention = [...rows.filter(bomNeedsAttention),...dependencies.filter(bomNeedsAttention)];
-  const representedIssues=new Set(attention.map(row=>{
-    const parent=row.parentKey===mainEntryKey?mainEntryKey:tree.byKey.get(row.parentKey??"")?.entryKey??row.parentKey;
-    return JSON.stringify([parent,row.reference]);
-  }));
-  const pendingIssues=kind==="files"?issues.filter(issue=>!representedIssues.has(JSON.stringify([issue.parentKey,issue.reference]))):issues;
-  const attentionCount = attention.length + pendingIssues.length;
+  const pendingIssues=useMemo(()=>{
+    if(!issues.length)return [];
+    const sources=new Map<string,string>(), parents=new Map<string,BomTreeRow[]>();
+    for(const row of rows) {
+      const source=row.entryKey || row.rowKey;
+      sources.set(row.rowKey,source);
+      for(const key of row.instanceKeys??[])sources.set(key,source);
+      const group=parents.get(source)??[];
+      group.push(row);parents.set(source,group);
+    }
+    const parentOf=(key:string|null)=>!key || key===mainEntryKey ? mainEntryKey : sources.get(key)??key;
+    const identity=(parent:string|null,reference?:string)=>JSON.stringify([parentOf(parent),reference?.trim().replaceAll("\\","/").toLowerCase()]);
+    const seen=new Set<string>();
+    if(kind==="files") {
+      for(const row of rows)if(bomNeedsAttention(row))seen.add(identity(row.parentKey,row.reference));
+      for(const dep of dependencies)if(bomNeedsAttention(dep)) {
+        seen.add(identity(dep.parentKey,dep.reference));
+        seen.add(identity(dep.ownerKey,dep.reference));
+      }
+    }
+    return issues.flatMap(issue=>{
+      const key=identity(issue.parentKey,issue.reference);
+      if(kind==="files" && seen.has(key))return [];
+      seen.add(key);
+      const source=parentOf(issue.parentKey);
+      return [{...issue,parents:source && source!==mainEntryKey ? parents.get(source)??[] : []}];
+    });
+  },[rows,dependencies,issues,kind,mainEntryKey]);
+  const attentionKeys=[...attention.map(row=>row.rowKey),...pendingIssues.map(issue=>issue.parents[0]?.rowKey??mainEntryKey)];
+  const attentionCount=attentionKeys.length;
+  const lastAttention=useRef(-1);
   const missingOwners=new Set(dependencies.filter(row=>row.fileStatus==="missing").map(row=>row.ownerKey));
   const rootMissing=kind==="files" && missingOwners.size>0;
   const externalWarning=<TriangleAlert size={16} color="#c25a06" aria-label="缺少外部參照"/>;
   const dependencyAttention=new Set(dependencies.filter(bomNeedsAttention).map(row=>row.ownerKey));
-  for(const issue of pendingIssues) {
-    const parents=rows.filter(row=>row.entryKey===issue.parentKey || row.rowKey===issue.parentKey);
+  for(const {parents} of pendingIssues) {
     if(parents.length)parents.forEach(row=>dependencyAttention.add(row.rowKey));
     else if(mainEntryKey)dependencyAttention.add(mainEntryKey);
   }
@@ -152,7 +176,7 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
           {kind === "files" ? fileStatus && <span className={styles.quantity}>{fileStatus}</span> :
             <span className={styles.quantity}>{row.quantity ?? "?"} {bomUnitLabel(row.unit)}</span>}
           {missingOwners.has(row.rowKey) ? externalWarning : needsNumber ? <small className={styles.issue}>待指定料號</small>
-            : (bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
+            : !(kind==="files" && row.fileStatus==="missing") && (bomNeedsAttention(row)||dependencyNeedsAttention(row.rowKey)) && <span className={styles.issue} aria-label="待處理">!</span>}
           {renderAnnotation?.(row)}
           </span>
         </button>
@@ -182,28 +206,29 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
         <button type="submit" className="secondary-button" disabled={!query.trim()}>定位</button>
       </form>
       {attentionAvailable && <button type="button" className="ghost-button" disabled={!attentionCount} onClick={() => {
-        if (!attention.length) {
-          const parent=rows.find(row=>row.entryKey===pendingIssues[0]?.parentKey);
-          if(parent)reveal(parent.rowKey);
-          else if(mainEntryKey) {
-            onSelect(mainEntryKey);
-            viewport.current?.querySelector<HTMLElement>("[data-bom-root]")?.focus();
-          }
-          return;
+        const current=selected===null ? -1 : attentionKeys[lastAttention.current]===selected ? lastAttention.current : attentionKeys.indexOf(selected);
+        const next=(current+1)%attentionCount;
+        lastAttention.current=next;
+        const key=attentionKeys[next];
+        if(key && kind==="bom" && key===mainEntryKey) {
+          onSelect(key);
+          viewport.current?.querySelector<HTMLElement>("[data-bom-root]")?.focus();
+        } else if(key && (next<attention.length || kind==="bom"))reveal(key);
+        else {
+          if(key)onSelect(key);
+          viewport.current?.querySelector<HTMLElement>(`[data-pending="${next-attention.length}"]`)?.focus();
         }
-        const current = attention.findIndex(row => row.rowKey === selected);
-        reveal(attention[(current + 1) % attention.length].rowKey);
       }}>待處理 {attentionCount}</button>}
       {toolbarExtra}
       <div className={styles.views}>
         <button type="button" className="ghost-button" aria-pressed={!table} onClick={() => setMode("tree")}>結構圖</button>
         <button type="button" className="ghost-button" aria-pressed={table} onClick={() => setMode("table")}>階層表</button>
       </div>
-      {!table && <>
+      {!table && <div className={styles.zoom}>
         <button type="button" className="ghost-button" aria-label="縮小" disabled={zoom <= .5} onClick={() => setZoom(value => Math.max(.5, value - .1))}><Minus size={16} /></button>
         <button type="button" className="ghost-button" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
         <button type="button" className="ghost-button" aria-label="放大" disabled={zoom >= 1.5} onClick={() => setZoom(value => Math.min(1.5, value + .1))}><Plus size={16} /></button>
-      </>}
+      </div>}
     </div>
     <div className={styles.viewport} ref={viewport} onPointerDown={event => {
       if (event.button !== 0 || (event.target as HTMLElement).closest("a[href],button,input,select,summary,[role='button']")) return;
@@ -237,17 +262,13 @@ export function AssemblyBomTree({ rows, mainEntryKey, mainLabel, rootContent, co
             {tree.unresolved.map(row => node(row, new Set(), table))}
           </ul>
         </section>}
-        {issues.length > 0 && <section className={styles.unresolved} aria-label="參照待處理">
+        {pendingIssues.length > 0 && <section className={styles.unresolved} aria-label="參照待處理">
           <h3>參照待處理</h3>
-          <ul>{issues.map((issue,index) => {
-            const parents=rows.filter(row=>row.entryKey===issue.parentKey);
-            return <li key={index}>{issue.reference}
+          <ul>{pendingIssues.map(({parents,...issue},index) => {
+            return <li key={index} data-pending={index} tabIndex={-1}>{issue.reference}
               {parents.map(parent=><button key={parent.rowKey} type="button" className="ghost-button"
                 onClick={()=>reveal(parent.rowKey)}>父件 {parent.componentName || bomRowLabel(parent)}</button>)}
-              {!parents.length && (issue.parentKey===mainEntryKey?<button type="button" className="ghost-button" onClick={()=>{
-                const root=viewport.current?.querySelector<HTMLElement>("[data-bom-root]");
-                root?.scrollIntoView({block:"nearest",inline:"nearest"});root?.focus({preventScroll:true});
-              }}>主組立</button>:<span> · 父件待定位</span>)}
+              {!parents.length && (issue.parentKey===mainEntryKey?<button type="button" className="ghost-button" onClick={()=>reveal(issue.parentKey)}>主組立</button>:<span> · 父件待定位</span>)}
             </li>;
           })}</ul>
         </section>}
