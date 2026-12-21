@@ -77,7 +77,7 @@ test('first visit waits through stale/read-only service and returns once without
     clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal,
     fetch: async (url, options) => {
       if (url === '/api/service-status' && !options.method && options.cache === 'no-store') calls++
-      return Response.json({ version: 1, state, expiresAt })
+      return Response.json({ version: 1, state, expiresAt, updatedAt: new Date(0), eventId:'test', scope:'all' })
     },
   }
   await runInNewContext(script, context)
@@ -91,4 +91,31 @@ test('first visit waits through stale/read-only service and returns once without
   await timer()
   assert.equal(calls, 3)
   assert.deepEqual(redirects, ['/'])
+})
+
+test('rollback requires database and native anonymous denial, never replays a write', async () => {
+  const script = /<script>([^<]+)<\/script>/u.exec(recoveryResponse('GET','/').body)[1]
+  let timer, guard = 'wrong', db = 'unavailable'
+  const redirects = [], reads = []
+  const context = {
+    window: { addEventListener() {} }, document: { addEventListener() {} },
+    location: { replace: url => redirects.push(url) },
+    clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal,
+    fetch: async (url, options) => {
+      reads.push([url,options.method,options.credentials])
+      if (url === '/api/service-status') return new Response(null,{status:404})
+      if (url === '/api/health/ready') return Response.json({status:db})
+      if (url === '/api/numbering/permissions') return Response.json({code:guard},{status:401})
+      throw new Error(url)
+    }
+  }
+  await runInNewContext(script, context)
+  db = 'ready'
+  await timer()
+  assert.deepEqual(redirects, [])
+  guard = 'auth_session_invalid'
+  await timer()
+  assert.deepEqual(redirects, ['/'])
+  assert.equal(reads.length,8)
+  assert.ok(reads.every(([,method,credentials])=>!method && credentials === 'omit'))
 })
