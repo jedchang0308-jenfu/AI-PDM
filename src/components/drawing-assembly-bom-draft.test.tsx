@@ -59,7 +59,7 @@ describe("assembly reparse",()=>{
   it("searches repeated instances once and waits for version confirmation",async()=>{
     const missing={parentKey:"main",entryKey:null,reference:"A0033.SLDPRT",configuration:"Default",quantity:"1",unit:"EA",disposition:"missing"};
     request.mockResolvedValueOnce({data:{selectionVersion:3,draftVersion:1,rows:[],structure:{
-      rows:["left","right"].map(occurrenceKey=>({...missing,occurrenceKey})),externalReferences:[]}}})
+      rows:["left","right"].map(occurrenceKey=>({...missing,occurrenceKey})),externalReferences:[missing,missing]}}})
       .mockResolvedValueOnce({data:[{bindingId:"b",assetId:"asset",drawingNumber:"A0033-P01",revision:"料號附件",fileName:"A0033.SLDPRT"}]});
     await mount(true,true,"files");
     expect(request).toHaveBeenCalledTimes(2);
@@ -67,6 +67,8 @@ describe("assembly reparse",()=>{
     expect(button.textContent).toContain("× 2");
     await act(async()=>button.click());
     expect(container.textContent).toContain("A0033-P01 · 料號附件");
+    expect(button.textContent).toContain("A0033.SLDPRT × 2");
+    expect(container.textContent).toMatch(/同一檔案有\s*2\s*個實例/u);
     expect(container.querySelector('[data-bom-key] [aria-label="2 個實例"]')).not.toBeNull();
     expect(request).toHaveBeenCalledTimes(2);
   });

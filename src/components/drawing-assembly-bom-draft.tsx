@@ -228,10 +228,10 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
         (issue.code==="assembly_reference_missing" ? "缺檔 · " : "待核對 · ")+issue.reference))].map(label=><li key={label}>{label}</li>)}</ul>:null}
     </div>}
     {!!targets.length && <div className={styles.missingTargets} role="group" aria-label="從 PDM 補檔">
-      {targets.slice(0,24).map(({row,keys})=>{
+      {targets.slice(0,24).map(({row,keys,instances})=>{
         const result=candidates?.get(row.rowKey);
         return <button type="button" key={row.rowKey} aria-pressed={Boolean(fileKey && keys.includes(fileKey))}
-          onClick={()=>setFileKey(row.rowKey)}>{result?.relativePath||row.reference}{keys.length>1?" × "+keys.length:""} · {result ? result.data.length ? "查看候選" : "另行查找" : "查找檔案"}</button>;
+          onClick={()=>setFileKey(row.rowKey)}>{result?.relativePath||row.reference}{instances>1?" × "+instances:""} · {result ? result.data.length ? "查看候選" : "另行查找" : "查找檔案"}</button>;
       })}
       {targets.length>24 && <small>其餘缺檔請在結構中點選查找。</small>}
     </div>}
@@ -280,7 +280,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
           <div>尚無法檢查此檔案的下層參照。</div>
           {target ?
             <AssemblyReferencePicker editHeaders={editHeaders} url={packageUrl} configuration={name}
-              initial={candidates?.get(target.row.rowKey)} count={target.keys.length}
+              initial={candidates?.get(target.row.rowKey)} count={target.instances}
               rowKey={target.row.rowKey} reference={selectedFile.reference!} selectionVersion={draft.selectionVersion} draftVersion={draft.draftVersion}
               onAdopted={packageId=>{onSaved?.();onSourceChanged?.(packageId);}}/> :
             editable ? <small>請從「加入其他檔案」補檔。</small> : <small>唯讀，請由編輯者補檔。</small>}
