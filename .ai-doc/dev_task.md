@@ -2096,7 +2096,7 @@ R79 後的本機 smoke producer 修正讓操作者明確傳入 --previous-versio
 <a id="dev-129-assembly-package-cad-bom-draft"></a>
 
 - ◐ DEV-129 [交付點] [組立包復原 RD 完成／正式能力與原案待驗] 組立包上傳與自動 BOM 草稿
-  - ◐ 2026-12-21 [DEV-121／129 背景工作重送與續租](specs/DEV-121-login-session-permissions-and-background-jobs.md) 開發中，正式 A0053-M01 待驗。
+  - ◐ 2026-12-21 [DEV-121／129 背景工作重送與續租](specs/DEV-121-login-session-permissions-and-background-jobs.md) [PR #694](https://github.com/jedchang0308-jenfu/AI-PDM/pull/694)。隔離 PostgreSQL 13 項通過，6 個指定實檔情境未跑。原案以兩位編輯者的合成登入及 ZIP 驗證，修正測試交接租約與登入識別長度後通過。正式 A0053-M01 待發布後讀回。
   - **2026-12-17｜組立包上傳可靠性**　[開發契約與驗收矩陣](specs/DEV-129-assembly-package-cad-bom-draft.md#assembly-upload-recovery)。以下為新增範圍，保留 01～08、B01～B14 及既有驗收結果。[開發結果、隔離及 1021 驗證、驗收缺口](specs/DEV-129-assembly-package-cad-bom-draft.md#recovery-results)。
   - **DEV-129-09 [P0 本機 HTTP 通過／U08 待驗] 雲端分段傳輸**　[契約](specs/DEV-129-assembly-package-cad-bom-draft.md#dev-129-09)。首步將 Node 真實 HTTP 308 首敗寫成回歸測試，修正後驗證分段、失聯讀回及轉址保護。
   - **DEV-129-10 [P0 已實作／U09 待驗] 未完成上傳與安全復原**　[契約](specs/DEV-129-assembly-package-cad-bom-draft.md#dev-129-10)。先驗證舊包保護、接手及逾時競態。Peter 的 A0040-M01 研發版 0.1 另列正式復原待驗，未操作正式資料。
