@@ -249,7 +249,7 @@ export function SidebarNav() {
     item.href.startsWith('/settings') && isVisibleItem(item, permissions, productionSlice) &&
     isOpenInProductionSlice(item, productionSlice))
   const account = currentUser && <>
-    {mobile && agentUrl && <AgentLink href={agentUrl} />}
+    {agentUrl && <AgentLink href={agentUrl} />}
     <AccountMenu
       name={principalHeaderDisplayName(currentUser)}
       sidebar={!mobile}
@@ -264,7 +264,6 @@ export function SidebarNav() {
       signOut={logout}
       busy={logoutState === 'processing'}
     />
-    {!mobile && agentUrl && <AgentLink href={agentUrl} />}
   </>
 
   async function logout() {
