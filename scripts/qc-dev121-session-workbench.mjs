@@ -203,9 +203,10 @@ async function cycle(index) {
       if (!item.ok) break;
     }
     if (compiled && !duration && item.ok && process.env.DEV121_CHECK_RECOVERY !== "1") {
+      await page.locator(".jf-account").click();
       const [logout] = await Promise.all([
         page.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/logout"),
-        page.getByRole("link", { name: "登出 AI PDM" }).first().click(),
+        page.getByRole("button", { name: "登出", exact: true }).first().click(),
       ]);
       assert.ok(logout.ok());
       assert.equal((await context.request.get(origin + "/api/auth/me")).status(), 401);
@@ -241,10 +242,11 @@ async function cycle(index) {
       const other = await context.newPage();
       await other.goto(origin + "/parts", { waitUntil: "domcontentloaded" });
       await other.locator("button.canonical-row-open").first().waitFor({ timeout: 60000 });
+      await other.locator(".jf-account").click();
       const [logout] = await Promise.all([
         other.waitForResponse((r) => new URL(r.url()).pathname === "/api/auth/logout", { timeout: 60000 }),
         other
-          .getByRole("link", { name: /登出 AI PDM$/u })
+          .getByRole("button", { name: "登出", exact: true })
           .first()
           .click({ timeout: 60000 }),
       ]);

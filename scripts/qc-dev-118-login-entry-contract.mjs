@@ -22,13 +22,13 @@ check("invalid SSO mode returns fixed 503", modeRoute.includes('code: "sso_depen
 check("auth mode response is uncached", modeRoute.includes('"cache-control": "no-store"'));
 check("SSO hides direct Google capability", modeRoute.includes('ssoState === "on" ? { enabled: false, provider: "firebase" }'));
 check("login mode fetch never falls back to managed", loginPage.includes('setModeState("unavailable")') && !loginPage.includes('catch(() => {\n        setAuthMode("managed")'));
-check("login loading state has no form", loginPage.includes('modeState === "loading"') && loginPage.includes('modeState === "ready" && !ssoHandoffEnabled && <form'));
+check("login loading state has no form", loginPage.includes('modeState === "loading"') && loginPage.includes('modeState === "ready" && !localPrincipalSandbox && !ssoHandoffEnabled && <form'));
 check("login unavailable state has alert and retry", loginPage.includes('role="alert"') && loginPage.includes("重新取得登入設定"));
-check("SSO ready state exposes only platform CTA", loginPage.includes('modeState === "ready" && ssoHandoffEnabled') && loginPage.includes("使用鉦富平台登入"));
+check("SSO ready state exposes only platform CTA", loginPage.includes('modeState === "ready" && !localPrincipalSandbox && ssoHandoffEnabled') && loginPage.includes("使用 Google 登入") && loginPage.includes("window.location.assign(`/api/auth/jenfu-sso/start?returnTo="));
 check("no provider readiness probe was added", !modeRoute.includes("accounts:createAuthUri") && !handoff.includes("accounts:createAuthUri"));
-check("signed-in sidebar exposes local logout instead of a passive login link", sidebar.includes('const EntryIcon = signedInEntry ? LogOut : Icon') && sidebar.includes('`${currentUser.display_name}，登出 AI PDM`'));
+check("signed-in sidebar offers logout in the account menu", sidebar.includes('signOut={logout}') && sidebar.includes("item.href === '/login'"));
 check("local logout posts to the existing endpoint", sidebar.includes('fetch("/api/auth/logout", {') && sidebar.includes('method: "POST"') && sidebar.includes('credentials: "same-origin"'));
-check("local logout prevents passive navigation and returns to a clean login entry", sidebar.includes("event.preventDefault()") && sidebar.includes('router.replace("/login?reason=local-logout")') && sidebar.includes("router.refresh()"));
+check("local logout prevents passive navigation and returns to a clean login entry", sidebar.includes("<AccountMenu") && sidebar.includes('router.replace("/login?reason=local-logout")') && sidebar.includes("router.refresh()"));
 check("local logout failure remains observable without clearing the session", sidebar.includes('role="alert"') && sidebar.includes("登出未完成，工作階段仍有效，請再試。"));
 
 console.log(JSON.stringify({ devId: "DEV-118", status: "PASS", total: checks.length, passed: checks.length, checks }, null, 2));

@@ -221,7 +221,8 @@ try {
     return route.fulfill({ status: 204, body: "" });
   });
   await logoutPage.goto(`${baseUrl}/account/security`, { waitUntil: "domcontentloaded", timeout: 45_000 });
-  const localLogout = logoutPage.locator('a[href="/login"][aria-label="DEV-118 Operator，登出 AI PDM"]');
+  await logoutPage.locator('.jf-account').click();
+  const localLogout = logoutPage.getByRole("button", { name: "登出", exact: true });
   await localLogout.waitFor({ state: "visible", timeout: 30_000 });
   check("signed-in sidebar logout exposes an explicit accessible action", await localLogout.count() === 1);
   await localLogout.focus();
