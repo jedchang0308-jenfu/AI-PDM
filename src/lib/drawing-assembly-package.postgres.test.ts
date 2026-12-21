@@ -35,7 +35,7 @@ const verified={session:{sessionId:"assembly-pg-original-login",contractVersion:
 vi.mock("@/lib/db-async-provider",async original=>({...await original<typeof import("./db-async-provider")>(),getAsyncDatabaseClient:()=>state.client}));
 vi.mock("@/lib/jenfu-principal-http",async original=>({...await original<typeof import("./jenfu-principal-http")>(),principalRequestInput:async(token:string)=>({fixtureToken:token}),principalSessionTokenFromRequest:(request:Request)=>request.headers.get("x-fixture-principal")}));
 vi.mock("@/lib/jenfu-principal-request-guard",async original=>({...await original<typeof import("./jenfu-principal-request-guard")>(),withVerifiedJenfuPrincipalRequest:async(input:{database?:AsyncDatabaseClient;fixtureToken?:string},execute:(tx:AsyncDatabaseClient,actor:VerifiedPrincipalRequest)=>unknown,options:unknown)=>{
-  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal',sessionId:'reviewer-login'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
+  const actor=input.fixtureToken==='reviewer'?{...verified,session:{...verified.session,principalId:'reviewer-principal',sessionId:'assembly-reviewer-login'},profile:{...verified.profile,pdmUserId:'reviewer'}}:verified;
   return (input.database??state.client).transaction(tx=>execute(tx,actor),options as never);
 }}));
 vi.mock("@/lib/jenfu-principal-permission-service",()=>({evaluatePrincipalWorkspacePermissionsInSnapshot:async(_tx:unknown,actor:VerifiedPrincipalRequest,permissions:{permissionCode:string}[])=>permissions.map(p=>{
@@ -280,7 +280,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       expect((await service().get("fixture",request(),workId)).data).toMatchObject({stalled:false,canFinalize:true,nextOffset:payload.length});
       await releaseFixtureEdit(workId,verified,nextProof);
       await state.client.execute("INSERT INTO users(id,company_id) VALUES('reviewer','company') ON CONFLICT DO NOTHING");
-      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},
+      const otherEditor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},
         profile:{...verified.profile,pdmUserId:"reviewer"}};
       await acquireFixtureEdit(workId,otherEditor,crypto.randomUUID());
       await expect(service().cancel("fixture",request("DELETE",url+"/upload",undefined,workbenchEditHeaders(nextProof)),workId,id))
@@ -453,7 +453,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await expect(state.client.execute("UPDATE drawing_assembly_analysis SET initiator_authority_json=NULL WHERE package_id=:id",{id})).rejects.toThrow();
     const proof=await acquireFixtureEdit("work");
     await releaseFixtureEdit("work",verified,proof);
-    const next={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+    const next={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
     await acquireFixtureEdit("work",next);
     const input={selectionVersion:1,retryAnalysis:true};
     const retry=(key:string,extra={})=>service().select("reviewer",request(),"work",id,{...input,...extra},key);
@@ -518,7 +518,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     await state.client.execute("INSERT INTO windows_service_company_dispatch(company_id,device_id,enabled) VALUES(:companyId,:deviceId,true)", companyParser);
     const trace = process.env.DEV121_MEASURE_ASSEMBLY === "1" ? vi.spyOn(pg.Client.prototype, "query") : null;
     try {
-      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
+      const submitterActor={...verified,session:{...verified.session,principalId:"reviewer-principal",sessionId:"assembly-reviewer-login"},profile:{...verified.profile,pdmUserId:"reviewer"}};
       const sessionProof=await acquireFixtureEdit("work");
       for (const token of ["fixture", "reviewer"]) {
         if (token==="reviewer") {
