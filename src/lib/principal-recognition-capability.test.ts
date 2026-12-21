@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
+import { DrawingRecognitionAsyncRepository } from './repositories/drawing-recognition-async-repository'
 const mocks = vi.hoisted(() => ({ dynamic: vi.fn(), authorize: vi.fn(), parse: vi.fn(), job: vi.fn() }))
 vi.mock('@/lib/principal-resource-capability', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/principal-resource-capability')>(),
@@ -55,6 +56,29 @@ it('rejects unknown actual asset types before admitting a recognition worker', a
   const db = { query: vi.fn(async () => [{ linked_entity_type: 'unknown', source_role: 'pdf' }]) }
   await expect(requireRecognitionJobAuthority(db as never, session)).rejects.toMatchObject({ status: 503 })
   expect(mocks.job).not.toHaveBeenCalled()
+})
+it('renews only a live recognition lease on unchanged files; protected reads still reject revocation', async () => {
+  const file = { file_asset_id:'file', content_hash:'original', source_role:'cad_3d', linked_entity_type:'drawing_revision', sort_order:0 }
+  const row = { ...session, source_context_id:'revision', source_context_type:'candidate_revision', source_set_fingerprint:'',
+    status:'extracting', locked_by:'worker', heartbeat_at:new Date().toISOString() }
+  const queryOne = vi.fn(async (sql:string) => sql.startsWith('UPDATE') ? { id:row.id } : row)
+  const db = { kind:'postgres', queryOne, query:async () => [file], transaction:async (run:(tx:unknown)=>unknown) => run(db) }
+  const repo = new DrawingRecognitionAsyncRepository(db as never)
+  const basis = await repo.readCurrentSourceBasis({ companyId:row.company_id, sourceContextId:'revision', sourceContextType:'candidate_revision' })
+  row.source_set_fingerprint = basis.sourceSetFingerprint
+  const input = { sessionId:row.id, workerId:row.locked_by, ownerPrincipalId:row.initiator_principal_id,
+    leaseBasis:{ companyId:row.company_id, attemptCount:1, lockedAt:row.heartbeat_at, sourceSetFingerprint:basis.sourceSetFingerprint } }
+  mocks.job.mockRejectedValue({ code:'PRINCIPAL_JOB_INITIATOR_REVOKED', status:403 })
+  await repo.heartbeatJob(input)
+  await expect(repo.heartbeatJob({ ...input, ownerPrincipalId:'other' })).rejects.toMatchObject({status:409})
+  expect(mocks.job).not.toHaveBeenCalled()
+  await expect(repo.getClaimedSourceForWorker({ ...input, sourceId:'source' })).rejects.toMatchObject({code:'RECOGNITION_INITIATOR_RETRY_REQUIRED'})
+  row.heartbeat_at = new Date(Date.now()-90_000).toISOString()
+  await expect(repo.heartbeatJob(input)).rejects.toMatchObject({code:'RECOGNITION_JOB_LOCK_INVALID'})
+  row.heartbeat_at = new Date().toISOString()
+  file.content_hash = 'replacement'
+  await expect(repo.heartbeatJob(input)).rejects.toMatchObject({code:'RECOGNITION_SOURCE_SET_STALE'})
+  expect(queryOne.mock.calls.filter(([sql])=>sql.startsWith('UPDATE'))).toHaveLength(1)
 })
 it('preserves the legacy publication path without changing its job or target behavior', async () => {
   mocks.dynamic.mockResolvedValue(false)

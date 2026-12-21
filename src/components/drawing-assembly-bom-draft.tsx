@@ -69,7 +69,8 @@ function rowLabel(row:Row) {
   const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
   return row.partNumber || (placeholder ? fileName : cadNumber) || row.drawingNumber || instanceName || row.reference || row.occurrenceKey || row.entryKey || "內嵌件";
 }
-export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,initialView="bom",view:controlledView,onViewChange,showViewSwitch=true,independentPackageId}:{
+export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEntryKey,mainLabel,onSaved,onSourceChanged,graph=false,initialConfiguration,focusAttention=false,initialSelected,initialView="bom",view:controlledView,onViewChange,showViewSwitch=true,independentPackageId,reparseAction}:{
+  reparseAction?:React.ReactNode;
   editHeaders?:()=>Record<string,string>;url:string;configurations:string[];editable:boolean;mainEntryKey?:string|null;mainLabel?:string;onSaved?:()=>void;
   graph?:boolean;initialConfiguration?:string;focusAttention?:boolean;
   initialSelected?:string;
@@ -217,11 +218,12 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
       {configurations.map(n=><option key={n}>{n}</option>)}</select></label>}
     {error && <p role="alert">{error}</p>}
     {!draft && !error && <LoadingIndicator>正在讀取 BOM</LoadingIndicator>}
-    {graph && draft && view==="files" && !draft.structure && <p>此版未保存完整圖檔結構。{shortcut}
-      {editable && <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>重新解析組立包</button>}
-      {reparsing && <LoadingIndicator>正在派送解析</LoadingIndicator>}</p>}
-    {graph && draft && view==="files" && editable && draft.previewCaptureAvailable===false && <button type="button" className="ghost-button"
-      disabled={reparsing} onClick={()=>void reparse()}>{reparsing?<LoadingIndicator>取得 3D 預覽中…</LoadingIndicator>:"取得 3D 預覽"}</button>}
+    {graph && draft && view==="files" && !draft.structure && <p>此版未保存完整圖檔結構。{shortcut}</p>}
+    {graph && draft && view==="files" && editable && (!draft.structure || draft.previewCaptureAvailable===false) &&
+      (reparseAction !== undefined ? reparseAction :
+        <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>
+          {reparsing?<LoadingIndicator>正在派送解析</LoadingIndicator>:"重新解析組立包"}
+        </button>)}
     {graph && draft && (view==="bom" || draft.structure) && <div className={styles.body}>
       <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={view==="files"?fileKey:editing}
         previewHref={previewHref}

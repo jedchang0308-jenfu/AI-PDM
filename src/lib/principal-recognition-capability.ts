@@ -13,7 +13,7 @@ export async function requireRecognitionJobAuthority(snapshot: AsyncDatabaseClie
   const initiator = parsePrincipalJobInitiator(session.initiator_authority_json)
   if (!initiator || initiator.principalId !== session.initiator_principal_id ||
       initiator.pdmUserId !== session.created_by || initiator.companyId !== session.company_id) {
-    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '此工作缺少原登入關聯，請重新登入後重送辨識。', 403)
+    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '此工作缺少原登入關聯，請重新辨識。', 403)
   }
   const sources = await snapshot.query<{ source_role: string; document_category: string; linked_entity_type: string }>(
     `SELECT source.source_role,asset.document_category,asset.linked_entity_type FROM ai_pdm_core.drawing_recognition_sources source
@@ -34,10 +34,11 @@ export async function requireRecognitionJobAuthority(snapshot: AsyncDatabaseClie
     await requirePrincipalJobPermissions(snapshot, initiator, operations, {}, options)
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'PRINCIPAL_JOB_INITIATOR_REVOKED') {
-      throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '原登入已失效，請重新登入後重送辨識。', 403)
+      throw new DrawingRecognitionError('RECOGNITION_INITIATOR_RETRY_REQUIRED', '前次工作的登入已失效，請重新辨識。', 403)
     }
     const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 503
-    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_AUTHORITY_DENIED', '辨識發起者的授權已失效，請重新確認角色後再試。', status === 403 ? 403 : 503)
+    if (status !== 403) throw new DrawingRecognitionError('RECOGNITION_INITIATOR_AUTHORITY_UNAVAILABLE', '暫時無法確認辨識權限，請稍後再試。', 503, true)
+    throw new DrawingRecognitionError('RECOGNITION_INITIATOR_AUTHORITY_DENIED', '辨識發起者缺少原檔查看或下載權限。', 403)
   }
   return true
 }
