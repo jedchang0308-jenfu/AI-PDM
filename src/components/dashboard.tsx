@@ -1,4 +1,6 @@
 "use client";
+import { fetchCurrentPdmUser } from "@/lib/pdm-current-user-client";
+import { pdmPermissionFetch as fetch, invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 
 import { requestPlatformLogout } from '../lib/platformLogout'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -991,10 +993,9 @@ export function Dashboard() {
   }, [submissionTableScrollTop, submissionTableViewportHeight, visibleSubmissions]);
 
   const loadMe = useCallback(async () => {
-    const response = await fetch("/api/auth/me");
+    const response = await fetchCurrentPdmUser();
     if (!response.ok) {
-      setCurrentUser(null);
-      setAuthChecked(true);
+      invalidatePdmPermissions("verify");
       setLoading(false);
       return;
     }
@@ -1020,7 +1021,6 @@ export function Dashboard() {
     }
     const response = await fetch(`${endpoint}${params.toString() ? `?${params}` : ""}`);
     if (response.status === 401) {
-      setCurrentUser(null);
       setSubmissions([]);
       setHasMoreSubmissions(false);
       setLoading(false);
@@ -1051,7 +1051,6 @@ export function Dashboard() {
     params.set("offset", String(submissions.length));
     const response = await fetch(`/api/submissions?${params}`);
     if (response.status === 401) {
-      setCurrentUser(null);
       setSubmissions([]);
       setHasMoreSubmissions(false);
       setLoadingMoreSubmissions(false);

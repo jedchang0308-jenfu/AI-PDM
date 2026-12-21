@@ -1,7 +1,12 @@
+import { recoveryResponse } from '../dev121-principal-only-recovery-server.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const serviceName = 'projects/jenfu-platform-prod/locations/asia-east1/services/ai-pdm-prod'
-const code = "require('node:http').createServer((q,r)=>{r.writeHead(q.url==='/healthz'?200:503,{'Cache-Control':'no-store','Retry-After':'60','Content-Type':'text/plain; charset=utf-8'});r.end('AI-PDM 維護中，請稍後再試。')}).listen(8080,'0.0.0.0')"
+const code = `require('node:http').createServer((q,r)=>{
+  const result=(${recoveryResponse.toString()})(q.method,q.url.split('?')[0],'/healthz')
+  r.writeHead(result.status,result.headers)
+  r.end(q.method==='HEAD'?undefined:result.body)
+}).listen(8080,'0.0.0.0')`
 function check(ok) {
   if (!ok) throw Object.assign(new Error('AIPDM_DRAIN_UNVERIFIED'), { code: 'AIPDM_DRAIN_UNVERIFIED' })
 }

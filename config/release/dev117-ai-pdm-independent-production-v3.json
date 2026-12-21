@@ -617,6 +617,11 @@
         "order": 60,
         "path": "db/postgres/120_dev129_assembly_job_login.sql",
         "sha256": "b026188289ab7b21b269fc37f64e2df392005b6c5f0c24a22f1a667887797978"
+      },
+      {
+        "order": 61,
+        "path": "db/postgres/121_dev025_service_notice.sql",
+        "sha256": "7bc1857b74e2b913ef8abaff57c1d635db291e47015e379ded13e6c8da531515"
       }
     ]
   },

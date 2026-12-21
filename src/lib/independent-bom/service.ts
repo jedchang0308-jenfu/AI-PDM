@@ -4,7 +4,7 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import { authorizeDynamicResourceCapabilityInSnapshot } from "@/lib/principal-resource-capability";
-import { runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
+import { readPrincipalReceipt, runPrincipalDev087Command } from "@/lib/pdm-principal-dev087-command";
 import { canonicalRowKey, CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
 import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import { encodePdmWorkbenchCursor, decodePdmWorkbenchCursor, pdmWorkbenchFilterHash } from "@/lib/pdm-workbench-cursor";
@@ -14,7 +14,7 @@ import { fillPendingReferenceLines, importBomCad } from "@/lib/independent-bom/c
 import { bomVersionLabel, parseBomLineEdits, effectiveBomLines, type BomPart, type BomPayload, type BomLine,
   type BomView, type BomViewSelector, type BomIssue, type BomListGroup } from "@/lib/independent-bom/contract";
 
-export type BomCommandContext = { idempotencyKey: string; expectedRowVersion?: number; proof?: WorkbenchEditProof | null; correlationId?: string };
+export type BomCommandContext = { lookupOnly?: boolean; idempotencyKey: string; expectedRowVersion?: number; proof?: WorkbenchEditProof | null; correlationId?: string };
 export type BomMasterRow = { id: string; mother_part_id: string; part_number: string; part_name: string; record_status: string };
 export type BomWorkRow = { id: string; bom_id: string; company_id: string; major: number; minor: number; work_kind: "draft" | "correction";
   status: "editing" | "reviewing" | "cancelled" | "retained" | "released"; row_version: number; payload: BomPayload;
@@ -69,9 +69,15 @@ export class IndependentBomService {
     return { edit: allowed(permissions[0]), create: allowed(permissions[1]), submit: allowed(permissions[2]), review: allowed(permissions[3]), publish: allowed(permissions[4]) };
   }
   async command<T>(name: string, request: Record<string, unknown>, context: BomCommandContext, execute: () => Promise<T>) {
-    return runPrincipalDev087Command(this.tx, this.actor, { command: `bom.${name}`, request,
+    const input = { command: `bom.${name}`, request,
       idempotencyKey: context.idempotencyKey, effectKey: `bom:${name}:${String(request.bomId ?? request.motherPartId ?? "")}`,
-      correlationId: context.correlationId || randomUUID() }, execute);
+      correlationId: context.correlationId || randomUUID() };
+    if (context.lookupOnly) {
+      const receipt = await readPrincipalReceipt<T>(this.tx, this.actor, input);
+      if (!receipt) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "儲存結果待確認", 409);
+      return receipt.result;
+    }
+    return runPrincipalDev087Command(this.tx, this.actor, input, execute);
   }
   async master(bomId: string, lock = false): Promise<BomMasterRow> {
     const row = await this.tx.queryOne<BomMasterRow>(`SELECT bom.id,bom.mother_part_id,part.part_number,part.part_name,part.record_status

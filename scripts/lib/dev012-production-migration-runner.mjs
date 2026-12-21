@@ -326,3 +326,19 @@ export async function executeProductionMigration({ bundle, database, target, sou
   }
   return { ...receiptCore, receiptSha256: sha256(canonicalize(receiptCore)) }
 }
+
+// Closed operation. No user-supplied timestamps, messages, SQL, identity or target.
+export const NOTICE_OPERATION = 'ai-pdm.service-notice.v1'
+export function noticePaths(value) {
+  const { schemaVersion, releaseId, owner, phase, revision, sourceRevision } = value
+  if (schemaVersion !== NOTICE_OPERATION || !H64.test(owner) || !H40.test(sourceRevision) ||
+      !/^[A-Z0-9][A-Z0-9-]{5,63}$/u.test(releaseId) ||
+      !(phase === 'schedule' && revision === 0 || phase === 'extend' && revision === 1 ||
+        phase === 'cancel' && [1,2].includes(revision)) ||
+      canonicalize({ schemaVersion, releaseId, owner, phase, revision, sourceRevision }) !== canonicalize(value))
+    fail('SERVICE_NOTICE_OPERATION_INVALID')
+  const bucket = 'jenfu-platform-prod-aipdm-release'
+  const root = 'gs://' + bucket + '/receipts/releases/' + releaseId + '/' + owner
+  return { bucket, root, input: 'gs://' + bucket + '/source/migration-bundles/dev025/' + sha256(canonicalize(value)) + '.json',
+    output: root + '/notice-' + phase + '-' + revision + '.json' }
+}

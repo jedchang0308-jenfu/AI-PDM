@@ -266,7 +266,7 @@ test('routine authority binds a fresh source to the exact active baseline withou
   assert.throws(() => buildRoutineAuthority({ profile, releaseId: 'REL-001', sourceLock, runtimeConfigReceipt: runtime, baselineIntentRef: ref('baseline-intent'), dataCutoverCompletionRef: { ...dataCutoverCompletionRef, uri: 'gs://sibling/receipts/completion.json' }, previousRevision: 'ai-pdm-prod-00001-old', observedAt: NOW, expiresAt: '2999-01-01T00:00:00.000Z' }), /PREREQUISITE_REF_INVALID/)
 })
 
-for (const entryCount of [35, 38, 39, 40, 41, 51, 53, 55, 57, 59, 60]) test(`routine authority preserves the historical program-only predecessor under current ${entryCount} source`, () => {
+for (const entryCount of [35, 38, 39, 40, 41, 51, 53, 55, 57, 59, 60, 61]) test(`routine authority preserves the historical program-only predecessor under current ${entryCount} source`, () => {
   const profile35 = { application: { id: 'ai-pdm' }, migrations: { entries: [
     ...Array.from({ length: 34 }, (_, index) => ({ order: index + 1, path: index === 33 ? 'db/postgres/084_dev121_unlinked_legacy_profile_cleanup.sql' : `db/postgres/${String(index + 1).padStart(3, '0')}_fixture.sql` })),
     { order: 35, path: 'db/postgres/085_dev121_principal_role_catalog_v7.sql' },
@@ -287,7 +287,7 @@ for (const entryCount of [35, 38, 39, 40, 41, 51, 53, 55, 57, 59, 60]) test(`rou
     '114_dev121_login_snapshot_lifetime.sql', '115_dev121_job_original_login.sql',
     '112_dev134_ai_app_sessions.sql', '113_dev134_native_catalog_consumer_acl.sql',
     '118_dev134_workbench_edit_leases.sql', '119_dev129_independent_bom.sql',
-    '120_dev129_assembly_job_login.sql',
+    '120_dev129_assembly_job_login.sql', '121_dev025_service_notice.sql',
   ].slice(0, entryCount - 51).map((name, index) => ({ order: 52 + index, path: `db/postgres/${name}` })))
   const historical = { programOnlyBaseline: { releaseId: 'DEV122-PROGRAM-20261011-B36-R10' } }
   const calls = []
@@ -302,7 +302,7 @@ for (const entryCount of [35, 38, 39, 40, 41, 51, 53, 55, 57, 59, 60]) test(`rou
 
 test('current shared-edit and independent-BOM migrations retain exact historical baseline compatibility', () => {
   const current = JSON.parse(readFileSync(new URL('../config/release/dev117-ai-pdm-independent-production-v3.json', import.meta.url), 'utf8'))
-  assert.equal(current.migrations.entries.length, 60)
+  assert.equal(current.migrations.entries.length, 61)
   const historical = { programOnlyBaseline: { releaseId: 'DEV122-PROGRAM-20261011-B36-R10' } }
   const counts = []
   const validate = (value, candidate) => {
@@ -311,7 +311,7 @@ test('current shared-edit and independent-BOM migrations retain exact historical
     return value
   }
   assert.equal(validateHistoricalBaselineIntent(historical, current, validate), historical)
-  assert.deepEqual(counts, [60, 34])
+  assert.deepEqual(counts, [61, 34])
   const changed = structuredClone(current)
   changed.migrations.entries[59].path = 'db/postgres/120_unreviewed.sql'
   assert.throws(() => validateHistoricalBaselineIntent(historical, changed, validate), { code: 'PROGRAM_ONLY_BASELINE_INVALID' })

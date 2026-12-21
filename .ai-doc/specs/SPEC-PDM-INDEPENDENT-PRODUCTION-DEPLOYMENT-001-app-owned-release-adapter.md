@@ -931,3 +931,7 @@ r3僅修正r2獨立QC的P2措辭：允許既有allowlist內fixed readonly source
 ## DEV-134：AI 連線 migration source 綁定（2026-12-04，未執行發布）
 
 同一 app-owned source slice 在既有 51 筆 immutable prefix 後追加 112（delegated native sessions／receipts／cursor tombstone）及 113（既有 OrgMaster definer 對 PDM v1 catalog 的最小 SELECT）。Current profile 為 53 筆；bundle verifier 精確核對兩筆 raw／applied SHA256，保留既有歷史分母，不把新 53 筆暗套到舊證據。既有 required CI、clean exact merged main、capsule、provider provenance、migration runner、candidate／traffic 與 recovery 契約不變。這次只準備 source；沒有 owner dispatch、正式 SQL、runtime／traffic／IAM／Secret／billing 變更，AI production enablement 仍須由其後明確授權的 release 綁定環境設定。
+
+## Platform DEV-025 維護預告
+
+一般單版本排空的 candidate 在驗證 migration admission 與執行設定後，沿用既有 builder 的不可變來源、deployer 的指定 Job 與 migrator 身分。僅允許固定 schedule、extend、cancel。Job 讀回相同來源、部署與遷移收據後，透過 121 的單一公告列寫入。runtime 僅可讀公開欄位。公告由資料庫時間起算 100 秒，候選至少留足 60 秒，必要時同一次發布以原修訂延期一次，預告中止由原發布依修訂取消。過期後不推論維護，維護頁仍由排空服務提供。程式限定的歷史基線不新增操作。第一次安裝需更新受保護的 runner 映像及完成 migration，尚無狀態讀取端的舊頁不宣稱已收到公告。無新增 IAM 或正式操作。

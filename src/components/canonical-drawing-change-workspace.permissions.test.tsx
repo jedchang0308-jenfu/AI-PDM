@@ -7,6 +7,7 @@ vi.mock("./drawing-detail-preview", () => ({ DrawingDetailPreview: () => null })
 vi.mock("./drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: () => null }));
 vi.mock("./drawing-workspace-upload", () => ({ DrawingWorkspaceUpload: () => null }));
 import { CanonicalDrawingChangeWorkspace, type DrawingWorkspacePayload } from "./canonical-drawing-change-workspace";
+import { invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { clearCurrentPdmUser } from "@/lib/pdm-current-user-client";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -73,9 +74,11 @@ it("shows another editor and keeps drawing fields read-only", async () => {
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "儲存")).toBe(false);
   expect(fetcher.mock.calls.some(([,init]) => init?.method === "PATCH")).toBe(false);
 });
-it("still closes the drawing editor when the assembly response establishes an invalid session", async () => {
+it("retains the editor pending identity verification, then clears it on confirmed session loss", async () => {
   await render();
   await act(async () => finishPackage(json({ code: "auth_session_invalid" }, 401)));
+  expect(container.querySelector("textarea")).not.toBeNull();
+  await act(async () => invalidatePdmPermissions("unauthenticated"));
   expect(container.querySelector("textarea")).toBeNull();
   expect(container.textContent).toContain("身分或權限已變更");
 });

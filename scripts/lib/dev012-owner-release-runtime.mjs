@@ -1,5 +1,5 @@
 import { assertProgramOnlyPolicy, assertProgramOnlyExecution, assertProgramOnlyExecutionTemplate, assertProgramOnlyStaticJob, readProgramOnlyReleaseWindow, programOnlyExecutionEnvironment, programOnlySubmissionFields } from './dev117-ai-pdm-program-only-baseline.mjs'
-import { assertStageReceipt, canonicalize, crc32cBase64, parseGsUri, sha256 } from './dev012-production-migration-runner.mjs'
+import { NOTICE_OPERATION, noticePaths, assertStageReceipt, canonicalize, crc32cBase64, parseGsUri, sha256 } from './dev012-production-migration-runner.mjs'
 import { GCC_PBDS_CVE, readNativeInventoryProgram, gccPbdsOccurrenceMatches, readGccApplicabilityPolicy, assertGccApplicabilityAssessment } from './dev015-gcc-applicability.mjs'
 import { GCC_ALIGNED_NEW_CVE, readAlignedNewInspectionProgram, gccAlignedNewOccurrenceMatches, readAlignedNewApplicabilityPolicy, assertAlignedNewApplicabilityAssessment } from './dev015-gcc-aligned-new-applicability.mjs'
 import { isPartWorkbenchPreviewProbe, runPrincipalEntrySmoke } from './dev121-principal-candidate-smoke.mjs'
@@ -429,6 +429,13 @@ export function createOwnerTransport({ token, githubToken = null, migrationExecu
     const canonical = canonicalize(value)
     const bytes = Buffer.from(`${canonical}\n`, 'utf8')
     let writeHeaders = authHeaders
+    if (value?.schemaVersion === NOTICE_OPERATION || uri?.includes('/source/migration-bundles/dev025/')) {
+      const paths = noticePaths(value)
+      if (uri !== paths.input || options?.bucket !== paths.bucket || options.prefix !== 'source' ||
+          options.ifGenerationMatch !== '0' || typeof builderReadbackToken !== 'string' || builderReadbackToken.trim().length < 20)
+        fail('SERVICE_NOTICE_SOURCE_INVALID')
+      writeHeaders = { authorization: 'Bearer ' + builderReadbackToken.trim() }
+    }
     if (value?.schemaVersion === DEV127_OPERATION || uri?.includes('/source/migration-bundles/dev127/')) {
       if (options?.bucket !== DEV127_BUCKET || options.prefix !== 'source' || options.ifGenerationMatch !== '0' ||
           uri !== `gs://${DEV127_BUCKET}/source/migration-bundles/dev127/${sha256(canonical)}.json`) fail('DEV127_SOURCE_PUBLICATION_INVALID')

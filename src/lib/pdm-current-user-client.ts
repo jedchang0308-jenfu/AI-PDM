@@ -25,7 +25,7 @@ export function watchPdmLogin() {
 subscribePdmPermissionInvalidation(reason => {
   if (reason === "logout") channel?.postMessage("logout");
   // A resource 403 refreshes capabilities, not the authenticated identity.
-  if (reason !== "forbidden") clearCurrentPdmUser();
+  if (reason !== "forbidden" && reason !== "verify") clearCurrentPdmUser();
 });
 
 export async function fetchCurrentPdmUser(): Promise<Response> {
@@ -43,14 +43,25 @@ export async function fetchCurrentPdmUser(): Promise<Response> {
   return response.clone();
 }
 
+export function refreshPdmIdentity() {
+  identityGeneration++;
+  pending?.abort();
+  pending = null;
+  current = null;
+}
+
 export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: RequestInit) {
   const generation = identityGeneration;
-  const cancel = () => { if (generation === identityGeneration) clearCurrentPdmUser(); };
+  const cancel = () => { if (generation === identityGeneration) refreshPdmIdentity(); };
   init?.signal?.addEventListener("abort", cancel, { once: true });
   let body;
   try {
     const response = await fetchCurrentPdmUser();
-    if (!response.ok) return response;
+    if (!response.ok) {
+      if (response.status === 401 && (await response.clone().json().catch(() => null))?.code !== "auth_session_invalid")
+        return new Response(null, { status: 503 });
+      return response;
+    }
     body = await response.json();
   } finally {
     init?.signal?.removeEventListener("abort", cancel);
@@ -59,6 +70,10 @@ export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: 
   // Older servers and non-snapshot sessions use the existing endpoint.
   if (!body.shell) return fetch(input, init);
   if (/^[a-f0-9]{64}$/u.test(body.shell.loginMarker) && marker !== body.shell.loginMarker) {
+    if (marker) {
+      invalidatePdmPermissions("account-changed");
+      throw new Error("PDM_IDENTITY_CHANGED");
+    }
     marker = body.shell.loginMarker;
     channel?.postMessage(marker);
   }

@@ -11,6 +11,7 @@ import { CanonicalNumberingCreateAction } from "@/components/canonical-numbering
 import { PartLookup } from "@/components/part-number-lookup";
 import { useWorkbenchEditSession } from "@/components/use-workbench-edit-session";
 import { EmbeddedWorkbenchLeave, useWorkbenchReturn, WorkbenchReturnDialog } from "@/components/workbench-return-dialog";
+import { writesPaused } from "@/lib/pdm-service-status";
 import { bomRequest, BomHttpError } from "@/lib/independent-bom/client";
 import { bomStatusLabel, bomSubmissionIssues, effectiveBomLines, type BomPurpose, type BomLine, type BomPayload, type BomView, type BomViewSelector, type BomIssue } from "@/lib/independent-bom/contract";
 import { bomNeedsAttention, type BomTreeRow } from "@/lib/assembly-bom-tree";
@@ -56,6 +57,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
     }
   }, [issues, selected, busy]);
   const acquisitionChecked = useRef("");
+  const [pendingSave, setPendingSave] = useState<{key:string; endpoint:string; body:string; version:number} | null>(null);
   const commandAttempts = useRef(new Map<string, string>());
   const lease = useWorkbenchEditSession("bom", view?.selector.kind === "work" ? view.selector.id : null, Boolean(startEditing && view && !view.readonly));
   const { canEdit: hasLease, acquisition, status: leaseStatus, headers: leaseHeaders, lose: loseLease } = lease;
@@ -83,7 +85,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
     }
     return labels;
   }, [draft]);
-  const editable = Boolean(preview || (view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling));
+  const editable = !pendingSave && Boolean(preview || (view?.selector.kind === "work" && !view.readonly && lease.canEdit && !recovery && !reconciling));
   useEffect(() => { setCurrent(propKind && propId ? { kind: propKind, id: propId } : undefined); setReviewAttempt(undefined); setCompareFormal(false); }, [bomId, propKind, propId]);
   const read = useCallback((target?: BomViewSelector, signal?: AbortSignal, attemptNumber?: number, formal = false) => bomRequest<BomView>(target?.kind === "review" ?
     `/api/pdm/boms/${encodeURIComponent(bomId)}/reviews/${encodeURIComponent(target.id)}${attemptNumber || formal ? "?" + new URLSearchParams({ ...(attemptNumber ? {attempt:String(attemptNumber)} : {}), ...(formal ? {compare:"formal"} : {}) }) : ""}` :
@@ -115,7 +117,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
   // Acquisition reports the server version. A takeover never overwrites the
   // previous page's working copy; reconciliation is an explicit user action.
   useEffect(() => {
-    if (!hasLease || !view || view.selector.kind !== "work" || !leaseStatus?.rowVersion || !draft || !saved) return;
+    if (pendingSave || !hasLease || !view || view.selector.kind !== "work" || !leaseStatus?.rowVersion || !draft || !saved) return;
     const key = `${view.selector.id}:${acquisition}`;
     if (acquisitionChecked.current === key) return;
     acquisitionChecked.current = key;
@@ -130,28 +132,54 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
       setReconciling(false);
     }).catch(reason => { if (!cancelled) { setError(String(reason)); setReconciling(false); loseLease("無法核對最新內容，請重試繼續編輯。"); } });
     return () => { cancelled = true; };
-  }, [hasLease, acquisition, leaseStatus?.rowVersion, loseLease, read, view, draft, saved]);
+  }, [hasLease, acquisition, leaseStatus?.rowVersion, loseLease, read, view, draft, saved, pendingSave]);
   function attempt(action: string, body: unknown, version: number | null) {
     const fingerprint = JSON.stringify([action, version, body]);
     if (!commandAttempts.current.has(fingerprint)) commandAttempts.current.set(fingerprint, crypto.randomUUID());
     return commandAttempts.current.get(fingerprint)!;
   }
   const save = useCallback(async (): Promise<BomView | null> => {
-    if (!draft || !view || view.selector.kind !== "work" || !editable || busy) return null;
+    if (!draft || !view || view.rowVersion === null || view.selector.kind !== "work" || (!editable && !pendingSave) || busy) return null;
+    if (!pendingSave && writesPaused()) { setError("系統更新中，尚未送出。請保留此頁。"); return null; }
+    const endpoint = "/api/pdm/boms/" + bomId + "/works/" + view.selector.id;
+    if (pendingSave && pendingSave.endpoint !== endpoint) return null;
     const body = { lines: draft.lines, noChildrenConfirmed: draft.noChildrenConfirmed,
       ...(autoFilled ? {autoFilledLineIds:autoFilled} : {}) }, key = attempt("save", body, view.rowVersion);
     setBusy(true); setError(""); setIssues([]);
     try {
-      const result = await bomRequest<{ rowVersion: number; payload: BomPayload }>(`/api/pdm/boms/${bomId}/works/${view.selector.id}`, {
-        method: "PATCH", headers: { "content-type": "application/json", "idempotency-key": key, "if-match": String(view.rowVersion), ...leaseHeaders() }, body: JSON.stringify(body) });
+      const result = await bomRequest<{ rowVersion: number; payload: BomPayload }>(
+        pendingSave ? "/api/numbering/receipt" : endpoint, pendingSave ? {
+          method: "POST", headers: { "content-type":"application/json", "idempotency-key":pendingSave.key,
+            "if-match":String(pendingSave.version), "x-pdm-numbering-endpoint":endpoint }, body:pendingSave.body
+        } : { method: "PATCH", headers: { "content-type": "application/json", "idempotency-key": key,
+          "if-match": String(view.rowVersion), ...leaseHeaders() }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+      if (!result?.payload || !Number.isSafeInteger(result.rowVersion) || result.rowVersion <= view.rowVersion)
+        throw new Error("BOM_RECEIPT_INVALID");
+      setPendingSave(null);
       const acknowledged = { ...view, autoFilledLineIds:undefined, rowVersion: result.rowVersion, payload: result.payload };
-      setDraft(result.payload); setSaved(result.payload); setView(acknowledged);
+      setDraft(currentDraft => currentDraft === draft ? result.payload : currentDraft);
+      setSaved(result.payload); setView(acknowledged);
       commandAttempts.current.delete(JSON.stringify(["save", view.rowVersion, body])); return acknowledged;
     } catch (reason) {
       if (reason instanceof BomHttpError) { setIssues(reason.issues); if (reason.code === "WORKBENCH_EDIT_LOCK_REQUIRED") loseLease(reason.message); }
+      if (pendingSave || !(reason instanceof BomHttpError) || reason.status >= 500 || reason.status === 408) {
+        if (!pendingSave) setPendingSave({key, endpoint, body:JSON.stringify(body), version:view.rowVersion});
+        setError("儲存結果仍待確認，請勿重複送出。追蹤碼 " + (pendingSave?.key ?? key));
+        return null;
+      }
+      if (reason instanceof BomHttpError && reason.code === "WORKBENCH_ROW_VERSION_CONFLICT" && saved) {
+        try {
+          const latest = await read(view.selector);
+          const merged = mergeBomDraft(saved, latest.payload, draft);
+          setDraft(merged.payload); setSaved(latest.payload); setConflicts(merged.conflicts);
+          if (merged.conflicts.length) setRecovery(latest); else setView(latest);
+          setError("BOM 已由其他人更新，請核對差異再儲存。");
+          return null;
+        } catch { loseLease("無法核對最新版本，請保留本頁並重新確認。"); }
+      }
       setError(reason instanceof Error ? reason.message : "儲存失敗，輸入已保留"); return null;
     } finally { setBusy(false); }
-  }, [bomId, draft, view, editable, busy, leaseHeaders, loseLease, autoFilled]);
+  }, [bomId, draft, view, editable, busy, leaseHeaders, loseLease, autoFilled, saved, read, pendingSave]);
   const leave = useCallback(() => { if (onBack) onBack(); else router.push(returnTo); }, [onBack, returnTo, router]);
   async function firstSave(leaving = false) {
     if (!draft || !preview || busy) return false;
@@ -327,7 +355,8 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
       <button className="primary-button" disabled={busy} onClick={() => void firstSave()}>儲存</button>
     </> : view && <>
       {editable && <span className="workbench-save-state" role="status">{dirty ? busy ? "儲存中…" : autoFilled?.length ? `已帶入 ${autoFilled.length} 列料號，尚未儲存` : "尚未儲存" : "已儲存"}</span>}
-      {!view.readonly && (lease.canEdit ? <button className="primary-button" disabled={busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
+      {pendingSave ? <button className="primary-button" disabled={busy} onClick={() => void save()}>再次查詢</button>
+        : !view.readonly && (lease.canEdit ? <button className="primary-button" disabled={busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
         view.rights.edit && (!lease.status?.editor || lease.status.owned) && <button className="primary-button" disabled={lease.phase === "acquiring" || lease.phase === "checking"} onClick={() => void lease.acquire()}>{lease.phase === "lost" ? "繼續編輯" : "編輯草稿"}</button>)}
       {view.selector.kind === "revision" && view.rights.edit && <button className="primary-button" disabled={busy} onClick={() => void changeVersion("revise")}>建立修訂草稿</button>}
       {view.selector.kind === "revision" && view.status === "research" && view.rights.submit && <button className="secondary-button" disabled={busy} onClick={() => void submit("formal")}>送正式審核</button>}

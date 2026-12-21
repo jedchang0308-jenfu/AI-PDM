@@ -152,7 +152,7 @@ export function CanonicalPreviewMedia({
         if (response.status === 401 || response.status === 403) {
           if (deniedHrefs) deniedHrefs.add(media.href);
           else setDeniedHref(media.href);
-          invalidatePdmPermissions(response.status === 401 ? "unauthenticated" : "forbidden");
+          invalidatePdmPermissions(response.status === 401 ? "verify" : "forbidden");
         }
         if (!response.ok || response.status === 202) {
           const state = response.headers.get("x-pdm-preview-state");

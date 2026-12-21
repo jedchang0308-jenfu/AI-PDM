@@ -104,7 +104,12 @@ it("unknown write freezes fields and reuses the exact key/body even after a late
   await submit(); expect(host.querySelector("fieldset:disabled")).not.toBeNull();
   await submit(); expect(host.querySelector("fieldset:disabled")).not.toBeNull();
   await submit(); expect(post.mock.calls).toHaveLength(3);
-  expect(post.mock.calls[1]).toEqual(post.mock.calls[0]); expect(post.mock.calls[2]).toEqual(post.mock.calls[0]);
+  for (const [path, lookup] of post.mock.calls.slice(1)) {
+    expect(path).toBe("/api/numbering/receipt");
+    expect(new Headers(lookup.headers).get("x-pdm-numbering-endpoint")).toBe(post.mock.calls[0][0]);
+    expect(new Headers(lookup.headers).get("idempotency-key")).toBe(new Headers(post.mock.calls[0][1].headers).get("idempotency-key"));
+    expect(lookup.body).toBe(post.mock.calls[0][1].body);
+  }
   expect(fixture.clear).toHaveBeenCalledTimes(1);
 });
 it("a definitive validation rejection preserves text and allows correction", async () => {
@@ -150,4 +155,16 @@ it("an account change cannot retry an unknown command as a different actor",asyn
   await mount(true);post.mockRejectedValue(new Error('unknown'));
   await submit();expect(post).toHaveBeenCalledTimes(1);fixture.invalidated=true;
   await mount(true);await submit();expect(post).toHaveBeenCalledTimes(1);expect(host.textContent).toContain('登入身分已變更');
+});
+
+it("queries the original receipt after a lost reply and never posts another allocation", async () => {
+  await mount(true);
+  post.mockRejectedValueOnce(new TypeError("lost")).mockResolvedValueOnce(Response.json({}, {status:409}))
+    .mockResolvedValueOnce(Response.json({root:{rootCode:"A0054"},partNumber:{partNumber:"A0054-P03"}}));
+  await submit(); await submit();
+  expect(fixture.push).not.toHaveBeenCalled();
+  await submit();
+  expect(post.mock.calls.map(([path]) => path)).toEqual(["/api/numbering/roots/A0054/parts","/api/numbering/receipt","/api/numbering/receipt"]);
+  expect(new Set(post.mock.calls.map(([,init]) => new Headers(init.headers).get("idempotency-key"))).size).toBe(1);
+  expect(fixture.push).toHaveBeenCalledTimes(1);
 });

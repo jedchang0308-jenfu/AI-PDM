@@ -1,4 +1,6 @@
 "use client";
+import { writesPaused } from "@/lib/pdm-service-status";
+import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import {
@@ -472,12 +474,22 @@ export function CanonicalNumberingCreateForm({
     sending.current = true;
     setBusy(true);
     try {
-      const response = await fetch(command.endpoint, { method: "POST",
-        headers: { "content-type": "application/json", "Idempotency-Key": command.key }, body: command.body });
+      if (!command.uncertain && writesPaused()) {
+        setAttempt(null); setError("系統更新中，尚未送出。請保留此頁。"); return;
+      }
+      const headers = new Headers({ "content-type": "application/json", "Idempotency-Key": command.key });
+      if (command.uncertain) headers.set("x-pdm-numbering-endpoint", command.endpoint);
+      const response = await fetch(command.uncertain ? "/api/numbering/receipt" : command.endpoint, {
+        method: "POST", headers, body: command.body, signal: AbortSignal.timeout(30_000)
+      }, { businessMutation: !command.uncertain });
       const body = await response.json().catch(() => null) as CreateResult | null;
       if (!response.ok) {
         // A later refusal cannot establish that an earlier timed-out write did not commit.
-        if (command.uncertain || response.status >= 500) setAttempt({ ...command, uncertain: true });
+        if (command.uncertain || response.status >= 500 || response.status === 408 || !body) {
+          setAttempt({ ...command, uncertain: true });
+          setError("儲存結果仍待確認，請勿重複送出。追蹤碼 " + command.key);
+          return;
+        }
         else setAttempt(null);
         setError(normalizeCreateError(response.status, body).message); return;
       }
@@ -494,7 +506,7 @@ export function CanonicalNumberingCreateForm({
       router.push(createResultDestination(command.intent, body, safeReturn));
     } catch {
       setAttempt({ ...command, uncertain: true });
-      setError("建立結果尚未確認；請重試核對原操作，避免重複領號。");
+      setError("儲存結果仍待確認，請勿重複送出。追蹤碼 " + command.key);
     } finally { sending.current = false; setBusy(false); }
   }
 

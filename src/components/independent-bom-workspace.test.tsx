@@ -372,3 +372,21 @@ it("keeps the embedded draft and its lease until the engineer resolves a parent 
   expect(fetcher.mock.calls.filter(call => call[1]?.method === "PATCH")).toHaveLength(1);
   expect(state.release).toHaveBeenCalledOnce(); expect(next).toHaveBeenCalledOnce();
 });
+
+it("checks the original BOM receipt after an uncertain PATCH without another write", async () => {
+  fetcher.mockImplementation(async(url, init) => {
+    if(init?.method === "PATCH") throw new TypeError("lost");
+    if(url === "/api/numbering/receipt") return Response.json({ data:{rowVersion:2, payload:basis.payload} });
+    return Response.json({data:{...basis,autoFilledLineIds:["oil"]}});
+  });
+  await open();
+  const click = (name:string) => act(async () => { [...container.querySelectorAll("button")].find(b=>b.textContent===name)!.click(); });
+  await click("儲存");
+  await click("再次查詢");
+  const writes = fetcher.mock.calls.filter(([,init])=>init?.method==="PATCH");
+  expect(writes).toHaveLength(1);
+  const receipt = fetcher.mock.calls.find(([url])=>url==="/api/numbering/receipt")!;
+  expect(receipt[1].body).toBe(writes[0][1].body);
+  expect(receipt[1].headers["idempotency-key"]).toBe(writes[0][1].headers["idempotency-key"]);
+  expect(container.textContent).toContain("已儲存");
+});
