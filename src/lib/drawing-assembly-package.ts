@@ -25,6 +25,7 @@ import { readCompanyParserWorkStatus } from "@/lib/windows-service-company-dispa
 import { captureAssemblyBomSource, type BomComparison } from "@/lib/assembly-bom-comparison";
 import { assemblyReferenceTarget, appendAssemblyReference, type ReferenceManifest, type AssemblyReferenceImport } from "@/lib/assembly-reference";
 import { assemblyReferenceCandidates, referenceCandidateSummary, type ReferenceCandidateSource } from "@/lib/drawing-assembly-reference";
+import { canAutomaticallyAdopt, referenceFilename } from "@/lib/assembly-reference-automatic";
 import { assemblyPreviewDescriptors, assemblyModelPreviewResponse } from "@/lib/assembly-model-previews";
 import { bomNeedsAttention } from "@/lib/assembly-bom-tree";
 
@@ -43,6 +44,7 @@ export async function readAssemblyMotherCandidates(client: AsyncDatabaseClient, 
 }
 const digest = (value: unknown) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type ReferencePlan = {
+  automatic?: boolean;
   pkg: AssemblyPackageRow; draftVersion: number; source: ReferenceCandidateSource;
   target: ReturnType<typeof assemblyReferenceTarget>;
 };
@@ -249,17 +251,20 @@ export class DrawingAssemblyPackageService {
   }
   async referenceCandidates(token: string, request: Request, workId: string, id: string, input: Record<string, unknown>) {
     return this.scope(token, request, workId, false, async (tx, verified, work) => {
-      const { target } = await this.referenceBasis(tx, work, id, input);
-      const query = typeof input.query === "string" ? input.query.trim().slice(0, 150) : target.relativePath.split("/").at(-1)!;
+      const { pkg, analysis, target } = await this.referenceBasis(tx, work, id, input);
+      const query = typeof input.query === "string" ? input.query.trim().slice(0, 150) : referenceFilename(target);
       const extension = target.relativePath.slice(target.relativePath.lastIndexOf("."));
       const candidates = await assemblyReferenceCandidates(tx, verified, { query, extension, cursor: typeof input.cursor === "string" ? input.cursor : undefined });
       const last = candidates[39];
-      return { data: candidates.slice(0, 40).map(referenceCandidateSummary),
+      const autoAdopt = !input.cursor && query === referenceFilename(target) && work.handling === "owner" &&
+        await canAutomaticallyAdopt(tx, pkg, analysis.result_json, target, candidates);
+      return { data: candidates.slice(0, 40).map(referenceCandidateSummary), autoAdopt,
         nextCursor: candidates.length > 40 ? JSON.stringify([last.drawingNumber, last.revision, last.bindingId]) : null,
         relativePath: target.relativePath, requestedConfiguration: target.requestedConfiguration };
     }, true);
   }
   async adoptReference(token: string, request: Request, workId: string, id: string, input: Record<string, unknown>, key: string) {
+    if (input.automatic !== undefined && typeof input.automatic !== "boolean") assemblyError("引用方式無效", 422);
     if (!key || key.length > 160 || typeof input.bindingId !== "string" || typeof input.assetId !== "string" ||
       typeof input.contentHash !== "string" || !/^[a-f0-9]{64}$/u.test(input.contentHash) || !Number.isSafeInteger(input.draftVersion)) assemblyError("請選擇確切來源版本並提供操作識別", 422);
     // Persist the exact proposal once. Replays cannot substitute a newer draft
@@ -269,9 +274,10 @@ export class DrawingAssemblyPackageService {
       effectKey: `assembly-package:${id}:reference`, correlationId: crypto.randomUUID()
     }, async () => {
       const { pkg, analysis, target } = await this.referenceBasis(tx, work, id, input);
-      const [source] = await assemblyReferenceCandidates(tx, verified, { query: "", extension: target.relativePath.slice(target.relativePath.lastIndexOf(".")), bindingId: String(input.bindingId), assetId: String(input.assetId) });
-      if (!source || source.contentHash !== input.contentHash) assemblyError("來源檔案已變更或無法讀取，請重新選擇");
-      return { pkg, draftVersion: Number(analysis.draft_version), target, source };
+      const automatic = input.automatic === true;
+      const source = await this.referenceSource(tx, verified, pkg, target, String(input.bindingId), String(input.assetId), automatic, analysis);
+      if (source.contentHash !== input.contentHash) assemblyError("來源檔案已變更或無法讀取，請重新選擇");
+      return { pkg, draftVersion: Number(analysis.draft_version), target, source, automatic };
     }), true);
     const operationKey = "reference:" + digest({ id, key });
     const completed = await this.scope(token, request, workId, false, async (tx, verified, work) => {
@@ -321,9 +327,21 @@ export class DrawingAssemblyPackageService {
     }
     return this.finalize(token, request, workId, next.packageId, plan);
   }
-  private async requireReferenceSource(tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, plan: ReferencePlan) {
-    const [source] = await assemblyReferenceCandidates(tx, verified, { query: "", extension: plan.target.relativePath.slice(plan.target.relativePath.lastIndexOf(".")), bindingId: plan.source.bindingId, assetId: plan.source.assetId });
-    if (!source || digest(referenceCandidateSummary(source)) !== digest(referenceCandidateSummary(plan.source))) assemblyError("來源檔案已變更或無法讀取，請重新選擇");
+  private async referenceSource(tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, pkg: AssemblyPackageRow,
+    target: ReferencePlan["target"], bindingId: string, assetId: string, automatic: boolean, analysis?: AssemblyAnalysisRow | null) {
+    const extension = target.relativePath.slice(target.relativePath.lastIndexOf("."));
+    const candidates = await assemblyReferenceCandidates(tx, verified, automatic ?
+      { query: referenceFilename(target), extension } : { query: "", extension, bindingId, assetId });
+    const [source] = candidates;
+    if (!source || source.bindingId !== bindingId || source.assetId !== assetId) assemblyError("來源檔案已變更或無法讀取，請重新選擇");
+    if (automatic && !await canAutomaticallyAdopt(tx, pkg, analysis?.result_json ?? null, target, candidates))
+      assemblyError("無法唯一確認來源及組態，請手動選擇參照");
+    return source;
+  }
+  private async requireReferenceSource(tx: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, plan: ReferencePlan, analysis?: AssemblyAnalysisRow | null) {
+    const source = await this.referenceSource(tx, verified, plan.pkg, plan.target, plan.source.bindingId, plan.source.assetId,
+      plan.automatic === true, analysis ?? (plan.automatic ? await readAssemblyAnalysis(tx, plan.pkg) : null));
+    if (digest(referenceCandidateSummary(source)) !== digest(referenceCandidateSummary(plan.source))) assemblyError("來源檔案已變更或無法讀取，請重新選擇");
   }
   async start(token: string, request: Request, workId: string, input: { fileName?: unknown; byteSize?: unknown; activePackageId?: unknown }, key: string) {
     const fileName = typeof input.fileName === "string" ? input.fileName.trim() : "";
@@ -427,7 +445,7 @@ export class DrawingAssemblyPackageService {
         if (reference) {
           if (previousPackage?.id !== reference.pkg.id || Number(previousPackage.selection_version) !== Number(reference.pkg.selection_version) ||
             Number(previousAnalysis?.draft_version) !== reference.draftVersion) assemblyError("來源或人工草稿已更新，補入尚未套用，請重新核對");
-          await this.requireReferenceSource(tx, verified, reference);
+          await this.requireReferenceSource(tx, verified, reference, previousAnalysis);
           const entry = manifest.entries.find(value => value.relativePath === reference.target.relativePath);
           if (!entry || entry.sha256 !== reference.source.contentHash) assemblyError("補入檔案內容不一致");
           const source = referenceCandidateSummary(reference.source);
