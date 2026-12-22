@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { registerPdmRecovery } from "@/lib/pdm-service-status";
 import { watchPdmReturn } from "@/lib/pdm-page-lifecycle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { usePdmLoginHref } from "./use-pdm-login-href";
-import { refreshPdmCapabilities, refreshPdmIdentity, clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
+import { capturePdmLogin, refreshPdmCapabilities, refreshPdmIdentity, clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
 import { isPdmPermissionProjection, createPdmPermissionStore, invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
 import { createPdmWorkbenchCache } from "@/lib/pdm-workbench-cache";
 import { createPdmPreviewImageCache, createPdmPreviewImageDenials } from "@/lib/pdm-preview-image-cache";
@@ -48,6 +48,8 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
   const pdfCache = useMemo(() => createPdmProtectedPdfCache(pdmPermissionFetch), []);
   const deniedHrefs = useMemo(() => createPdmPreviewImageDenials(), []);
   const active = useRef<ReturnType<typeof createPdmPermissionStore> | null>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<(() => void) | null>(null);
   useEffect(() => {
     active.current = store;
     if (publicPage) { clearCurrentPdmUser(); clearPendingPdmApprovalCount(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate("logout"); }
@@ -72,8 +74,36 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
         Object.entries(account.projection.actions).every(([key, allowed]) =>
           projection.actions[key as NumberingActionPermissionCode] === allowed);
     }) : undefined;
+    const cancelFocus = () => { restoreFocus.current = null; };
+    if (combineSession && !publicPage) {
+      document.addEventListener("focusin", cancelFocus, true);
+      document.addEventListener("pointerdown", cancelFocus, true);
+      document.addEventListener("keydown", cancelFocus, true);
+    }
     const stopResume = combineSession && !publicPage ? watchPdmReturn(
       () => {
+        const field = document.activeElement;
+        const before = store.getSnapshot();
+        if (before.kind === "ready" && shell.current?.contains(field) &&
+          (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement)) {
+          const href = location.href;
+          const sameLogin = capturePdmLogin();
+          const selection = field instanceof HTMLSelectElement || field.selectionStart === null ? null :
+            [field.selectionStart, field.selectionEnd, field.selectionDirection] as const;
+          restoreFocus.current = () => {
+            const after = store.getSnapshot();
+            if (after.kind !== "ready" || document.hidden || location.href !== href || !sameLogin() ||
+              document.activeElement !== document.body || !field.isConnected || !shell.current?.contains(field) ||
+              field.matches(":disabled") || field.closest("[hidden],[inert]")) return;
+            for (const group of ["pages","actions"] as const) {
+              const grants: Record<string,boolean> = after.projection[group];
+              if (Object.entries(before.projection[group]).some(([key,allowed]) => allowed && !grants[key])) return;
+            }
+            field.focus({preventScroll:true});
+            if (selection && !(field instanceof HTMLSelectElement) && field.selectionStart !== null)
+              field.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+          };
+        }
         store.suspend();
         refreshPdmIdentity();
       },
@@ -90,6 +120,7 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
       },
     ) : undefined;
     const unsubscribe = subscribePdmPermissionInvalidation(reason => {
+      if (reason !== "verify" && reason !== "peer-check") cancelFocus();
       if (reason === "verify" && (store.getSnapshot().kind === "loading" || publicPage)) return;
       if (reason === "peer-check" && publicPage) return;
       if (reason === "verify" || reason === "peer-check") refreshPdmIdentity();
@@ -107,6 +138,10 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
       if (active.current === store) active.current = null;
       stopRecovery?.();
       stopResume?.();
+      cancelFocus();
+      document.removeEventListener("focusin", cancelFocus, true);
+      document.removeEventListener("pointerdown", cancelFocus, true);
+      document.removeEventListener("keydown", cancelFocus, true);
       unsubscribe();
       unsubscribeMutation();
       // React StrictMode remounts effects synchronously. Preserve its one in-flight request.
@@ -114,6 +149,12 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     };
   }, [combineSession, publicPage, store, workbenchCache, previewImageCache, pdfCache, deniedHrefs]);
   const value = usePermissionValue(store, publicPage, workbenchCache, previewImageCache, deniedHrefs);
+  useLayoutEffect(() => {
+    if (value.state.kind === "loading") return;
+    const restore = restoreFocus.current;
+    restoreFocus.current = null;
+    if (!publicPage && value.state.kind === "ready") restore?.();
+  }, [value.state, publicPage, pathname]);
   const previewValue = useMemo(() => ({ cache: previewImageCache, pdfCache, deniedHrefs, enabled: value.state.kind === "ready" }), [previewImageCache, pdfCache, deniedHrefs, value.state.kind]);
   return <Context.Provider value={value}>
     <PdmPreviewImageCacheContext.Provider value={previewValue}>
@@ -131,7 +172,7 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     {publicPage || !combineSession || store.hasVerifiedSession()
       ? <Fragment key={accountGeneration}>
           {!publicPage && combineSession && value.state.kind !== "ready" && <div role="status">正在確認登入狀態，請保留此頁面。未儲存內容僅保留在此頁，請勿關閉。</div>}
-          <div hidden={!publicPage && combineSession && value.state.kind !== "ready"} style={publicPage || !combineSession || value.state.kind === "ready" ? {display:"contents"} : undefined}>{children}</div>
+          <div ref={shell} hidden={!publicPage && combineSession && value.state.kind !== "ready"} style={publicPage || !combineSession || value.state.kind === "ready" ? {display:"contents"} : undefined}>{children}</div>
         </Fragment>
       : value.state.kind === "loading" && !value.state.slow ? <div role="status">正在確認登入與權限…</div> : null}
     </PdmPreviewImageCacheContext.Provider>

@@ -9,6 +9,12 @@ let identityGeneration = 0;
 let pending: AbortController | null = null;
 let marker: string | null = null;
 let channel: BroadcastChannel | null = null;
+let verifiedGeneration = -1;
+// A projection-only or older /me reply cannot establish continuity of a login.
+export function capturePdmLogin() {
+  const login = marker;
+  return () => login !== null && login === marker && verifiedGeneration === identityGeneration;
+}
 export function clearCurrentPdmUser() { identityGeneration++; pending?.abort(); pending = null; current = null; marker = null; }
 /** Only compare opaque login markers. Never import permissions from a sibling tab. */
 export function watchPdmLogin() {
@@ -125,6 +131,7 @@ export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: 
   if (body.session?.persistence === "local-unbounded" && marker && marker === body.shell.loginMarker && pending) {
     renewOnLocalInteraction(marker, pending.signal);
   }
+  verifiedGeneration = generation;
   return Response.json(body.shell.permissions ?? null);
 }
 

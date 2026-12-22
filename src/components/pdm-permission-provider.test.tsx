@@ -253,6 +253,44 @@ describe("combined session projection", () => {
     expect(container.querySelector("button[data-state=ready]")?.hasAttribute("disabled")).toBe(true);
     expect(container.textContent).not.toContain("登入已失效");
   });
+  it.each(["original","other","other-then-blur","changed-url","removed","disabled","logout","expired","changed-account","revoked","legacy"] as const)(
+    "restores only the same verified editor on cache return (%s)", async scenario => {
+      let finish!: (response:Response) => void;
+      vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true))
+        .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+        .mockImplementation(async () => scenario === "legacy" ? json(projection()) : shell(false)));
+      const show = (present=true) => act(async () => root.render(<>
+        <button id="other">Other</button>
+        <PdmPermissionProvider combineSession>{present && <input defaultValue="draft"/>}</PdmPermissionProvider>
+      </>));
+      await show();
+      const editor = container.querySelector("input")!;
+      const other = container.querySelector<HTMLButtonElement>("#other")!;
+      const href = location.href;
+      try {
+        editor.focus();
+        editor.setSelectionRange(1,3);
+        await act(async () => {
+          window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+          editor.blur(); // jsdom does not blur descendants when React hides the shell.
+          window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+        });
+        expect(document.activeElement).toBe(document.body);
+        if (scenario === "other" || scenario === "other-then-blur") other.focus();
+        if (scenario === "other-then-blur") other.blur();
+        if (scenario === "changed-url") history.replaceState(null,"","?record=other");
+        if (scenario === "removed") await show(false);
+        if (scenario === "disabled") editor.disabled = true;
+        if (scenario === "logout") await act(async () => invalidatePdmPermissions("logout"));
+        await act(async () => finish(
+          scenario === "expired" ? json({code:"auth_session_invalid"},401) :
+          scenario === "legacy" ? json({user:{id:"other"}}) :
+          scenario === "revoked" ? json({shell:{permissions:projection(false),loginMarker:"a".repeat(64)}}) :
+          shell(scenario !== "changed-account")));
+        expect(document.activeElement).toBe(scenario === "original" ? editor : scenario === "other" ? other : document.body);
+        if (scenario === "original") expect([editor.selectionStart,editor.selectionEnd]).toEqual([1,3]);
+      } finally { history.replaceState(null,"",href); }
+    });
   it("keeps the same draft on BFCache restore and discards it for a different login", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(shell(true))
       .mockImplementation(() => Promise.resolve(shell(false)));
