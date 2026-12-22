@@ -41,7 +41,8 @@ export class WorkbenchEditClient {
     const response = await this.fetcher(this.endpoint, { method, cache: "no-store", credentials: "same-origin",
       headers: { ...workbenchEditHeaders(proof), ...(token ? { "x-pdm-edit-token": token } : {}) },
       signal: AbortSignal.timeout(10_000), ...(method === "DELETE" ? { keepalive: true } : {}) });
-    const result = await response.json() as { data?: ServerStatus; error?: string | { message?: string } };
+    const result = await response.json().catch(() => null) as { data?: ServerStatus; error?: string | { message?: string } };
+    if (!result) throw new Error("無法確認編輯權，請保留此頁並稍後重試。");
     if (!response.ok || !result.data) {
       if (result.error === "feature_not_open_in_production_slice") throw new Error("此環境尚未開放編輯，請聯絡系統管理員。");
       if (result.error === "permission_not_granted" || result.error === "permission_explicit_deny" ||

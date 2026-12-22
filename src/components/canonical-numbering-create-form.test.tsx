@@ -3,8 +3,10 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ push: vi.fn(), clear: vi.fn(), invalidated: false }));
+vi.mock("./pdm-permission-provider", () => ({usePdmPermissions: () => ({allowsAction: () => true})}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }) }));
 vi.mock("./use-pdm-local-draft", () => ({ usePdmLocalDraft: () => ({ invalidated: fixture.invalidated, feedback: null, isCurrent: () => !fixture.invalidated, clear: fixture.clear }) }));
+import { observeService } from "@/lib/pdm-service-status";
 import { CanonicalNumberingCreateForm } from "./canonical-numbering-create-form";
 let root: Root, host: HTMLDivElement;
 let post: ReturnType<typeof vi.fn<(url: string, options: RequestInit) => Promise<Response>>>;
@@ -167,4 +169,29 @@ it("queries the original receipt after a lost reply and never posts another allo
   expect(post.mock.calls.map(([path]) => path)).toEqual(["/api/numbering/roots/A0054/parts","/api/numbering/receipt","/api/numbering/receipt"]);
   expect(new Set(post.mock.calls.map(([,init]) => new Headers(init.headers).get("idempotency-key"))).size).toBe(1);
   expect(fixture.push).toHaveBeenCalledTimes(1);
+});
+
+it("disables allocation during read-only operation without dropping edits or replaying", async () => {
+  await mount();
+  await input("主要名詞","螺絲");
+  await input("品名","螺絲");
+  const button = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const field = host.querySelector<HTMLInputElement>('.canonical-create-confirmed-name input')!;
+  expect(button.disabled).toBe(false);
+  let stop!: () => void;
+  fetcher.mockResolvedValueOnce(Response.json({version:1,state:"degraded",scope:"writes",eventId:"t",
+    updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+  await act(async () => {stop = observeService(()=>{});});
+  try {
+    expect(button.disabled).toBe(true);
+    expect(field.value).toBe("螺絲");
+  } finally {
+    fetcher.mockResolvedValueOnce(Response.json({version:1,state:"ready",scope:"all",eventId:"t",
+      updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+    await act(async () => {window.dispatchEvent(new Event("pdm-service-check"));});
+    stop();
+  }
+  expect(button.disabled).toBe(false);
+  expect(field.value).toBe("螺絲");
+  expect(post).not.toHaveBeenCalled();
 });

@@ -3,6 +3,7 @@ import React, { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES } from "@/lib/numbering-permission-codes";
+import { clearCurrentPdmUser } from "@/lib/pdm-current-user-client";
 import { invalidatePdmPermissions, pdmPermissionFetch } from "@/lib/pdm-permission-client";
 import { CanonicalPreviewMedia } from "./canonical-preview-media";
 import { PdmPermissionProvider } from "./pdm-permission-provider";
@@ -185,4 +186,27 @@ it("ignores a late denial from a cancelled image request", async () => {
   await act(async () => { finish(Response.json({}, { status: 401 })); });
   expect(host.textContent).not.toContain("登入已失效");
   expect(read.mock.calls.filter(([input]) => String(input) === "/api/numbering/permissions")).toHaveLength(1);
+});
+
+it("keeps the signed-in editor mounted and editable after a forbidden drawing preview", async () => {
+  const fetcher = vi.fn(async (input:RequestInfo|URL) => {
+    if (input === "/api/auth/me") return Response.json({ shell:{loginMarker:"a".repeat(64),permissions:await permission().json()} });
+    if (input === "/api/numbering/permissions") return permission();
+    return Response.json({error:{retryable:false}},{status:403});
+  });
+  vi.stubGlobal("fetch",fetcher);
+  const edit = (preview:boolean) => act(async () => root.render(<PdmPermissionProvider combineSession>
+    <input aria-label="draft" />{preview && <CanonicalPreviewMedia media={{href,mode:"image",title:"圖面"}}/>}
+  </PdmPermissionProvider>));
+  try {
+    await edit(false);
+    const field = host.querySelector("input")!;
+    field.value="unsaved";
+    await edit(true);
+    expect(field.isConnected).toBe(true);
+    expect(field.closest("[hidden]")).toBeNull();
+    expect(field.value).toBe("unsaved");
+    expect(host.textContent).toContain("預覽無法顯示");
+    expect(fetcher.mock.calls.map(([url])=>url)).toEqual(["/api/auth/me",href,"/api/numbering/permissions"]);
+  } finally {clearCurrentPdmUser();}
 });

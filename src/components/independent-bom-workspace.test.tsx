@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { observeService } from "@/lib/pdm-service-status";
 import type { BomView } from "@/lib/independent-bom/contract";
 
 const state = vi.hoisted(() => ({ canEdit: true, headers: vi.fn(() => ({ "x-pdm-edit-token": "token" })), lose: vi.fn(), release: vi.fn(async () => true), acquire: vi.fn(async () => true), push: vi.fn() }));
@@ -389,4 +390,31 @@ it("checks the original BOM receipt after an uncertain PATCH without another wri
   expect(receipt[1].body).toBe(writes[0][1].body);
   expect(receipt[1].headers["idempotency-key"]).toBe(writes[0][1].headers["idempotency-key"]);
   expect(container.textContent).toContain("已儲存");
+});
+
+it("keeps an edited BOM when maintenance and read-only service block saving", async () => {
+  await open();
+  const field = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,"4");
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  const save = [...container.querySelectorAll("button")].find(button => button.textContent === "儲存")!;
+  expect(save.disabled).toBe(false);
+  let stop!: () => void;
+  fetcher.mockResolvedValueOnce(new Response("AI-PDM 維護中，請稍後再試。",{status:503}));
+  await act(async () => {stop = observeService(()=>{});});
+  try {
+    for (const state of ["degraded","ready"]) {
+      expect(save.disabled).toBe(true);
+      save.click();
+      fetcher.mockResolvedValueOnce(Response.json({version:1,state,scope:state==="ready"?"all":"writes",eventId:"t",
+        updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+      await act(async () => {window.dispatchEvent(new Event("pdm-service-check"));});
+    }
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("4");
+    expect(save.disabled).toBe(false);
+    expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+  } finally { stop(); }
 });

@@ -2,6 +2,8 @@
 import React, { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { observeService, writesPaused } from "@/lib/pdm-service-status";
+import { bomRequest } from "@/lib/independent-bom/client";
 import { createPdmPermissionStore, pdmPermissionFetch, invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES } from "@/lib/numbering-permission-codes";
 import { clearCurrentPdmUser, fetchCurrentPdmUser } from "@/lib/pdm-current-user-client";
@@ -38,6 +40,125 @@ describe("combined session projection", () => {
   async function renderShell() {
     await act(async () => root.render(<StrictMode><PdmPermissionProvider combineSession><Consumer /></PdmPermissionProvider></StrictMode>));
   }
+  it("requires current identity, business projection and unexpired readiness before reopening writes", async () => {
+    vi.useFakeTimers();
+    let mode = "maintenance", identity = true, business = false, lifetime = 60000;
+    const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === "/api/auth/me") return identity ? shell(true) : new Response("<html/>",{status:503});
+      if (path === "/api/numbering/permissions") {
+        if (lifetime === 1) vi.setSystemTime(Date.now()+5);
+        return business ? Response.json(projection()) : new Response(null,{status:429});
+      }
+      if (path === "/api/service-status") return Response.json({version:1,eventId:"id",state:mode,
+        scope:mode === "degraded" ? "writes" : "all",code:"SERVICE_MAINTENANCE",
+        updatedAt:new Date(),expiresAt:new Date(Date.now()+lifetime)}, {status:mode==="maintenance"?503:200});
+      return Response.json({data:"read"});
+    });
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const draft = container.querySelector("button");
+    let stop!: () => void;
+    const check = () => act(async () => { window.dispatchEvent(new Event("pdm-service-check")); });
+    try {
+      await act(async () => {stop = observeService(()=>{});});
+      expect(writesPaused()).toBe(true);
+      const heartbeat = await pdmPermissionFetch("/api/pdm/edit-sessions/bom/id",{method:"PATCH"},{businessMutation:false});
+      expect(heartbeat.status).toBe(503);
+      mode = "degraded";
+      await check();
+      expect(await bomRequest("/api/pdm/boms/example")).toBe("read");
+      expect(writesPaused()).toBe(true);
+      mode = "ready";
+      await check();
+      expect(writesPaused()).toBe(true);
+      business = true; identity = false;
+      await check();
+      expect(writesPaused()).toBe(true);
+      expect((await pdmPermissionFetch("/api/numbering/parts",{method:"POST"})).status).toBe(503);
+      identity = true; lifetime = 1;
+      await check();
+      expect(writesPaused()).toBe(true);
+      lifetime = 60000;
+      await check();
+      expect(writesPaused()).toBe(false);
+      expect(container.querySelector("button")).toBe(draft);
+      expect(fetcher.mock.calls.some(([,options]) => options?.method === "POST")).toBe(false);
+    } finally {
+      mode = "ready"; business = identity = true; lifetime = 60000;
+      if (writesPaused()) await check();
+      stop();
+    }
+  });
+  it.each([new TypeError("offline"), new DOMException("timeout","TimeoutError")])("retains the editor through BOM transport failure %s", async failure => {
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)).mockRejectedValueOnce(failure));
+    await renderShell();
+    const draft = container.querySelector("button");
+    await expect(bomRequest("/api/pdm/boms/example")).rejects.toMatchObject({status:failure.name==="TimeoutError"?408:503});
+    expect(container.querySelector("button")).toBe(draft);
+    expect(writesPaused()).toBe(false);
+  });
+  it.each([429,503,200])("handles non-JSON BOM HTTP %s without a parser error or logout",async status => {
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(
+      new Response("<html>busy</html>",{status,headers:{"content-type":"text/html"}})));
+    await renderShell();
+    const draft = container.querySelector("button");
+    await expect(bomRequest("/api/pdm/boms/example")).rejects.toMatchObject({code:"BOM_REQUEST_FAILED",status});
+    expect(container.querySelector("button")).toBe(draft);
+    expect(writesPaused()).toBe(false);
+  });
+  it.each(["identity","business"] as const)("classifies old and new maintenance on %s without losing the editor", async source => {
+    let next: Response | undefined;
+    const server = vi.fn(async (path: string) => {
+      if (path === "/api/service-status") return Response.json({version:1,eventId:"id",state:"ready",
+        scope:"all",updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)});
+      if (path === "/api/numbering/permissions") return Response.json(projection());
+      if (next) { const response = next; next = undefined; return response; }
+      return shell(true);
+    });
+    vi.stubGlobal("fetch",server);
+    await renderShell();
+    const original = container.querySelector("button")!;
+    const show = vi.fn();
+    const stop = observeService(show);
+    try {
+      await act(async () => {});
+      for (const response of [
+        new Response("AI-PDM 維護中，請稍後再試。",{status:503}),
+        Response.json({code:"SERVICE_MAINTENANCE"},{status:503}),
+      ]) {
+        next = response;
+        await act(async () => {
+          if (source === "identity") invalidatePdmPermissions("verify");
+          else await pdmPermissionFetch("/api/numbering/parts");
+        });
+        expect(writesPaused()).toBe(true);
+        expect(show.mock.calls.at(-1)?.[0]).toContain("系統更新中");
+        expect(original.isConnected).toBe(true);
+        await act(async () => { window.dispatchEvent(new Event("pdm-service-check")); });
+        expect(writesPaused()).toBe(false);
+        expect(container.querySelector("button")).toBe(original);
+      }
+    } finally { stop(); }
+  });
+  it.each(["html","offline","timeout","429","503"])("restores an edited shell after a transient identity %s without signing out", async kind => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockImplementationOnce(async () => {
+      if (kind === "offline") throw new TypeError("offline");
+      if (kind === "timeout") throw new DOMException("timeout","TimeoutError");
+      return new Response("<html/>",{status:kind === "html" ? 200 : Number(kind),headers:{"content-type":"text/html"}});
+    }).mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const original = container.querySelector("button")!;
+    await act(async () => { invalidatePdmPermissions("verify"); });
+    expect(original.closest("[hidden]")).toBeTruthy();
+    expect(container.textContent).not.toContain("登入已失效");
+    expect(writesPaused()).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(container.querySelector("button")).toBe(original);
+    expect(original.closest("[hidden]")).toBeNull();
+  });
   it.each([200,401])("rechecks after reconnect before accepting an old %s", async status => {
     let finish!: (r: Response) => void;
     const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))

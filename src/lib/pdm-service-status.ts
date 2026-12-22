@@ -1,6 +1,41 @@
 import { watchPdmReturn } from "./pdm-page-lifecycle";
 
 let paused = false;
+const subscribers = new Set<() => void>();
+export function subscribeWritesPaused(listener: () => void) {
+  subscribers.add(listener);
+  return () => { subscribers.delete(listener); };
+}
+function setPaused(value: boolean) {
+  if (value === paused) return;
+  paused = value;
+  subscribers.forEach(listener => listener());
+}
+
+// The protected application shell owns identity and feature verification.
+// Anonymous holding pages never send credentials to the availability probe.
+type Verify = (signal: AbortSignal, readOnly: boolean) => Promise<boolean>;
+let verify: Verify | undefined;
+export function registerPdmRecovery(check: Verify) {
+  verify = check;
+  return () => { if (verify === check) verify = undefined; };
+}
+
+export async function reportPdmOutage(response: Response, signal?: AbortSignal | null) {
+  if (response.status !== 503 || typeof window === "undefined") return;
+  const mime = response.headers.get("content-type")?.split(";")[0];
+  let maintenance = false;
+  try {
+    if (mime === "text/plain") maintenance = await serviceMode(response.clone()) === "maintenance";
+    if (mime === "application/json") maintenance = (await response.clone().json())?.code === "SERVICE_MAINTENANCE";
+  } catch { /* Unknown outage, never infer a confirmed maintenance window. */ }
+  if (signal?.aborted) return;
+  if (maintenance) {
+    setPaused(true);
+    window.dispatchEvent(new Event("pdm-service-maintenance"));
+  } else if (!paused) window.dispatchEvent(new Event("pdm-service-check"));
+}
+
 export function writesPaused() { return paused; }
 
 // Pre-v1 PDM served either the complete app or the holding server. A 404
@@ -46,6 +81,7 @@ export function observeService(show: (message: string, scheduleKey?: string) => 
     try {
       const options: RequestInit = { cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal };
       const response = await fetch("/api/service-status", options);
+      const proof = paused && response.status === 200 ? response.clone() : undefined;
       const mode = await serviceMode(response);
       if (controller !== request) return;
       const retry = Number(response.headers.get("retry-after"));
@@ -53,6 +89,13 @@ export function observeService(show: (message: string, scheduleKey?: string) => 
       if (mode === "unknown" || (mode === "legacy" && paused && !await legacyReady(options))) throw new Error();
       if (controller !== request) return;
       request.signal.throwIfAborted();
+      if (paused && (mode === "ready" || mode === "legacy" || mode === "readOnly")) {
+        const verifyCurrent = verify;
+        if (verifyCurrent && !await verifyCurrent(request.signal, mode === "readOnly")) throw new Error();
+        if (proof && await serviceMode(proof) !== mode) throw new Error();
+        if (controller !== request || verifyCurrent !== verify) return;
+        request.signal.throwIfAborted();
+      }
       failures = 0;
       clearTimeout(clearNotice);
       if (typeof mode === "object") {
@@ -63,11 +106,11 @@ export function observeService(show: (message: string, scheduleKey?: string) => 
         delay = Math.min(delay, 15_000, Math.max(1000,mode.expiresAt-Date.now()));
         clearNotice = setTimeout(() => show(""), Math.max(0,mode.expiresAt-Date.now()));
       } else if (mode === "maintenance" || mode === "readOnly") {
-        paused = true;
+        setPaused(true);
         interrupted = true;
         show(mode === "readOnly" ? "目前僅供查閱，暫停儲存。請保留此頁面。" : "系統更新中，目前暫停儲存。未儲存內容請保留在此頁。");
       } else {
-        paused = false;
+        setPaused(false);
         show(interrupted ? "系統已恢復連線，請核對待確認的儲存結果。" : "");
         interrupted = false;
         clearNotice = setTimeout(() => show(""), 5000);
@@ -90,10 +133,19 @@ export function observeService(show: (message: string, scheduleKey?: string) => 
     controller?.abort();
     controller = undefined;
   };
+  const onMaintenance = () => {
+    suspend();
+    interrupted = true;
+    clearTimeout(clearNotice);
+    show("系統更新中，目前暫停儲存。未儲存內容請保留在此頁。");
+    if (!document.hidden) timer = setTimeout(check, 60_000);
+  };
+  window.addEventListener("pdm-service-maintenance", onMaintenance);
   const stop = watchPdmReturn(suspend, check);
   window.addEventListener("pdm-service-check", check);
   void check();
   return () => {
+    window.removeEventListener("pdm-service-maintenance", onMaintenance);
     stop();
     suspend();
     clearTimeout(clearNotice);

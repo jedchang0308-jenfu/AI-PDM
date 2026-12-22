@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { useSyncExternalStore, useCallback, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { PdmEditPageFrame } from "@/components/pdm-edit-page-frame";
@@ -11,7 +11,7 @@ import { CanonicalNumberingCreateAction } from "@/components/canonical-numbering
 import { PartLookup } from "@/components/part-number-lookup";
 import { useWorkbenchEditSession } from "@/components/use-workbench-edit-session";
 import { EmbeddedWorkbenchLeave, useWorkbenchReturn, WorkbenchReturnDialog } from "@/components/workbench-return-dialog";
-import { writesPaused } from "@/lib/pdm-service-status";
+import { subscribeWritesPaused, writesPaused } from "@/lib/pdm-service-status";
 import { bomRequest, BomHttpError } from "@/lib/independent-bom/client";
 import { bomStatusLabel, bomSubmissionIssues, effectiveBomLines, type BomPurpose, type BomLine, type BomPayload, type BomView, type BomViewSelector, type BomIssue } from "@/lib/independent-bom/contract";
 import { bomNeedsAttention, type BomTreeRow } from "@/lib/assembly-bom-tree";
@@ -27,6 +27,7 @@ type WorkspaceSource = {bomId:string; selector?:BomViewSelector; preview?:never}
 export function IndependentBomWorkspace({ bomId = "", selector, preview, returnTo = "/numbering/assembly-boms", onBack, onChooseAnother, startEditing = true }: WorkspaceSource & {
   returnTo?: string; onBack?: () => void; onChooseAnother?: () => void; startEditing?: boolean;
 }) {
+  const paused = useSyncExternalStore(subscribeWritesPaused, writesPaused, () => false);
   const router = useRouter(), [current, setCurrent] = useState(selector), [view, setView] = useState<BomView | null>(null);
   const [draft, setDraft] = useState<BomPayload | null>(preview?.payload ?? null), [saved, setSaved] = useState<BomPayload | null>(preview?.payload ?? null);
   const [selected, setSelected] = useState<string | null>(null), [showExcluded, setShowExcluded] = useState(false);
@@ -162,7 +163,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
       commandAttempts.current.delete(JSON.stringify(["save", view.rowVersion, body])); return acknowledged;
     } catch (reason) {
       if (reason instanceof BomHttpError) { setIssues(reason.issues); if (reason.code === "WORKBENCH_EDIT_LOCK_REQUIRED") loseLease(reason.message); }
-      if (pendingSave || !(reason instanceof BomHttpError) || reason.status >= 500 || reason.status === 408) {
+      if (pendingSave || !(reason instanceof BomHttpError) || reason.status >= 500 || reason.status === 408 || (reason.status >= 200 && reason.status < 300)) {
         if (!pendingSave) setPendingSave({key, endpoint, body:JSON.stringify(body), version:view.rowVersion});
         setError("儲存結果仍待確認，請勿重複送出。追蹤碼 " + (pendingSave?.key ?? key));
         return null;
@@ -182,7 +183,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
   }, [bomId, draft, view, editable, busy, leaseHeaders, loseLease, autoFilled, saved, read, pendingSave]);
   const leave = useCallback(() => { if (onBack) onBack(); else router.push(returnTo); }, [onBack, returnTo, router]);
   async function firstSave(leaving = false) {
-    if (!draft || !preview || busy) return false;
+    if (!draft || !preview || busy || writesPaused()) return false;
     const body = {motherPartId:draft.mother.partId,source:preview.source,sourceToken:preview.sourceToken,
       lines:draft.lines,noChildrenConfirmed:draft.noChildrenConfirmed};
     setBusy(true); setError(""); setIssues([]);
@@ -352,14 +353,14 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
     identity={view && <span>{bomStatusLabel(view.status)}</span>}
     actionDock={preview ? <>
       <span className="workbench-save-state" role="status">{busy ? "儲存中…" : "尚未儲存"}</span>
-      <button className="primary-button" disabled={busy} onClick={() => void firstSave()}>儲存</button>
+      <button className="primary-button" disabled={busy || paused} onClick={() => void firstSave()}>儲存</button>
     </> : view && <>
       {editable && <span className="workbench-save-state" role="status">{dirty ? busy ? "儲存中…" : autoFilled?.length ? `已帶入 ${autoFilled.length} 列料號，尚未儲存` : "尚未儲存" : "已儲存"}</span>}
       {pendingSave ? <button className="primary-button" disabled={busy} onClick={() => void save()}>再次查詢</button>
-        : !view.readonly && (lease.canEdit ? <button className="primary-button" disabled={busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
-        view.rights.edit && (!lease.status?.editor || lease.status.owned) && <button className="primary-button" disabled={lease.phase === "acquiring" || lease.phase === "checking"} onClick={() => void lease.acquire()}>{lease.phase === "lost" ? "繼續編輯" : "編輯草稿"}</button>)}
-      {view.selector.kind === "revision" && view.rights.edit && <button className="primary-button" disabled={busy} onClick={() => void changeVersion("revise")}>建立修訂草稿</button>}
-      {view.selector.kind === "revision" && view.status === "research" && view.rights.submit && <button className="secondary-button" disabled={busy} onClick={() => void submit("formal")}>送正式審核</button>}
+        : !view.readonly && (lease.canEdit ? <button className="primary-button" disabled={paused || busy || !dirty || Boolean(recovery)} onClick={() => void save()}>儲存</button> :
+        view.rights.edit && (!lease.status?.editor || lease.status.owned) && <button className="primary-button" disabled={paused || lease.phase === "acquiring" || lease.phase === "checking"} onClick={() => void lease.acquire()}>{lease.phase === "lost" ? "繼續編輯" : "編輯草稿"}</button>)}
+      {view.selector.kind === "revision" && view.rights.edit && <button className="primary-button" disabled={busy || paused} onClick={() => void changeVersion("revise")}>建立修訂草稿</button>}
+      {view.selector.kind === "revision" && view.status === "research" && view.rights.submit && <button className="secondary-button" disabled={busy || paused} onClick={() => void submit("formal")}>送正式審核</button>}
       {editable && view.rights.submit && <details><summary>送審</summary>
         <label>發行目的<select value={view.purpose ?? purpose} disabled={busy || Boolean(view.purpose)} onChange={event => {
           setPurpose(event.target.value as BomPurpose);
@@ -368,10 +369,10 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
           <option value="research">研發版發行</option><option value="formal">正式版發行</option></select></label>
         {purpose === "formal" && draft && effectiveBomLines(draft.lines).length === 0 && <label><input ref={emptyBomRef} type="checkbox" disabled={busy} checked={draft.noChildrenConfirmed}
           onChange={event => setDraft(previous => previous ? { ...previous, noChildrenConfirmed: event.target.checked } : previous)} />本母件無下階用料</label>}
-        <button className="secondary-button" disabled={busy || Boolean(recovery)} onClick={() => void submit(view.purpose ?? purpose)}>{view.status === "returned" ? "更正後重送" : "送出審核"}</button>
+        <button className="secondary-button" disabled={paused || busy || Boolean(recovery)} onClick={() => void submit(view.purpose ?? purpose)}>{view.status === "returned" ? "更正後重送" : "送出審核"}</button>
       </details>}
-      {editable && <details><summary>更多</summary>{view.workKind !== "correction" && <button className="ghost-button" disabled={busy} onClick={() => void changeVersion("retain")}>保留此版並開新版</button>}
-        <button className="ghost-button" disabled={busy} onClick={() => void changeVersion("cancel")}>取消本次修訂</button></details>}
+      {editable && <details><summary>更多</summary>{view.workKind !== "correction" && <button className="ghost-button" disabled={busy || paused} onClick={() => void changeVersion("retain")}>保留此版並開新版</button>}
+        <button className="ghost-button" disabled={busy || paused} onClick={() => void changeVersion("cancel")}>取消本次修訂</button></details>}
     </>}>
     {draft && <div className={styles.workspace}>
       <div className={styles.toolbar}>

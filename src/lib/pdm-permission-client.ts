@@ -1,4 +1,4 @@
-import { writesPaused } from "./pdm-service-status";
+import { reportPdmOutage, writesPaused } from "./pdm-service-status";
 import {
   NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES,
   type PdmPermissionProjectionV1
@@ -29,15 +29,17 @@ export async function pdmPermissionFetch(input: RequestInfo | URL, init?: Reques
   const url = typeof input === "string" ? input : "";
   // Exact same-origin preview endpoint only. Real commands still invalidate twice.
   const inspection = method === "POST" && /^\/api\/pdm\/drawing-revision-works\/[\w-]+\/submit\?batch=check-many$/.test(url);
-  const mutating = options.businessMutation !== false && method !== "GET" && method !== "HEAD" && !inspection && url !== "/api/numbering/receipt";
-  if (mutating && writesPaused() && !url.startsWith("/api/auth/"))
+  const writes = method !== "GET" && method !== "HEAD" && !inspection && url !== "/api/numbering/receipt";
+  // Skipping cache invalidation for a lease or upload chunk does not make it a read.
+  const mutating = options.businessMutation !== false && writes;
+  if (writes && writesPaused() && !url.startsWith("/api/auth/"))
     return Response.json({ code: "SERVICE_MAINTENANCE", notSent: true }, { status: 503 });
   // Invalidate before a write, including failures with an unknown server outcome.
   if (mutating) mutationListeners.forEach(listener => listener());
   try {
     const response = await fetch(input, init);
     if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
-    if (response.status === 503 && typeof window !== "undefined") window.dispatchEvent(new Event("pdm-service-check"));
+    if (response.status === 503) await reportPdmOutage(response, init?.signal);
     if (response.status === 401) invalidatePdmPermissions("verify");
     else if (response.status === 403) invalidatePdmPermissions("forbidden");
     return response;

@@ -1,8 +1,9 @@
 "use client";
-import { writesPaused } from "@/lib/pdm-service-status";
+import { usePdmPermissions } from "./pdm-permission-provider";
+import { subscribeWritesPaused, writesPaused } from "@/lib/pdm-service-status";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useSyncExternalStore, useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import {
   intentToRequest,
   normalizeCreateError,
@@ -96,6 +97,8 @@ export function CanonicalNumberingCreateForm({
   returnTo?: string;
   initialGoal?: CreateGoal;
 }) {
+  const canCreate = usePdmPermissions().allowsAction("numbering.create");
+  const paused = useSyncExternalStore(subscribeWritesPaused, writesPaused, () => false);
   const router = useRouter();
   const from = initialFrom;
   const safeReturn = safeCreateReturnTo(returnTo) || (from === "drawing" ? "/numbering/drawings" : from === "part" ? "/parts" : "/numbering/search");
@@ -457,6 +460,7 @@ export function CanonicalNumberingCreateForm({
       setError("登入身分已變更，請先恢復原身分再核對此操作。"); return;
     }
     setError("");
+    if (!attempt && !canCreate) { setError("目前無法建立編號，請確認權限。"); return; }
     let command = attempt;
     if (!command) {
       if (localDraft.invalidated || !validateFields()) return;
@@ -686,7 +690,7 @@ export function CanonicalNumberingCreateForm({
           if (attempt) { event.preventDefault(); setError("請先重試核對原操作結果，避免重複領號。"); }
           else if (!canLeave()) event.preventDefault();
         }}>取消</a>
-        <button className="primary-button" type="submit" disabled={busy || (!attempt && (!canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt ? "核對原操作結果" : "建立"}</button>
+        <button className="primary-button" type="submit" disabled={busy || (!attempt && (paused || !canCreate || !canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt ? "核對原操作結果" : "建立"}</button>
       </footer>
     </form>
   </main>;

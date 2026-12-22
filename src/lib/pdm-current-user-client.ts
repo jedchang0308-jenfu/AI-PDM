@@ -1,5 +1,6 @@
 "use client";
 
+import { reportPdmOutage } from "./pdm-service-status";
 import { invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation } from "./pdm-permission-client";
 
 // One browser app session owns this response. Never persist identity to storage.
@@ -75,18 +76,24 @@ export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: 
   try {
     const response = await fetchCurrentPdmUser();
     if (!response.ok) {
+      if (response.status === 503) await reportPdmOutage(response, init?.signal);
       if (response.status === 401 && (await response.clone().json().catch(() => null))?.code !== "auth_session_invalid")
         return new Response(null, { status: 503 });
       return response;
     }
-    body = await response.json();
+    body = await response.json().catch(() => null);
+    // An HTTP 200 proxy page must not pin a bad identity across retries.
+    if (!body || (!body.shell && !body.user) || (body.shell && !/^[a-f0-9]{64}$/u.test(body.shell.loginMarker))) {
+      cancel();
+      return new Response(null, { status: 503 });
+    }
   } finally {
     init?.signal?.removeEventListener("abort", cancel);
   }
   if (init?.signal?.aborted || generation !== identityGeneration) throw new Error("PDM_IDENTITY_CHANGED");
   // Older servers and non-snapshot sessions use the existing endpoint.
   if (!body.shell) return fetch(input, init);
-  if (/^[a-f0-9]{64}$/u.test(body.shell.loginMarker) && marker !== body.shell.loginMarker) {
+  if (marker !== body.shell.loginMarker) {
     if (marker) {
       invalidatePdmPermissions("account-changed");
       throw new Error("PDM_IDENTITY_CHANGED");

@@ -1,3 +1,4 @@
+import { reportPdmOutage } from "./pdm-service-status"
 import { watchPdmReturn } from "./pdm-page-lifecycle"
 import { subscribePdmPermissionInvalidation } from "./pdm-permission-client"
 
@@ -50,6 +51,7 @@ export function watchSignedOut(path: string) {
     try {
       const invalid = async () => {
         const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal })
+        if (!request.signal.aborted && result.status === 503) await reportPdmOutage(result, request.signal)
         return result.status === 401 && result.headers.get('content-type')?.split(';')[0] === 'application/json' &&
           (await result.json())?.code === 'auth_session_invalid' && !document.hidden && !request.signal.aborted
       }

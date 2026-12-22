@@ -1,12 +1,13 @@
 "use client";
 
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { registerPdmRecovery } from "@/lib/pdm-service-status";
 import { watchPdmReturn } from "@/lib/pdm-page-lifecycle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { usePdmLoginHref } from "./use-pdm-login-href";
 import { refreshPdmIdentity, clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
-import { createPdmPermissionStore, invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
+import { isPdmPermissionProjection, createPdmPermissionStore, invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
 import { createPdmWorkbenchCache } from "@/lib/pdm-workbench-cache";
 import { createPdmPreviewImageCache, createPdmPreviewImageDenials } from "@/lib/pdm-preview-image-cache";
 import { PdmPreviewImageCacheContext } from "./pdm-preview-image-cache-context";
@@ -52,6 +53,25 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     if (publicPage) { clearCurrentPdmUser(); clearPendingPdmApprovalCount(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate("logout"); }
     else if (store.getSnapshot().kind === "unauthenticated") store.invalidate("account-changed");
     else void store.ensure();
+    const stopRecovery = combineSession && !publicPage ? registerPdmRecovery(async (signal, readOnly) => {
+      if (store.getSnapshot().kind === "unauthenticated") return false;
+      if (readOnly && store.getSnapshot().kind === "ready") return true;
+      refreshPdmIdentity();
+      await store.retry();
+      const account = store.getSnapshot();
+      if (signal.aborted || account.kind !== "ready") return false;
+      if (readOnly) return true;
+      const result = await fetch("/api/numbering/permissions", {
+        signal, cache: "no-store", redirect: "error", credentials: "same-origin"
+      });
+      if (result.status !== 200 || result.headers.get("content-type")?.split(";")[0] !== "application/json") return false;
+      const projection = await result.json();
+      return store.getSnapshot() === account && isPdmPermissionProjection(projection) &&
+        Object.entries(account.projection.pages).every(([key, allowed]) =>
+          projection.pages[key as NumberingPagePermissionCode] === allowed) &&
+        Object.entries(account.projection.actions).every(([key, allowed]) =>
+          projection.actions[key as NumberingActionPermissionCode] === allowed);
+    }) : undefined;
     const stopResume = combineSession && !publicPage ? watchPdmReturn(
       () => {
         store.suspend();
@@ -84,6 +104,7 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     const unsubscribeMutation = subscribePdmMutationInvalidation(() => { workbenchCache.clear(false); deniedHrefs.clear(); previewImageCache.clear(); });
     return () => {
       if (active.current === store) active.current = null;
+      stopRecovery?.();
       stopResume?.();
       unsubscribe();
       unsubscribeMutation();
