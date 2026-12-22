@@ -203,6 +203,24 @@ describe("combined session projection", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(container.querySelector("button")).toBeNull();
   });
+  it("masks an existing editor on lost PDM admission and reopens it on same-login proof without command replay", async () => {
+    vi.useFakeTimers();
+    const unavailable = () => Response.json({code:"principal_dependency_unavailable"},{status:503});
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(unavailable())
+      .mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const editor = container.querySelector("button")!;
+    await act(async () => { await pdmPermissionFetch("/api/numbering/duplicate-check",{method:"POST"}); });
+    expect(editor.closest("[hidden]")).toBeTruthy();
+    expect(container.textContent).not.toContain("登入已失效");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(editor.closest("[hidden]")).toBeNull();
+    expect(container.querySelector("button")).toBe(editor);
+    expect(fetcher.mock.calls.map(([path])=>path)).toEqual([
+      "/api/auth/me","/api/numbering/duplicate-check","/api/auth/me","/api/auth/me"
+    ]);
+  });
   it("coalesces business 401s, masks the original component, and restores it only on native identity proof", async () => {
     let finish!: (value: Response) => void;
     const fetcher = vi.fn(async (url: string) => url === "/api/auth/me" ? new Promise<Response>(resolve => { finish = resolve; }) : json({}, 401))

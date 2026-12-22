@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { subscribePdmPermissionInvalidation } from "./pdm-permission-client";
 import { isLinkedPortal, watchSignedOut } from "./platformLogout";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -56,4 +57,31 @@ it("does not redirect a fresh login on a stale or untyped 401", async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(replace).not.toHaveBeenCalled();
   } finally { stop(); }
+});
+
+it("requests protected shell verification on PDM identity loss and recovery without contacting Portal", async () => {
+  const replace = vi.fn(), listen = vi.fn(), invalidated = vi.fn();
+  vi.stubGlobal("window", { location: { origin:"http://localhost:1020", replace }, addEventListener:listen,
+    removeEventListener:vi.fn(), setInterval:vi.fn(), clearInterval:vi.fn(),dispatchEvent:vi.fn() });
+  vi.stubGlobal("document", {hidden:false,addEventListener:vi.fn(),removeEventListener:vi.fn()});
+  const success = () => Response.json({user:{id:"profile"},session:{principalId:"person"}});
+  const fetcher = vi.fn().mockImplementationOnce(success)
+    .mockResolvedValueOnce(Response.json({code:"principal_dependency_unavailable"},{status:503}))
+    .mockRejectedValueOnce(new TypeError("offline")).mockImplementation(success);
+  vi.stubGlobal("fetch",fetcher);
+  const off = subscribePdmPermissionInvalidation(invalidated);
+  const stop = watchSignedOut("/api/auth/me");
+  try {
+    const verify = listen.mock.calls.find(([event])=>event==="focus")![1];
+    await verify();
+    expect(invalidated).not.toHaveBeenCalled();
+    await verify();
+    expect(invalidated.mock.calls).toEqual([["verify"]]);
+    await verify();
+    await verify();
+    await verify();
+    expect(invalidated.mock.calls).toEqual([["verify"],["verify"]]);
+    expect(fetcher.mock.calls.map(([url])=>url)).toEqual(Array(5).fill("/api/auth/me"));
+    expect(replace).not.toHaveBeenCalled();
+  } finally {stop();off();}
 });

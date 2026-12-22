@@ -39,8 +39,9 @@ export async function pdmPermissionFetch(input: RequestInfo | URL, init?: Reques
   try {
     const response = await fetch(input, init);
     if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
-    if (response.status === 503) await reportPdmOutage(response, init?.signal);
-    if (response.status === 401) invalidatePdmPermissions("verify");
+    const outage = response.status === 503 ? await reportPdmOutage(response, init?.signal) : undefined;
+    if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
+    if (response.status === 401 || outage === "identity") invalidatePdmPermissions("verify");
     else if (response.status === 403) invalidatePdmPermissions("forbidden");
     return response;
   } finally {

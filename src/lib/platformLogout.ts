@@ -1,6 +1,6 @@
 import { reportPdmOutage } from "./pdm-service-status"
 import { watchPdmReturn } from "./pdm-page-lifecycle"
-import { subscribePdmPermissionInvalidation } from "./pdm-permission-client"
+import { invalidatePdmPermissions, subscribePdmPermissionInvalidation } from "./pdm-permission-client"
 
 // Only paired portal origins may receive this navigation. GET never ends a session.
 function pairedPortal() {
@@ -38,6 +38,7 @@ export function watchSignedOut(path: string) {
   const portal = pairedPortal()
   if (!portal) return () => {}
   let pending: AbortController | undefined
+  let uncertain = false
   const stopAgent = watchAgentStatus()
   const cancel = () => {
     pending?.abort()
@@ -48,16 +49,29 @@ export function watchSignedOut(path: string) {
     const request = new AbortController()
     pending = request
     const timeout = setTimeout(() => request.abort(), 10000)
+    const read = async () => {
+      const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal })
+      if (request.signal.aborted || document.hidden) return 'unknown'
+      if (result.status === 503 && await reportPdmOutage(result, request.signal) === 'maintenance') return 'maintenance'
+      if (result.headers.get('content-type')?.split(';')[0] !== 'application/json') return 'unknown'
+      const body = await result.json()
+      if (result.status === 401 && body?.code === 'auth_session_invalid') return 'invalid'
+      return result.status === 200 && body?.user?.id && body?.session?.principalId ? 'active' : 'unknown'
+    }
+    // Recheck on transitions only. The shell owns masking and same-login proof.
+    const recheck = (unknown: boolean) => {
+      if (pending !== request || document.hidden || uncertain === unknown) return
+      uncertain = unknown
+      invalidatePdmPermissions('verify')
+    }
     try {
-      const invalid = async () => {
-        const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal })
-        if (!request.signal.aborted && result.status === 503) await reportPdmOutage(result, request.signal)
-        return result.status === 401 && result.headers.get('content-type')?.split(';')[0] === 'application/json' &&
-          (await result.json())?.code === 'auth_session_invalid' && !document.hidden && !request.signal.aborted
-      }
+      let result = await read()
       // A delayed 401 can predate the current cookie. Confirm it on a new read.
-      if (await invalid() && await invalid()) window.location.replace(portal + '/login')
-    } catch { /* A network error does not prove logout. */ }
+      if (result === 'invalid' && pending === request && !request.signal.aborted && !document.hidden) result = await read()
+      if (pending !== request || document.hidden) return
+      if (result === 'invalid' && !request.signal.aborted) window.location.replace(portal + '/login')
+      else if (result !== 'maintenance') recheck(result !== 'active' || request.signal.aborted)
+    } catch { recheck(true) }
     finally {
       clearTimeout(timeout)
       if (pending === request) pending = undefined

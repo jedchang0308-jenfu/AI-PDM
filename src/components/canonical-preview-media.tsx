@@ -149,7 +149,8 @@ export function CanonicalPreviewMedia({
         const response = requiresFullPdf && media.contentHash && pdfCache
           ? await pdfCache.read(media.href, media.contentHash, requestController.signal)
           : await fetch(media.href, { credentials: "same-origin", cache: "no-store", signal: requestController.signal });
-        if (response.status === 503 && !(requiresFullPdf && media.contentHash && pdfCache)) await reportPdmOutage(response, requestController.signal);
+        if (response.status === 503 && !(requiresFullPdf && media.contentHash && pdfCache) &&
+            await reportPdmOutage(response, requestController.signal) === "identity") invalidatePdmPermissions("verify");
         if (signal.aborted) throw new DOMException("Preview read aborted", "AbortError");
         if (response.status === 401 || response.status === 403) {
           if (deniedHrefs) deniedHrefs.add(media.href);

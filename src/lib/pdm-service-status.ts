@@ -24,15 +24,21 @@ export function registerPdmRecovery(check: Verify) {
 export async function reportPdmOutage(response: Response, signal?: AbortSignal | null) {
   if (response.status !== 503 || typeof window === "undefined") return;
   const mime = response.headers.get("content-type")?.split(";")[0];
-  let maintenance = false;
+  let maintenance = false, identityUnknown = false;
   try {
     if (mime === "text/plain") maintenance = await serviceMode(response.clone()) === "maintenance";
-    if (mime === "application/json") maintenance = (await response.clone().json())?.code === "SERVICE_MAINTENANCE";
+    if (mime === "application/json") {
+      const code = (await response.clone().json())?.code;
+      maintenance = code === "SERVICE_MAINTENANCE";
+      identityUnknown = code === "principal_dependency_unavailable" || code === "principal_authorization_unavailable";
+    }
   } catch { /* Unknown outage, never infer a confirmed maintenance window. */ }
   if (signal?.aborted) return;
+  if (identityUnknown) return "identity";
   if (maintenance) {
     setPaused(true);
     window.dispatchEvent(new Event("pdm-service-maintenance"));
+    return "maintenance";
   } else if (!paused) window.dispatchEvent(new Event("pdm-service-check"));
 }
 
