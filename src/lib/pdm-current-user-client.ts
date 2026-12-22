@@ -50,6 +50,23 @@ export function refreshPdmIdentity() {
   current = null;
 }
 
+// Only a local, verified shell can renew browser storage. A restored page,
+// focus, polling or a synthetic DOM event does not count as user activity.
+let renewedMarker: string | null = null;
+function renewOnLocalInteraction(loginMarker: string, signal: AbortSignal) {
+  if (typeof window === "undefined" || renewedMarker === loginMarker) return;
+  const visit = (event: Event) => {
+    if (!event.isTrusted || document.hidden || signal.aborted || marker !== loginMarker || renewedMarker === loginMarker) return;
+    window.removeEventListener("pointerdown", visit);
+    window.removeEventListener("keydown", visit);
+    renewedMarker = loginMarker;
+    void fetch("/api/auth/me", { signal, cache: "no-store", credentials: "same-origin", redirect: "error",
+      headers: { "x-pdm-local-visit": loginMarker } }).catch(() => { /* No automatic replay. */ });
+  };
+  window.addEventListener("pointerdown", visit, { signal });
+  window.addEventListener("keydown", visit, { signal });
+}
+
 export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: RequestInit) {
   const generation = identityGeneration;
   const cancel = () => { if (generation === identityGeneration) refreshPdmIdentity(); };
@@ -76,6 +93,9 @@ export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: 
     }
     marker = body.shell.loginMarker;
     channel?.postMessage(marker);
+  }
+  if (body.session?.persistence === "local-unbounded" && marker && marker === body.shell.loginMarker && pending) {
+    renewOnLocalInteraction(marker, pending.signal);
   }
   return Response.json(body.shell.permissions ?? null);
 }

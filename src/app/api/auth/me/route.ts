@@ -38,10 +38,11 @@ export async function GET(request: Request) {
         ? verified.permissions.employeeName
         : await readPrincipalChineseEmployeeName(snapshot, verified.session.principalId, verified.session.employeeId);
       // Only the app shell needs this projection. Never expose source assignments.
+      const loginMarker = createHash("sha256").update("shell:" + verified.session.sessionId).digest("hex");
       const shell = request.headers.get("x-pdm-shell") === "1" && verified.permissions ? {
         permissions: workspacePermissionProjection(await evaluatePrincipalWorkspacePermissionsInSnapshot(
           snapshot, verified, workspaceProjectionPermissions(true)), true),
-        loginMarker: createHash("sha256").update("shell:" + verified.session.sessionId).digest("hex")
+        loginMarker
       } : undefined;
       // The historical profile role is never returned as a principal capability.
       const response = NextResponse.json({
@@ -51,7 +52,9 @@ export async function GET(request: Request) {
         ...(shell ? { shell } : {}),
         ...(testAdmin ? { localTestAdmin: true } : {}),
       }, { headers: { "cache-control": "no-store" } });
-      if (verified.session.persistence === "local-unbounded") {
+      // Passive reads (including old clients and recovery probes) never refresh the cookie.
+      if (verified.session.persistence === "local-unbounded" &&
+          request.headers.get("x-pdm-local-visit") === loginMarker) {
         response.headers.append("set-cookie", localHostSessionCookie(principalToken));
       }
       return response;
