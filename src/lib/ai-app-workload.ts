@@ -1,3 +1,4 @@
+import { verifiedStaging } from "./ai-staging";
 import { authenticatePdmPlatformWorkload } from "@/lib/pdm-session-revocation";
 import { jenfuSsoServiceToken } from "@/lib/jenfu-sso-handoff";
 import { signLocalAiRequest, verifyLocalAiRequest } from "../../contracts/ai-app/v1/local-workload.mjs";
@@ -11,6 +12,7 @@ function pem(value: unknown) {
 
 export function aiOrigin(key: "PDM_AI_ORIGIN" | "PDM_AI_PLATFORM_ORIGIN") {
   const value = text(process.env[key], 2048), url = URL.parse(value);
+  verifiedStaging();
   const local = process.env.PORTAL_AI_ENVIRONMENT === "local";
   if (!url || url.origin !== value || url.username || url.password ||
       (local ? url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
@@ -36,8 +38,8 @@ export async function authenticateAiWorkload(request: Request, rawBody: string) 
   // Next standalone constructs initURL from the container listener. Only the
   // deployed listener can differ from the configured external authority.
   const host = new URL(origin).host;
-  const internal = process.env.K_SERVICE === "ai-pdm-prod" && process.env.NODE_ENV === "production"
-    && process.env.PORTAL_AI_ENVIRONMENT === "production" && process.env.PDM_AI_ENVIRONMENT === "production"
+  const internal = (verifiedStaging() || (process.env.K_SERVICE === "ai-pdm-prod" && process.env.NODE_ENV === "production"
+    && process.env.PORTAL_AI_ENVIRONMENT === "production" && process.env.PDM_AI_ENVIRONMENT === "production"))
     && process.env.PDM_PUBLIC_BASE_URL === origin && url.host === "0.0.0.0:8080"
     && (url.protocol === "https:" || url.protocol === "http:");
   if ((url.origin !== origin && !internal) || request.headers.get("host") !== host

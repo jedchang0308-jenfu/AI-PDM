@@ -102,3 +102,26 @@ describe("formal AI reuses the exact native Platform workload identity", () => {
     expect(JSON.parse(init.body)).toEqual({ contractVersion: "jenfu.ai-app.v1", appKey: "ai_pdm", handoffCode: "synthetic-one-use-code" });
   });
 });
+
+import { aiStaging, verifiedStaging } from "./ai-staging";
+function stage() {
+  for (const [key,val] of Object.entries(aiStaging)) vi.stubEnv(key,val);
+}
+it("authenticates staging with its own audience and listener",async()=>{
+  stage();
+  const s = aiStaging;
+  const verify = vi.spyOn(OAuth2Client.prototype,"verifyIdToken").mockResolvedValue({
+    getPayload:()=>({...claims(),aud:s.PDM_AI_ORIGIN,sub:s.PDM_SESSION_REVOCATION_PLATFORM_SUBJECT,email:s.PDM_SESSION_REVOCATION_PLATFORM_EMAIL})
+  } as never);
+  const req=new Request("http://0.0.0.0:8080/api/ai/v1/invoke-checked",{method:"POST",headers:{
+    host:new URL(s.PDM_AI_ORIGIN).host,authorization:"Bearer synthetic.oidc.token"
+  }});
+  await authenticateAiWorkload(req,"");
+  expect(verify).toHaveBeenCalledWith(expect.objectContaining({audience:s.PDM_AI_ORIGIN}));
+  await expect(authenticateAiWorkload(request(),"")).rejects.toMatchObject({status:401});
+});
+it.each([...Object.keys(aiStaging),"JENFU_AI_LOCAL_WORKLOAD_PRIVATE_KEY","JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON"])("rejects staging drift in %s",key=>{
+  stage();
+  vi.stubEnv(key,"different");
+  expect(verifiedStaging).toThrow();
+});
