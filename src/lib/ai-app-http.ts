@@ -9,7 +9,7 @@ import { findAiOperation } from "@/lib/ai-upload-transport";
 import { JenfuPrincipalAdmissionError } from "@/lib/jenfu-principal-admission-repository";
 import { JenfuPrincipalAccountError } from "@/lib/jenfu-principal-account-repository";
 
-export async function handleAiApp(request: Request, action: "sessions" | "describe" | "invoke" | "readback" | "revoke") {
+export async function handleAiApp(request: Request, action: "sessions" | "describe" | "invoke" | "invoke-checked" | "readback" | "revoke") {
   let operationId: string | undefined;
   let stage = "request";
   try {
@@ -32,9 +32,10 @@ export async function handleAiApp(request: Request, action: "sessions" | "descri
     if (!suppliedToken) throw new AiAppError("unauthenticated", 401);
     const token = text(suppliedToken, 512);
     const operation = action === "invoke" ? findAiOperation(text(body.operation, 512)) : null;
-    if (operation?.kind === "command" && typeof body.operationId === "string" && uuid.test(body.operationId)) operationId = body.operationId;
+    const checked = action === "invoke-checked";
+    if ((checked || operation?.kind === "command") && typeof body.operationId === "string" && uuid.test(body.operationId)) operationId = body.operationId;
     stage = "native_operation";
-    if (action === "invoke") return aiJson(await invokeAiSession(db,token,body));
+    if (checked || action === "invoke") return aiJson(await invokeAiSession(db,token,body,checked));
     return aiJson(await withAiSession(db, token, async (snapshot, session, _principal, verified) => {
       if (action === "describe") return describeAiApp(snapshot, verified);
       if (action === "readback") return readbackAiOperation(snapshot, session, verified, body);

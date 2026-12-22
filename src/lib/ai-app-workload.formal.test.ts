@@ -34,7 +34,7 @@ describe("formal AI reuses the exact native Platform workload identity", () => {
       host, "x-forwarded-proto": "https", authorization: "Bearer synthetic.oidc.token", ...headers
     } });
   }
-  it.each(["sessions", "invoke", "operations/readback", "connections/revoke", "describe"])(
+  it.each(["sessions", "invoke", "invoke-checked", "operations/readback", "connections/revoke", "describe"])(
     "routes %s through the production middleware and verifies the external audience", async path => {
       setup();
       const req = standalone(path, {}, path === "describe" ? "GET" : "POST");
@@ -59,7 +59,7 @@ describe("formal AI reuses the exact native Platform workload identity", () => {
   });
   it("only dispatches the mounted transport methods", () => {
     setup();
-    for (const req of [standalone("invoke/extra"), standalone("describe"), standalone("invoke", {}, "DELETE")]) {
+    for (const req of [standalone("invoke/extra"), standalone("invoke-checked/extra"), standalone("invoke-checked", {}, "DELETE"), standalone("describe"), standalone("invoke", {}, "DELETE")]) {
       expect(middleware(req).status).toBe(403);
     }
   });

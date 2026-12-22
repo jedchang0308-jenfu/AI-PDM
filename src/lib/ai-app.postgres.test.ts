@@ -8,13 +8,16 @@ import { issueJenfuPrincipalSession, verifyJenfuPrincipalSession } from "@/lib/j
 import { hashJenfuPrincipalSessionId, JenfuPrincipalSessionRegistry } from "@/lib/jenfu-principal-session-registry";
 import { principalAssurancePolicyHash } from "@/lib/jenfu-principal-assurance";
 import { hashAiToken, lockAiConnection, revokeAiConnection, withAiSession } from "@/lib/ai-app-session";
-import { invokeAiApp, invokeAiSession, readbackAiOperation } from "@/lib/ai-app-service";
+import { describeAiApp, invokeAiApp, invokeAiSession, readbackAiOperation } from "@/lib/ai-app-service";
 import type { PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 import { resolveAiStagedFiles,finishAiStagedFiles,readAiUpload } from "@/lib/ai-upload-store";
 import { handlePdmSessionRevocation } from "@/lib/pdm-session-revocation";
 import { digestPdmRevocation, type PdmRevocationPayload } from "@/lib/pdm-session-revocation-contract";
 import { signLocalAiRequest } from "../../contracts/ai-app/v1/local-workload.mjs";
 import { aiNativeCatalog } from "@/lib/ai-native-dispatch";
+import { withAiNativeDatabase } from "@/lib/ai-native-context";
+import { POST as checkedPost } from "@/app/api/ai/v1/invoke-checked/route";
+import { GET as describeGet } from "@/app/api/ai/v1/describe/route";
 
 const native = vi.hoisted(() => ({ dispatch: vi.fn(), visible: vi.fn(async () => true) }));
 vi.mock("@/lib/ai-native-dispatch", async importOriginal => {
@@ -102,6 +105,64 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     }
     await admin.query("UPDATE ai_pdm_core.principal_accounts SET account_status='suspended' WHERE principal_id='employee'");
     await expect(withAiSession(db, employee.token, async () => true)).rejects.toThrow("auth_session_invalid");
+  });
+  it("checks descriptor, visibility and kind over signed HTTP before any effect, including attachments",async()=>{
+    const actor=await session("checked-writer"),origin=keyRing.issuer,operationId=randomUUID();
+    const keys=generateKeyPairSync("ed25519");
+    const privateKey=keys.privateKey.export({format:"pem",type:"pkcs8"}).toString();
+    const publicKey=keys.publicKey.export({format:"pem",type:"spki"}).toString();
+    vi.stubEnv("JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON",JSON.stringify({platform:publicKey}));
+    vi.stubEnv("PDM_AI_ENABLED","1");
+    const call=async(payload?:Record<string,unknown>)=>{
+      const requestId=randomUUID(),method=payload?"POST":"GET",url=origin+"/api/ai/v1/"+(payload?"invoke-checked":"describe");
+      const body=payload?JSON.stringify({contractVersion:"jenfu.ai-app.v1",requestId,...payload}):"";
+      const proof=signLocalAiRequest({privateKey,subject:"platform",audience:origin,method,url,body});
+      const req=new Request(url,{method,headers:{authorization:"JenfuLocal "+proof,"content-type":"application/json",
+        "x-request-id":requestId,"x-jenfu-ai-session":actor.token},body:payload?body:undefined});
+      const response=await withAiNativeDatabase(db,()=>payload?checkedPost(req):describeGet(req));
+      return {status:response.status,body:await response.json()};
+    };
+    const description=await call();
+    expect(description).toMatchObject({status:200,body:{checkedInvoke:true}});
+    const expectedDescriptorVersion=description.body.descriptorVersion;
+    expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v1\.[a-f0-9]{64}$/);
+    const command={operation:"native.numbering.records.post",input:{body:{coreName:"checked"}},operationId,
+      expectedKind:"command",expectedDescriptorVersion};
+    const attachment={operation:"native.handoff.export.get",input:{},expectedKind:"attachment",expectedDescriptorVersion};
+    native.visible.mockResolvedValue(false);
+    const hidden=await call();
+    expect(hidden.body).toMatchObject({descriptorVersion:expectedDescriptorVersion,operations:[],coverage:{data:[],operations:[]}});
+    native.visible.mockResolvedValue(true);
+    native.dispatch.mockClear();
+    vi.stubEnv("PDM_AI_ENABLED","0");
+    expect((await call(command)).status).toBe(503);
+    vi.stubEnv("PDM_AI_ENABLED","1");
+    for(const expectedDescriptorVersion of [undefined,"","x".repeat(129)]){
+      expect((await call({...command,expectedDescriptorVersion})).status).toBe(400);
+    }
+    for(const change of [{expectedDescriptorVersion:"previous"},{expectedKind:"query"},{operation:"retired.command"}]){
+      expect(await call({...command,...change})).toMatchObject({status:409,body:{error:{code:"descriptor_changed",retryable:false}}});
+    }
+    native.visible.mockResolvedValueOnce(false);
+    expect((await call(command)).status).toBe(403);
+    native.visible.mockResolvedValueOnce(false);
+    expect((await call(attachment)).status).toBe(403);
+    expect((await call({...attachment,expectedKind:"query"})).status).toBe(409);
+    expect(native.dispatch).not.toHaveBeenCalled();
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.ai_app_operations WHERE operation_id=$1",[operationId])).rowCount).toBe(0);
+    native.dispatch.mockResolvedValueOnce({mimeType:"application/pdf",base64:"AQ=="});
+    expect(await call(attachment)).toMatchObject({status:200,body:{data:{base64:"AQ=="}}});
+    native.dispatch.mockImplementation(async(snapshot:AsyncDatabaseClient,_input,_verified,op,_raw,_requestId,id)=>{
+      if(op.kind==="command")await snapshot.execute("INSERT INTO ai_pdm_core.dev134_effects VALUES(:id,'checked')",{id});
+      return {id,applied:true};
+    });
+    expect((await call(command)).status).toBe(200);
+    expect((await call(command)).status).toBe(200);
+    native.visible.mockResolvedValueOnce(false);
+    expect((await call(command)).status).toBe(403);
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[operationId])).rowCount).toBe(1);
+    await revokeAiConnection(db,actor.connectionId,1);
+    expect((await call(attachment)).status).toBe(401);
   });
   it("serializes duplicate commands, rejects input conflict, and reads status without replay", async () => {
     const actor = await session("writer"), operationId = randomUUID(), operation = "native.numbering.records.post";
@@ -251,7 +312,11 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
         expect((await snapshot.queryOne<{value:string}>("SELECT current_setting('transaction_read_only') AS value"))?.value).toBe("on");
         return {data:{groups:[{id:"group-a"}],nextCursor:"native-next"}};
       });
-      const success=await invokeAiSession(single,actor.token,{requestId:randomUUID(),operation,input});
+      const {descriptorVersion}=await withAiSession(single,actor.token,(client,_session,_input,verified)=>describeAiApp(client,verified));
+      const checked={requestId:randomUUID(),operation,input,expectedKind:"query",expectedDescriptorVersion:descriptorVersion};
+      native.visible.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      await expect(invokeAiSession(single,actor.token,checked,true)).rejects.toThrow("forbidden");
+      const success=await invokeAiSession(single,actor.token,checked,true);
       expect(success.completeness.state).toBe("page");expect(success.completeness.nextCursor).toBeDefined();
       native.dispatch.mockImplementation(async()=>{
         await revokeAiConnection(db,revoked.connectionId,1);
