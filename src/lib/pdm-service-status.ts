@@ -22,14 +22,14 @@ export async function serviceMode(response: Response, now = Date.now()) {
   if (data?.version !== 1 || !["all","writes"].includes(data.scope) || typeof data.eventId !== "string" || !data.eventId.trim() ||
     !(updatedAt <= now + 2000 && updatedAt < expiresAt && expiresAt > now)) return "unknown";
   if (response.status === 200 && data.state === "scheduled" && Date.parse(data.startsAt) > now)
-    return {startsAt:Date.parse(data.startsAt), expiresAt,scope:data.scope};
+    return { eventId: data.eventId, startsAt: Date.parse(data.startsAt), expiresAt, scope: data.scope };
   if (response.status === 503 && data.state === "maintenance" && data.code === "SERVICE_MAINTENANCE") return "maintenance";
   if (response.status === 200 && data.state === "degraded" && data.scope === "writes") return "readOnly";
   if (response.status === 200 && data.state === "ready" && data.scope === "all") return "ready";
   return "unknown";
 }
 
-export function observeService(show: (message: string) => void) {
+export function observeService(show: (message: string, scheduleKey?: string) => void) {
   let active = true, running = false, interrupted = paused, failures = 0;
   let timer: ReturnType<typeof setTimeout>, clearNotice: ReturnType<typeof setTimeout>;
   let controller: AbortController | undefined;
@@ -54,7 +54,8 @@ export function observeService(show: (message: string) => void) {
       if (typeof mode === "object") {
         if (paused) throw new Error();
         const time = new Date(mode.startsAt).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit",hour12:false});
-        show("AI-PDM 預計於 " + time + (mode.scope === "writes" ? " 暫停儲存" : " 更新") + "，請先儲存目前工作。");
+        show("AI-PDM 預計於 " + time + (mode.scope === "writes" ? " 暫停儲存" : " 更新") + "，請先儲存目前工作。",
+          JSON.stringify([mode.eventId, mode.startsAt, mode.scope]));
         delay = Math.min(delay, 15_000, Math.max(1000,mode.expiresAt-Date.now()));
         clearNotice = setTimeout(() => show(""), Math.max(0,mode.expiresAt-Date.now()));
       } else if (mode === "maintenance" || mode === "readOnly") {
