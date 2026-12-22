@@ -5,7 +5,7 @@ import {
 } from "./numbering-permission-codes";
 
 let generation = 0;
-export type PdmPermissionInvalidationReason = "verify" | "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
+export type PdmPermissionInvalidationReason = "peer-check" | "verify" | "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
 const listeners = new Set<(reason: PdmPermissionInvalidationReason) => void>();
 const mutationListeners = new Set<() => void>();
 export function subscribePdmMutationInvalidation(listener: () => void) {
@@ -44,9 +44,12 @@ export async function pdmPermissionFetch(input: RequestInfo | URL, init?: Reques
     if (response.status === 401 || outage === "identity") invalidatePdmPermissions("verify");
     else if (response.status === 403) invalidatePdmPermissions("forbidden");
     return response;
+  } catch (error) {
+    if (started !== generation) throw new Error("PDM_IDENTITY_CHANGED");
+    throw error;
   } finally {
-    // Also discard reads which completed while the write was in flight.
-    if (mutating) mutationListeners.forEach(listener => listener());
+    // Do not evict the next account’s reads for a previous account’s write.
+    if (mutating && started === generation) mutationListeners.forEach(listener => listener());
   }
 }
 
@@ -173,10 +176,11 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
     retry() { clear(); return load(); },
     cancel() { clear(); publish({ kind: "unavailable", code: "permission_cancelled", retryable: true }); },
     invalidate(reason: PdmPermissionInvalidationReason) {
+      if (state.kind === "unauthenticated" && reason !== "account-changed") return;
       if (reason === "account-changed") verified = false;
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
-      if (reason === "forbidden" && (flight || retryTimer !== null) && (flightReason === "forbidden" || flightReason === "verify")) return;
+      if (reason === "forbidden" && (flight || retryTimer !== null) && (flightReason === "forbidden" || flightReason === "verify" || flightReason === "peer-check")) return;
       if (reason === "verify" && flight && flightReason === "verify") return;
       clear(); void load(reason);
     },

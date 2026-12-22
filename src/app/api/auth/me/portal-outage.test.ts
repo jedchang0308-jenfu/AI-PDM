@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { POST as logout } from "@/app/api/auth/logout/route";
 import { GET as me } from "./route";
 import { GET as series } from "@/app/api/numbering/series-codes/route";
 import { POST as duplicate } from "@/app/api/numbering/duplicate-check/route";
@@ -14,7 +15,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 it("uses only PDM admission for existing sessions while Portal is down and fails closed on lost local identity", async () => {
   const issuer = "https://securetoken.google.com/fixture";
   for (const [key,value] of Object.entries({
-    NODE_ENV:"production", PDM_LOCAL_HOST_MODE:"", PDM_SESSION_REVOCATION_ENABLED:"1",
+    NODE_ENV:"production", PDM_PUBLIC_BASE_URL:"https://pdm.example.test", PDM_LOCAL_HOST_MODE:"", PDM_SESSION_REVOCATION_ENABLED:"1",
     PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED:"1", PDM_AUTH_MODE:"firebase_bff",
     PDM_JENFU_PLATFORM_AUTH_MODE:"on", PDM_JENFU_ENTITLEMENT_MODE:"enforce",
     JENFU_FIREBASE_PROJECT_ID:"fixture", PDM_FIREBASE_PROJECT_ID:"fixture",
@@ -35,19 +36,28 @@ it("uses only PDM admission for existing sessions while Portal is down and fails
     sql.push(statement);
     if (/platform_contract|orgmaster_contract|entitlement|published_grant/i.test(statement)) throw new Error("upstream unavailable");
   };
+  let activeHash: string | undefined;
   db.client = {
     kind:"postgres",transactionScope:"postgres",
     transaction: async (run: (tx:unknown)=>unknown) => run(db.client),
-    execute:async (statement:string) => {
+    execute:async (statement:string, params?:Record<string,string>) => {
+      if (statement.includes("UPDATE ai_pdm_core.principal_session_records")) {
+        record(statement);
+        if (params?.principalId !== "person" || params.reason !== "logout" || !activeHash || params.sessionIdHash !== activeHash)
+          throw new Error("wrong session revoked");
+        state = "revoked";
+        return 1;
+      }
       record(statement);
       if (/^SET LOCAL/.test(statement)) return;
       if (!/INSERT INTO (duplicate_check_events|audit_logs)/.test(statement)) throw new Error("unexpected write");
       writes.push(statement);
       return 1;
     },
-    queryOne:async (statement:string) => {
+    queryOne:async (statement:string, params?:Record<string,string>) => {
       record(statement);
       if (statement.includes("principal_session_records")) {
+        activeHash ??= params?.sessionIdHash;
         if (state === "unknown") throw new Error("PDM registry unavailable");
         if (state === "revoked") return null;
         return {pdm_user_id:"profile",permission_snapshot:{
@@ -95,10 +105,21 @@ it("uses only PDM admission for existing sessions while Portal is down and fails
   state = "active";
   expect((await (await account()).json()).shell.loginMarker).toBe(marker);
   expect((await (await list()).json()).seriesCodeOptions).toEqual(["TEST"]);
-  state = "revoked";
+  const blocked = request("auth/logout",true);
+  blocked.headers.set("origin","https://other.example.test");
+  expect((await logout(blocked)).status).toBe(403);
+  expect(state).toBe("active");
+  const signOut = request("auth/logout",true);
+  signOut.headers.set("origin","https://pdm.example.test");
+  const result = await logout(signOut);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("set-cookie")).toContain("Max-Age=0");
+  expect(state).toBe("revoked");
+  const afterLogout = dataReads, afterWrites = writes.length;
   for (const response of [await account(),await list(),await check()]) expect(response.status).toBe(401);
-  expect(writes).toHaveLength(2);
+  expect(writes).toHaveLength(afterWrites);
+  expect(dataReads).toBe(afterLogout);
   expect(portal).not.toHaveBeenCalled();
-  expect(sql.filter(statement=>statement.includes("principal_session_records"))).toHaveLength(11);
+  expect(sql.filter(statement=>statement.includes("principal_session_records"))).toHaveLength(12);
   expect(sql.filter(statement=>/platform_contract|orgmaster_contract|entitlement|published_grant/i.test(statement))).toEqual([]);
 });

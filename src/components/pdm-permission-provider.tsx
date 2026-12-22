@@ -6,7 +6,7 @@ import { watchPdmReturn } from "@/lib/pdm-page-lifecycle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { usePdmLoginHref } from "./use-pdm-login-href";
-import { refreshPdmIdentity, clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
+import { refreshPdmCapabilities, refreshPdmIdentity, clearCurrentPdmUser, clearPendingPdmApprovalCount, fetchPdmShellPermissions, watchPdmLogin } from "@/lib/pdm-current-user-client";
 import { isPdmPermissionProjection, createPdmPermissionStore, invalidatePdmPermissions, subscribePdmPermissionInvalidation, subscribePdmMutationInvalidation, type PdmPermissionInvalidationReason } from "@/lib/pdm-permission-client";
 import { createPdmWorkbenchCache } from "@/lib/pdm-workbench-cache";
 import { createPdmPreviewImageCache, createPdmPreviewImageDenials } from "@/lib/pdm-preview-image-cache";
@@ -40,7 +40,7 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
   const loginHref = usePdmLoginHref(pathname);
   const publicPage = pathname === "/login" || /^\/(?:invite|account-recovery|account-invitation|public)(?:\/|$)/u.test(pathname);
   const [accountGeneration, setAccountGeneration] = useState(0);
-  const store = useMemo(() => createPdmPermissionStore(undefined, localReadWait ? 180000 : 10000,
+  const store = useMemo(() => createPdmPermissionStore(combineSession ? refreshPdmCapabilities : undefined, localReadWait ? 180000 : 10000,
     localReadWait ? 10000 : undefined, combineSession ? fetchPdmShellPermissions : undefined), [localReadWait, combineSession]);
   useEffect(() => { if (combineSession) return watchPdmLogin(); }, [combineSession]);
   const workbenchCache = useMemo(() => createPdmWorkbenchCache(), []);
@@ -91,7 +91,8 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     ) : undefined;
     const unsubscribe = subscribePdmPermissionInvalidation(reason => {
       if (reason === "verify" && (store.getSnapshot().kind === "loading" || publicPage)) return;
-      if (reason === "verify") refreshPdmIdentity();
+      if (reason === "peer-check" && publicPage) return;
+      if (reason === "verify" || reason === "peer-check") refreshPdmIdentity();
       workbenchCache.clear();
       if (reason !== "forbidden") deniedHrefs.clear();
       previewImageCache.clear();

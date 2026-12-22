@@ -16,17 +16,25 @@ export function watchPdmLogin() {
   const bus = new window.BroadcastChannel("ai-pdm.login.v1");
   channel = bus;
   bus.onmessage = ({ data }) => {
-    if (!current || data === marker) return;
-    if (data === "logout" || typeof data === "string" && /^[a-f0-9]{64}$/u.test(data)) {
-      invalidatePdmPermissions("account-changed");
+    if (channel !== bus || (!current && !marker) || data === marker) return;
+    if (data?.type === "signed-out" && typeof data.marker === "string" && /^[a-f0-9]{64}$/u.test(data.marker)) {
+      if (!marker) invalidatePdmPermissions("peer-check");
+      else if (marker === data.marker) {
+        marker = null; // Do not echo a received revocation.
+        invalidatePdmPermissions("unauthenticated");
+      }
+    } else if (data === "logout" || typeof data === "string" && /^[a-f0-9]{64}$/u.test(data)) {
+      // Delayed login hints and legacy logout signals are not proof of a switch.
+      invalidatePdmPermissions("peer-check");
     }
   };
   return () => { if (channel === bus) channel = null; bus.close(); };
 }
 subscribePdmPermissionInvalidation(reason => {
-  if (reason === "logout") channel?.postMessage("logout");
+  if (marker && (reason === "logout" || reason === "unauthenticated"))
+    channel?.postMessage({ type: "signed-out", marker });
   // A resource 403 refreshes capabilities, not the authenticated identity.
-  if (reason !== "forbidden" && reason !== "verify") clearCurrentPdmUser();
+  if (reason !== "forbidden" && reason !== "verify" && reason !== "peer-check") clearCurrentPdmUser();
 });
 
 export async function fetchCurrentPdmUser(): Promise<Response> {
@@ -68,6 +76,15 @@ function renewOnLocalInteraction(loginMarker: string, signal: AbortSignal) {
   window.addEventListener("keydown", visit, { signal });
 }
 
+/** A capability endpoint alone cannot confirm that the login has ended. */
+export async function refreshPdmCapabilities(input: RequestInfo | URL, init?: RequestInit) {
+  const generation = identityGeneration;
+  const response = await fetch(input, init);
+  if (response.status !== 401 || init?.signal?.aborted || generation !== identityGeneration) return response;
+  refreshPdmIdentity();
+  return fetchPdmShellPermissions(input, init);
+}
+
 export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: RequestInit) {
   const generation = identityGeneration;
   const cancel = () => { if (generation === identityGeneration) refreshPdmIdentity(); };
@@ -77,8 +94,12 @@ export async function fetchPdmShellPermissions(input: RequestInfo | URL, init?: 
     const response = await fetchCurrentPdmUser();
     if (!response.ok) {
       if (response.status === 503) await reportPdmOutage(response, init?.signal);
-      if (response.status === 401 && (await response.clone().json().catch(() => null))?.code !== "auth_session_invalid")
-        return new Response(null, { status: 503 });
+      if (response.status === 401) {
+        const code = (await response.clone().json().catch(() => null))?.code;
+        if (init?.signal?.aborted || generation !== identityGeneration) throw new Error("PDM_IDENTITY_CHANGED");
+        if (code !== "auth_session_invalid") return new Response(null, { status: 503 });
+        invalidatePdmPermissions("unauthenticated");
+      }
       return response;
     }
     body = await response.json().catch(() => null);
