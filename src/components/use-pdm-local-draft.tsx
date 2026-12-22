@@ -85,6 +85,7 @@ export function usePdmLocalDraft({ record, version, fields, savedFields, labels 
     setPending(null); setNotice("");
   }
   return {
+    owner: invalidated ? null : owner,
     invalidated,
     isCurrent,
     clear() {

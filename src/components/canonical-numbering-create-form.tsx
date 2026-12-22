@@ -1,4 +1,5 @@
 "use client";
+import { forgetNumbering, numberingSlot, pendingNumberingKey, reserveNumbering } from "@/lib/numbering-pending";
 import { usePdmPermissions } from "./pdm-permission-provider";
 import { subscribeWritesPaused, writesPaused } from "@/lib/pdm-service-status";
 import { pdmPermissionFetch as fetch } from "@/lib/pdm-permission-client";
@@ -75,7 +76,7 @@ type LoadState<T> =
 
 type FieldKey = "rootCode" | "primaryNoun" | "confirmedName" | "referencePurpose" | "appendReason";
 
-type PendingCreate = { key: string; endpoint: string; body: string; intent: CanonicalNumberingCreateIntent; uncertain: boolean };
+type PendingCreate = { slot: string; key: string; endpoint: string; body: string; intent: CanonicalNumberingCreateIntent; uncertain: boolean };
 type ManufacturingDrawing = { drawingNumber: string; purposeCode: string; recordStatus: string };
 
 function InlineError({ id, message }: { id: string; message?: string }) {
@@ -141,6 +142,9 @@ export function CanonicalNumberingCreateForm({
   const [resultIntent, setResultIntent] = useState<CanonicalNumberingCreateIntent | null>(null);
   const [attempt, setAttempt] = useState<PendingCreate | null>(null);
   const sending = useRef(false);
+  const [tracked, setTracking] = useState<{slot:string;key:string;intent:CanonicalNumberingCreateIntent;owner:string} | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const rootInputRef = useRef<HTMLInputElement>(null);
   const primaryNounRef = useRef<HTMLInputElement>(null);
   const confirmedNameRef = useRef<HTMLInputElement>(null);
@@ -238,6 +242,27 @@ export function CanonicalNumberingCreateForm({
     if (content === "drawing_part") return { scope, content, ...existingFields, ...drawingFields };
     return { scope, content, ...existingFields, linkDrawingNumber: selectedDrawing || null };
   }, [activeSeriesCode, appendReason, confirmedName, content, customSpecification, includePart, includeReferenceDrawing, isUniversal, itemKind, referencePurpose, resolvedPurposeCode, rootCode, scope, selectedDrawing]);
+
+  const { owner } = localDraft;
+  const tracking = tracked && tracked.owner === owner && tracked.intent === intent ? tracked : null;
+  useEffect(() => {
+    if (!owner || attempt || result) return;
+    const request = intentToRequest(intent);
+    let active = true;
+    const slotPromise = numberingSlot(owner, request.endpoint, JSON.stringify(request.body));
+    const update = (event?: StorageEvent) => {
+      void slotPromise.then(slot => {
+        if (!active || (event && event.key !== slot)) return;
+        // A sibling may already have completed this request. Keep the original
+        // lookup available in this open form even after its storage slot clears.
+        const key = event?.newValue ?? pendingNumberingKey(slot);
+        if (key && /^[a-f0-9-]{36}$/iu.test(key)) setTracking({slot,key,intent,owner});
+      }).catch(() => { /* Submission separately checks storage availability. */ });
+    };
+    update();
+    window.addEventListener("storage", update);
+    return () => { active = false; window.removeEventListener("storage", update); };
+  }, [owner, intent, attempt, result]);
 
   useEffect(() => {
     if (scope !== "existing_root" || rootCode || rootQuery.trim().length < 2) {
@@ -472,13 +497,30 @@ export function CanonicalNumberingCreateForm({
       if (errors.length) { setError(errors[0]); return; }
       if (policy?.locked || policy?.profileBlocked) { setError("此圖料根號目前不可追加。"); return; }
       const request = intentToRequest(normalized);
-      command = { key: crypto.randomUUID(), endpoint: request.endpoint, body: JSON.stringify(request.body), intent: normalized, uncertain: false };
+      if (!localDraft.owner) { setError("尚未確認本人，尚未送出。"); return; }
+      sending.current = true;
+      setBusy(true);
+      try {
+        const body = JSON.stringify(request.body);
+        const slot = await numberingSlot(localDraft.owner, request.endpoint, body);
+        const reservation = tracking?.slot === slot ? {key:tracking.key, uncertain:true}
+          : await reserveNumbering(slot, () => mounted.current && localDraft.isCurrent());
+        command = { ...reservation, slot, endpoint: request.endpoint, body, intent: normalized };
+      } catch {
+        sending.current = false; setBusy(false);
+        setError("無法確認本人或保留追蹤碼，尚未送出。請確認登入和瀏覽器儲存空間。"); return;
+      }
       setAttempt(command);
     }
     sending.current = true;
     setBusy(true);
     try {
+      if (!mounted.current || !localDraft.isCurrent()) {
+        if (!command.uncertain) forgetNumbering(command.slot, command.key);
+        return;
+      }
       if (!command.uncertain && writesPaused()) {
+        forgetNumbering(command.slot, command.key);
         setAttempt(null); setError("系統更新中，尚未送出。請保留此頁。"); return;
       }
       const headers = new Headers({ "content-type": "application/json", "Idempotency-Key": command.key });
@@ -494,17 +536,18 @@ export function CanonicalNumberingCreateForm({
           setError("儲存結果仍待確認，請勿重複送出。追蹤碼 " + command.key);
           return;
         }
-        else setAttempt(null);
+        else { forgetNumbering(command.slot, command.key); setAttempt(null); }
         setError(normalizeCreateError(response.status, body).message); return;
       }
       if (!body || !body.root?.rootCode || (!body.partNumber?.partNumber && !body.drawingNumber?.drawingNumber)) {
         setAttempt({ ...command, uncertain: true });
         setError("建立結果尚未確認；請重試核對原操作。"); return;
       }
-      if (!localDraft.isCurrent()) {
+      if (!mounted.current || !localDraft.isCurrent()) {
         setAttempt({ ...command, uncertain: true });
         setError("登入身分已變更，請先恢復原身分再核對此操作。"); return;
       }
+      forgetNumbering(command.slot, command.key);
       localDraft.clear();
       setResult(body); setResultIntent(command.intent); setAttempt(null);
       router.push(createResultDestination(command.intent, body, safeReturn));
@@ -532,6 +575,7 @@ export function CanonicalNumberingCreateForm({
     </header>
 
     {localDraft.feedback}
+    {localDraft.owner && !attempt && tracking && <p role="status">相同內容有待確認的建立結果，請核對原操作。追蹤碼 {tracking.key}</p>}
     <form className={`canonical-create-form${scope === "existing_root" ? " is-existing-root" : ""}`} onSubmit={(event) => void submit(event)} noValidate>
       <fieldset className={styles.fields} disabled={busy || Boolean(attempt) || localDraft.invalidated}>
         <section className={styles.group} aria-labelledby={`${inputId}-setup-heading`}>
@@ -690,7 +734,7 @@ export function CanonicalNumberingCreateForm({
           if (attempt) { event.preventDefault(); setError("請先重試核對原操作結果，避免重複領號。"); }
           else if (!canLeave()) event.preventDefault();
         }}>取消</a>
-        <button className="primary-button" type="submit" disabled={busy || (!attempt && (paused || !canCreate || !canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt ? "核對原操作結果" : "建立"}</button>
+        <button className="primary-button" type="submit" disabled={busy || (!attempt && (paused || !canCreate || !canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt || tracking ? "核對原操作結果" : "建立"}</button>
       </footer>
     </form>
   </main>;

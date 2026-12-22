@@ -59,6 +59,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
   }, [issues, selected, busy]);
   const acquisitionChecked = useRef("");
   const [pendingSave, setPendingSave] = useState<{key:string; endpoint:string; body:string; version:number} | null>(null);
+  const saving = useRef(false);
   const commandAttempts = useRef(new Map<string, string>());
   const lease = useWorkbenchEditSession("bom", view?.selector.kind === "work" ? view.selector.id : null, Boolean(startEditing && view && !view.readonly));
   const { canEdit: hasLease, acquisition, status: leaseStatus, headers: leaseHeaders, lose: loseLease } = lease;
@@ -140,18 +141,19 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
     return commandAttempts.current.get(fingerprint)!;
   }
   const save = useCallback(async (): Promise<BomView | null> => {
-    if (!draft || !view || view.rowVersion === null || view.selector.kind !== "work" || (!editable && !pendingSave) || busy) return null;
+    if (!draft || !view || view.rowVersion === null || view.selector.kind !== "work" || (!editable && !pendingSave) || busy || saving.current) return null;
     if (!pendingSave && writesPaused()) { setError("系統更新中，尚未送出。請保留此頁。"); return null; }
     const endpoint = "/api/pdm/boms/" + bomId + "/works/" + view.selector.id;
     if (pendingSave && pendingSave.endpoint !== endpoint) return null;
     const body = { lines: draft.lines, noChildrenConfirmed: draft.noChildrenConfirmed,
       ...(autoFilled ? {autoFilledLineIds:autoFilled} : {}) }, key = attempt("save", body, view.rowVersion);
+    saving.current = true;
     setBusy(true); setError(""); setIssues([]);
     try {
       const result = await bomRequest<{ rowVersion: number; payload: BomPayload }>(
         pendingSave ? "/api/numbering/receipt" : endpoint, pendingSave ? {
           method: "POST", headers: { "content-type":"application/json", "idempotency-key":pendingSave.key,
-            "if-match":String(pendingSave.version), "x-pdm-numbering-endpoint":endpoint }, body:pendingSave.body
+            "if-match":String(pendingSave.version), "x-pdm-numbering-endpoint":endpoint }, body:pendingSave.body, signal: AbortSignal.timeout(30_000)
         } : { method: "PATCH", headers: { "content-type": "application/json", "idempotency-key": key,
           "if-match": String(view.rowVersion), ...leaseHeaders() }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
       if (!result?.payload || !Number.isSafeInteger(result.rowVersion) || result.rowVersion <= view.rowVersion)
@@ -179,7 +181,7 @@ export function IndependentBomWorkspace({ bomId = "", selector, preview, returnT
         } catch { loseLease("無法核對最新版本，請保留本頁並重新確認。"); }
       }
       setError(reason instanceof Error ? reason.message : "儲存失敗，輸入已保留"); return null;
-    } finally { setBusy(false); }
+    } finally { saving.current = false; setBusy(false); }
   }, [bomId, draft, view, editable, busy, leaseHeaders, loseLease, autoFilled, saved, read, pendingSave]);
   const leave = useCallback(() => { if (onBack) onBack(); else router.push(returnTo); }, [onBack, returnTo, router]);
   async function firstSave(leaving = false) {
