@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { subscribePdmPermissionInvalidation } from "./pdm-permission-client";
-import { isLinkedPortal, watchSignedOut } from "./platformLogout";
+import { fromPlatformLaunch, isLinkedPortal, watchSignedOut } from "./platformLogout";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -9,12 +9,14 @@ it.each([
   ["https://ai-pdm-prod-9536592944.asia-east1.run.app", "https://jenfu-platform-prod-9536592944.asia-east1.run.app/login"],
   ["http://localhost:1021", null],
   ["https://other.example", null],
-])("routes confirmed logout only to the paired portal for %s", async (origin, expected) => {
+])("ends protected access without navigating away on ambiguous session invalidation for %s", async (origin, expected) => {
   const replace = vi.fn(), listen = vi.fn(), fetch = vi.fn();
   vi.stubGlobal("window", { location: { origin, replace }, addEventListener: listen, removeEventListener: vi.fn(), setInterval: vi.fn(), clearInterval: vi.fn() });
   vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal("fetch", fetch);
   expect(isLinkedPortal()).toBe(Boolean(expected));
+  const invalidations = vi.fn();
+  const unsubscribe = subscribePdmPermissionInvalidation(invalidations);
   const stop = watchSignedOut("/api/auth/me");
   if (expected) {
     const verify = listen.mock.calls.find(([event]) => event === "focus")![1];
@@ -27,9 +29,11 @@ it.each([
     await verify();
     expect(replace).not.toHaveBeenCalled();
     await verify();
-    expect(replace).toHaveBeenCalledWith(expected);
+    expect(replace).not.toHaveBeenCalled();
+    expect(invalidations).toHaveBeenLastCalledWith("unauthenticated");
   } else expect(listen).not.toHaveBeenCalled();
   stop();
+  unsubscribe();
 });
 
 it("does not redirect a fresh login on a stale or untyped 401", async () => {
@@ -84,4 +88,19 @@ it("requests protected shell verification on PDM identity loss and recovery with
     expect(fetcher.mock.calls.map(([url])=>url)).toEqual(Array(5).fill("/api/auth/me"));
     expect(replace).not.toHaveBeenCalled();
   } finally {stop();off();}
+});
+
+it("only initiates once from a paired Portal launch and never from a callback or logout", () => {
+  const location = {origin:"http://localhost:1020",search:"?returnTo=%2Fparts"};
+  const memo = new Map<string,string>();
+  vi.stubGlobal("window",{location});
+  vi.stubGlobal("document",{referrer:"http://localhost:1000/"});
+  vi.stubGlobal("sessionStorage",{setItem:(key:string,value:string)=>memo.set(key,value),getItem:(key:string)=>memo.get(key)});
+  expect(fromPlatformLaunch()).toBe(true);
+  expect(fromPlatformLaunch()).toBe(false);
+  memo.clear();
+  for (const search of ["?auth_error=sso_access_denied","?auth_error=sso_dependency_unavailable","?reason=logout","?code=old&state=old"]) {
+    location.search = search;
+    expect(fromPlatformLaunch()).toBe(false);
+  }
 });

@@ -221,6 +221,16 @@ describe("combined session projection", () => {
       "/api/auth/me","/api/numbering/duplicate-check","/api/auth/me","/api/auth/me"
     ]);
   });
+  it("retains the latest safe work location for explicit sign-in after a session denial", async () => {
+    window.history.replaceState({},"","/parts?tab=old");
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)));
+    await renderShell();
+    window.history.replaceState({},"","/parts?q=A%26B#editing");
+    await act(async () => {invalidatePdmPermissions("unauthenticated");});
+    expect(container.querySelector("button")).toBeNull();
+    const link=container.querySelector('a[href^="/login"]')!;
+    expect(new URL(link.getAttribute("href")!,window.location.origin).searchParams.get("returnTo")).toBe("/parts?q=A%26B#editing");
+  });
   it("coalesces business 401s, masks the original component, and restores it only on native identity proof", async () => {
     let finish!: (value: Response) => void;
     const fetcher = vi.fn(async (url: string) => url === "/api/auth/me" ? new Promise<Response>(resolve => { finish = resolve; }) : json({}, 401))

@@ -1,5 +1,6 @@
 "use client";
 
+import { isPdmReturnPath } from "@/lib/pdm-login-return";
 import { fromPlatformLaunch } from '../../lib/platformLogout'
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -82,7 +83,7 @@ const googleErrorMessages: Record<string, string> = {
   google_invalid_state: "Google 登入狀態已失效，請重新開始。",
   google_unavailable: "Google 登入尚未完成系統設定。",
   google_failed: "Google 登入未完成，請稍後再試。",
-  sso_request_invalid: "登入驗證已失效，請重新從鉦富平台進入。",
+  sso_request_invalid: "登入驗證已失效，請重新登入。若再次失敗，請確認瀏覽器允許本站 Cookie。",
   sso_code_invalid: "登入驗證已失效，請重新從鉦富平台進入。",
   sso_code_expired: "登入驗證已失效，請重新從鉦富平台進入。",
   sso_code_consumed: "登入驗證已失效，請重新從鉦富平台進入。",
@@ -120,7 +121,7 @@ export default function LoginPage() {
 
   function loginReturnTo() {
     const candidate = new URLSearchParams(window.location.search).get("returnTo") ?? "/";
-    return candidate.startsWith("/") && !candidate.startsWith("//") && !candidate.startsWith("/login") && !candidate.startsWith("/api/auth/") && !candidate.includes("\\") && !/[\u0000-\u001f\u007f]/u.test(candidate) && candidate.length <= 1024 ? candidate : "/";
+    return isPdmReturnPath(candidate) ? candidate : "/";
   }
 
   const loadAuthMode = useCallback(async () => {
@@ -163,12 +164,12 @@ export default function LoginPage() {
         setLocalHostPeople(payload.people);
       }
       if (body.localTestAdmin === true && new URLSearchParams(window.location.search).get("auth_error")?.startsWith("sso_")) setError("");
-      if (body.ssoHandoffEnabled && !body.localHostStandalone && !body.localPrincipalSandbox && !body.localTestAdmin && fromPlatformLaunch()) {
-        window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(loginReturnTo()));
-        return;
-      }
       setSsoHandoffEnabled(body.ssoHandoffEnabled === true);
       setModeState("ready");
+      if (body.ssoHandoffEnabled && !body.localHostStandalone && !body.localPrincipalSandbox && !body.localTestAdmin && fromPlatformLaunch()) {
+        setLoading(true);
+        window.location.assign("/api/auth/jenfu-sso/start?returnTo=" + encodeURIComponent(loginReturnTo()));
+      }
     } catch {
       if (generation !== modeRequestGeneration.current) return;
       setModeState("unavailable");
@@ -180,7 +181,12 @@ export default function LoginPage() {
 
   useEffect(() => {
     void loadAuthMode();
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) setLoading(false);
+    };
+    window.addEventListener("pageshow", restored);
     return () => {
+      window.removeEventListener("pageshow", restored);
       modeRequestGeneration.current += 1;
       modeAbortController.current?.abort();
     };
@@ -425,7 +431,7 @@ export default function LoginPage() {
             {reauthenticate ? <a className="primary-button" href={`/api/auth/jenfu-sso/start?reauth=1&returnTo=${encodeURIComponent(loginReturnTo())}`}>
               <LogIn size={16} aria-hidden="true" />
               重新驗證 Google 帳號
-            </a> : <button className="primary-button" type="button" disabled={loading} onClick={() => { window.location.assign(`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent(loginReturnTo())}`) }}>
+            </a> : <button className="primary-button" type="button" disabled={loading} onClick={() => { setLoading(true); window.location.assign(`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent(loginReturnTo())}`) }}>
               <LogIn size={16} aria-hidden="true" />
               使用 Google 登入
             </button>}

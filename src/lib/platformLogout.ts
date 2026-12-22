@@ -69,7 +69,8 @@ export function watchSignedOut(path: string) {
       // A delayed 401 can predate the current cookie. Confirm it on a new read.
       if (result === 'invalid' && pending === request && !request.signal.aborted && !document.hidden) result = await read()
       if (pending !== request || document.hidden) return
-      if (result === 'invalid' && !request.signal.aborted) window.location.replace(portal + '/login')
+      // The same denial covers expiry, revocation and account suspension.
+      if (result === 'invalid' && !request.signal.aborted) invalidatePdmPermissions('unauthenticated')
       else if (result !== 'maintenance') recheck(result !== 'active' || request.signal.aborted)
     } catch { recheck(true) }
     finally {

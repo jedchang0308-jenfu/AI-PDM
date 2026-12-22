@@ -53,6 +53,16 @@ describe("local test administrator login", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith('/api/auth/mode', expect.anything());
   });
+  it("never forwards stale callback parameters when a user manually retries", async () => {
+    window.history.replaceState({}, "", "/login?auth_error=sso_dependency_unavailable&code=old&state=old&returnTo=%2Fparts%3Fcode%3Dold%26state%3Dold");
+    const request = vi.fn(async () => Response.json(authMode(false)));
+    vi.stubGlobal("fetch", request);
+    await act(async () => root.render(<LoginPage/>));
+    expect(container.textContent).toContain("目前無法完成登入");
+    const retry = container.querySelector<HTMLAnchorElement>(".google-auth-choice a.secondary-button")!;
+    expect(retry.getAttribute("href")).toBe("/api/auth/jenfu-sso/start?reauth=1&returnTo=%2F");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it("recovers a timed-out auth-mode read with one automatic retry", async () => {
     vi.useFakeTimers();
     const request = vi.fn().mockImplementationOnce((_url, init) => new Promise((_resolve, reject) =>

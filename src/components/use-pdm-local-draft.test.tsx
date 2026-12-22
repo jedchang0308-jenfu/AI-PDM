@@ -101,3 +101,34 @@ it("removes an acknowledged autosaved copy without offering a false version conf
   expect(readLocalDraft(localStorage, owner(), "record-a")).toBeNull();
   expect(node.textContent).not.toContain("版本已變更");
 });
+
+it("isolates drafts across reauthentication using the native /me company envelope", async () => {
+  vi.stubGlobal("fetch",vi.fn(async () => Response.json({
+    user:{id:actor,default_company:{companyId:"company"}}, session:{principalId:actor,sessionId:crypto.randomUUID()}
+  })));
+  const reopen = async (name:string) => {
+    await act(async () => root.unmount());
+    clearCurrentPdmUser();
+    actor = name;
+    root = createRoot(node);
+    await render();
+  };
+  await render(); await type("原使用者的未存備註");
+  expect(readLocalDraft(localStorage,owner(),"record-a")?.fields.note).toBe("原使用者的未存備註");
+  await reopen("b");
+  expect(node.textContent).not.toContain("恢復草稿");
+  expect(node.querySelector("input")!.value).toBe("");
+  await reopen("a");
+  expect(node.querySelector("input")!.value).toBe("");
+  await click("恢復草稿");
+  expect(node.querySelector("input")!.value).toBe("原使用者的未存備註");
+  expect(vi.mocked(fetch).mock.calls.every(([,init])=>!init?.method)).toBe(true);
+});
+
+it("does not bind an ambiguous company identity to any draft",async () => {
+  vi.stubGlobal("fetch",vi.fn(async () => Response.json({
+    user:{id:"a",default_company:{companyId:"other"}},session:{principalId:"a",companyId:"company"}
+  })));
+  await render(); await type("未確認公司");
+  expect(localStorage.length).toBe(0);
+});

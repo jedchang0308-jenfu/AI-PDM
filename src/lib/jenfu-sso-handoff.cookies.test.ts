@@ -125,7 +125,7 @@ describe('SSO transaction cookie transport',()=>{
     expect(result.headers.get('set-cookie')).toContain(`${name}=`);
     expect(result.headers.get('set-cookie')).toMatch(/Max-Age=0/iu);
   });
-  it('ignores a foreign local cookie on HTTPS and starts its own transaction',async()=>{
+  it('rejects a foreign local cookie on HTTPS without an automatic restart',async()=>{
     vi.stubEnv('PDM_PUBLIC_BASE_URL','https://pdm.example');
     const start=await jenfuSsoStart(new Request('https://pdm.example/api/auth/jenfu-sso/start'));
     const location=new URL(start.headers.get('location')!);
@@ -134,10 +134,10 @@ describe('SSO transaction cookie transport',()=>{
     const cookie=start.headers.get('set-cookie')!.split(';')[0].replace('__Host-jenfu_sso_tx=','ai_pdm_sso_tx=');
     const result=await jenfuSsoCallback(new Request(callback,{headers:{cookie}}));
     expect(service).not.toHaveBeenCalled();
-    expect(new URL(result.headers.get('location')!).pathname).toBe('/api/sso/authorize');
+    expect(result.headers.get('location')).toBe('https://pdm.example/login?auth_error=sso_request_invalid');
     expect(result.cookies.get('ai_pdm_sso_tx')).toBeUndefined();
   });
-  it('restarts an expired 15-minute transaction with a fresh state and PKCE binding',async()=>{
+  it('requires manual retry after expiry and creates fresh state and PKCE only on that retry',async()=>{
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-11-02T00:00:00.000Z'));
@@ -150,12 +150,15 @@ describe('SSO transaction cookie transport',()=>{
       const restarted=await jenfuSsoCallback(new Request(callback,{headers:{cookie:start.headers.get('set-cookie')!.split(';')[0]}}));
 
       expect(restarted.status).toBe(303);
-      const freshAuthorize=new URL(restarted.headers.get('location')!);
+      expect(restarted.headers.get('location')).toBe('http://127.0.0.1:3000/login?auth_error=sso_request_invalid&returnTo=%2Fparts');
+      expect(restarted.headers.get('set-cookie')).toMatch(/Max-Age=0/iu);
+      const manual=await jenfuSsoStart(new Request('http://127.0.0.1:3000/api/auth/jenfu-sso/start?returnTo=%2Fparts'));
+      const freshAuthorize=new URL(manual.headers.get('location')!);
       expect(freshAuthorize.origin).toBe('http://localhost:4000');
       expect(freshAuthorize.pathname).toBe('/api/sso/authorize');
       expect(freshAuthorize.searchParams.get('state')).not.toBe(firstAuthorize.searchParams.get('state'));
       expect(freshAuthorize.searchParams.get('code_challenge')).not.toBe(firstAuthorize.searchParams.get('code_challenge'));
-      expect(restarted.headers.get('set-cookie')).toMatch(/Max-Age=900/iu);
+      expect(manual.headers.get('set-cookie')).toMatch(/Max-Age=900/iu);
       expect(service).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

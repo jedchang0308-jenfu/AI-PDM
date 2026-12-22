@@ -38,8 +38,10 @@ export function usePdmLocalDraft({ record, version, fields, savedFields, labels 
     void fetchCurrentPdmUser().then(async response => {
       if (!response.ok) { if (active) setNotice("目前無法確認本機草稿身分。"); return; }
       const body = await response.json();
-      const principal = body.session?.principalId, company = body.session?.companyId, user = body.user?.id;
-      if (active && valid.current && typeof principal === "string" && typeof company === "string" && typeof user === "string") setOwner(JSON.stringify([principal, company, user]));
+      const principal = body.session?.principalId, user = body.user?.id;
+      const company = body.user?.default_company?.companyId ?? body.session?.companyId;
+      if (body.session?.companyId && body.session.companyId !== company) return;
+      if (active && valid.current && [principal, company, user].every(id => typeof id === "string" && id.trim())) setOwner(JSON.stringify([principal, company, user]));
     }).catch(() => { if (active) setNotice("目前無法確認本機草稿身分。"); });
     return () => { active = false; };
   }, [enabled, owner, invalidated]);
