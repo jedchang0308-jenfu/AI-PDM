@@ -38,6 +38,50 @@ describe("combined session projection", () => {
   async function renderShell() {
     await act(async () => root.render(<StrictMode><PdmPermissionProvider combineSession><Consumer /></PdmPermissionProvider></StrictMode>));
   }
+  it.each([200,401])("rechecks after reconnect before accepting an old %s", async status => {
+    let finish!: (r: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(shell(false));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => finish(status === 401 ? json({code:"auth_session_invalid"},401) : shell(true)));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("button[data-state=ready]")?.hasAttribute("disabled")).toBe(true);
+    expect(container.textContent).not.toContain("登入已失效");
+  });
+  it("keeps the same draft on BFCache restore and discards it for a different login", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(shell(true))
+      .mockImplementation(() => Promise.resolve(shell(false)));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    const draft = container.querySelector("button")!;
+    expect(draft.disabled).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("button")).toBe(draft);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(draft.isConnected).toBe(false);
+    expect(container.querySelector("button")?.disabled).toBe(true);
+  });
+  it("does not let a queued reconnect override explicit logout", async () => {
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(shell(true)));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      invalidatePdmPermissions("logout");
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("button")).toBeNull();
+  });
   it("coalesces business 401s, masks the original component, and restores it only on native identity proof", async () => {
     let finish!: (value: Response) => void;
     const fetcher = vi.fn(async (url: string) => url === "/api/auth/me" ? new Promise<Response>(resolve => { finish = resolve; }) : json({}, 401))

@@ -1,3 +1,6 @@
+import { watchPdmReturn } from "./pdm-page-lifecycle"
+import { subscribePdmPermissionInvalidation } from "./pdm-permission-client"
+
 // Only paired portal origins may receive this navigation. GET never ends a session.
 function pairedPortal() {
   const origin = window.location.origin
@@ -33,29 +36,42 @@ export function requestPlatformLogout() {
 export function watchSignedOut(path: string) {
   const portal = pairedPortal()
   if (!portal) return () => {}
-  let pending = false
+  let pending: AbortController | undefined
   const stopAgent = watchAgentStatus()
-  const controller = new AbortController()
+  const cancel = () => {
+    pending?.abort()
+    pending = undefined
+  }
   const verify = async () => {
     if (document.hidden || pending) return
-    pending = true
+    const request = new AbortController()
+    pending = request
+    const timeout = setTimeout(() => request.abort(), 10000)
     try {
-      const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal })
-      if (result.status === 401 && !controller.signal.aborted) window.location.replace(portal + '/login')
+      const invalid = async () => {
+        const result = await fetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal })
+        return result.status === 401 && result.headers.get('content-type')?.split(';')[0] === 'application/json' &&
+          (await result.json())?.code === 'auth_session_invalid' && !document.hidden && !request.signal.aborted
+      }
+      // A delayed 401 can predate the current cookie. Confirm it on a new read.
+      if (await invalid() && await invalid()) window.location.replace(portal + '/login')
     } catch { /* A network error does not prove logout. */ }
-    finally { pending = false }
+    finally {
+      clearTimeout(timeout)
+      if (pending === request) pending = undefined
+    }
   }
+  const unsubscribe = subscribePdmPermissionInvalidation(cancel)
+  const stop = watchPdmReturn(cancel, verify)
   const timer = window.setInterval(verify, 15000)
   window.addEventListener('focus', verify)
-  window.addEventListener('pageshow', verify)
-  document.addEventListener('visibilitychange', verify)
   return () => {
     window.clearInterval(timer)
     stopAgent()
-    controller.abort()
+    unsubscribe()
+    stop()
+    cancel()
     window.removeEventListener('focus', verify)
-    window.removeEventListener('pageshow', verify)
-    document.removeEventListener('visibilitychange', verify)
   }
 }
 

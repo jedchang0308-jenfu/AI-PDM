@@ -166,6 +166,7 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
     hasVerifiedSession: () => verified,
     subscribe(listener: () => void) { subscribers.add(listener); return () => { subscribers.delete(listener); }; },
     ensure() { return state.kind === "loading" ? load() : Promise.resolve(); },
+    suspend() { clear(); },
     retry() { clear(); return load(); },
     cancel() { clear(); publish({ kind: "unavailable", code: "permission_cancelled", retryable: true }); },
     invalidate(reason: PdmPermissionInvalidationReason) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { watchPdmReturn } from "@/lib/pdm-page-lifecycle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { usePdmLoginHref } from "./use-pdm-login-href";
@@ -51,6 +52,23 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     if (publicPage) { clearCurrentPdmUser(); clearPendingPdmApprovalCount(); workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.invalidate("logout"); }
     else if (store.getSnapshot().kind === "unauthenticated") store.invalidate("account-changed");
     else void store.ensure();
+    const stopResume = combineSession && !publicPage ? watchPdmReturn(
+      () => {
+        store.suspend();
+        refreshPdmIdentity();
+      },
+      () => {
+        if (store.getSnapshot().kind === "unauthenticated") return;
+        // Keep the draft mounted. The shell compares login markers before
+        // publishing permissions and remounts only for an account change.
+        workbenchCache.clear();
+        deniedHrefs.clear();
+        previewImageCache.clear();
+        pdfCache.clear();
+        clearPendingPdmApprovalCount();
+        void store.retry();
+      },
+    ) : undefined;
     const unsubscribe = subscribePdmPermissionInvalidation(reason => {
       if (reason === "verify" && (store.getSnapshot().kind === "loading" || publicPage)) return;
       if (reason === "verify") refreshPdmIdentity();
@@ -66,12 +84,13 @@ export function PdmPermissionProvider({ children, localReadWait = false, combine
     const unsubscribeMutation = subscribePdmMutationInvalidation(() => { workbenchCache.clear(false); deniedHrefs.clear(); previewImageCache.clear(); });
     return () => {
       if (active.current === store) active.current = null;
+      stopResume?.();
       unsubscribe();
       unsubscribeMutation();
       // React StrictMode remounts effects synchronously. Preserve its one in-flight request.
       queueMicrotask(() => { if (active.current !== store) { workbenchCache.clear(); deniedHrefs.clear(); previewImageCache.clear(); pdfCache.clear(); store.dispose(); } });
     };
-  }, [publicPage, store, workbenchCache, previewImageCache, pdfCache, deniedHrefs]);
+  }, [combineSession, publicPage, store, workbenchCache, previewImageCache, pdfCache, deniedHrefs]);
   const value = usePermissionValue(store, publicPage, workbenchCache, previewImageCache, deniedHrefs);
   const previewValue = useMemo(() => ({ cache: previewImageCache, pdfCache, deniedHrefs, enabled: value.state.kind === "ready" }), [previewImageCache, pdfCache, deniedHrefs, value.state.kind]);
   return <Context.Provider value={value}>

@@ -1,3 +1,5 @@
+import { watchPdmReturn } from "./pdm-page-lifecycle";
+
 let paused = false;
 export function writesPaused() { return paused; }
 
@@ -7,6 +9,7 @@ async function legacyReady(options: RequestInit) {
   const ready = await fetch("/api/health/ready", options);
   if (ready.status !== 200 || ready.headers.get("content-type")?.split(";")[0] !== "application/json" ||
       (await ready.json())?.status !== "ready") return false;
+  options.signal?.throwIfAborted();
   const guard = await fetch("/api/numbering/permissions", options);
   return guard.status === 401 && guard.headers.get("content-type")?.split(";")[0] === "application/json" &&
     (await guard.json())?.code === "auth_session_invalid";
@@ -30,25 +33,26 @@ export async function serviceMode(response: Response, now = Date.now()) {
 }
 
 export function observeService(show: (message: string, scheduleKey?: string) => void) {
-  let active = true, running = false, interrupted = paused, failures = 0;
+  let interrupted = paused, failures = 0;
   let timer: ReturnType<typeof setTimeout>, clearNotice: ReturnType<typeof setTimeout>;
   let controller: AbortController | undefined;
   async function check() {
-    if (!active || document.hidden || running) return;
-    running = true;
+    if (document.hidden || controller) return;
     clearTimeout(timer);
-    controller = new AbortController();
-    const timeout = setTimeout(() => controller?.abort(), 5000);
+    const request = new AbortController();
+    controller = request;
+    const timeout = setTimeout(() => request.abort(), 5000);
     let delay = 60_000, serverDelay = false;
     try {
       const options: RequestInit = { cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal };
       const response = await fetch("/api/service-status", options);
       const mode = await serviceMode(response);
-      if (!active) return;
+      if (controller !== request) return;
       const retry = Number(response.headers.get("retry-after"));
       if (Number.isSafeInteger(retry) && retry > 0) { delay = Math.min(2_147_483_647, retry * 1000); serverDelay = true; }
       if (mode === "unknown" || (mode === "legacy" && paused && !await legacyReady(options))) throw new Error();
-      if (!active) return;
+      if (controller !== request) return;
+      request.signal.throwIfAborted();
       failures = 0;
       clearTimeout(clearNotice);
       if (typeof mode === "object") {
@@ -69,25 +73,30 @@ export function observeService(show: (message: string, scheduleKey?: string) => 
         clearNotice = setTimeout(() => show(""), 5000);
       }
     } catch {
-      if (!active) return;
+      if (controller !== request) return;
       if (interrupted) show("暫停儲存，尚未確認服務恢復。請保留此頁面。");
       else if (!navigator.onLine) show("目前無法確認系統狀態，請保留此頁面。");
       if (!serverDelay) delay = Math.min(60_000, 4000 * 2 ** failures++ + Math.random() * 1000);
     } finally {
       clearTimeout(timeout);
-      running = false;
-      if (active && !document.hidden) timer = setTimeout(check, delay);
+      if (controller === request) {
+        controller = undefined;
+        if (!document.hidden) timer = setTimeout(check, delay);
+      }
     }
   }
-  const events = ["online", "pageshow", "pdm-service-check"];
-  events.forEach(name => window.addEventListener(name, check));
-  document.addEventListener("visibilitychange", check);
+  const suspend = () => {
+    clearTimeout(timer);
+    controller?.abort();
+    controller = undefined;
+  };
+  const stop = watchPdmReturn(suspend, check);
+  window.addEventListener("pdm-service-check", check);
   void check();
   return () => {
-    active = false;
-    controller?.abort();
-    clearTimeout(timer); clearTimeout(clearNotice);
-    events.forEach(name => window.removeEventListener(name, check));
-    document.removeEventListener("visibilitychange", check);
+    stop();
+    suspend();
+    clearTimeout(clearNotice);
+    window.removeEventListener("pdm-service-check", check);
   };
 }
