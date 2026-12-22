@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { isPdmReturnPath } from "./pdm-login-return";
 import { localHostMode, localHostRuntime, localHostSessionCookie, readLocalHostToken, LOCAL_HOST_POLICY } from "@/lib/local-host";
 import { parseLocalHostHandoff } from "@/lib/local-host-handoff";
 import path from "node:path";
@@ -24,7 +25,6 @@ const COOKIE = "__Host-jenfu_sso_tx";
 function transactionCookieName(config: ReturnType<typeof getJenfuSsoHandoffConfig>) {
   return localAuthCookieName(config.base.startsWith("https://") ? COOKIE : "ai_pdm_sso_tx", process.env, config.base);
 }
-const MAX_RETURN_TO = 1024;
 const BROKER_TIMEOUT_MS = 20_000;
 const SSO_TRANSACTION_TTL_MS = 15 * 60_000;
 const SSO_TRANSACTION_TTL_SECONDS = SSO_TRANSACTION_TTL_MS / 1000;
@@ -88,7 +88,7 @@ function decode(value: string | undefined): { transaction: Transaction; expired:
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
   try {
     const result = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Transaction;
-    if (!/^[A-Za-z0-9_-]{22,256}$/u.test(result.state) || !/^[A-Za-z0-9_-]{43,128}$/u.test(result.verifier) || result.issuer.length < 1 || !Number.isSafeInteger(result.expiresAt) || !result.returnTo.startsWith("/") || result.returnTo.startsWith("//") || result.returnTo.includes("\\") || result.returnTo.length > MAX_RETURN_TO) return null;
+    if (!/^[A-Za-z0-9_-]{22,256}$/u.test(result.state) || !/^[A-Za-z0-9_-]{43,128}$/u.test(result.verifier) || result.issuer.length < 1 || !Number.isSafeInteger(result.expiresAt) || !isPdmReturnPath(result.returnTo)) return null;
     return { transaction: result, expired: result.expiresAt <= Date.now() };
   } catch { return null; }
 }
@@ -184,19 +184,8 @@ function readCookie(request: Request, config: ReturnType<typeof setup>) {
   try { return decodeURIComponent(value); } catch { return undefined; }
 }
 
-function transactionCookiePresent(request: Request, config: ReturnType<typeof setup>) {
-  const names = [transactionCookieName(config)];
-  return request.headers.get("cookie")?.split(";").map((item) => item.trim())
-    .some((item) => names.some((name) => item.startsWith(`${name}=`))) ?? false;
-}
-
 export function safeJenfuSsoReturnTo(value: string | null | undefined) {
-  if (!value) return "/";
-  try {
-    const decoded = decodeURIComponent(value);
-    if (decoded.startsWith("/") && !decoded.startsWith("//") && !decoded.startsWith("/login") && !decoded.startsWith("/api/auth/") && !decoded.includes("\\") && !/[\u0000-\u001f\u007f]/u.test(decoded) && decoded.length <= MAX_RETURN_TO) return decoded;
-  } catch { /* fixed fallback */ }
-  return "/";
+  return isPdmReturnPath(value) ? value : "/";
 }
 
 function callbackSuccess(config: ReturnType<typeof setup>, tx: Transaction, sessionToken: string,
@@ -244,18 +233,11 @@ export async function jenfuSsoCallback(request: Request) {
     && !!state && /^[A-Za-z0-9_-]{22,256}$/u.test(state) && issuer === config.issuer
     && (refusal !== null ? ["access_denied", "temporarily_unavailable"].includes(refusal) : !!code && code.length <= 4096);
   if (!exactCallback) return callbackFailure(config, "sso_request_invalid");
-  if (!decoded) {
-    if (refusal !== null || transactionCookiePresent(request, config)) return callbackFailure(config, "sso_request_invalid");
-    return jenfuSsoStart(new Request(new URL("/api/auth/jenfu-sso/start", config.base)));
-  }
+  if (!decoded) return callbackFailure(config, "sso_request_invalid");
   const { transaction: tx, expired } = decoded;
   if (state !== tx.state || issuer !== tx.issuer) return callbackFailure(config, "sso_request_invalid");
-  if (expired) {
-    if (refusal !== null) return callbackFailure(config, "sso_request_invalid");
-    const restart = new URL("/api/auth/jenfu-sso/start", config.base);
-    restart.searchParams.set("returnTo", tx.returnTo);
-    return jenfuSsoStart(new Request(restart));
-  }
+  // A missing or expired transaction cannot authorize another automatic round trip.
+  if (expired) return callbackFailure(config, "sso_request_invalid", refusal === null && tx.returnTo !== "/" ? tx.returnTo : undefined);
   if (refusal !== null) return callbackFailure(config,
     refusal === "access_denied" ? "sso_access_denied" : "sso_dependency_unavailable", tx.returnTo);
   let stage: CallbackStage = "service_identity";
@@ -314,6 +296,6 @@ export async function jenfuSsoCallback(request: Request) {
     console.error(JSON.stringify({ event: "jenfu_sso_callback_failed", stage, code: callbackFailureCode(errorValue) }));
     const failure = callbackErrorCode(errorValue);
     return callbackFailure(config, failure,
-      failure === "sso_reauthentication_required" && tx.returnTo !== "/" ? tx.returnTo : undefined);
+      (failure === "sso_reauthentication_required" || failure === "sso_dependency_unavailable") && tx.returnTo !== "/" ? tx.returnTo : undefined);
   }
 }

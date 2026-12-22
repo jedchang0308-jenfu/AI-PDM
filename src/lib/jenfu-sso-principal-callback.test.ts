@@ -500,6 +500,28 @@ describe("principal-first SSO callback routing", () => {
     expect(mocks.legacyResolver).not.toHaveBeenCalled();
   });
 
+  it("stops on an offline broker and preserves only the signed page for manual retry", async () => {
+    vi.spyOn(console,"error").mockImplementation(()=>undefined);
+    const page = "/parts?q=A%26B#row";
+    const started = await jenfuSsoStart(new Request("https://pdm.example/api/auth/jenfu-sso/start?returnTo="+encodeURIComponent(page)));
+    const state = new URL(started.headers.get("location")!).searchParams.get("state")!;
+    const exchange = vi.fn().mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch",exchange);
+    const callback = new URL("https://pdm.example/api/auth/jenfu-sso/callback");
+    callback.search = new URLSearchParams({state,code:"used-code",iss:"https://platform.example/api/sso"}).toString();
+    const response = await jenfuSsoCallback(new Request(callback,{headers:{cookie:started.headers.get("set-cookie")!.split(";")[0]}}));
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expect(mocks.issuePrincipal).not.toHaveBeenCalled();
+    const destination = new URL(response.headers.get("location")!);
+    expect(destination.origin+destination.pathname).toBe("https://pdm.example/login");
+    expect(Object.fromEntries(destination.searchParams)).toEqual({auth_error:"sso_dependency_unavailable",returnTo:page});
+    expect(response.cookies.getAll().map(item=>item.name)).toEqual(["__Host-jenfu_sso_tx"]);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    const replay = await jenfuSsoCallback(new Request(callback));
+    expect(replay.headers.get("location")).toBe("https://pdm.example/login?auth_error=sso_request_invalid");
+    expect(exchange).toHaveBeenCalledTimes(1);
+  });
+
   it("clears an invalid transaction and strips the authorization code", async () => {
     const callback = await jenfuSsoCallback(new Request(
       "https://pdm.example/api/auth/jenfu-sso/callback?code=one-time-code&state=wrong&iss=https%3A%2F%2Fplatform.example%2Fapi%2Fsso"

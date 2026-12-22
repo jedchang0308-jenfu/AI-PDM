@@ -29,10 +29,14 @@ async function load(status: number, body: unknown = {}) {
   return fetch;
 }
 describe("Windows installer browser self-link login handoff; captured hooks, not browser SSO proof", () => {
-  it("automatically starts company SSO on 401 and preserves the exact loopback pairing request", async () => {
+  it("offers one explicit company SSO action on 401 and preserves only valid loopback pairing", async () => {
     await load(401, { error: "auth_session_invalid" });
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledOnce());
-    const target = new URL(replace.mock.calls[0][0], "https://pdm.example");
+    await vi.waitFor(() => expect(hooks.values).toContain("signin"));
+    expect(replace).not.toHaveBeenCalled();
+    hooks.index = 0;
+    const html = renderToStaticMarkup(WindowsServiceSettings());
+    const href = /href="(\/api\/auth\/jenfu-sso\/start[^"]+)"/u.exec(html)![1];
+    const target = new URL(href, "https://pdm.example");
     expect(target.pathname).toBe("/api/auth/jenfu-sso/start");
     expect(target.searchParams.get("returnTo")).toBe(`/settings/windows-service${search}`);
     expect([...target.searchParams.keys()]).toEqual(["returnTo"]);

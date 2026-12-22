@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const fixture = vi.hoisted(() => ({ push: vi.fn(), clear: vi.fn(), invalidated: false }));
+const fixture = vi.hoisted(() => ({ owner: "actorA", push: vi.fn(), clear: vi.fn(), invalidated: false }));
+vi.mock("./pdm-permission-provider", () => ({usePdmPermissions: () => ({allowsAction: () => true})}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }) }));
-vi.mock("./use-pdm-local-draft", () => ({ usePdmLocalDraft: () => ({ invalidated: fixture.invalidated, feedback: null, isCurrent: () => !fixture.invalidated, clear: fixture.clear }) }));
+vi.mock("./use-pdm-local-draft", () => ({ usePdmLocalDraft: () => ({ owner: fixture.owner, invalidated: fixture.invalidated, feedback: null, isCurrent: () => !fixture.invalidated, clear: fixture.clear }) }));
+import { observeService } from "@/lib/pdm-service-status";
 import { CanonicalNumberingCreateForm } from "./canonical-numbering-create-form";
 let root: Root, host: HTMLDivElement;
 let post: ReturnType<typeof vi.fn<(url: string, options: RequestInit) => Promise<Response>>>;
 let fetcher: ReturnType<typeof vi.fn<(url: string, options?: RequestInit) => Promise<Response>>>;
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("crypto",webcrypto); localStorage.clear(); fixture.owner="actorA";
   fixture.push.mockReset(); fixture.clear.mockReset(); fixture.invalidated = false;
   post = vi.fn();
   fetcher = vi.fn(async (url: string, options?: RequestInit) => {
@@ -167,4 +171,90 @@ it("queries the original receipt after a lost reply and never posts another allo
   expect(post.mock.calls.map(([path]) => path)).toEqual(["/api/numbering/roots/A0054/parts","/api/numbering/receipt","/api/numbering/receipt"]);
   expect(new Set(post.mock.calls.map(([,init]) => new Headers(init.headers).get("idempotency-key"))).size).toBe(1);
   expect(fixture.push).toHaveBeenCalledTimes(1);
+});
+
+it("disables allocation during read-only operation without dropping edits or replaying", async () => {
+  await mount();
+  await input("主要名詞","螺絲");
+  await input("品名","螺絲");
+  const button = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const field = host.querySelector<HTMLInputElement>('.canonical-create-confirmed-name input')!;
+  expect(button.disabled).toBe(false);
+  let stop!: () => void;
+  fetcher.mockResolvedValueOnce(Response.json({version:1,state:"degraded",scope:"writes",eventId:"t",
+    updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+  await act(async () => {stop = observeService(()=>{});});
+  try {
+    expect(button.disabled).toBe(true);
+    expect(field.value).toBe("螺絲");
+  } finally {
+    fetcher.mockResolvedValueOnce(Response.json({version:1,state:"ready",scope:"all",eventId:"t",
+      updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+    await act(async () => {window.dispatchEvent(new Event("pdm-service-check"));});
+    stop();
+  }
+  expect(button.disabled).toBe(false);
+  expect(field.value).toBe("螺絲");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("reopens a lost allocation after a failed receipt read, isolated from another actor", async () => {
+  const reopen = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await mount(true);
+  };
+  await mount(true);
+  post.mockRejectedValueOnce(new Error("lost write response"))
+    .mockRejectedValueOnce(new Error("lost receipt response"))
+    .mockResolvedValueOnce(Response.json({root:{rootCode:"A0054"},partNumber:{partNumber:"A0054-P03"}}));
+  await submit();
+  await submit();
+  expect(fixture.push).not.toHaveBeenCalled();
+  const key = new Headers(post.mock.calls[0][1].headers).get("idempotency-key")!;
+  expect(JSON.stringify(localStorage)).not.toMatch(/actorA|A0054|固定座/);
+  fixture.owner = "actorB";
+  await reopen();
+  expect(host.textContent).not.toContain(key);
+  expect(post).toHaveBeenCalledTimes(2);
+  fixture.owner = "actorA";
+  await reopen();
+  expect(post).toHaveBeenCalledTimes(2);
+  await submit();
+  expect(post.mock.calls.map(([path])=>path)).toEqual(["/api/numbering/roots/A0054/parts","/api/numbering/receipt","/api/numbering/receipt"]);
+  expect(new Headers(post.mock.calls[2][1].headers).get("idempotency-key")).toBe(key);
+  expect(post.mock.calls[2][1].body).toBe(post.mock.calls[0][1].body);
+  expect(fixture.push).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(localStorage)).not.toContain(key);
+});
+
+it("refuses to allocate if the browser cannot retain the tracking key", async () => {
+  await mount(true);
+  const save = vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw Error("storage full");});
+  try {
+    await submit();
+    expect(host.textContent).toContain("尚未送出");
+    expect(post).not.toHaveBeenCalled();
+    expect(host.querySelector("fieldset:disabled")).toBeNull();
+  } finally { save.mockRestore(); }
+});
+
+it("uses the observed receipt when a sibling finishes before this form checks", async () => {
+  await mount(true);
+  post.mockRejectedValueOnce(new Error("lost"));
+  await submit();
+  const key = new Headers(post.mock.calls[0][1].headers).get("idempotency-key")!;
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await mount(true);
+  await vi.waitFor(()=>expect(host.textContent).toContain(key));
+  const slot = localStorage.key(0)!;
+  await act(async () => {
+    localStorage.removeItem(slot);
+    window.dispatchEvent(new StorageEvent("storage",{key:slot,newValue:null,oldValue:key}));
+  });
+  post.mockResolvedValueOnce(Response.json({root:{rootCode:"A0054"},partNumber:{partNumber:"A0054-P03"}}));
+  await submit();
+  expect(post.mock.calls[1][0]).toBe("/api/numbering/receipt");
+  expect(new Headers(post.mock.calls[1][1].headers).get("idempotency-key")).toBe(key);
 });

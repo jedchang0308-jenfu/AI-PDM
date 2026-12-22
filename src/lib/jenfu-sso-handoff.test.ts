@@ -20,6 +20,14 @@ describe("DEV-013 target handoff guards", () => {
     expect(safeJenfuSsoReturnTo("/%2F%2Fevil.example")).toBe("/");
   });
 
+  it.each(["/p/../login", "/parts/%2E%2E/api/auth/jenfu-sso/start", "/%252Fforeign.test",
+    "/parts?code=old&state=old", "/parts#access_token=old", "/settings/windows-service?pair=1&port=1&state=old"])(
+    "rejects recursive or callback-bearing return path %s", path => expect(safeJenfuSsoReturnTo(path)).toBe("/"));
+  it("preserves encoded business query values and the distinct validated installer pairing", () => {
+    for (const path of ["/parts?q=A%26B%23C#selected", "/settings/windows-service?pair=1&port=53125&state="+"A".repeat(43)]) {
+      expect(safeJenfuSsoReturnTo(path)).toBe(path);
+    }
+  });
   it("rebuilds the existing assurance policy from verified facts", () => {
     const trusted = resolveJenfuAssurance({ email: "owner@jenfu.com.tw", signInProvider: "google.com", secondFactor: "totp", requirePrivilegedAssurance: true, workspaceMfaTrustPolicy: { enabled: true, allowAal1PrivilegedPilot: false, domains: ["jenfu.com.tw"] } });
     expect(trusted).toEqual({ assuranceLevel: "aal2", secondFactor: "totp" });

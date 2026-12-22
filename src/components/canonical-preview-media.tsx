@@ -6,6 +6,7 @@ import { PdfDocumentViewport } from "@/components/pdf-document-viewport";
 import { PdfPageViewport, type PdfPageFocusRegion } from "@/components/pdf-page-viewport";
 import { LoadingIndicator } from "@/components/loading-indicator";
 import { normalizeMediaType } from "@/lib/media-type";
+import { reportPdmOutage } from "@/lib/pdm-service-status";
 import { invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { usePdmPreviewImageCache } from "./pdm-preview-image-cache-context";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
@@ -148,6 +149,8 @@ export function CanonicalPreviewMedia({
         const response = requiresFullPdf && media.contentHash && pdfCache
           ? await pdfCache.read(media.href, media.contentHash, requestController.signal)
           : await fetch(media.href, { credentials: "same-origin", cache: "no-store", signal: requestController.signal });
+        if (response.status === 503 && !(requiresFullPdf && media.contentHash && pdfCache) &&
+            await reportPdmOutage(response, requestController.signal) === "identity") invalidatePdmPermissions("verify");
         if (signal.aborted) throw new DOMException("Preview read aborted", "AbortError");
         if (response.status === 401 || response.status === 403) {
           if (deniedHrefs) deniedHrefs.add(media.href);

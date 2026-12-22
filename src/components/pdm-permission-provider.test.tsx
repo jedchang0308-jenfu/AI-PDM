@@ -2,6 +2,8 @@
 import React, { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { observeService, writesPaused } from "@/lib/pdm-service-status";
+import { bomRequest } from "@/lib/independent-bom/client";
 import { createPdmPermissionStore, pdmPermissionFetch, invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES } from "@/lib/numbering-permission-codes";
 import { clearCurrentPdmUser, fetchCurrentPdmUser } from "@/lib/pdm-current-user-client";
@@ -38,6 +40,314 @@ describe("combined session projection", () => {
   async function renderShell() {
     await act(async () => root.render(<StrictMode><PdmPermissionProvider combineSession><Consumer /></PdmPermissionProvider></StrictMode>));
   }
+  function sibling() {
+    const postMessage = vi.fn();
+    let bus: { onmessage?: (event: {data: unknown}) => void };
+    vi.stubGlobal("BroadcastChannel", class {
+      constructor() { bus = this; }
+      onmessage?: (event: {data: unknown}) => void;
+      postMessage = postMessage;
+      close() {}
+    });
+    return { postMessage, send: (data: unknown) => act(async () => { bus.onmessage?.({data}); }) };
+  }
+  const signedOut = { type: "signed-out", marker: "a".repeat(64) };
+  it("locks a suspended tab on matching logout, ignores new grants until explicit login", async () => {
+    const peer = sibling();
+    const fetcher = vi.fn(async () => shell(true));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    await peer.send(signedOut);
+    expect(container.textContent).toContain("登入已失效");
+    await act(async () => {
+      invalidatePdmPermissions("forbidden");
+      invalidatePdmPermissions("verify");
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(peer.postMessage).toHaveBeenCalledTimes(1);
+  });
+  it.each(["logout","unauthenticated","native"] as const)("propagates %s only for the affected login",async reason => {
+    const peer = sibling();
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(json({code:"auth_session_invalid"},401)));
+    await renderShell();
+    await act(async () => invalidatePdmPermissions(reason === "native" ? "verify" : reason));
+    expect(peer.postMessage.mock.calls).toEqual([["a".repeat(64)],[signedOut]]);
+    expect(container.textContent).toContain("登入已失效");
+  });
+  it("rechecks a late login hint without erasing the new account editor",async () => {
+    const peer = sibling();
+    vi.stubGlobal("fetch",vi.fn(async () => shell(false)));
+    await renderShell();
+    const editor = container.querySelector("button")!;
+    await peer.send(signedOut);
+    await peer.send("a".repeat(64));
+    await peer.send("logout");
+    expect(container.querySelector("button")).toBe(editor);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(peer.postMessage).toHaveBeenCalledTimes(1);
+  });
+  it.each([200,401,403,503,"offline"])("ignores late %s from A after peer B signs in during verification",async status => {
+    const peer = sibling();
+    let finish!: (response:Response) => void, reject!: (error:Error) => void;
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true))
+      .mockImplementationOnce(() => new Promise<Response>((resolve,fail) => {finish=resolve;reject=fail;}))
+      .mockImplementation(async () => shell(false));
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const editor = container.querySelector("button")!;
+    await act(async () => invalidatePdmPermissions("verify"));
+    await peer.send("b".repeat(64));
+    expect(editor.isConnected).toBe(false);
+    const second = container.querySelector("button")!;
+    expect(second.disabled).toBe(true);
+    await act(async () => {
+      if (status === "offline") reject(new Error("offline"));
+      else finish(status === 200 ? shell(true) : json({code:"auth_session_invalid"},Number(status)));
+    });
+    expect(container.querySelector("button")).toBe(second);
+    expect(peer.postMessage.mock.calls).toEqual([["a".repeat(64)],["b".repeat(64)]]);
+  });
+  it("rechecks native identity on a proxy 401 during a preview 403 permission refresh",async () => {
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true))
+      .mockResolvedValueOnce(new Response("proxy",{status:401})).mockResolvedValueOnce(shell(true)));
+    await renderShell();
+    const editor = container.querySelector("button")!;
+    await act(async () => invalidatePdmPermissions("forbidden"));
+    expect(container.querySelector("button")).toBe(editor);
+    expect(editor.disabled).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it("requires current identity, business projection and unexpired readiness before reopening writes", async () => {
+    vi.useFakeTimers();
+    let mode = "maintenance", identity = true, business = false, lifetime = 60000;
+    const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === "/api/auth/me") return identity ? shell(true) : new Response("<html/>",{status:503});
+      if (path === "/api/numbering/permissions") {
+        if (lifetime === 1) vi.setSystemTime(Date.now()+5);
+        return business ? Response.json(projection()) : new Response(null,{status:429});
+      }
+      if (path === "/api/service-status") return Response.json({version:1,eventId:"id",state:mode,
+        scope:mode === "degraded" ? "writes" : "all",code:"SERVICE_MAINTENANCE",
+        updatedAt:new Date(),expiresAt:new Date(Date.now()+lifetime)}, {status:mode==="maintenance"?503:200});
+      return Response.json({data:"read"});
+    });
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const draft = container.querySelector("button");
+    let stop!: () => void;
+    const check = () => act(async () => { window.dispatchEvent(new Event("pdm-service-check")); });
+    try {
+      await act(async () => {stop = observeService(()=>{});});
+      expect(writesPaused()).toBe(true);
+      const heartbeat = await pdmPermissionFetch("/api/pdm/edit-sessions/bom/id",{method:"PATCH"},{businessMutation:false});
+      expect(heartbeat.status).toBe(503);
+      mode = "degraded";
+      await check();
+      expect(await bomRequest("/api/pdm/boms/example")).toBe("read");
+      expect(writesPaused()).toBe(true);
+      mode = "ready";
+      await check();
+      expect(writesPaused()).toBe(true);
+      business = true; identity = false;
+      await check();
+      expect(writesPaused()).toBe(true);
+      expect((await pdmPermissionFetch("/api/numbering/parts",{method:"POST"})).status).toBe(503);
+      identity = true; lifetime = 1;
+      await check();
+      expect(writesPaused()).toBe(true);
+      lifetime = 60000;
+      await check();
+      expect(writesPaused()).toBe(false);
+      expect(container.querySelector("button")).toBe(draft);
+      expect(fetcher.mock.calls.some(([,options]) => options?.method === "POST")).toBe(false);
+    } finally {
+      mode = "ready"; business = identity = true; lifetime = 60000;
+      if (writesPaused()) await check();
+      stop();
+    }
+  });
+  it.each([new TypeError("offline"), new DOMException("timeout","TimeoutError")])("retains the editor through BOM transport failure %s", async failure => {
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)).mockRejectedValueOnce(failure));
+    await renderShell();
+    const draft = container.querySelector("button");
+    await expect(bomRequest("/api/pdm/boms/example")).rejects.toMatchObject({status:failure.name==="TimeoutError"?408:503});
+    expect(container.querySelector("button")).toBe(draft);
+    expect(writesPaused()).toBe(false);
+  });
+  it.each([429,503,200])("handles non-JSON BOM HTTP %s without a parser error or logout",async status => {
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(
+      new Response("<html>busy</html>",{status,headers:{"content-type":"text/html"}})));
+    await renderShell();
+    const draft = container.querySelector("button");
+    await expect(bomRequest("/api/pdm/boms/example")).rejects.toMatchObject({code:"BOM_REQUEST_FAILED",status});
+    expect(container.querySelector("button")).toBe(draft);
+    expect(writesPaused()).toBe(false);
+  });
+  it.each(["identity","business"] as const)("classifies old and new maintenance on %s without losing the editor", async source => {
+    let next: Response | undefined;
+    const server = vi.fn(async (path: string) => {
+      if (path === "/api/service-status") return Response.json({version:1,eventId:"id",state:"ready",
+        scope:"all",updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)});
+      if (path === "/api/numbering/permissions") return Response.json(projection());
+      if (next) { const response = next; next = undefined; return response; }
+      return shell(true);
+    });
+    vi.stubGlobal("fetch",server);
+    await renderShell();
+    const original = container.querySelector("button")!;
+    const show = vi.fn();
+    const stop = observeService(show);
+    try {
+      await act(async () => {});
+      for (const response of [
+        new Response("AI-PDM 維護中，請稍後再試。",{status:503}),
+        Response.json({code:"SERVICE_MAINTENANCE"},{status:503}),
+      ]) {
+        next = response;
+        await act(async () => {
+          if (source === "identity") invalidatePdmPermissions("verify");
+          else await pdmPermissionFetch("/api/numbering/parts");
+        });
+        expect(writesPaused()).toBe(true);
+        expect(show.mock.calls.at(-1)?.[0]).toContain("系統更新中");
+        expect(original.isConnected).toBe(true);
+        await act(async () => { window.dispatchEvent(new Event("pdm-service-check")); });
+        expect(writesPaused()).toBe(false);
+        expect(container.querySelector("button")).toBe(original);
+      }
+    } finally { stop(); }
+  });
+  it.each(["html","offline","timeout","429","503"])("restores an edited shell after a transient identity %s without signing out", async kind => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockImplementationOnce(async () => {
+      if (kind === "offline") throw new TypeError("offline");
+      if (kind === "timeout") throw new DOMException("timeout","TimeoutError");
+      return new Response("<html/>",{status:kind === "html" ? 200 : Number(kind),headers:{"content-type":"text/html"}});
+    }).mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const original = container.querySelector("button")!;
+    await act(async () => { invalidatePdmPermissions("verify"); });
+    expect(original.closest("[hidden]")).toBeTruthy();
+    expect(container.textContent).not.toContain("登入已失效");
+    expect(writesPaused()).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(container.querySelector("button")).toBe(original);
+    expect(original.closest("[hidden]")).toBeNull();
+  });
+  it.each([200,401])("rechecks after reconnect before accepting an old %s", async status => {
+    let finish!: (r: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(shell(false));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => finish(status === 401 ? json({code:"auth_session_invalid"},401) : shell(true)));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("button[data-state=ready]")?.hasAttribute("disabled")).toBe(true);
+    expect(container.textContent).not.toContain("登入已失效");
+  });
+  it.each(["original","other","other-then-blur","changed-url","removed","disabled","logout","expired","changed-account","revoked","legacy"] as const)(
+    "restores only the same verified editor on cache return (%s)", async scenario => {
+      let finish!: (response:Response) => void;
+      vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true))
+        .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+        .mockImplementation(async () => scenario === "legacy" ? json(projection()) : shell(false)));
+      const show = (present=true) => act(async () => root.render(<>
+        <button id="other">Other</button>
+        <PdmPermissionProvider combineSession>{present && <input defaultValue="draft"/>}</PdmPermissionProvider>
+      </>));
+      await show();
+      const editor = container.querySelector("input")!;
+      const other = container.querySelector<HTMLButtonElement>("#other")!;
+      const href = location.href;
+      try {
+        editor.focus();
+        editor.setSelectionRange(1,3);
+        await act(async () => {
+          window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+          editor.blur(); // jsdom does not blur descendants when React hides the shell.
+          window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+        });
+        expect(document.activeElement).toBe(document.body);
+        if (scenario === "other" || scenario === "other-then-blur") other.focus();
+        if (scenario === "other-then-blur") other.blur();
+        if (scenario === "changed-url") history.replaceState(null,"","?record=other");
+        if (scenario === "removed") await show(false);
+        if (scenario === "disabled") editor.disabled = true;
+        if (scenario === "logout") await act(async () => invalidatePdmPermissions("logout"));
+        await act(async () => finish(
+          scenario === "expired" ? json({code:"auth_session_invalid"},401) :
+          scenario === "legacy" ? json({user:{id:"other"}}) :
+          scenario === "revoked" ? json({shell:{permissions:projection(false),loginMarker:"a".repeat(64)}}) :
+          shell(scenario !== "changed-account")));
+        expect(document.activeElement).toBe(scenario === "original" ? editor : scenario === "other" ? other : document.body);
+        if (scenario === "original") expect([editor.selectionStart,editor.selectionEnd]).toEqual([1,3]);
+      } finally { history.replaceState(null,"",href); }
+    });
+  it("keeps the same draft on BFCache restore and discards it for a different login", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(shell(true))
+      .mockImplementation(() => Promise.resolve(shell(false)));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    const draft = container.querySelector("button")!;
+    expect(draft.disabled).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("button")).toBe(draft);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(draft.isConnected).toBe(false);
+    expect(container.querySelector("button")?.disabled).toBe(true);
+  });
+  it("does not let a queued reconnect override explicit logout", async () => {
+    const fetcher = vi.fn().mockImplementation(() => Promise.resolve(shell(true)));
+    vi.stubGlobal("fetch", fetcher);
+    await renderShell();
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      invalidatePdmPermissions("logout");
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("button")).toBeNull();
+  });
+  it("masks an existing editor on lost PDM admission and reopens it on same-login proof without command replay", async () => {
+    vi.useFakeTimers();
+    const unavailable = () => Response.json({code:"principal_dependency_unavailable"},{status:503});
+    const fetcher = vi.fn().mockResolvedValueOnce(shell(true)).mockResolvedValueOnce(unavailable())
+      .mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(shell(true));
+    vi.stubGlobal("fetch",fetcher);
+    await renderShell();
+    const editor = container.querySelector("button")!;
+    await act(async () => { await pdmPermissionFetch("/api/numbering/duplicate-check",{method:"POST"}); });
+    expect(editor.closest("[hidden]")).toBeTruthy();
+    expect(container.textContent).not.toContain("登入已失效");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(editor.closest("[hidden]")).toBeNull();
+    expect(container.querySelector("button")).toBe(editor);
+    expect(fetcher.mock.calls.map(([path])=>path)).toEqual([
+      "/api/auth/me","/api/numbering/duplicate-check","/api/auth/me","/api/auth/me"
+    ]);
+  });
+  it("retains the latest safe work location for explicit sign-in after a session denial", async () => {
+    window.history.replaceState({},"","/parts?tab=old");
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(shell(true)));
+    await renderShell();
+    window.history.replaceState({},"","/parts?q=A%26B#editing");
+    await act(async () => {invalidatePdmPermissions("unauthenticated");});
+    expect(container.querySelector("button")).toBeNull();
+    const link=container.querySelector('a[href^="/login"]')!;
+    expect(new URL(link.getAttribute("href")!,window.location.origin).searchParams.get("returnTo")).toBe("/parts?q=A%26B#editing");
+  });
   it("coalesces business 401s, masks the original component, and restores it only on native identity proof", async () => {
     let finish!: (value: Response) => void;
     const fetcher = vi.fn(async (url: string) => url === "/api/auth/me" ? new Promise<Response>(resolve => { finish = resolve; }) : json({}, 401))

@@ -1,5 +1,7 @@
 "use client";
 
+import { installerPairing } from "@/lib/pdm-login-return";
+import { invalidatePdmPermissions } from "@/lib/pdm-permission-client";
 import { useCallback, useEffect, useState } from "react";
 import { Download, Link2, RefreshCw, ShieldOff } from "lucide-react";
 import { LoadingIndicator } from "@/components/loading-indicator";
@@ -26,7 +28,7 @@ type Device = {
 };
 
 type Pairing = { port: number; state: string } | null;
-type PageState = "loading" | "ready" | "forbidden" | "error";
+type PageState = "signin" | "loading" | "ready" | "forbidden" | "error";
 const capabilityLabels: Record<string, string> = {
   solidworks_3d_preview_png: "3D 預覽",
   solidworks_2d_preview_png: "2D 預覽",
@@ -106,12 +108,8 @@ function pairingFromLocation(): { pairing: Pairing; invalid: boolean } {
   if (typeof window === "undefined") return { pairing: null, invalid: false };
   const query = new URLSearchParams(window.location.search);
   if (query.get("pair") !== "1") return { pairing: null, invalid: false };
-  const port = Number(query.get("port"));
-  const state = query.get("state") ?? "";
-  const exact = [...query.keys()].every((key) => ["pair", "port", "state"].includes(key));
-  if (!exact || !Number.isSafeInteger(port) || port < 49152 || port > 65535 ||
-      !/^[A-Za-z0-9_-]{43}$/u.test(state)) return { pairing: null, invalid: true };
-  return { pairing: { port, state }, invalid: false };
+  const pairing = installerPairing(query);
+  return { pairing, invalid: !pairing };
 }
 
 export function WindowsServiceSettings() {
@@ -131,8 +129,10 @@ export function WindowsServiceSettings() {
         devices?: Device[]; canManageAll?: boolean; error?: string; code?: string;
       } | null;
       if (response.status === 401) {
-        const returnTo = `/settings/windows-service${window.location.search}`;
-        window.location.replace(`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent(returnTo)}`);
+        setDevices([]);
+        setCanManageAll(false);
+        setState("signin");
+        invalidatePdmPermissions("verify");
         return;
       }
       if (response.status === 403) { setState("forbidden"); return; }
@@ -239,6 +239,11 @@ export function WindowsServiceSettings() {
         </a> : null}
       </header>
 
+      {state === "signin" && <section className="panel" role="alert">
+        請先確認登入身分。
+        <a href={`/api/auth/jenfu-sso/start?returnTo=${encodeURIComponent("/settings/windows-service" +
+          (pairing ? `?pair=1&port=${pairing.port}&state=${pairing.state}` : ""))}`}>重新登入</a>
+      </section>}
       {state === "forbidden" ? <section className="panel" role="alert">你的 AI-PDM 帳號目前無法使用此功能。</section> : null}
       {message ? <div className={`windows-service-message is-${message.type}`} role={message.type === "error" ? "alert" : "status"}>{message.text}</div> : null}
 

@@ -1,11 +1,11 @@
-import { writesPaused } from "./pdm-service-status";
+import { reportPdmOutage, writesPaused } from "./pdm-service-status";
 import {
   NUMBERING_ACTION_PERMISSION_CODES, NUMBERING_PAGE_PERMISSION_CODES,
   type PdmPermissionProjectionV1
 } from "./numbering-permission-codes";
 
 let generation = 0;
-export type PdmPermissionInvalidationReason = "verify" | "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
+export type PdmPermissionInvalidationReason = "peer-check" | "verify" | "logout" | "account-changed" | "unauthenticated" | "forbidden" | "permissions-changed";
 const listeners = new Set<(reason: PdmPermissionInvalidationReason) => void>();
 const mutationListeners = new Set<() => void>();
 export function subscribePdmMutationInvalidation(listener: () => void) {
@@ -29,21 +29,27 @@ export async function pdmPermissionFetch(input: RequestInfo | URL, init?: Reques
   const url = typeof input === "string" ? input : "";
   // Exact same-origin preview endpoint only. Real commands still invalidate twice.
   const inspection = method === "POST" && /^\/api\/pdm\/drawing-revision-works\/[\w-]+\/submit\?batch=check-many$/.test(url);
-  const mutating = options.businessMutation !== false && method !== "GET" && method !== "HEAD" && !inspection && url !== "/api/numbering/receipt";
-  if (mutating && writesPaused() && !url.startsWith("/api/auth/"))
+  const writes = method !== "GET" && method !== "HEAD" && !inspection && url !== "/api/numbering/receipt";
+  // Skipping cache invalidation for a lease or upload chunk does not make it a read.
+  const mutating = options.businessMutation !== false && writes;
+  if (writes && writesPaused() && !url.startsWith("/api/auth/"))
     return Response.json({ code: "SERVICE_MAINTENANCE", notSent: true }, { status: 503 });
   // Invalidate before a write, including failures with an unknown server outcome.
   if (mutating) mutationListeners.forEach(listener => listener());
   try {
     const response = await fetch(input, init);
     if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
-    if (response.status === 503 && typeof window !== "undefined") window.dispatchEvent(new Event("pdm-service-check"));
-    if (response.status === 401) invalidatePdmPermissions("verify");
+    const outage = response.status === 503 ? await reportPdmOutage(response, init?.signal) : undefined;
+    if (generation !== started) throw new Error("PDM_IDENTITY_CHANGED");
+    if (response.status === 401 || outage === "identity") invalidatePdmPermissions("verify");
     else if (response.status === 403) invalidatePdmPermissions("forbidden");
     return response;
+  } catch (error) {
+    if (started !== generation) throw new Error("PDM_IDENTITY_CHANGED");
+    throw error;
   } finally {
-    // Also discard reads which completed while the write was in flight.
-    if (mutating) mutationListeners.forEach(listener => listener());
+    // Do not evict the next account’s reads for a previous account’s write.
+    if (mutating && started === generation) mutationListeners.forEach(listener => listener());
   }
 }
 
@@ -166,13 +172,15 @@ export function createPdmPermissionStore(fetcher: typeof fetch = (...args) => fe
     hasVerifiedSession: () => verified,
     subscribe(listener: () => void) { subscribers.add(listener); return () => { subscribers.delete(listener); }; },
     ensure() { return state.kind === "loading" ? load() : Promise.resolve(); },
+    suspend() { clear(); },
     retry() { clear(); return load(); },
     cancel() { clear(); publish({ kind: "unavailable", code: "permission_cancelled", retryable: true }); },
     invalidate(reason: PdmPermissionInvalidationReason) {
+      if (state.kind === "unauthenticated" && reason !== "account-changed") return;
       if (reason === "account-changed") verified = false;
       if (reason === "logout" || reason === "unauthenticated") { clear(); publish({ kind: "unauthenticated" }); return; }
       // Replace any request started before denial; only coalesce the denial refresh itself.
-      if (reason === "forbidden" && (flight || retryTimer !== null) && (flightReason === "forbidden" || flightReason === "verify")) return;
+      if (reason === "forbidden" && (flight || retryTimer !== null) && (flightReason === "forbidden" || flightReason === "verify" || flightReason === "peer-check")) return;
       if (reason === "verify" && flight && flightReason === "verify") return;
       clear(); void load(reason);
     },

@@ -75,7 +75,7 @@ test('first visit waits through stale/read-only service and returns once without
   const context = {
     window: { addEventListener() {} }, document: { addEventListener() {} },
     location: { replace: (url) => redirects.push(url) },
-    clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal,
+    clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal, AbortController,
     Date: { now: () => now, parse: Date.parse },
     fetch: async (url, options) => {
       if (url === '/api/service-status' && !options.method && options.cache === 'no-store') calls++
@@ -110,7 +110,7 @@ test('rollback requires database and native anonymous denial, never replays a wr
   const context = {
     window: { addEventListener() {} }, document: { addEventListener() {} },
     location: { replace: url => redirects.push(url) },
-    clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal,
+    clearTimeout() {}, setTimeout(fn) { timer = fn }, AbortSignal, AbortController,
     fetch: async (url, options) => {
       reads.push([url,options.method,options.credentials])
       if (url === '/api/service-status') return new Response(null,{status:404})
@@ -128,4 +128,44 @@ test('rollback requires database and native anonymous denial, never replays a wr
   assert.deepEqual(redirects, ['/'])
   assert.equal(reads.length,8)
   assert.ok(reads.every(([,method,credentials])=>!method && credentials === 'omit'))
+})
+
+for (const legacy of [false,true]) test('return discards stale '+(legacy ? 'legacy guard' : 'ready')+' before navigation', async () => {
+  const script = /<script>([^<]+)<\/script>/u.exec(recoveryResponse('GET','/').body)[1]
+  const bus = Object.assign(new EventTarget(), { hidden:false })
+  let resolveOld, calls = 0, timer
+  const redirects = []
+  const ready = () => Response.json({version:1,state:'ready',scope:'all',eventId:'new',
+    updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)})
+  const context = {
+    window:bus, document:bus, AbortSignal, AbortController,
+    location:{replace:url=>redirects.push(url)}, clearTimeout(){}, setTimeout(fn){timer=fn},
+    fetch: async path => {
+      if (path === '/api/service-status') {
+        calls++
+        if (calls === 2) return new Response(null,{status:503})
+        if (calls > 2) return ready()
+        if (legacy) return new Response(null,{status:404})
+      }
+      if (path === '/api/health/ready') return Response.json({status:'ready'})
+      return new Promise(resolve=>{resolveOld=resolve})
+    }
+  }
+  const pending = runInNewContext(script, context)
+  await new Promise(resolve=>setImmediate(resolve))
+  bus.hidden = true
+  bus.dispatchEvent(new Event('visibilitychange'))
+  bus.dispatchEvent(new Event('offline'))
+  bus.dispatchEvent(new Event('online'))
+  assert.equal(calls,1)
+  bus.hidden = false
+  bus.dispatchEvent(new Event('visibilitychange'))
+  resolveOld(legacy ? Response.json({code:'auth_session_invalid'},{status:401}) : ready())
+  await pending
+  assert.deepEqual(redirects,[])
+  assert.equal(calls,2)
+  await timer()
+  bus.dispatchEvent(new Event('online'))
+  assert.deepEqual(redirects,['/'])
+  assert.equal(calls,3)
 })

@@ -4,7 +4,7 @@
 
 ## DEV-126 本機持續登入增量（2026-12-10，候選）
 
-沿 `JENFU/DEV-021#local-persistent-login`，AI-PDM owner native task 為 `AIPDM/DEV-126#local-principal-quick-login`。正常入口改由 `npm run dev:local` 管理：預設 `solo`，明確 `joint`；launcher 轉交原生 `scripts/local-host.mjs` 的 standalone/integrated 模式。僅在 owner 驗證 development、loopback origin、模式、keyring 與本機 `jenfu_local_*` PostgreSQL target 成功時簽發 Principal session v3：`expiresAt:null`、`persistence:local-unbounded`、`policyVersion:jenfu.local-session-policy.v1`。有效 `/api/auth/me` 回應續存有界 400 天 cookie；伺服器 session 無固定時間期限。正式 Google／其他 v2 session 仍使用原有限期限，central handoff v1 也只核發有限 session。
+沿 `JENFU/DEV-021#local-persistent-login`，AI-PDM owner native task 為 `AIPDM/DEV-126#local-principal-quick-login`。正常入口改由 `npm run dev:local` 管理：預設 `solo`，明確 `joint`；launcher 轉交原生 `scripts/local-host.mjs` 的 standalone/integrated 模式。僅在 owner 驗證 development、loopback origin、模式、keyring 與本機 `jenfu_local_*` PostgreSQL target 成功時簽發 Principal session v3：`expiresAt:null`、`persistence:local-unbounded`、`policyVersion:jenfu.local-session-policy.v1`。本機工作台收到首次可見且可信的指標或鍵盤操作後，透過 `/api/auth/me` 核對原登入標記與資格，續存有界 400 天 cookie；背景輪詢、重新整理及恢復查證均不續存；伺服器 session 無固定時間期限。正式 Google／其他 v2 session 仍使用原有限期限，central handoff v1 也只核發有限 session。
 
 Joint parser 精確支援 central-test `jenfu.local-host-handoff.v1`（有限）與 v2（null source expiry），另支援 Google `jenfu.local-google-handoff.v1`。Google proof 只接受精確的 verified email、`google.com` 與 `secondFactor:null|totp`，保留 AAL1/AAL2；三種交接均保留一次性 code、issuer/audience/callback、PKCE、mapping、auth epoch、assignment 與最多 60 秒 assertion 驗證。登入 callback 使用已驗 integrated launcher 的 local DB，不做日常 upstream authorization introspection。
 

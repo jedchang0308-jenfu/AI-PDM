@@ -133,6 +133,8 @@ export async function createNumberingRecordAsync(input: CreateNumberingRecordInp
   const executed = await executePdmCommandWithOutbox({
     client,
     command,
+    // Bind the full parsed business input, including fields omitted from the event.
+    idempotencyPayload: input,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
     serializable: true,
@@ -335,6 +337,8 @@ export async function addDrawingNumberToRootAsync(
   const executed = await executePdmCommandWithOutbox({
     client,
     command,
+    // Bind the full parsed business input, including fields omitted from the event.
+    idempotencyPayload: input,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
     execute: async (transactionClient, _decision, verified) =>
@@ -384,6 +388,8 @@ export async function addPartNumberToRootAsync(
   const executed = await executePdmCommandWithOutbox({
     client,
     command,
+    // Bind the full parsed business input, including fields omitted from the event.
+    idempotencyPayload: input,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
     execute: async (transactionClient, _decision, verified) =>
@@ -434,6 +440,8 @@ export async function addDrawingAndPartToRootAsync(
   const executed = await executePdmCommandWithOutbox({
     client,
     command,
+    // Bind the full parsed business input, including fields omitted from the event.
+    idempotencyPayload: input,
     principalRequest: commandMetadata.principalRequest,
     principalAuthorization: commandMetadata.principalAuthorization,
     execute: async (transactionClient, _decision, verified) =>

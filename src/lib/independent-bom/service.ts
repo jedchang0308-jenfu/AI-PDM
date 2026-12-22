@@ -73,7 +73,12 @@ export class IndependentBomService {
       idempotencyKey: context.idempotencyKey, effectKey: `bom:${name}:${String(request.bomId ?? request.motherPartId ?? "")}`,
       correlationId: context.correlationId || randomUUID() };
     if (context.lookupOnly) {
-      const receipt = await readPrincipalReceipt<T>(this.tx, this.actor, input);
+      // Missing, uncommitted and differently bound receipts must look alike.
+      const receipt = await readPrincipalReceipt<T>(this.tx, this.actor, input).catch(error => {
+        if (error instanceof CanonicalWorkbenchError &&
+          (error.code === "IDEMPOTENCY_KEY_REUSED" || error.code === "WORKBENCH_ROW_VERSION_CONFLICT")) return null;
+        throw error;
+      });
       if (!receipt) throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "儲存結果待確認", 409);
       return receipt.result;
     }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchCurrentPdmUser, fetchPendingPdmApprovalCount, clearPendingPdmApprovalCount } from "./pdm-current-user-client";
+import { fetchPdmShellPermissions, refreshPdmIdentity, fetchCurrentPdmUser, fetchPendingPdmApprovalCount, clearPendingPdmApprovalCount } from "./pdm-current-user-client";
 import { invalidatePdmPermissions } from "./pdm-permission-client";
 
 afterEach(() => { invalidatePdmPermissions("logout"); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -55,4 +55,21 @@ it("reuses a count for 30 seconds and refreshes after approval changes", async (
   clearPendingPdmApprovalCount();
   await fetchPendingPdmApprovalCount();
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("does not renew local browser storage on automatic shell reads or synthetic events", async () => {
+  const bus = new EventTarget();
+  vi.stubGlobal("window", bus);
+  vi.stubGlobal("document", {hidden:false});
+  const fetcher = vi.fn(async (_path:string, _init:RequestInit) => Response.json({
+    session:{persistence:"local-unbounded"},shell:{loginMarker:"a".repeat(64),permissions:{}}
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  for (const event of ["online","focus","pageshow","pointerdown","keydown"]) {
+    refreshPdmIdentity();
+    await fetchPdmShellPermissions("/api/numbering/permissions");
+    bus.dispatchEvent(new Event(event));
+  }
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  for (const [,init] of fetcher.mock.calls) expect(init.headers).toEqual({"x-pdm-shell":"1"});
 });

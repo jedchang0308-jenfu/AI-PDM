@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { observeService } from "@/lib/pdm-service-status";
 import type { BomView } from "@/lib/independent-bom/contract";
 
 const state = vi.hoisted(() => ({ canEdit: true, headers: vi.fn(() => ({ "x-pdm-edit-token": "token" })), lose: vi.fn(), release: vi.fn(async () => true), acquire: vi.fn(async () => true), push: vi.fn() }));
@@ -381,7 +382,10 @@ it("checks the original BOM receipt after an uncertain PATCH without another wri
   });
   await open();
   const click = (name:string) => act(async () => { [...container.querySelectorAll("button")].find(b=>b.textContent===name)!.click(); });
-  await click("儲存");
+  await act(async () => {
+    const button = [...container.querySelectorAll("button")].find(b=>b.textContent==="儲存")!;
+    button.click(); button.click();
+  });
   await click("再次查詢");
   const writes = fetcher.mock.calls.filter(([,init])=>init?.method==="PATCH");
   expect(writes).toHaveLength(1);
@@ -389,4 +393,52 @@ it("checks the original BOM receipt after an uncertain PATCH without another wri
   expect(receipt[1].body).toBe(writes[0][1].body);
   expect(receipt[1].headers["idempotency-key"]).toBe(writes[0][1].headers["idempotency-key"]);
   expect(container.textContent).toContain("已儲存");
+});
+
+it("keeps an edited BOM when maintenance and read-only service block saving", async () => {
+  await open();
+  const field = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(field,"4");
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  const save = [...container.querySelectorAll("button")].find(button => button.textContent === "儲存")!;
+  expect(save.disabled).toBe(false);
+  let stop!: () => void;
+  fetcher.mockResolvedValueOnce(new Response("AI-PDM 維護中，請稍後再試。",{status:503}));
+  await act(async () => {stop = observeService(()=>{});});
+  try {
+    for (const state of ["degraded","ready"]) {
+      expect(save.disabled).toBe(true);
+      save.click();
+      fetcher.mockResolvedValueOnce(Response.json({version:1,state,scope:state==="ready"?"all":"writes",eventId:"t",
+        updatedAt:new Date(),expiresAt:new Date(Date.now()+60000)}));
+      await act(async () => {window.dispatchEvent(new Event("pdm-service-check"));});
+    }
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("4");
+    expect(save.disabled).toBe(false);
+    expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+  } finally { stop(); }
+});
+
+it("reconciles an intervening edit before another save and never overwrites the other version",async () => {
+  await open();
+  const input = container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"4");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  fetcher.mockImplementation(async (_url,init) => init?.method === "PATCH"
+    ? Response.json({error:{code:"WORKBENCH_ROW_VERSION_CONFLICT"}},{status:409})
+    : Response.json({data:{...basis,rowVersion:3,payload:{...basis.payload,lines:[{...basis.payload.lines[0],quantity:"7"}]}}}));
+  await act(async () => [...container.querySelectorAll("button")].find(b=>b.textContent==="儲存")!.click());
+  expect(container.textContent).toContain("同一欄位有修改");
+  expect(container.textContent).toContain("目前已儲存：7");
+  const mine = [...container.querySelectorAll("button")].find(b=>b.textContent==="我的輸入：4")!;
+  await act(async () => mine.click());
+  expect(input.value).toBe("4");
+  const writes = fetcher.mock.calls.filter(([,init])=>init?.method==="PATCH");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][1].headers["if-match"]).toBe("1");
 });

@@ -78,3 +78,46 @@ it("allows server clock lead only on updatedAt, with a strictly valid interval",
     expect(await serviceMode(holding,now)).toBe(accepted ? "maintenance" : "unknown");
   }
 });
+
+it("replaces a pending status on return and ignores the old notice even if abort is ignored", async () => {
+  vi.useFakeTimers();
+  const bus = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal("window", bus);
+  vi.stubGlobal("document", bus);
+  const status = (state: string) => Response.json({version:1, state, eventId:"test", scope:"all",
+    startsAt:new Date(Date.now()+60000), updatedAt:new Date(), expiresAt:new Date(Date.now()+60000)});
+  let finish!: (r: Response) => void;
+  const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+    .mockImplementation(async () => status("ready"));
+  vi.stubGlobal("fetch", fetcher);
+  const show = vi.fn();
+  const stop = observeService(show);
+  try {
+    bus.hidden = true;
+    bus.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(60001);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    bus.hidden = false;
+    bus.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(1);
+    finish(status("scheduled"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(show.mock.calls.map(([text]) => text)).toEqual([""]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ version:1, state:"maintenance", code:"SERVICE_MAINTENANCE",
+        scope:"all", eventId:"new", updatedAt:new Date(), expiresAt:new Date(Date.now()+60000) }, { status:503 }));
+    bus.dispatchEvent(new Event("pdm-service-check"));
+    bus.dispatchEvent(new Event("offline"));
+    bus.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1);
+    finish(status("ready"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(writesPaused()).toBe(true);
+    bus.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(writesPaused()).toBe(false);
+  } finally { stop(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
