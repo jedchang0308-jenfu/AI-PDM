@@ -93,7 +93,7 @@ export function nativeOperationInputSchema(op: NativeOperation) {
 const availableOperations: NativeOperation[] = [...aiNativeCatalog.operations.filter(entry => entry.status === "available"),...aiUploadOperations];
 // Bump the dispatch revision for behaviour changes without schema changes.
 // The catalog alone omits multipart transport and generated common fields.
-const descriptorVersion = "ai-pdm.checked.v1." + digest({
+const descriptorVersion = "ai-pdm.checked.v2." + digest({
   catalog: aiNativeCatalog, transport: aiUploadOperations, uploadSchemas: aiUploadInputSchemas, schema, title,
 });
 export async function describeAiApp(db: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {

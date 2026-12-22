@@ -125,7 +125,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const description=await call();
     expect(description).toMatchObject({status:200,body:{checkedInvoke:true}});
     const expectedDescriptorVersion=description.body.descriptorVersion;
-    expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v1\.[a-f0-9]{64}$/);
+    expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v2\.[a-f0-9]{64}$/);
     const command={operation:"native.numbering.records.post",input:{body:{coreName:"checked"}},operationId,
       expectedKind:"command",expectedDescriptorVersion};
     const attachment={operation:"native.handoff.export.get",input:{},expectedKind:"attachment",expectedDescriptorVersion};
@@ -140,7 +140,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     for(const expectedDescriptorVersion of [undefined,"","x".repeat(129)]){
       expect((await call({...command,expectedDescriptorVersion})).status).toBe(400);
     }
-    for(const change of [{expectedDescriptorVersion:"previous"},{expectedKind:"query"},{operation:"retired.command"}]){
+    for(const change of [{expectedDescriptorVersion:expectedDescriptorVersion.replace(".v2.",".v1.")},{expectedDescriptorVersion:"previous"},{expectedKind:"query"},{operation:"retired.command"}]){
       expect(await call({...command,...change})).toMatchObject({status:409,body:{error:{code:"descriptor_changed",retryable:false}}});
     }
     native.visible.mockResolvedValueOnce(false);
