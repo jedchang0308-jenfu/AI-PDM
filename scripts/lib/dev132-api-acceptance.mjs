@@ -19,6 +19,8 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`);
   assert.equal(targetGuard.name,'jenfu_local_'+sandboxId.replaceAll('-','_'));
   assert.equal(targetGuard.marker,'ai-pdm.dev132-api-fixture.v1:'+sandboxId);
+  // The real application shell reads the service notice even in a disposable cluster.
+  await admin.query(sql('121_dev025_service_notice.sql'));
   for(const roleName of ['jenfu_orgmaster_runtime','jenfu_orgmaster_migrator','jenfu_platform_runtime','jenfu_r1_verifier']) {
     if(!(await admin.query('SELECT 1 FROM pg_roles WHERE rolname=$1',[roleName])).rowCount)
       await admin.query(`CREATE ROLE ${roleName} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);

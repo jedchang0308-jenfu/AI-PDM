@@ -12,12 +12,14 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
   for(const endpoint of ['/numbering/drawings','/parts','/numbering/search','/numbering/create?from=drawing&goal=guided',
     '/api/production-slice/status','/api/numbering/drawings/workbench?limit=100&includePreviews=false&includeTotals=false&sort=asc',
     '/api/parts/workbench?limit=100&includePreviews=false&includeTotals=false&sort=asc','/api/numbering/permissions']) await request(endpoint);
+  assert.equal((await request('/api/service-status')).result.state,'ready');
   const context=await browser.newContext({viewport:{width:1440,height:1000},hasTouch:true});
   const separator=cookie.indexOf('=');
   await context.addCookies([{name:cookie.slice(0,separator),value:cookie.slice(separator+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage();page.setDefaultTimeout(120000);
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
 
+  page.on('response',response=>{if(response.status()>=500)pageErrors.push(response.status()+' '+new URL(response.url()).pathname);});
   const checks=[];
   const mark=value=>{checks.push(value);process.stdout.write('DEV133 '+value+'\n');};
   const count=async()=>database.queryOne(`SELECT (SELECT count(*)::int FROM part_roots WHERE company_id='company-jenfu') AS roots,
@@ -31,6 +33,10 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
   const editName=async name=>{await page.getByLabel('主要名詞',{exact:true}).fill(name);await page.getByRole('button',{name:'套用此品名',exact:true}).click();};
   async function newItem({surface,name,purchased=false,reference=false,part=true}) {
     await page.goto(origin+surface,{waitUntil:'domcontentloaded',timeout:120000});
+    // Wait for the initial list to settle before a route change can race its refresh.
+    if(surface==='/parts'||surface==='/numbering/drawings') {
+      await page.locator('.canonical-list[aria-busy="false"]').waitFor({timeout:45000});
+    }
     await page.getByRole('link',{name:'建新料件及編號',exact:true}).click();
     await page.getByRole('heading',{name:'建新料件及編號',exact:true}).waitFor({timeout:45000});
     const entry=new URL(page.url());assert.equal(entry.searchParams.get('goal'),'guided');assert.equal(entry.searchParams.get('returnTo'),surface);
@@ -104,6 +110,27 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
     const replay=await request('/api/numbering/records',payload,201,{'idempotency-key':'dev133-api-replay'});
     assert.equal(created.result.partRowKey,replay.result.partRowKey);assert.equal(created.result.partNumber.id,replay.result.partNumber.id);
     const after=await count();assert.equal(after.parts-before.parts,1);mark('signed HTTP replay returns exact original Part and canonical row');
+    // Use records from this run and the signed Principal, never a copied user database.
+    for (const [width, height] of [[1440,900],[1024,768],[768,1024],[390,844]]) {
+      await page.setViewportSize({width,height});
+      for (const [route,code] of [['/parts',manufactured.partNumber.partNumber],
+        ['/numbering/drawings',manufactured.drawingNumber.drawingNumber]]) {
+        assert.ok(code);
+        await page.goto(origin+route,{waitUntil:'domcontentloaded'});
+        await page.locator('.canonical-list[aria-busy="false"]').waitFor({timeout:45000});
+        const button=page.getByRole('button',{name:code,exact:true}).first();
+        await button.click({timeout:20000});
+        const drawer=page.locator('.pdm-entity-detail-drawer');
+        await drawer.getByText(code,{exact:false}).first().waitFor({timeout:20000});
+        assert.equal(await drawer.count(),1);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
+        await page.screenshot({path:path.join(output,'detail-'+route.split('/').pop()+'-'+width+'.png')});
+        await page.keyboard.press('Escape');
+        await drawer.waitFor({state:'hidden',timeout:10000});
+        mark('detail '+route+' '+width);
+      }
+    }
+    assert.deepEqual(pageErrors,[]);
     fs.writeFileSync(path.join(output,'result.json'),JSON.stringify({status:'PASS',scope:'isolated real API, database and Edge; no production or human usability acceptance',checks},null,2));
   } catch(error) {
     await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}).catch(()=>{});
