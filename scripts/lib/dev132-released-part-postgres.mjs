@@ -330,8 +330,77 @@ export async function checkReleasedPartEdit(database, numbering, { companyId, us
     const appliedRelation = await approveRelation()
     assert.deepEqual(await approveRelation(),appliedRelation)
     assert.equal((await links()).some(link=>link.drawingNumberId===drawingNumberId),false)
+    if (process.env.DEV067_BROWSER === '1') {
+      const current=await database.queryOne(`SELECT state.row_version, part.id
+        FROM canonical_workbench_states state JOIN part_numbers part ON part.id=state.canonical_entity_id
+        WHERE state.company_id=:companyId AND state.data_layer='part_formal' AND part.part_root_id=:rootId
+        AND part.record_status='Released' AND part.id<>:partId
+        AND NOT EXISTS (SELECT 1 FROM part_change_works w WHERE w.part_id=part.id)
+        ORDER BY part.part_number LIMIT 1`, {companyId,rootId,partId})
+      assert.ok(current,'expected an idle released sibling for the reviewer fixture')
+      const pending=await transact(service=>service.createPrincipal(current.id,editor,command('067-open',Number(current.row_version))))
+      const changed=await edit(pending.workId,(service,cmd)=>service.updatePrincipal(pending.workId,
+        {...pending.payload,variantNote:'DEV067 pending review'},editor,cmd('067-update',pending.rowVersion)))
+      const submitted=await edit(pending.workId,(service,cmd)=>service.submitPrincipal(pending.workId,editor,cmd('067-submit',changed.rowVersion)))
+      assert.ok(submitted.requestId)
+      return submitted.requestId
+    }
   } finally {
     if (previousShared===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
     else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previousShared
+  }
+}
+
+
+// Extra reviewer fixture for the signed DEV067 browser. The repository QC
+// company stays separate and supplies the cross-company denial case.
+export async function createBrowserReview(database) {
+  const companyId='company-jenfu', userId='dev067-author-user', partId='dev067-part'
+  await database.execute("INSERT INTO users(id,display_name,role,company_id) VALUES (:userId,'DEV067 author','Engineer',:companyId)",{userId,companyId})
+  await database.execute(`INSERT INTO principal_accounts
+    (principal_id,pdm_user_id,company_id,employee_id,account_type,account_status,lifecycle_version,profile_version,system_role_enabled,minimum_assurance)
+    VALUES ('dev067-author',:userId,:companyId,'dev067-employee','human_personal','active',1,1,true,'aal1')`,{userId,companyId})
+  await database.execute(`INSERT INTO part_roots
+    (id,company_id,root_code,core_name,item_kind,record_status,rule_version_id,created_by)
+    VALUES ('dev067-root',:companyId,'A9067','DEV067 review','manufactured','Released','numbering-rule-v3-alpha-root',:userId)`,{companyId,userId})
+  await database.execute(`INSERT INTO part_numbers
+    (id,company_id,part_root_id,part_number,sequence_no,sequence_code,part_name,item_kind,record_status,rule_version_id,created_by)
+    VALUES (:partId,:companyId,'dev067-root','A9067-P01',1,'01','DEV067 review','manufactured','Released','numbering-rule-v3-alpha-root',:userId)`,{partId,companyId,userId})
+  await database.execute(`INSERT INTO pdm_workbench_aggregates (id,company_id,entity_type,canonical_entity_id)
+    VALUES ('dev067-agg',:companyId,'part',:partId)`,{companyId,partId})
+  await database.execute(`INSERT INTO canonical_workbench_states (id,company_id,entity_type,canonical_entity_id,data_layer,row_version)
+    VALUES ('dev067-state',:companyId,'part',:partId,'part_formal',1)`,{companyId,partId})
+  function actor(id, principalId, actions) {
+    return {profile:{companyId,pdmUserId:id},session:{appId:'ai-pdm',contractVersion:'jenfu.ai-pdm-session.v2',principalId,sessionId:'dev132-'+id},
+      permissions:{catalogVersion:'ai-pdm.role-policy.dev132-test',scopes:[['global',null]],
+        permissions:Object.fromEntries(actions.map(action=>['action:'+action+':2',[[0,true,'role','dev132-fixture']]]))}}
+  }
+  const editor = actor(userId,'dev067-author',['numbering.attachments.manage','numbering.workspace.create','numbering.workspace.update','numbering.workspace.cancel','numbering.candidate.review.submit'])
+  const transact = fn => database.transaction(tx => fn(new PartChangeWorkService(tx)),{isolationLevel:'serializable'})
+  const token = await issueCanonicalWorkbenchContract(database,{companyId,actorId:userId})
+
+  const command = (key,expectedRowVersion,contractToken=token) => ({idempotencyKey:'dev132-fields-'+key,expectedRowVersion,contractToken})
+  const edit = (workId, fn) => database.transaction(async tx => {
+    const scope = {companyId,kind:'part',workId}
+    const lease = new WorkbenchEditLease(tx)
+    const proof = await lease.forTerminalCommand(scope, editor, null, true)
+    const result = await fn(new PartChangeWorkService(tx), (key,version) => ({...command(key,version),proof}))
+    // A save retains ownership until leaving the editor. Terminal commands already release it.
+    if ((await lease.read(scope, editor, proof)).owned) await lease.release(scope, editor, proof)
+    return result
+  },{isolationLevel:'serializable'})
+
+  const previous=process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
+  process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED='1'
+  try {
+      const pending=await transact(service=>service.createPrincipal(partId,editor,command('067-open',1)))
+      const changed=await edit(pending.workId,(service,cmd)=>service.updatePrincipal(pending.workId,
+        {...pending.payload,variantNote:'DEV067 pending review'},editor,cmd('067-update',pending.rowVersion)))
+      const submitted=await edit(pending.workId,(service,cmd)=>service.submitPrincipal(pending.workId,editor,cmd('067-submit',changed.rowVersion)))
+      assert.ok(submitted.requestId)
+      return submitted.requestId
+  } finally {
+    if(previous===undefined) delete process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED
+    else process.env.PDM_SHARED_WORK_REVIEW_WRITE_ENABLED=previous
   }
 }

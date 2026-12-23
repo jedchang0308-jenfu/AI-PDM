@@ -13,7 +13,7 @@ import { isDrawingRecognitionV1Enabled } from '../../src/lib/number-state-flow-f
 
 // Real loopback Next routes and signed, target-bound local Principal admission.
 // Only the disposable PostgreSQL runner can supply this fresh marked database.
-export async function checkDev132ApiAcceptance({admin,database,connectionString,taskRoot,sandboxId,root,freePort,released}) {
+export async function checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId,root,freePort,released}) {
   const sql=name=>fs.readFileSync(path.join(root,'db/postgres',name),'utf8');
   const {rows:[targetGuard]}=await admin.query(`SELECT current_database() AS name,
     shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`);
@@ -177,7 +177,7 @@ export async function checkDev132ApiAcceptance({admin,database,connectionString,
     browser=await chromium.launch({headless:true,executablePath:path.join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe')});
     if(process.env.DEV133_API_ACCEPTANCE==='1') {
       const {checkDev133NumberingBrowser}=await import('./dev133-numbering-browser.mjs');
-      await checkDev133NumberingBrowser({browser,cookie,origin,database,root,request});
+      await checkDev133NumberingBrowser({browserReviewId,browser,cookie,origin,database,root,request});
       process.stdout.write(JSON.stringify({apiAcceptance:{status:'PASS',scope:'DEV133 numbering; DEV132 recognition and workspace suite not selected',identity:'signed local test Principal'}})+'\n');
       return;
     }

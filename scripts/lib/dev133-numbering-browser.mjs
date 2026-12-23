@@ -5,7 +5,7 @@ import {parseCanonicalRowKey} from '../../src/lib/pdm-canonical-workbench-contra
 
 // Reuses the marked, disposable DEV132 cluster and real signed local Principal.
 // All requests and navigation use the actual Next app; no network/auth stubs.
-export async function checkDev133NumberingBrowser({browser,cookie,origin,database,root,request}) {
+export async function checkDev133NumberingBrowser({browserReviewId,browser,cookie,origin,database,root,request}) {
   const output=path.join(root,'output/playwright/dev133');fs.mkdirSync(output,{recursive:true});
   // Compile the real dev routes before the UI's bounded permission request.
   // This is functional acceptance, not a cold-compiler latency benchmark.
@@ -20,6 +20,25 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
 
   page.on('response',response=>{if(response.status()>=500)pageErrors.push(response.status()+' '+new URL(response.url()).pathname);});
+  if(process.env.DEV067_BROWSER==='1'){
+    // Edge may request its default favicon before Next inserts the SVG link.
+    // Accept only that fallback 404 after verifying the actual application icon.
+    const icon=await context.request.get(origin+'/icon.svg',{maxRedirects:0});
+    assert.equal(icon.status(),200);
+    assert.match(icon.headers()['content-type'],/^image\/svg\+xml/);
+    page.on('console',message=>{
+      if(message.type()!=='error')return;
+      const location=message.location().url;
+      const pathname=location?.startsWith(origin+'/')?new URL(location).pathname:'';
+      if(location===origin+'/favicon.ico'&&message.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')return;
+      pageErrors.push(message.text().slice(0,180)+' '+pathname);
+      process.stderr.write('DEV067 console error '+pathname+'\n');
+    });
+    page.on('requestfailed',request=>{
+      const reason=request.failure()?.errorText;
+      if(reason&&!reason.includes('ABORTED'))pageErrors.push(reason+' '+new URL(request.url()).pathname);
+    });
+  }
   const checks=[];
   const mark=value=>{checks.push(value);process.stdout.write('DEV133 '+value+'\n');};
   const count=async()=>database.queryOne(`SELECT (SELECT count(*)::int FROM part_roots WHERE company_id='company-jenfu') AS roots,
@@ -70,6 +89,36 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
     mark(`${name}: actual codes, links and destination verified`);return result;
   }
   try {
+    if (process.env.DEV067_BROWSER === '1') {
+      const foreignReviewId=browserReviewId;
+      assert.ok(foreignReviewId);
+      const {createBrowserReview}=await import('./dev132-released-part-postgres.mjs');
+      browserReviewId=await createBrowserReview(database);
+      assert.ok(browserReviewId);
+      const inbox=await request('/api/approvals/inbox?status=active&limit=100&domain=numbering');
+      assert.equal(inbox.result.items.some(item=>item.id===foreignReviewId),false);
+      const entry=inbox.result.items.find(item=>item.id===browserReviewId);
+      const proof=await database.queryOne(`SELECT request_kind,reviewer_user_id IS NULL AS shared, submitted_by IS NOT NULL AS submitted,
+        request_status,requires_publish,requires_model_review FROM pdm_work_review_requests WHERE id=:id`,{id:browserReviewId});
+      assert.equal(proof?.request_status,'pending');
+      assert.ok(entry?.ownerHref,'pending review must appear in the signed reviewer inbox '+JSON.stringify({proof,items:inbox.result.items.length,found:Boolean(entry)}));
+      const owner=new URL(entry.ownerHref,origin);
+      assert.equal(owner.origin,origin);
+      assert.equal(owner.pathname,'/approvals/'+encodeURIComponent(browserReviewId));
+      await page.goto(owner.href);
+      const review=page.locator('main.canonical-review-package[data-review-schema]');
+      await review.waitFor({timeout:30000});
+      await review.getByRole('button',{name:'返回審核清單'}).first().waitFor({timeout:10000});
+      await review.locator('.canonical-review-content').waitFor({timeout:20000});
+      assert.equal(await review.locator('[role=alert]').count(),0);
+      assert.equal(await review.locator('.canonical-review-content').locator('input:not([readonly]):not([disabled]),textarea:not([readonly]):not([disabled])').count(),0);
+      await page.screenshot({path:path.join(output,'dev067-review.png')});
+      await review.getByRole('button',{name:'返回審核清單'}).first().click();
+      await page.waitForURL(url=>url.pathname==='/approvals',{timeout:15000});
+      assert.equal((await database.queryOne('SELECT request_status FROM pdm_work_review_requests WHERE id=:id',
+        {id:browserReviewId})).request_status,'pending');
+      mark('pending review and return');
+    }
     const drawing=await newItem({surface:'/numbering/drawings',name:'DEV133-drawing-only',part:false});
     await newItem({surface:'/parts',name:'DEV133-purchased',purchased:true});
     await newItem({surface:'/numbering/search',name:'DEV133-reference',purchased:true,reference:true});
@@ -129,6 +178,48 @@ export async function checkDev133NumberingBrowser({browser,cookie,origin,databas
         await drawer.waitFor({state:'hidden',timeout:10000});
         mark('detail '+route+' '+width);
       }
+      if (process.env.DEV067_BROWSER === '1') {
+        await page.goto(origin+'/numbering/search?query='+encodeURIComponent(manufactured.root.rootCode));
+        for (const [target,code] of [['/parts',manufactured.partNumber.partNumber],
+          ['/numbering/drawings',manufactured.drawingNumber.drawingNumber]]) {
+          const link=page.getByRole('link',{name:code,exact:true}).first();
+          await link.waitFor({timeout:15000});
+          const destination=new URL(await link.getAttribute('href'),origin);
+          assert.equal(destination.origin,origin);
+          assert.equal(destination.pathname,target);
+          assert.equal(destination.searchParams.get('query'),code);
+        }
+        await page.screenshot({path:path.join(output,'detail-search-'+width+'.png')});
+        mark('detail /numbering/search '+width);
+      }
+    }
+    if (process.env.DEV067_BROWSER === '1') {
+      await page.setViewportSize({width:1440,height:900});
+      await page.goto(origin+'/numbering/drawings');
+      const list=page.locator('.canonical-table-wrap');
+      const rows=list.locator('[data-canonical-workbench-row=true]');
+      await rows.nth(1).waitFor({timeout:20000});
+      const drawer=page.locator('.pdm-entity-detail-drawer');
+      await rows.first().locator('button.canonical-row-open').click();
+      await drawer.waitFor({timeout:10000});
+      const key=await rows.nth(1).getAttribute('data-row-key');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForURL(url=>url.searchParams.get('detail')===key,{timeout:10000});
+      assert.equal(await drawer.count(),1);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({state:'hidden',timeout:10000});
+      await page.waitForFunction(()=>document.activeElement.closest('.canonical-table-wrap'),null,{timeout:5000});
+      await list.focus();
+      await page.keyboard.press('ArrowDown');
+      await list.locator('tr[aria-selected=true]').waitFor({timeout:10000});
+      await page.keyboard.press('Enter');
+      await drawer.waitFor({timeout:10000});
+      assert.equal(await drawer.count(),1);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({state:'hidden',timeout:10000});
+      const retired=await context.request.get(origin+'/api/pdm/entity-details/candidate%3Atest?surface=drawing',{maxRedirects:0});
+      assert.equal(retired.status(),404);
+      mark('keyboard and retired endpoint');
     }
     assert.deepEqual(pageErrors,[]);
     fs.writeFileSync(path.join(output,'result.json'),JSON.stringify({status:'PASS',scope:'isolated real API, database and Edge; no production or human usability acceptance',checks},null,2));
