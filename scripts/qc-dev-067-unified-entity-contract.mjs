@@ -2,7 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const missing = [];
+const read = (file) => {
+  try {
+    return fs.readFileSync(path.join(root, file), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    missing.push(file);
+    return null;
+  }
+};
 const checks = [];
 const expect = (name, condition) => checks.push({ name, condition: Boolean(condition) });
 
@@ -17,6 +26,11 @@ const lock = read("src/lib/pdm-review-lock.ts");
 const scope = read("src/lib/pdm-review-scope.ts");
 const navigation = read("src/lib/pdm-review-navigation.ts");
 const workbenches = ["drawing-workbench.tsx", "part-workbench.tsx", "relation-workbench.tsx"].map((file) => read(`src/components/${file}`));
+
+// Report all missing inputs before running any dependent assertions.
+if (missing.length) {
+  throw new Error("DEV-067 missing source files (ENOENT):\n" + missing.join("\n"));
+}
 
 expect("canonical response schema", contract.includes('schemaVersion: "pdm-entity-detail.v2"'));
 expect("fixed projection order", drawer.indexOf("DrawingProjection") < drawer.indexOf("PartProjection") && drawer.indexOf("PartProjection") < drawer.indexOf("RelationProjection") && drawer.indexOf("RelationProjection") < drawer.indexOf("ReviewContextProjection"));
