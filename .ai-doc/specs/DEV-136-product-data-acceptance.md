@@ -1,0 +1,22 @@
+# DEV-136｜圖料、審核與檔案同權驗收
+
+2026-12-23 · [Platform DEV-026 分工與相依](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#sequence)／[共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#risk-based-acceptance)。規劃已核定，本任務實作與驗收待辦。
+
+**責任**　AI-PDM 以原生工作台、附件服務及審核交易判權。承接 [DEV-121](DEV-121-login-session-permissions-and-background-jobs.md) 與 [DEV-134 AI 本人同權](DEV-134-platform-ai-native-connection.md)，不改同號工作台任務。
+
+## P0 · 原生操作與隔離對照
+
+先備合成圖料、草稿與已放行版、兩組可見範圍、可預覽但不可下載的檔案、送審與審核兩人。採拋棄式 PostgreSQL 及隔離附件，禁止使用正式圖檔、號碼或儲存桶。與 OrgMaster DEV-075 的員工、無任用、已撤權等人員配對後走 Platform 交接，再由原生工作台讀回。
+
+| 原始操作 | 應通過 | 拒絕與無副作用 |
+|---|---|---|
+| 查料號、版次、矩陣 | 逐筆比對本人畫面、原生 API 與已啟用 AI 的 ID、版次和狀態。草稿與已放行結果分離 | 換人、跨範圍或無本站資格的外部人員不得從搜尋、直連、AI 和關聯欄位取得隱藏料號或識別資訊 |
+| 預覽、原檔、技轉包 | 有權者能按核准版本讀回正確內容。重置後只保留基線物件 | 預覽權不能下載原檔，舊票證及換檔識別拒絕。不得洩漏名稱、路徑或其他版次的二進位內容 |
+| 送審與決策 | 合法送審、另一位合格審核人決策、重開核對狀態與版本 | 自審、重送變更內容、過期版及撤權後沿用舊會話不得造成第二筆決策。拒絕後原狀態不變 |
+
+外部未獲原生資格時只驗拒絕，不新增讀取能力。涉及 SSO、檔案身分或 AI 時，待相關服務和權限就緒後補非正式真人實際下載或拒絕證據。ProJet 邀請不能授予 PDM 存取權。
+
+## P1–P2 · 自動化與發布
+
+- P1 以原生讀寫及附件測試覆蓋改權、並行決策、回應遺失後查回及重新登入。比對 [DEV-117 發布契約](SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md) 的建置輸入、前端編譯設定、映像、儲存目標與權限版本。無法沿用 digest 時，分別補驗受影響的預覽、下載、簽發與相容讀回。
+- P2 按讀取、寫入、審核和檔案能力交回站點版本、可見集合差異、拒絕及清理證據。未測的大檔、未接操作和外部限制維持原分母。影像排版調整與原檔權限變更須能選出不同測試。

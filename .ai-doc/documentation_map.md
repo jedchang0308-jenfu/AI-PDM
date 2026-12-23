@@ -1,5 +1,7 @@
 `.ai-doc` is the single project documentation center；本檔只提供現行文件導覽與狀態入口。
 
+- [DEV-136 任務](dev_task.md#acceptance-dev-136) · [圖料、審核與檔案同權驗收](specs/DEV-136-product-data-acceptance.md) · [共同驗收規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#risk-based-acceptance)
+
 - 跨系統 AI 本人同權接入（DEV-134／JENFU DEV-023）：[任務入口](dev_task.md#dev-134-platform-ai-native-connection) · [契約／交接](specs/DEV-134-platform-ai-native-connection.md)。
 
 - JENFU/DEV-021 本 App 原生 solo／joint、BAT 與 owner stop／status：[README](../README.md)。預設 solo；舊控制器僅保留工程／遷移相依，主控另驗現行 daily runtime 切換。
