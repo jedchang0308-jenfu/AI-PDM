@@ -1,3 +1,7 @@
+<a id="acceptance-dev-136"></a>
+
+- **DEV-136 · 待實作與驗證**　[圖料、審核與檔案同權驗收](specs/DEV-136-product-data-acceptance.md)。先備合成圖料、附件與兩人審核對照。相依及驗收見 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners)。
+
 
 - 2026-11-25 Platform DEV-015 consumer source candidate：[SSO 拒絕／取消返回及原目的頁恢復](specs/DEV-013-ai-pdm-sso-consumer.md#dev015-sso-error-return)。68 focused tests／app typecheck／isolated build PASS（限制見契約）；留獨立 worktree 給 Platform 整鏈，未發布。
 
