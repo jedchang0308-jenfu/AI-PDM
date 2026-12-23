@@ -181,7 +181,19 @@ const principalCompanyReadRoutes = new Map([
     permissions: ["numbering.create"]
   }]
 ]);
+export function validateReceiptDelegation(source) {
+  containsAll(source, [
+    'withBomRoute(original, "src/app/api/pdm/boms/[bomId]/works/[workId]/route.ts", "PATCH"',
+    '"numbering.workspace.update"', 'lookupOnly: true',
+    'headers.set("x-pdm-receipt-only", "1")',
+    'await handler(original,', 'await create(original)', '[401,403,503].includes(result.status)',
+    ...["records", "roots/[rootCode]/parts", "roots/[rootCode]/drawings", "roots/[rootCode]/drawing-part"]
+      .map(path => `from "../${path}/route"`)
+  ], "POST /api/numbering/receipt");
+}
+
 const publicStatusRoutes = new Map([
+  ["GET /api/service-status", "ai_pdm_core.service_notice"],
   ["GET /api/health/ready", "verifyAsyncDatabaseReadiness"],
   ["GET /api/production-slice/status", "productionSliceClientStatus"],
   ["GET /api/numbering/state-flow/status", "numberStateFlowV1ClientStatus"]
@@ -490,6 +502,15 @@ function main() {
         }
         assign(key, "principal_company_read");
         continue;
+      }
+      if (key === "POST /api/numbering/receipt") {
+        validateReceiptDelegation(text);
+        assign(key, "authenticated_domain");
+        continue;
+      }
+      if (key === "GET /api/service-status") {
+        containsAll(text, ['"no-store"', 'SELECT event_id, starts_at, updated_at, expires_at FROM ai_pdm_core.service_notice',
+          'WHERE NOT cancelled AND expires_at > statement_timestamp()', 'status:503'], key);
       }
       if (centralPermissionGuard.test(graph)) {
         for (const permissionCode of explicitPermissionCalls.get(key) ?? []) {
