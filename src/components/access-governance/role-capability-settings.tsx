@@ -514,7 +514,7 @@ export function RoleCapabilitySettings() {
             <td key={p.stableRoleId}>{legacy ? <span>既有細項</span> : controls(p, g.id)}</td>)}</tr>)}
             <tr><th scope="row">PDM 管理</th>{(selectedProfile ? [selectedProfile] : selectable).map(p =>
               <td key={p.stableRoleId}>{p.stableRoleId === 'role-pdm-admin' ? <><label className="role-policy-action"><input type="checkbox" checked disabled />查看</label>
-                <label className="role-policy-action" title="管理須由 OrgMaster 指派系統管理資格"><input type="checkbox" checked={false} disabled />管理</label></> : '—'}</td>)}</tr></tbody>
+                <label className="role-policy-action" title="管理須由 OrgMaster 指派系統管理資格"><input type="checkbox" checked={false} disabled />管理</label></> : '不適用'}</td>)}</tr></tbody>
         </table></div>
         {legacy ? <details><summary>查看既有權限細項</summary>{roles.map(r => <details key={r.stableRoleId}><summary>{r.displayName}</summary>
           <ul>{r.permissions.map(p => <li key={p.kind + p.code}>{p.code}：{p.allowed ? '允許' : '拒絕'}</li>)}</ul></details>)}</details> : null}

@@ -866,7 +866,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
       setBusy(false);
     }
   }
-  const revisionLabel = text(data?.revision ?? payload.revision) || "—";
+  const revisionLabel = text(data?.revision ?? payload.revision);
   const snapshotReadiness = payload.dev130FileReadinessSnapshot && typeof payload.dev130FileReadinessSnapshot === "object"
     ? payload.dev130FileReadinessSnapshot as unknown as DrawingRevisionFileReadiness : null;
   const fileReadiness = data?.fileReadiness ?? snapshotReadiness;

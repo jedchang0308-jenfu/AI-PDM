@@ -45,15 +45,15 @@ export function IndependentBomReviewPanel({ view, onNavigate, onAttempt, onReloa
     {view.payload.noChildrenConfirmed && <p>已確認本母件無下階用料</p>}
     {review.cadAfterSubmission.changes.length > 0 && <div role="status"><p>送審後 CAD 有變更；本次核准仍發行目前查看的送審內容。</p>
       {review.cadAfterSubmission.changes.map(change => <small key={change.key} className={styles.status}>
-        {change.before?.number || change.after?.number || change.before?.name || change.after?.name}：送審時 CAD {change.before?.quantity ?? "—"} {change.before?.unit}
-        ，新 CAD {change.after?.quantity ?? "—"} {change.after?.unit}</small>)}
+        {change.before?.number || change.after?.number || change.before?.name || change.after?.name}：送審時 CAD {change.before?.quantity ?? ""} {change.before?.unit}
+        ，新 CAD {change.after?.quantity ?? ""} {change.after?.unit}</small>)}
     </div>}
     {!review.cadAfterSubmission.available && view.payload.source && <small className={styles.status}>目前無法核對 CAD 後續變更；送審快照仍保留。</small>}
     {changedParts.length > 0 && <details><summary>料號狀態已更新</summary>{changedParts.map(part => <p key={part.partId}>{part.number}：送審時 {bomPartStatusLabel(frozenParts.find(old => old.partId === part.partId)!.status)}，目前 {bomPartStatusLabel(part.status)}</p>)}</details>}
     <details><summary>{!review.comparison ? "首次建立，沒有比較基準" : view.reviewAttempt! > 1 ? "相較前次送審" : review.formalComparison?.selected ? "相較現行正式版 " + review.formalComparison.label : "相較開稿來源"}</summary>
       {review.comparison && (differences.length ? differences.map(diff => <div className={styles.cadRow} key={diff.id}>
         <strong>{diff.after?.number || diff.before?.number || diff.after?.name || diff.before?.name} · {!diff.before ? "新增" : !diff.after ? "移除" : "變更"}</strong>
-        <small>原用量 {diff.before?.quantity ?? "—"} {diff.before?.unit} → 本次 {diff.after?.quantity ?? "—"} {diff.after?.unit}
+        <small>原用量 {diff.before?.quantity ?? ""} {diff.before?.unit} → 本次 {diff.after?.quantity ?? ""} {diff.after?.unit}
           {diff.before && diff.after && diff.before.included !== diff.after.included ? ` · ${diff.after.included === false ? "不納入" : "納入"}` : ""}
           {diff.before && diff.after && diff.before.parentId !== diff.after.parentId ? " · 父件已變更" : ""}</small>
       </div>) : <p>用料內容沒有差異。</p>)}

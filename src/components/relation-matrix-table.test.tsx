@@ -24,8 +24,8 @@ it("shows an empty relationship consistently and reuses the index until the cell
     await render(cells, "");
     const initialReads = readPart.mock.calls.length;
     expect(initialReads).toBeGreaterThan(0);
-    expect.soft(host.querySelector("td")?.textContent).toBe("—");
-    expect.soft(host.querySelector("td")?.getAttribute("aria-label")).toBe("0 與 0：—");
+    expect.soft(host.querySelector("td")?.textContent).toBe("");
+    expect.soft(host.querySelector("td")?.getAttribute("aria-label")).toBe("0 與 0：無關係");
     await render(cells, "0");
     expect(readPart.mock.calls.length - initialReads).toBe(0);
     await render([{ partNumber: "0", drawingNumber: "0", relationType: "reference" }], "0");
