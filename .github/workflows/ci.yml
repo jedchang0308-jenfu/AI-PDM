@@ -68,7 +68,7 @@ jobs:
         run: docker build --target runtime-smoke --progress=plain .
       - name: Install dependencies without lifecycle scripts
         if: steps.slice.outputs.database == 'true'
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline
 
       - name: Verify provider and DEV-012 cutover against disposable PostgreSQL
         if: steps.slice.outputs.database == 'true'
@@ -152,7 +152,7 @@ jobs:
       - name: Install dependencies
         id: dependencies
         if: steps.slice.outputs.docs_only != 'true'
-        run: npm ci
+        run: npm ci --prefer-offline
 
       - name: Build and verify DEV-125 Windows installer
         if: steps.slice.outputs.worker == 'true'

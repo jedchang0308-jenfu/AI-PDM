@@ -446,7 +446,7 @@ Transport rules：
 | New | `src/components/canonical-pdm-preview-gallery.tsx` | Current DTO card、lazy image、local image-failure state、roving keyboard與accessible names。 |
 | Reuse | `src/components/pdm-workbench-layout-switch.tsx` | 可原樣復用；只有current accessibility需缺參數時才做additive prop，不匯入old gallery。 |
 | Modify | `src/app/globals.css` | Canonical-scoped switch/gallery/card/state/focus/RWD/reduced-motion；不重做drawer或全域token。 |
-| Replace current DEV-065 checks | `scripts/qc-dev-065-workbench-preview-gallery.mjs` | 移除舊Part/lane/flag/031 assertions，建立current contract/repository/query/security fixture suite。 |
+| Replace current DEV-065 checks | `scripts/qc-dev-065-canonical-preview-contract.mjs` | 移除舊Part/lane/flag/031 assertions，建立current contract/repository/query/security fixture suite。 |
 | New | `scripts/qc-dev-065-canonical-preview-gallery-browser.mjs` | Isolated Next/Chromium四viewport、URL/preference、keyboard、network、drawer、quietness與cleanup evidence。 |
 | Modify | `package.json` | 新增`qc:dev-065:contract`、`qc:dev-065:browser`；既有`qc:dev-065-workbench-preview-gallery`改為兩者aggregate。 |
 | Regression-only | `scripts/qc-dev-087-contract.mjs`、`scripts/qc-dev-087-repository.mjs`、`scripts/qc-dev-087-browser.mjs`、`scripts/qc-dev-087-file-read-retirement.mjs` | 只有既有exact allowlist/assertion需要接受additive map時做最小更新；不得放寬retired/security expected。 |

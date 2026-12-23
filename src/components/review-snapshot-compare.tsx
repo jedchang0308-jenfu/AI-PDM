@@ -7,7 +7,7 @@ import type { ReviewPackageWorkspaceSnapshot } from "@/lib/pdm-review-package-co
 type Side = "snapshot" | "current";
 
 function display(value: unknown) {
-  if (value === null || value === undefined || value === "") return "—";
+  if (value === null || value === undefined || value === "") return "";
   if (typeof value === "string" || typeof value === "number") return String(value);
   if (typeof value === "boolean") return value ? "是" : "否";
   return JSON.stringify(value, null, 2);

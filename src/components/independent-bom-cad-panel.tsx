@@ -121,7 +121,7 @@ export function IndependentBomCadPanel({ bomId, workId, payload, editable, busy,
           <strong>{diff.line?.number || diff.after?.number || diff.before?.number || diff.after?.name || diff.before?.name}</strong>
           <small>{!diff.before ? "CAD 新增" : !diff.after ? "CAD 移除" : "CAD 變更"}
             {diff.reason ? ` · ${diff.reason}` : ""}
-            {diff.fields.includes("quantity") || diff.fields.includes("unit") ? ` · 現有 ${diff.line?.quantity ?? "—"} ${diff.line?.unit ?? ""} → CAD ${diff.after?.quantity ?? "—"} ${diff.after?.unit ?? ""}` : ""}
+            {diff.fields.includes("quantity") || diff.fields.includes("unit") ? ` · 現有 ${diff.line?.quantity ?? ""} ${diff.line?.unit ?? ""} → CAD ${diff.after?.quantity ?? ""} ${diff.after?.unit ?? ""}` : ""}
             {diff.fields.includes("partId") && diff.before && diff.after ? ` · 料號 ${diff.before.number ?? "待指定"} → ${diff.after.number ?? "待指定"}` : ""}
             {diff.fields.includes("parentKey") && diff.before && diff.after ? " · 父件變更" : ""}
             {diff.fields.includes("included") && diff.before && diff.after ? ` · CAD ${diff.after.included === true ? "納入" : diff.after.included === false ? "不納入" : "待判定"}` : ""}</small>

@@ -77,6 +77,8 @@ describe.skipIf(!database || phase !== "inbox")("Principal transfer inbox Postgr
       "SELECT current_user"))?.current_user).toBe("dev121_transfer_runtime");
     const page = await inbox();
     expect(page.items.map((item) => item.packageId)).toEqual(["package-one"]);
+    // A missing employee display projection must not hide the saved requester or grant review access.
+    expect(page.items[0]).toMatchObject({ requestedBy: "profile-owner", requestedByName: "Owner" });
     await expect(database!.execute("UPDATE transfer_packages SET package_status='Draft'"))
       .rejects.toMatchObject({ code: "42501" });
   });

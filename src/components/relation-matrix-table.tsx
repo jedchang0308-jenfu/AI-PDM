@@ -99,7 +99,7 @@ export function RelationMatrixTable({
               {drawings.map((drawing) => {
                 const cell = cellByPair.get(`${part.number}:${drawing.number}`);
                 const label = cellLabel(cell);
-                const cellLabelText = `${part.number} 與 ${drawing.number}：${label}`;
+                const cellLabelText = `${part.number} 與 ${drawing.number}：${label || "無關係"}`;
                 const dirty = dirtyKeys.has(`${drawing.id}:${part.id}`);
                 const visual = showVisualMarkers ? <span className={`pdm-relation-matrix-marker is-${cell?.relationType ?? "none"}`} title={cellLabelText} aria-hidden="true" /> : label;
                 return <td key={drawing.id} className={`relation-${cell?.relationType ?? "none"}${dirty ? " is-dirty" : ""}`} data-dirty={dirty ? "true" : undefined} aria-label={cellLabelText}>{editable ? <button type="button" className="pdm-relation-matrix-cell-button" aria-label={`${cellLabelText}，${dirty ? "未儲存變更，" : ""}點擊切換`} onClick={() => onChange?.({ drawingNumberId: drawing.id, partNumberId: part.id, relationType: nextRelationType(cell?.relationType) })}>{visual}</button> : visual}</td>;
@@ -113,7 +113,7 @@ export function RelationMatrixTable({
 }
 
 function cellLabel(cell: RelationMatrixCell | undefined) {
-  if (!cell?.relationType) return "—";
+  if (!cell?.relationType) return "";
   if (cell.relationType === "manufacturing_basis") return "製造";
   return "參考";
 }

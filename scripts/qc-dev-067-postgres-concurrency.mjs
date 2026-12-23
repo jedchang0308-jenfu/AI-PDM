@@ -25,7 +25,7 @@ let pool;
 let client;
 
 try {
-  const started = spawnSync("docker", ["run", "-d", "--rm", "--name", container, "-e", `POSTGRES_PASSWORD=${password}`, "-e", "POSTGRES_DB=dev067", "-p", `${port}:5432`, "postgres:17-alpine"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const started = spawnSync("docker", ["run", "-d", "--rm", "--name", container, "-e", `POSTGRES_PASSWORD=${password}`, "-e", "POSTGRES_DB=dev067", "-p", `127.0.0.1:${port}:5432`, "postgres:17-alpine"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (started.status !== 0) throw new Error(`POSTGRES_QC_DOCKER_START_FAILED: ${started.stderr}`);
 
   pool = new Pool({ connectionString, max: 8, connectionTimeoutMillis: 2_000, statement_timeout: 10_000 });
