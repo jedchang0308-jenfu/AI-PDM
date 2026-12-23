@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   markPdmDiagnosticVerifiedEmployee,
   pdmPermissionDiagnosticEnabled,
@@ -12,7 +12,12 @@ const request = new Request("https://pdm.example/api/parts/workbench", {
 const expiresAt = "2026-11-16T04:50:00Z";
 const testEmployeeId = "01a0c82b-11c6-77ab-887f-58df9d243e63";
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => vi.setSystemTime(new Date("2026-11-15T04:50:00Z")));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe("short-lived permission diagnostic", () => {
   it("fails closed unless enabled and within its bounded expiry", () => {
