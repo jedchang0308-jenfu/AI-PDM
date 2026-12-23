@@ -16,6 +16,7 @@ import { digestPdmRevocation, type PdmRevocationPayload } from "@/lib/pdm-sessio
 import { signLocalAiRequest } from "../../contracts/ai-app/v1/local-workload.mjs";
 import { aiNativeCatalog } from "@/lib/ai-native-dispatch";
 import { withAiNativeDatabase } from "@/lib/ai-native-context";
+import { POST as readbackPost } from "@/app/api/ai/v1/operations/readback/route";
 import { POST as checkedPost } from "@/app/api/ai/v1/invoke-checked/route";
 import { GET as describeGet } from "@/app/api/ai/v1/describe/route";
 
@@ -113,13 +114,13 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const publicKey=keys.publicKey.export({format:"pem",type:"spki"}).toString();
     vi.stubEnv("JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON",JSON.stringify({platform:publicKey}));
     vi.stubEnv("PDM_AI_ENABLED","1");
-    const call=async(payload?:Record<string,unknown>)=>{
-      const requestId=randomUUID(),method=payload?"POST":"GET",url=origin+"/api/ai/v1/"+(payload?"invoke-checked":"describe");
+    const call=async(payload?:Record<string,unknown>,route="invoke-checked")=>{
+      const requestId=String(payload?.requestId??randomUUID()),method=payload?"POST":"GET",url=origin+"/api/ai/v1/"+(payload?route:"describe");
       const body=payload?JSON.stringify({contractVersion:"jenfu.ai-app.v1",requestId,...payload}):"";
       const proof=signLocalAiRequest({privateKey,subject:"platform",audience:origin,method,url,body});
       const req=new Request(url,{method,headers:{authorization:"JenfuLocal "+proof,"content-type":"application/json",
         "x-request-id":requestId,"x-jenfu-ai-session":actor.token},body:payload?body:undefined});
-      const response=await withAiNativeDatabase(db,()=>payload?checkedPost(req):describeGet(req));
+      const response=await withAiNativeDatabase(db,()=>!payload?describeGet(req):route==="operations/readback"?readbackPost(req):checkedPost(req));
       return {status:response.status,body:await response.json()};
     };
     const description=await call();
@@ -156,6 +157,17 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
       if(op.kind==="command")await snapshot.execute("INSERT INTO ai_pdm_core.dev134_effects VALUES(:id,'checked')",{id});
       return {id,applied:true};
     });
+    const platform=process.env.DEV023_PLATFORM_QA_ROOT;
+    if(process.env.DEV023_LOST_FINAL_CHECK==="1"){
+      if(!platform)throw Error("DEV023_PLATFORM_QA_ROOT required");
+      const {lostFinalCheck}=await import(/* @vite-ignore */ platform.replaceAll("\\","/")+"/scripts/dev023-lost-final-check.ts");
+      const id=randomUUID(),before=native.dispatch.mock.calls.length;
+      await lostFinalCheck({appKey:"ai_pdm",principalId:actor.claims.principalId,employeeId:actor.claims.employeeId,
+        command:{...command,operationId:id,requestId:randomUUID(),contractVersion:"jenfu.ai-app.v1"},
+        dispatch:(route:string,body:Record<string,unknown>)=>call(body,route)});
+      expect(native.dispatch.mock.calls.length).toBe(before+1);
+      expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[id])).rowCount).toBe(1);
+    }
     expect((await call(command)).status).toBe(200);
     expect((await call(command)).status).toBe(200);
     native.visible.mockResolvedValueOnce(false);
@@ -163,7 +175,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[operationId])).rowCount).toBe(1);
     await revokeAiConnection(db,actor.connectionId,1);
     expect((await call(attachment)).status).toBe(401);
-  });
+  },process.env.DEV023_LOST_FINAL_CHECK==="1"?90000:undefined);
   it("serializes duplicate commands, rejects input conflict, and reads status without replay", async () => {
     const actor = await session("writer"), operationId = randomUUID(), operation = "native.numbering.records.post";
     native.dispatch.mockImplementation(async (snapshot: AsyncDatabaseClient, _input, _verified, op, _raw, _requestId, id) => {
