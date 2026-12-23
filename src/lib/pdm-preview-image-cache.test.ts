@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPdmPreviewImageCache } from "./pdm-preview-image-cache";
+import { createPdmProtectedPdfCache } from "./pdm-protected-pdf-cache";
 
+// pdm-preview-image-cache
 function imageBlob(size = 3, type = "image/png") {
   return new Blob([new Uint8Array(size)], { type });
 }
@@ -72,24 +74,25 @@ describe("app-owned PDM preview image cache", () => {
     expect(loads).toEqual(new Map([["A", 2], ["B", 2], ["C", 1]]));
   });
 
-  it("coalesces requests and keeps the shared flight alive while one consumer remains", async () => {
+  function pendingImage() {
     const result = deferred<Blob>();
     const started = deferred<AbortSignal>();
-    let loads = 0;
-    const cache = createPdmPreviewImageCache();
-    const loader = (signal: AbortSignal) => {
-      loads += 1;
+    const loader = vi.fn((signal: AbortSignal) => {
       started.resolve(signal);
       return result.promise;
-    };
+    });
+    return { result, started, loader, cache: createPdmPreviewImageCache() };
+  }
 
+  it("coalesces requests and keeps the shared flight alive while one consumer remains", async () => {
+    const { started, loader, cache } = pendingImage();
     const first = cache.acquire("/preview?file=1&binding=A", loader);
     const second = cache.acquire("/preview?file=1&binding=A", loader);
     const firstOutcome = first.promise.catch(error => error);
     const secondOutcome = second.promise.catch(error => error);
     const signal = await started.promise;
 
-    expect(loads).toBe(1);
+    expect(loader).toHaveBeenCalledTimes(1);
     first.release();
     await flushQueuedAbort();
     expect(signal.aborted).toBe(false);
@@ -102,16 +105,7 @@ describe("app-owned PDM preview image cache", () => {
   });
 
   it("delays final-release abort so an immediate StrictMode reacquire can reuse the flight", async () => {
-    const result = deferred<Blob>();
-    const started = deferred<AbortSignal>();
-    let loads = 0;
-    const cache = createPdmPreviewImageCache();
-    const loader = (signal: AbortSignal) => {
-      loads += 1;
-      started.resolve(signal);
-      return result.promise;
-    };
-
+    const { result, started, loader, cache } = pendingImage();
     const first = cache.acquire("/preview?file=2&binding=B", loader);
     const firstOutcome = first.promise.catch(error => error);
     const signal = await started.promise;
@@ -121,7 +115,7 @@ describe("app-owned PDM preview image cache", () => {
     expect(remounted.promise).toBe(first.promise);
     await flushQueuedAbort();
     expect(signal.aborted).toBe(false);
-    expect(loads).toBe(1);
+    expect(loader).toHaveBeenCalledTimes(1);
 
     const blob = imageBlob();
     result.resolve(blob);
@@ -277,5 +271,55 @@ describe("app-owned PDM preview image cache", () => {
       return recoveredBlob;
     });
     expect(failureLoads).toBe(2);
+  });
+});
+
+// pdm-protected-pdf-cache
+const hash = "a".repeat(64);
+const headers = { "content-type": "application/pdf", "content-hash": hash };
+const pdf = () => new Response("%PDF-body", { headers });
+describe("protected PDF shared bytes", () => {
+  it("downloads once across preview/OCR but reauthorizes both endpoints", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(pdf()).mockResolvedValueOnce(new Response(null, { status: 304, headers }));
+    const cache = createPdmProtectedPdfCache(fetcher);
+    expect(await (await cache.read("/preview", hash)).text()).toBe("%PDF-body");
+    expect(await (await cache.read("/ocr", hash)).text()).toBe("%PDF-body");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][0]).toBe("/ocr");
+    expect(fetcher.mock.calls[1][1]?.headers).toEqual({ "if-none-match": `"${hash}"` });
+  });
+  it("coalesces concurrent bytes while requiring the second context to authorize", async () => {
+    let release!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers }));
+    const cache = createPdmProtectedPdfCache(fetcher);
+    const first = cache.read("/preview", hash), second = cache.read("/ocr", hash);
+    release(pdf());
+    expect(await (await first).text()).toBe(await (await second).text());
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it("does not return cached bytes on denial or a changed source", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(pdf()).mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response("changed", { headers: { ...headers, "content-hash": "b".repeat(64) } }));
+    const cache = createPdmProtectedPdfCache(fetcher);
+    await cache.read("/preview", hash);
+    await expect(cache.read("/ocr", hash)).rejects.toMatchObject({ name: "AbortError" });
+    expect(await (await cache.read("/preview", "b".repeat(64))).text()).toBe("changed");
+    expect(fetcher.mock.calls[2][1]?.headers).toBeUndefined();
+  });
+  it("drops bytes and in-flight results on permission/account invalidation", async () => {
+    let release!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { release = resolve; })).mockImplementation(async () => pdf());
+    const cache = createPdmProtectedPdfCache(fetcher);
+    const old = cache.read("/preview", hash); cache.clear(); release(pdf());
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    await cache.read("/ocr", hash);
+    expect(fetcher.mock.calls[1][1]?.headers).toBeUndefined();
+  });
+  it("does not retain oversized or unverified responses", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => pdf());
+    const cache = createPdmProtectedPdfCache(fetcher, 2);
+    await cache.read("/preview", hash); await cache.read("/ocr", hash);
+    expect(fetcher.mock.calls.every(([, init]) => !init?.headers)).toBe(true);
   });
 });
