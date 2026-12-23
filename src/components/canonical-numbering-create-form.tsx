@@ -604,7 +604,7 @@ export function CanonicalNumberingCreateForm({
               <InlineError id={`${rootSearchId}-error`} message={fieldErrors.rootCode} />
               {rootSearchState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>搜尋中…</LoadingIndicator></p> : null}
               {rootSearchState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{rootSearchState.message}<button type="button" className="link-button" onClick={() => setRootSearchRetry((value) => value + 1)}>重試</button></p> : null}
-              {rootResults.length ? <ul className="canonical-create-results">{rootResults.map((item) => <li key={item.entityId}><button type="button" onClick={() => chooseRoot(item)}><strong>{item.rootCode}</strong><span>{item.displayName || "—"}</span></button></li>)}</ul> : null}
+              {rootResults.length ? <ul className="canonical-create-results">{rootResults.map((item) => <li key={item.entityId}><button type="button" onClick={() => chooseRoot(item)}><strong>{item.rootCode}</strong><span>{item.displayName || ""}</span></button></li>)}</ul> : null}
               {rootSearchState.status === "ready" && !rootResults.length ? <p className="canonical-create-help">找不到符合的圖料根號。</p> : null}
             </>}
           </section> : null}
@@ -714,7 +714,7 @@ export function CanonicalNumberingCreateForm({
           <div className={styles.nameConfirmation}>
             <div className="canonical-create-suggestion">
               <div className="canonical-create-suggestion-main">
-                <div className="canonical-create-suggestion-value"><span>系統建議品名</span><strong>{suggestedName || "—"}</strong></div>
+                <div className="canonical-create-suggestion-value"><span>系統建議品名</span><strong>{suggestedName || ""}</strong></div>
               </div>
               <button type="button" className="secondary-button" disabled={!suggestedName} onClick={() => { setConfirmedName(suggestedName); clearFieldError("confirmedName"); }}>{nameDiffersFromSuggestion ? "更新為建議品名" : "套用此品名"}</button>
             </div>

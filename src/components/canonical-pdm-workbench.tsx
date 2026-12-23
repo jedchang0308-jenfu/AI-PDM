@@ -1068,7 +1068,7 @@ export function CanonicalPdmWorkbench({ entityType }: { entityType: "drawing" | 
   }
   const showGallery = previewCapability && layout === "preview";
   const tableGroups = useMemo(() => showGallery ? [] : groups.map(group => group.rows.map(row => ({
-    row, details: <><td title={row.name || undefined}>{row.name || "—"}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td></>
+    row, details: <><td title={row.name || undefined}>{row.name || ""}</td><td><span className={`canonical-layer is-${row.layer}`}>{row.layerLabel}</span></td><td><span className={`canonical-data-state is-${row.dataState}`}>{row.dataStateLabel}</span></td><td><span className={`canonical-handling is-${row.handling}`}>{row.handlingLabel}</span></td></>
   }))), [groups, showGallery]);
   if (batch && canBatch) return <div className="canonical-workbench">
     <header className="canonical-workbench-header"><h1>圖號工作台</h1></header>
