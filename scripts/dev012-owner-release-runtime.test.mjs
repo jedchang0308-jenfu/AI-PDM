@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { crc32cBase64 } from './lib/dev012-production-migration-runner.mjs'
 import { DEV127_OPERATION, DEV127_BUCKET, DEV127_SOURCE_POLICY_SHA256, dev127CommandId } from './lib/dev127-role-policy-upgrade.mjs'
-import { assertRuntimeConfig, buildRuntimeConfig, createOwnerTransport, createAiPdmBuildReadbackTransport, canonicalize, sha256, ownerPrivateObjectMediaWindow, OWNER_PRIVATE_OBJECT_MEDIA_ATTEMPT_TIMEOUT_MS, OWNER_PRIVATE_OBJECT_MEDIA_TIMEOUT_MS } from './lib/dev012-owner-release-runtime.mjs'
+import { assertRuntimeConfig, buildRuntimeConfig, ownerFailureContext, createOwnerTransport, createAiPdmBuildReadbackTransport, canonicalize, sha256, ownerPrivateObjectMediaWindow, OWNER_PRIVATE_OBJECT_MEDIA_ATTEMPT_TIMEOUT_MS, OWNER_PRIVATE_OBJECT_MEDIA_TIMEOUT_MS } from './lib/dev012-owner-release-runtime.mjs'
 
 const H40 = 'a'.repeat(40)
 const RUNNER_H40 = 'e'.repeat(40)
@@ -1207,4 +1207,21 @@ test('R7 migration read token covers exact fixed Job and Execution GETs without 
     const denied = createOwnerTransport({ token: primary, migrationExecutionReadbackToken: deployer, sleep: async () => {}, fetchImpl: async (_url, options) => { count++; assert.equal(options.headers.authorization, `Bearer ${deployer}`); assert.equal(options.method, 'GET'); return json({}, status) } })
     await assert.rejects(denied.request(job)); assert.equal(count, status === 500 ? 3 : 1)
   }
+})
+
+test('owner run readback keeps its failure code and discloses only safe categories', async () => {
+  const profile = { application: { repository: 'owner/repo' } }
+  for (const [reason, response] of [
+    ['HTTP_403', () => new Response('private-body', { status: 403 })],
+    ['ID_MISMATCH', () => Response.json({ id: 98 })],
+    ['TRANSPORT', () => { throw Object.assign(new Error('private-body'), { name: 'private-name' }) }],
+  ]) {
+    const transport = createOwnerTransport({ token: 'x'.repeat(32), fetchImpl: async () => response() })
+    await assert.rejects(transport.readOwnerRun(profile, 'https://api.github.com/repos/owner/repo/actions/runs/99'), error => {
+      assert.equal(error.code, 'CONTROL_OWNER_RUN_READBACK_FAILED')
+      assert.equal(ownerFailureContext(error), ' [GITHUB_RUN ' + reason + ']')
+      return true
+    })
+  }
+  assert.equal(ownerFailureContext(new Error('private-body')), '')
 })

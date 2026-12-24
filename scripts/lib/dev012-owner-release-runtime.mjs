@@ -47,6 +47,22 @@ export class OwnerReleaseError extends Error {
   }
 }
 
+// Keep the machine code unchanged. Never print raw response bodies, URLs or exception text.
+export function ownerFailureContext(error) {
+  if (!(error instanceof OwnerReleaseError)) return ''
+  const detail = String(error.detail)
+  const http = /^[45][0-9]{2}$/u.test(detail)
+  if (error.code === 'CONTROL_OWNER_RUN_READBACK_FAILED') {
+    const reason = http ? 'HTTP_' + detail : detail === 'id' ? 'ID_MISMATCH'
+      : detail === 'TimeoutError' ? 'TIMEOUT' : 'TRANSPORT'
+    return ' [GITHUB_RUN ' + reason + ']'
+  }
+  if (!['DENIED', 'AUTH_REQUIRED', 'OUTCOME_UNKNOWN', 'PROVIDER_REQUEST_FAILED'].includes(error.code)) return ''
+  if (/^gcs-(media|write)-[45][0-9]{2}$/u.test(detail)) return ' [' + detail + ']'
+  if (['TimeoutError', 'TypeError', 'network', 'gcs-media', 'gcs-write'].includes(detail)) return ' [' + detail + ']'
+  return http ? ' [HTTP_' + detail + ']' : ''
+}
+
 function fail(code, detail = '') {
   throw new OwnerReleaseError(code, detail)
 }

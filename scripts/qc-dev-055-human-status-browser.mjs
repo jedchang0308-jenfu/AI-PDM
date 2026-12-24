@@ -256,8 +256,8 @@ try {
   }
 
   await page.goto(`${appBaseUrl}/numbering/drawings`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(5000);
   const drawingStatusFilter = page.locator(".pdm-workbench-toolbar label").filter({ hasText: "工作狀態" }).locator("select");
+  await drawingStatusFilter.waitFor({ state: "visible", timeout: 10_000 });
   assert.equal(await drawingStatusFilter.count(), 1, "drawing workbench must expose one work-status filter");
   assert.deepEqual(
     (await drawingStatusFilter.locator("option").allTextContents()).map((value) => value.trim()),
@@ -265,7 +265,7 @@ try {
     "drawing work-status filter must use the canonical six-value vocabulary"
   );
   await drawingStatusFilter.selectOption("editing");
-  await page.waitForTimeout(1200);
+  await page.waitForURL(/humanStatus=editing/u, { timeout: 10_000 });
   assert.match(page.url(), /humanStatus=editing/u, "drawing work-status filter must update the URL state");
   const ownerStatusCategories = await page.locator(".drawing-workbench-table .human-status-badge").evaluateAll((badges) => badges.map((badge) => badge.getAttribute("data-responsibility-status-category")));
   assert.ok(ownerStatusCategories.every((category) => category === "owner"), "owner status filter must use stable responsibility category");
