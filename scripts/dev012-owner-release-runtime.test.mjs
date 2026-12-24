@@ -1225,3 +1225,15 @@ test('owner run readback keeps its failure code and discloses only safe categori
   }
   assert.equal(ownerFailureContext(new Error('private-body')), '')
 })
+
+test('release identity diagnostics use only site labels and bounded error classes', async () => {
+  const { OwnerReleaseError } = await import('./lib/dev012-owner-release-runtime.mjs')
+  const hint = (code, detail) => ownerFailureContext(new OwnerReleaseError(code, detail))
+  for (const key of ['REFRESH_TOKEN', 'API_KEY']) {
+    assert.equal(hint('HTTP_SUITE_CREDENTIAL_MISSING', 'DEV012_AIPDM_FIREBASE_' + key), ' [production ' + key + '_MISSING_OR_INVALID]')
+  }
+  assert.equal(hint('HTTP_SUITE_CREDENTIAL_MISSING', 'private'), ' [CHECK_REQUIRED_BINDING]')
+  assert.equal(hint('AUTH_SMOKE_TOKEN_REFRESH_FAILED', 'private'), ' [AIPDM CHECK_IDENTITY]')
+  assert.equal(hint('AUTH_SMOKE_SESSION_FAILED', '401'), ' [AIPDM HTTP_401]')
+  assert.equal(hint('AUTH_SMOKE_RELOAD_FAILED', '403'), ' [AIPDM HTTP_403]')
+})
