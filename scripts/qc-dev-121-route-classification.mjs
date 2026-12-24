@@ -72,6 +72,7 @@ const aiWorkloadRoutes = new Map([
   ["POST /api/ai/v1/sessions", "sessions"],
   ["GET /api/ai/v1/describe", "describe"],
   ["POST /api/ai/v1/invoke", "invoke"],
+  ["POST /api/ai/v1/invoke-checked", "invoke-checked"],
   ["POST /api/ai/v1/operations/readback", "readback"],
   ["POST /api/ai/v1/connections/revoke", "revoke"],
 ]);

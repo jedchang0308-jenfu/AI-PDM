@@ -20,3 +20,7 @@
 
 - P1 以原生讀寫及附件測試覆蓋改權、並行決策、回應遺失後查回及重新登入。比對 [DEV-117 發布契約](SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md) 的建置輸入、前端編譯設定、映像、儲存目標與權限版本。無法沿用 digest 時，分別補驗受影響的預覽、下載、簽發與相容讀回。
 - P2 按讀取、寫入、審核和檔案能力交回站點版本、可見集合差異、拒絕及清理證據。未測的大檔、未接操作和外部限制維持原分母。影像排版調整與原檔權限變更須能選出不同測試。
+
+## 固定測試帳號驗收（待驗）
+
+依 [Platform 五帳號共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts) 與 DEV-026 交接。P1 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 回報版本、環境、代號、成功與拒絕及回收結果。正式身分未證隔離不啟用。

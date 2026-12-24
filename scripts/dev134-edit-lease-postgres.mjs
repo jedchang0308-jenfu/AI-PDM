@@ -132,6 +132,14 @@ try {
   const bomService = await checkIndependentBomService(admin, client);
   const { checkIndependentBomCad } = await import('./lib/dev129-independent-bom-cad-postgres.mjs');
   const bomCad = await checkIndependentBomCad(admin, client);
+  // The independent BOM reviewer rejects IDs that also belong to pending shared reviews.
+  const source=readFileSync('db/postgres/042_status_data_rebuild.sql','utf8').replaceAll('\r\n','\n');
+  const ddl=source.match(/CREATE TABLE IF NOT EXISTS pdm_work_review_requests \([\s\S]*?\n\);/u);
+  assert.ok(ddl);
+  await admin.query(`BEGIN; SET LOCAL ROLE jenfu_ai_pdm_migrator; SET LOCAL search_path=ai_pdm_core,pg_catalog;
+    CREATE TABLE IF NOT EXISTS drawing_rd_branches(id text PRIMARY KEY);
+    ${ddl[0]}
+    GRANT SELECT ON pdm_work_review_requests TO jenfu_ai_pdm_runtime; COMMIT;`);
   const { checkIndependentBomReview } = await import('./lib/dev129-independent-bom-review-postgres.mjs');
   const bomReview = await checkIndependentBomReview(admin, client);
   const { checkIndependentBomLegacy } = await import('./lib/dev129-independent-bom-legacy-postgres.mjs');

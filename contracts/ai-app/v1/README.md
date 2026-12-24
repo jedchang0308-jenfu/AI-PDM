@@ -1,6 +1,8 @@
 # AI-PDM / jenfu.ai-app.v1
 
-Owner AIPDM/DEV-134, cross-reference JENFU/DEV-023. App key `ai_pdm`. The shared Platform owner contract defines the five endpoints mounted at `/api/ai/v1`: `sessions`, `describe`, `invoke`, `operations/readback`, `connections/revoke`.
+Owner AIPDM/DEV-134, cross-reference JENFU/DEV-023. App key `ai_pdm`. The shared Platform owner contract defines the five baseline endpoints mounted at `/api/ai/v1`: `sessions`, `describe`, `invoke`, `operations/readback`, `connections/revoke`.
+
+When `describe` advertises `checkedInvoke: true`, POST the normal invoke body to `/api/ai/v1/invoke-checked` with `expectedDescriptorVersion` (1–128 characters) and `expectedKind` (`query`, `attachment`, or `command`). The version covers the generated catalog, common schema and upload transport. Bump the dispatch revision when semantics change independently. Current native permission is required even on a version match. HTTP 409 `descriptor_changed` precedes command effects. Never replay commands or fall back to ordinary invoke after a checked failure. Hidden operation names stay out of coverage.
 
 `local-workload.mjs` is the exact shared Ed25519 helper supplied by Platform owner on 2026-12-04. It binds method/path/body digest, exact loopback origin, subject, audience and 30-second expiry. Local trust requires development, `PORTAL_AI_ENVIRONMENT=local`, a configured peer key, and no deployed-runtime markers. Production reuses the existing exact Platform workload OIDC verifier. External tool OAuth credentials never reach this app.
 

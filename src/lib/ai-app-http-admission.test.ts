@@ -25,6 +25,34 @@ describe("AI session admission failure classification", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
+  it("reports only reached phases and no proof, secret or exception details", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      for (const stop of ["workload", "handoff_exchange", "native_session_issuance", "ok", "sink"]) {
+        if (stop === "workload") mocks.authenticate.mockRejectedValueOnce(new Error("private-error"));
+        if (stop === "handoff_exchange") mocks.exchange.mockRejectedValueOnce(new Error("HANDOFF_EXPIRED"));
+        if (stop === "native_session_issuance") mocks.establish.mockRejectedValueOnce(new Error("private-error"));
+        if (stop === "sink") log.mockImplementationOnce(() => { throw Error("sink"); });
+        mocks.establish.mockResolvedValue({ sessionToken: "private-token" });
+        const response = await handleAiApp(new Request("http://localhost:12025/api/ai/v1/sessions", {
+          method: "POST", headers: { "content-type": "application/json", "x-request-id": requestId },
+          body: JSON.stringify({ contractVersion: "jenfu.ai-app.v1", requestId, handoffCode: "private-code" })
+        }), "sessions");
+        const success = stop === "ok" || stop === "sink";
+        expect(response.status).toBe(success ? 200 : stop === "handoff_exchange" ? 401 : 503);
+        const raw = log.mock.calls.at(-1)?.[0];
+        expect(raw).not.toMatch(/private-|verified-handoff|HANDOFF_EXPIRED/);
+        const event = JSON.parse(raw);
+        const phases = ["request", "workload", "native_database", "handoff_exchange", "native_session_issuance"];
+        expect(event).toMatchObject({ requestId, phase: success ? "native_session_issuance" : stop,
+          status: response.status, outcome: success ? "ok" : (await response.json()).error.code });
+        expect(Object.keys(event.elapsedMs)).toEqual(phases.slice(0, phases.indexOf(event.phase) + 1));
+        for (const ms of Object.values<number>(event.elapsedMs)) expect(Number.isInteger(ms) && ms >= 0).toBe(true);
+      }
+      expect(log).toHaveBeenCalledTimes(5);
+    } finally { log.mockRestore(); }
+  });
+
   async function responseFor(failure: Error) {
     const queryOne = vi.fn(async () => { throw failure; });
     mocks.establish.mockImplementationOnce(() => new JenfuPrincipalAccountRepository({ kind: "postgres", queryOne } as never)
