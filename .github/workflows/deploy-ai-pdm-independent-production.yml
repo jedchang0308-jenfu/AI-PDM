@@ -84,6 +84,11 @@ jobs:
           token_format: access_token
           create_credentials_file: false
           export_environment_variables: false
+      - name: Preflight release identity configuration
+        env:
+          DEV012_AIPDM_FIREBASE_API_KEY: ${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}
+          DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: ${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}
+        run: node scripts/release-identity-preflight-cli.mjs AIPDM
       - id: prepare
         name: Execute prepare
         env:
