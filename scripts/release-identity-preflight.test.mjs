@@ -23,3 +23,13 @@ test('production workflow runs identity preflight before prepare', async () => {
   assert.ok(preflight >= 0 && prepare > preflight)
   assert.ok(workflow.slice(preflight, prepare).includes('release-identity-preflight-cli.mjs AIPDM'))
 })
+
+test('workflow contract rejects altered preflight credentials and command', async () => {
+  const { assertDev117WorkflowSource: validate } = await import('./lib/dev117-ai-pdm-continuous-release.mjs')
+  const { readFile } = await import('node:fs/promises')
+  const source = (await readFile(new URL('../.github/workflows/deploy-ai-pdm-independent-production.yml', import.meta.url), 'utf8')).replace(/\r\n/gu, '\n')
+  const step = 'name: Preflight release identity configuration'
+  assert.ok(source.includes(step))
+  assert.throws(() => validate(source.replace(step, 'name: skipped identity preflight')))
+  assert.throws(() => validate(source.replace('release-identity-preflight-cli.mjs AIPDM', 'unverified.mjs AIPDM')))
+})
