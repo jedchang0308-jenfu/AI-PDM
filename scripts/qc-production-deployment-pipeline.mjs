@@ -136,14 +136,14 @@ record("PROD-PIPE-007 workflow builds immutable provenance and forbids source de
 
 record("PROD-PIPE-007B hardened distroless nonroot runner excludes unused OS crypto and zlib libraries and includes app assets", () => {
   assert.match(dockerfile, /^ARG RUNTIME_NODE_IMAGE=gcr\.io\/distroless\/nodejs24-debian13:nonroot-amd64@sha256:6bbd086c34ff57d3ab3cfa860cec7da9f92da7ace05129aee319f34d217e3a1d$/mu);
-  assert.match(dockerfile, /^ARG RUNTIME_SANITIZER_IMAGE=alpine:3\.22@sha256:[a-f0-9]{64}$/mu);
+  assert.ok(dockerfile.includes('ARG RUNTIME_SANITIZER_IMAGE=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09'));
   assert.match(dockerfile, /^FROM \$\{RUNTIME_NODE_IMAGE\} AS runtime-base$/mu);
   assert.match(dockerfile, /^FROM \$\{RUNTIME_SANITIZER_IMAGE\} AS runtime-sanitizer$/mu);
   assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libssl\.so\.3/u);
   assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libcrypto\.so\.3/u);
-  assert.match(dockerfile, /\/rootfs\/var\/lib\/dpkg\/status\.d\/libssl3t64\.md5sums/u);
-  assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libz\.so\.1\.3\.1/u);
-  assert.match(dockerfile, /\/rootfs\/var\/lib\/dpkg\/status\.d\/zlib1g\.md5sums/u);
+  assert.ok(dockerfile.includes('d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6  libc6_2.39-0ubuntu8.14_amd64.deb'));
+  assert.ok(dockerfile.includes('test ! -e /rootfs/usr/lib/x86_64-linux-gnu/libz.so.1'));
+  assert.ok(dockerfile.includes('> /rootfs/var/lib/dpkg/status'));
   assert.match(dockerfile, /^FROM scratch AS runner$/mu);
   assert.match(dockerfile, /COPY --from=builder --chown=65532:65532 \/app\/\.next\/standalone \.\//u);
   assert.match(dockerfile, /COPY --from=builder --chown=65532:65532 \/app\/\.next\/static \.\/\.next\/static/u);
