@@ -13,12 +13,21 @@ const preparedQuery=new AsyncLocalStorage<{operation:string;inputHash:string;dat
 /** Release the native RO connection before acquiring the final metadata fence.
  * Every returned query is authenticated again after the native read, so a
  * revoke during that read prevents both cursor persistence and disclosure. */
-export async function invokeAiSession(database:AsyncDatabaseClient,token:string,body:Record<string,unknown>) {
-  const op=findAiOperation(text(body.operation,512)),input=object(body.input);
+export async function invokeAiSession(database:AsyncDatabaseClient,token:string,body:Record<string,unknown>,checked=false) {
+  const name=text(body.operation,512),input=object(body.input);
+  const expected=checked?{version:text(body.expectedDescriptorVersion,128),kind:text(body.expectedKind,16)}:undefined;
+  if(expected&&!["query","attachment","command"].includes(expected.kind))throw new AiAppError("invalid_request");
+  const op=expected?availableOperations.find(row=>row.name===name):findAiOperation(name);
+  if(!op) return withAiSession(database,token,async()=>{throw new AiAppError("descriptor_changed",409);});
+  const checkDescriptor=()=>{
+    if(expected&&(expected.version!==descriptorVersion||expected.kind!==op.kind))
+      throw new AiAppError("descriptor_changed",409);
+  };
   const isolation=op.path.startsWith("/api/settings/access/")?"read_committed":"serializable";
   const prepared=op.kind==="query" && /\/workbench(?:\/|$)/u.test(op.path)
     ? await withAiReadSession(database,token,async(snapshot,session,principal,verified)=>{
       if(!await nativeOperationVisible(snapshot,verified,op))throw new AiAppError("forbidden",403);
+      checkDescriptor();
       const nativePage=op.path.endsWith("/workbench"),sourceStamp=nativePage?await aiWorkbenchSourceStamp(snapshot):undefined;
       let nativeCursor: string|undefined;
       if(nativePage && input.cursor!==undefined) {
@@ -43,6 +52,12 @@ export async function invokeAiSession(database:AsyncDatabaseClient,token:string,
     }):null;
   return withAiSession(database,token,async(snapshot,session,principal,verified)=>{
     if(prepared && prepared.authorizationVersion!==session.authorization_version)throw new AiAppError("forbidden",403);
+    if(expected) {
+      // Recheck even a prepared read before exposing its data or saving a cursor.
+      if(!await nativeOperationVisible(snapshot,verified,op))throw new AiAppError("forbidden",403);
+      checkDescriptor();
+      if(op.kind!=="command"&&body.operationId!==undefined)throw new AiAppError("invalid_request");
+    }
     if(prepared?.sourceStamp && await aiWorkbenchSourceStamp(snapshot)!==prepared.sourceStamp)throw new AiAppError("cursor_stale",409);
     const run=()=>invokeAiApp(snapshot,session,principal,verified,body);
     return prepared?preparedQuery.run(prepared,run):run();
@@ -75,9 +90,15 @@ export function nativeOperationInputSchema(op: NativeOperation) {
       required: parameters.map(match => match[2]) }
   }, "x-native-path": op.path, "x-native-query-fields": op.queryFields, "x-native-headers": op.headers };
 }
+const availableOperations: NativeOperation[] = [...aiNativeCatalog.operations.filter(entry => entry.status === "available"),...aiUploadOperations];
+// Bump the dispatch revision for behaviour changes without schema changes.
+// The catalog alone omits multipart transport and generated common fields.
+const descriptorVersion = "ai-pdm.checked.v2." + digest({
+  catalog: aiNativeCatalog, transport: aiUploadOperations, uploadSchemas: aiUploadInputSchemas, schema, title,
+});
 export async function describeAiApp(db: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {
   const visible: NativeOperation[] = [];
-  for (const op of [...aiNativeCatalog.operations.filter(entry => entry.status === "available"),...aiUploadOperations]) {
+  for (const op of availableOperations) {
     if (await nativeOperationVisible(db, verified, op)) visible.push(op);
   }
   const resources = [...new Set(visible.map(op => op.resourceType))].map(resourceType => ({ resourceType,
@@ -85,7 +106,7 @@ export async function describeAiApp(db: AsyncDatabaseClient, verified: VerifiedP
     fields: [{ name: "native", schema: { type: "object" }, description: "原生 DTO，保留精確圖號／料號、穩定 ID、版次、狀態與更新時間；欄位依原生授權投影。" }],
     relations: visible.filter(op => op.resourceType === resourceType && /parts|history|revision|matrix|attachment|file|assembly|target/u.test(op.path))
       .map(op => ({ name: op.name, operation: op.name, nativePath: op.path })) }));
-  return { contractVersion: AI_APP_VERSION, appKey: AI_APP_KEY, descriptorVersion: aiNativeCatalog.descriptorVersion, resources,
+  return { contractVersion: AI_APP_VERSION, appKey: AI_APP_KEY, descriptorVersion, checkedInvoke: true, resources,
     operations: visible.map(op => ({ name: op.name, kind: op.kind, resourceType: op.resourceType,
       description: isAiUploadOperation(op.name)?"暫存不等於業務提交：每個 transport command 使用獨立 operationId；businessOperationId 綁定原生 finalize 的原 operationId。完成後用 files:[{uploadId}] 呼叫原 native command，原權限、CAS、檔案限制及 readback 適用。":`${title[op.resourceType] ?? op.resourceType}: ${op.method} ${op.path}。原生驗證、版本 CAS 與狀態條件適用。`,
       inputSchema: aiUploadInputSchemas[op.name] ?? nativeOperationInputSchema(op),
@@ -93,12 +114,11 @@ export async function describeAiApp(db: AsyncDatabaseClient, verified: VerifiedP
         properties: { data: { type: ["object", "array", "string", "number", "boolean", "null"] },
           completeness: { type: "object", properties: { state: { enum: ["complete", "page", "partial"] }, nextCursor: { type: "string" } } } } } })),
     coverage: { data: [...resources.map(resource => ({ name: resource.resourceType, status: "available" })),
-      { name: "large_original_attachments", status: "available", reason: "native preview/download authorization on each 1 MiB chunk; same whole-object SHA256" },
-      { name: "large_native_workbench_snapshot", status: "available", reason: "native cursor continuation without aggregate page/byte ceiling; server-only MVCC source stamp rejects drift" },
-      { name: "large_single_form_upload", status: "available", reason: "transport.files.begin/append stages 1 MiB chunks against the original business operationId; original native multipart finalize enforces all permissions, CAS, type and size limits" }],
-      operations: [...aiNativeCatalog.operations,...aiUploadOperations].map(op => ({ name: op.name,
-        status: visible.some(entry => entry.name === op.name) ? "available" : "pending",
-        reason: op.status === "pending" ? op.reason : "原生權限未提供此操作；不代表本人可做但未接入" })) },
+      ...(visible.some(op=>op.kind==="attachment")?[{ name: "large_original_attachments", status: "available", reason: "native preview/download authorization on each 1 MiB chunk; same whole-object SHA256" }]:[]),
+      ...(visible.some(op=>op.path.endsWith("/workbench"))?[{ name: "large_native_workbench_snapshot", status: "available", reason: "native cursor continuation without aggregate page/byte ceiling; server-only MVCC source stamp rejects drift" }]:[]),
+      ...(visible.some(op=>op.name==="transport.files.begin")?[{ name: "large_single_form_upload", status: "available", reason: "transport.files.begin/append stages 1 MiB chunks against the original business operationId; original native multipart finalize enforces all permissions, CAS, type and size limits" }]:[])],
+      // Keep the full inventory server-side. Even coverage must not name a hidden operation.
+      operations: visible.map(op => ({ name: op.name, status: "available" })) },
     denominator: aiNativeCatalog.denominator };
 }
 type Source = { appKey: string; resourceType: string; id: string; url: string; version?: string; updatedAt?: string };

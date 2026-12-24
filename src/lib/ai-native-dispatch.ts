@@ -24,6 +24,15 @@ export function findNativeOperation(name: string): NativeOperation {
 }
 export async function nativeOperationVisible(db: AsyncDatabaseClient, verified: VerifiedPrincipalRequest, op: NativeOperation) {
   if (verified.permissions?.applicationAdministrator?.[1]) return true;
+  // GET parts/[partNumber]/attachments has two entry gates. Part work
+  // permissions only refine pending changes after a list has been authorized.
+  if (op.name === "native.parts.by_part_number.attachments.get") {
+    const decisions = await evaluatePrincipalWorkspacePermissionsInSnapshot(db, verified, [
+      { permissionKind: "page", permissionCode: "numbering.search" },
+      { permissionKind: "action", permissionCode: "numbering.attachments.manage" },
+    ]);
+    return decisions.some(decision => decision.allowed);
+  }
   const policies = op.policies.filter(policy => policy.authorizationMode !== "retired");
   // Discriminator branches are alternatives. Resource-bound/authenticated
   // branches cannot be decided before an input resource is supplied; expose

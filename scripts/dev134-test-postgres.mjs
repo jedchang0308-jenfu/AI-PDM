@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
@@ -29,7 +30,7 @@ try {
     await admin.query(`COMMENT ON DATABASE dev134_native_guard_test IS 'ai-pdm.dev134.synthetic-native-test.v1:${nonce}'`)
   } finally { await admin.end() }
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.ts', '--configLoader', 'runner',
+    const child = spawn(process.execPath, [fileURLToPath(new URL('vitest.mjs',import.meta.resolve('vitest/package.json'))), 'run', '--config', 'vitest.config.ts', '--configLoader', 'runner',
       '--maxWorkers=1', 'src/lib/ai-app.postgres.test.ts', ...process.argv.slice(2)], { cwd: process.cwd(), windowsHide: true, stdio: 'inherit',
       env: { ...process.env, DEV134_TEST_POSTGRES_URL: `postgresql://postgres@127.0.0.1:${port}/dev134_native_guard_test`,
         DEV134_TEST_NONCE: nonce, PDM_DATA_DIR: path.join(task, 'data'), PDM_REPOSITORY_DIR: path.join(task, 'repository') } })

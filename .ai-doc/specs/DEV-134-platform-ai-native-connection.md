@@ -1,5 +1,13 @@
 # DEV-134：AI-PDM 本人同權 AI 接入
 
+## DEV-023 P1-3 版本核對（隔離候選）
+
+Platform #416 由 `describe.checkedInvoke` 判斷能否使用 `POST /api/ai/v1/invoke-checked`。既有五條路徑保留。新入口先驗 Platform workload、原生連線、本人可見性、版本及操作類型，命令仍沿原回執，工作台兩個交易階段均以當下權限為準。操作結構可共用，本人清單不共用。隱藏操作名稱不列入回應的 coverage，完整盤點保留於站內。
+
+沿 `node scripts/dev134-test-postgres.mjs` 驗合成身分與一次性原生 PG，含簽名 HTTP、版本及類型漂移、禁用、權限變化、原生撤銷、附件及命令防重。原生分派效果使用測試替身。跨站驗收由 Platform 統整，未正式發布。
+
+本切片保留 6986116b 的原目錄 304 路徑、349 方法、170 可分派操作及 3 項上傳傳輸。生成器排除 AI 入口，原目錄重建會得到 325 路徑、375 方法、194 可分派操作，既有 170 項均保留同類型。新增 24 項須逐項驗收後另行接入，目錄一致性檢查尚未通過。
+
 2026-12-15 正式接線續作（僅 `JENFU/DEV-023`，不改同號工作台任務）：使用者已直接授權四個業務系統接上 AI 並部署正式環境，另允許 AI-PDM 經敏感資料排除後走公開 PR／受保護主線。本節與歷史證據中的 public export hold／停發布狀態已由新授權取代；本輪仍依主控協調，完成 PR／CI 後暫停 merge 與正式寫入。原 DEV-023 branch 保留，交付使用從最新 main 建立的乾淨 `codex/dev023-pdm-ai-production`，不公開舊私有驗收歷史、ignored 資料或憑證。
 
 正式 appKey `ai_pdm`、wire `jenfu.ai-app.v1`、environment `production`；origin／OIDC audience 固定 `https://ai-pdm-prod-9536592944.asia-east1.run.app`，反向 handoff 使用 app 自身 workload 身分，目的為 `https://jenfu-platform-prod-9536592944.asia-east1.run.app`。Platform caller 沿既有 native OIDC exact subject `101029748006912113815`／service email，未新增 SA、IAM、Secret 或 credential。正式 runtime SA 為 `aipdm-prod-runtime@jenfu-platform-prod.iam.gserviceaccount.com`，只讀 provider metadata 得 numeric subject `103071522732370836810`，供主控同一契約註冊核對；不用本人 credential 或合成人員取代正式 Principal。
