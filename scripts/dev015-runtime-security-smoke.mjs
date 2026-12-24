@@ -6,7 +6,7 @@ import { createSecureContext } from 'node:tls'
 
 assert.equal(process.getuid(), 65532)
 assert.equal(process.getgid(), 65532)
-assert.equal(process.versions.node, '24.22.3')
+assert.equal(process.versions.node, '24.24.0')
 for (const unusedOsOpenSslPath of [
   '/usr/lib/x86_64-linux-gnu/libssl.so.3',
   '/usr/lib/x86_64-linux-gnu/libcrypto.so.3',

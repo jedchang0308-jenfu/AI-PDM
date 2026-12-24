@@ -135,7 +135,7 @@ record("PROD-PIPE-007 workflow builds immutable provenance and forbids source de
 });
 
 record("PROD-PIPE-007B hardened distroless nonroot runner excludes unused OS crypto and zlib libraries and includes app assets", () => {
-  assert.match(dockerfile, /^ARG RUNTIME_NODE_IMAGE=gcr\.io\/distroless\/nodejs24-debian13:nonroot-amd64@sha256:d4b8c34560df58c821ebda89a2897d7d183220c0debaf474a2b67a6c7cc22064$/mu);
+  assert.match(dockerfile, /^ARG RUNTIME_NODE_IMAGE=gcr\.io\/distroless\/nodejs24-debian13:nonroot-amd64@sha256:6bbd086c34ff57d3ab3cfa860cec7da9f92da7ace05129aee319f34d217e3a1d$/mu);
   assert.match(dockerfile, /^ARG RUNTIME_SANITIZER_IMAGE=alpine:3\.22@sha256:[a-f0-9]{64}$/mu);
   assert.match(dockerfile, /^FROM \$\{RUNTIME_NODE_IMAGE\} AS runtime-base$/mu);
   assert.match(dockerfile, /^FROM \$\{RUNTIME_SANITIZER_IMAGE\} AS runtime-sanitizer$/mu);
