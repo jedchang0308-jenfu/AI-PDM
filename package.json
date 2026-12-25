@@ -724,6 +724,7 @@
     "test:dev134:foundation": "node --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/dev134-edit-lease-postgres.mjs"
   },
   "dependencies": {
+    "@jenfu/ui": "file:tools/vendor/jenfu-ui-1.0.0.tgz",
     "@opentelemetry/api": "^1.9.1",
     "@tesseract.js-data/chi_tra": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
