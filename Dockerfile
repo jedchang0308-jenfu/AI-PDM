@@ -12,6 +12,7 @@ FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
+COPY tools/vendor/jenfu-ui-1.0.0.tgz ./tools/vendor/jenfu-ui-1.0.0.tgz
 RUN npm ci
 
 FROM ${NODE_IMAGE} AS builder
