@@ -33,3 +33,7 @@
 ## 固定測試帳號驗收（待驗）
 
 依 [Platform 五帳號共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts) 與 DEV-026 交接。P1 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 回報版本、環境、代號、成功與拒絕及回收結果。正式身分未證隔離不啟用。
+
+## 2026-12-26 按需換證隔離驗收
+
+本站 76df85f4e，Platform da00f868、OrgMaster 9d8fdfa3。dev026-local-regression.mjs 本站 82 項全數通過。AI-PDM 指定回歸涵蓋外部讀取、本人資格及撤權。另以拋棄式 PostgreSQL 執行 dev134-test-postgres.mjs，12 項通過，含單連線延遲查詢中撤權後拒絕內容及分頁、附件綁定與原操作查回，叢集及連接埠已回收。另組 16 通過，9 項需要私有比對紀錄而跳過。仍缺指定真人圖料、縮圖與附件逐筆對照。
