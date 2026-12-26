@@ -524,7 +524,8 @@ export function RoleCapabilitySettings() {
           <button type="button" className="secondary-button" disabled={!dirty || locked} onClick={() => { discardLocalChanges(); void load(workspace.selectedDraft?.draftId).catch(() => undefined) }}>取消未保存修改</button>
           <button ref={confirmButton} type="button" className="primary-button" disabled={locked || !editable} onClick={() => void save(true)}>確認差異</button></div> : null}
         {preview ? <div className="access-feedback role-policy-confirmation" role="region" aria-label="套用前差異">
-          {preview.diff.policyTransition === 'legacy-to-dynamic' ? <p>首次套用將使用七角色分組權限；既有指派與範圍保留。保存草稿不會變更生效權限。</p> : null}
+          <p>套用後，OrgMaster 可直接指派使用中的一般角色。既有任用與範圍保留，請確認下列權限變動對現有人員的影響。</p>
+          {preview.diff.policyTransition === 'legacy-to-dynamic' ? <p>首次套用將使用七角色分組權限。保存草稿不會變更生效權限。</p> : null}
           <ul>{preview.diff.roleChanges.map((c, i) => <li key={'r' + i}>
             {profiles.find(p => p.stableRoleId === c.stableRoleId)?.presentationName ?? String(c.displayName ?? c.stableRoleId)}：
             {c.type === 'create' ? '新增' : c.type === 'deactivate' ? '停用' : '恢復'}</li>)}

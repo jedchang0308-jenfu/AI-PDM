@@ -67,3 +67,6 @@ Only load release-specific details when changing or executing that workflow. Thi
 - Business bytes use `infra/google-cloud/dev-121-business-storage`, private `jenfu-platform-prod-aipdm-files` and separate `dev-121/business-storage/default.tfstate`; the release bucket/state is not business storage.
 - Before storage work, read [DEV-121](.ai-doc/specs/DEV-121-target-authorization-boundary.md) and its [provider baseline](.ai-doc/qa/DEV-121-business-storage-provider-readback-2026-10-03.json). Preserve R74/R75 claims; never reapply saved binaries. Bucket-only create/get authority for the existing runtime is not project-wide/list/delete/update/signing or credential authority.
 - Preserve soft delete and prevent_destroy; no destroy, lifecycle expiry, sibling/legacy resource changes or production mutation follows from this documentation cleanup.
+
+
+角色與任用依 [七站共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#role-authority) 及 [本站驗收](.ai-doc/specs/DEV-136-product-data-acceptance.md)，已生效角色不重複採用。
