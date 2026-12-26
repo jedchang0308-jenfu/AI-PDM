@@ -4,6 +4,15 @@
 
 **責任**　AI-PDM 以原生工作台、附件服務及審核交易判權。承接 [DEV-121](DEV-121-login-session-permissions-and-background-jobs.md) 與 [DEV-134 AI 本人同權](DEV-134-platform-ai-native-connection.md)，不改同號工作台任務。
 
+<a id="on-demand-ai"></a>
+### 2026-12-26　圖料與附件按需驗收
+
+依 [Platform DEV-023 按需判定](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-023-unified-ai-access.md#on-demand-ai) 及 [AI 與真人同進同出](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#ai-follows-human)。本輪為核定工作，未舉證項維持待驗。
+
+待 Platform 共用換證及 OrgMaster 資格版本就緒，同一人隔日查詢可見圖料及附件須與原生一致。僅授權 ProJet 的外部工具不得列出本站或取得附件。
+
+在隔離環境延遲讀取後撤權，舊請求不可回傳內容、縮圖或游標。審核結果失聯依原操作編號查回，不重送。本站短暫失效不得要求所有工具重登。
+
 ## P0 · 原生操作與隔離對照
 
 先備合成圖料、草稿與已放行版、兩組可見範圍、可預覽但不可下載的檔案、送審與審核兩人。採拋棄式 PostgreSQL 及隔離附件，禁止使用正式圖檔、號碼或儲存桶。與 OrgMaster DEV-075 的員工、無任用、已撤權等人員配對後走 Platform 交接，再由原生工作台讀回。
