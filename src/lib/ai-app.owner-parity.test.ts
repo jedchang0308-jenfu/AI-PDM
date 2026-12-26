@@ -135,6 +135,12 @@ suite("DEV-134 shared disposable native owner parity", () => {
     const fixture=JSON.parse(fs.readFileSync(path.join(task,"business-fixture-readback.json"),"utf8"));
     expect(bytes.length).toBe(fixture.attachment.bytes); expect(hash).toBe(fixture.attachment.sha256);
     checks.push({ name: "large_original_all_chunks", result: "PASS", bytes: bytes.length, sha256: hash, chunks: chunks.length });
+  },60_000);
+
+  it("replays the native change-work command with the original operation id",async()=>{
+    const {principal,delegated}=await ownerSession({principalId:"principal-legacy",employeeId:"employee-legacy",identityIssuer:"issuer-legacy",identitySubject:"subject-legacy"});
+    const invoke = (operation: string,input: Record<string,unknown>) => invokeAiSession(db,delegated.sessionToken,
+      { contractVersion: "jenfu.ai-app.v1",requestId: randomUUID(),operation,input });
     const operationIds={create:randomUUID(),update:randomUUID(),cancel:randomUUID()};
     checks.push({name:"native_command_roundtrip",operationIds,stage:"STARTED"});
     const contract=await withVerifiedJenfuPrincipalRequest(principal,(snapshot,v)=>issueCanonicalWorkbenchContract(snapshot,{companyId:v.profile.companyId,actorId:v.profile.pdmUserId}));
