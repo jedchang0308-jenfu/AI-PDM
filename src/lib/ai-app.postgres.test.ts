@@ -129,7 +129,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v1\.[a-f0-9]{64}$/);
     const command={operation:"native.numbering.records.post",input:{body:{coreName:"checked"}},operationId,
       expectedKind:"command",expectedDescriptorVersion};
-    const attachment={operation:"native.handoff.export.get",input:{},expectedKind:"attachment",expectedDescriptorVersion};
+    const attachment={operation:"native.handoff.export.get",input:{action:"download"},expectedKind:"attachment",expectedDescriptorVersion};
     native.visible.mockResolvedValue(false);
     const hidden=await call();
     expect(hidden.body).toMatchObject({descriptorVersion:expectedDescriptorVersion,operations:[],coverage:{data:[],operations:[]}});
@@ -173,7 +173,35 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     native.visible.mockResolvedValueOnce(false);
     expect((await call(command)).status).toBe(403);
     expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[operationId])).rowCount).toBe(1);
-    await revokeAiConnection(db,actor.connectionId,1);
+    const audit=randomUUID();
+    native.dispatch.mockImplementationOnce(async(snapshot:AsyncDatabaseClient)=>{
+      await snapshot.execute("INSERT INTO ai_pdm_core.dev134_effects VALUES(:id,'storage-audit')",{id:audit});
+      return {base64:"AQ==",nextOffset:1,sha256:"a".repeat(64)};
+    });
+    const first=await call(attachment);
+    expect(first.status).toBe(200);
+    const cursor=first.body.completeness.nextCursor;
+    expect(cursor).toMatch(/:1$/);
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[audit])).rowCount).toBe(1);
+    const next={...attachment,input:{...attachment.input,cursor}};
+    native.dispatch.mockResolvedValueOnce({base64:"Ag=="});
+    const beforeChunk=native.dispatch.mock.calls.length;
+    expect(await call(next)).toMatchObject({status:200,body:{data:{base64:"Ag=="}}});
+    expect(native.dispatch.mock.calls.length).toBe(beforeChunk+1);
+    expect(native.dispatch.mock.calls.at(-1)?.[4]).toMatchObject({byteOffset:1,attachmentSha256:"a".repeat(64)});
+    await admin.query("DELETE FROM ai_pdm_core.ai_app_query_pages WHERE token_hash=$1",[hashAiToken(actor.token)]);
+    expect((await call(next)).status).toBe(409);
+    // DEV-136: the owner read completed, but the caller lost access before delivery.
+    const beforeRead=native.dispatch.mock.calls.length;
+    native.dispatch.mockImplementationOnce(async()=>{
+      await revokeAiConnection(db,actor.connectionId,1);
+      return {mimeType:"application/pdf",base64:"AQ==",thumbnail:"private-preview",nextOffset:1,sha256:"a".repeat(64)};
+    });
+    const denied=await call(attachment);
+    expect(native.dispatch.mock.calls.length).toBe(beforeRead+1);
+    expect(denied.status).toBe(401);
+    expect(JSON.stringify(denied.body)).not.toMatch(/AQ==|private-preview|nextCursor|nextOffset/);
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.ai_app_query_pages WHERE token_hash=$1",[hashAiToken(actor.token)])).rowCount).toBe(0);
     expect((await call(attachment)).status).toBe(401);
   },process.env.DEV023_LOST_FINAL_CHECK==="1"?90000:undefined);
   it("serializes duplicate commands, rejects input conflict, and reads status without replay", async () => {

@@ -104,9 +104,11 @@ export async function withAiSession<T>(database: AsyncDatabaseClient, token: str
       { readOnly: false, isolationLevel });
   }, { isolationLevel, retrySerialization: false });
 }
-/** Native query phase: no metadata writes and no second borrowed connection. */
+/** No delivery lock while loading bytes. Native downloads may append a storage
+ * audit in the pinned transaction. Ordinary queries stay database read-only. */
 export async function withAiReadSession<T>(database: AsyncDatabaseClient, token: string,
-  run: (db: AsyncDatabaseClient, session: AiSession, input: PrincipalRequestInput, verified: VerifiedPrincipalRequest) => Promise<T>) {
+  run: (db: AsyncDatabaseClient, session: AiSession, input: PrincipalRequestInput, verified: VerifiedPrincipalRequest) => Promise<T>,
+  kind: "query" | "attachment" = "query") {
   if (!principalPermissionSnapshotsEnabled() || !/^[A-Za-z0-9_-]{43}$/u.test(token)) throw new AiAppError("unauthenticated",401);
   return database.transaction(async db=>{
     const session=await db.queryOne<AiSession>("SELECT * FROM ai_pdm_core.ai_app_sessions WHERE token_hash=:hash",{hash:hashAiToken(token)});
@@ -116,7 +118,7 @@ export async function withAiReadSession<T>(database: AsyncDatabaseClient, token:
     if(!connection || connection.revoked_at)throw new AiAppError("connection_revoked",401);
     const input=nativeAiSessionInput(session.native_token,db);
     return withVerifiedJenfuPrincipalRequest(input,(snapshot,verified)=>run(snapshot,session,input,verified),{readOnly:true,isolationLevel:"repeatable_read"});
-  },{readOnly:true,isolationLevel:"repeatable_read",retrySerialization:false});
+  },{readOnly:kind==="query",isolationLevel:"repeatable_read",retrySerialization:false});
 }
 export async function revokeAiConnection(database: AsyncDatabaseClient, connectionId: string, generation: number) {
   return database.transaction(async db => {
