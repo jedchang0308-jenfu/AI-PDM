@@ -1,4 +1,5 @@
 "use client";
+import { TaskAssistant, useExtraInfo } from "@jenfu/ui";
 import { forgetNumbering, numberingSlot, pendingNumberingKey, reserveNumbering } from "@/lib/numbering-pending";
 import { usePdmPermissions } from "./pdm-permission-provider";
 import { subscribeWritesPaused, writesPaused } from "@/lib/pdm-service-status";
@@ -458,24 +459,48 @@ export function CanonicalNumberingCreateForm({
     clearFieldError("rootCode");
   }
 
+  // Validation, field markers and the assistant share the same conditional requirements.
+  const requirements: {
+    id: FieldKey; label: string; value: string; message: string; ref: RefObject<HTMLInputElement | null>;
+  }[] = [];
+  if (scope === "existing_root") {
+    requirements.push({ id: "rootCode", label: "圖料根號", value: rootCode, message: "請選擇圖料根號。", ref: rootInputRef });
+  }
+  if (canShowDetails && hasDrawing && resolvedPurposeCode === "R") {
+    requirements.push({ id: "referencePurpose", label: "參考圖用途", value: referencePurpose, message: "請填寫參考圖用途。", ref: referencePurposeRef });
+  }
+  if (scope === "existing_root" && policy?.reasonRequired) {
+    requirements.push({ id: "appendReason", label: "追加原因", value: appendReason, message: "請填寫追加原因。", ref: appendReasonRef });
+  }
+  if (scope === "new_root") {
+    requirements.push(
+      { id: "primaryNoun", label: "主要名詞", value: primaryNoun, message: "請輸入主要名詞。", ref: primaryNounRef },
+      { id: "confirmedName", label: "決定品名", value: confirmedName, message: "請套用或輸入確認品名。", ref: confirmedNameRef },
+    );
+  }
+  const [form, setForm] = useState<HTMLFormElement | null>(null);
+  const actionable = canCreate && !result && !busy && !attempt && !tracking && !paused && !localDraft.invalidated
+    && (scope === "new_root" || !rootCode || (policy && !policy.locked));
+  const tasks = actionable ? requirements.filter(field => field.id !== "rootCode" || !initialRoot).map(({ id, label, value, ref }) => ({
+    id, label, completed: Boolean(value.trim()), error: Boolean(fieldErrors[id]),
+    locate() {
+      ref.current?.focus({ preventScroll: true });
+      ref.current?.scrollIntoView({ block: "center", inline: "nearest" });
+    },
+  })) : [];
+  const extra = useExtraInfo(form, tasks.length > 0 && tasks.every(task => task.completed), "[data-extra-info]");
+  function marker(id: FieldKey) {
+    const task = tasks.find(item => item.id === id);
+    return task ? task.error ? "error" : task.completed ? "complete" : "pending" : undefined;
+  }
+
   function validateFields() {
     const next: Partial<Record<FieldKey, string>> = {};
-    const refs: Partial<Record<FieldKey, RefObject<HTMLInputElement | null>>> = {
-      rootCode: rootInputRef,
-      primaryNoun: primaryNounRef,
-      confirmedName: confirmedNameRef,
-      referencePurpose: referencePurposeRef,
-      appendReason: appendReasonRef,
-    };
-    if (scope === "existing_root" && !rootCode.trim()) next.rootCode = "請選擇圖料根號。";
-    if (scope === "new_root" && !primaryNoun.trim()) next.primaryNoun = "請輸入主要名詞。";
-    if (scope === "new_root" && !confirmedName.trim()) next.confirmedName = "請套用或輸入確認品名。";
-    if (hasDrawing && resolvedPurposeCode === "R" && !referencePurpose.trim()) next.referencePurpose = "請填寫參考圖用途。";
-    if (scope === "existing_root" && policy?.reasonRequired && !appendReason.trim()) next.appendReason = "請填寫追加原因。";
+    const missing = requirements.filter(field => !field.value.trim());
+    for (const field of missing) next[field.id] = field.message;
     setFieldErrors(next);
-    const first = (Object.keys(next) as FieldKey[])[0];
-    if (first) window.setTimeout(() => refs[first]?.current?.focus(), 0);
-    return !first;
+    if (missing.length) window.setTimeout(() => missing[0].ref.current?.focus(), 0);
+    return missing.length === 0;
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -576,7 +601,7 @@ export function CanonicalNumberingCreateForm({
 
     {localDraft.feedback}
     {localDraft.owner && !attempt && tracking && <p role="status">相同內容有待確認的建立結果，請核對原操作。追蹤碼 {tracking.key}</p>}
-    <form className={`canonical-create-form${scope === "existing_root" ? " is-existing-root" : ""}`} onSubmit={(event) => void submit(event)} noValidate>
+    <form ref={setForm} className={`canonical-create-form${scope === "existing_root" ? " is-existing-root" : ""}`} onSubmit={(event) => void submit(event)} noValidate>
       <fieldset className={styles.fields} disabled={busy || Boolean(attempt) || localDraft.invalidated}>
         <section className={styles.group} aria-labelledby={`${inputId}-setup-heading`}>
           <div className={styles.stepHeading}>
@@ -587,7 +612,7 @@ export function CanonicalNumberingCreateForm({
             <label htmlFor={rootSearchId}>圖料根號{initialRoot ? "（目前根號）" : ""}</label>
             {initialRoot ? <div className="canonical-create-readonly"><strong>{rootCode}</strong><span>{rootName || "取得品名中…"}</span></div> : <>
               <input
-                ref={rootInputRef}
+                ref={rootInputRef} data-task-field={marker("rootCode")} aria-required="true"
                 id={rootSearchId}
                 value={rootCode || rootQuery}
                 onChange={(event) => {
@@ -649,11 +674,11 @@ export function CanonicalNumberingCreateForm({
 
             {hasDrawing && (scope === "existing_root" || resolvedPurposeCode === "R") ? <section className={`canonical-create-section canonical-create-drawing-fields${scope === "existing_root" ? " canonical-create-existing-fields" : ""}`}>
               {scope === "existing_root" ? <label><span>圖面用途</span><select aria-label="圖面用途" value={purposeCode} onChange={(event) => { setPurposeCode(event.target.value as CreatePurposeCode); clearFieldError("referencePurpose"); }}><option value="M">製造圖 M</option><option value="R">參考圖 R</option></select></label> : null}
-              {resolvedPurposeCode === "R" ? <label><span>參考圖用途</span><input ref={referencePurposeRef} value={referencePurpose} onChange={(event) => { setReferencePurpose(event.target.value); clearFieldError("referencePurpose"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.referencePurpose)} aria-describedby={describedBy(`${inputId}-reference-error`, fieldErrors.referencePurpose)} /><InlineError id={`${inputId}-reference-error`} message={fieldErrors.referencePurpose} /></label> : null}
+              {resolvedPurposeCode === "R" ? <label><span>參考圖用途</span><input ref={referencePurposeRef} data-task-field={marker("referencePurpose")} value={referencePurpose} onChange={(event) => { setReferencePurpose(event.target.value); clearFieldError("referencePurpose"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.referencePurpose)} aria-describedby={describedBy(`${inputId}-reference-error`, fieldErrors.referencePurpose)} /><InlineError id={`${inputId}-reference-error`} message={fieldErrors.referencePurpose} /></label> : null}
             </section> : null}
 
             {scope === "existing_root" && content === "part" ? <section className="canonical-create-section">
-              <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖（選填）</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖（選填）" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
+              <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖（選填）</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖（選填）" data-extra-info="" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
                 <option value="">不連結製造圖</option>
                 {drawingChoices.status === "ready" && drawingChoices.data.rootCode === rootCode ? drawingChoices.data.drawings.map(drawing => <option key={drawing.drawingNumber} value={drawing.drawingNumber}>{drawing.drawingNumber}</option>) : null}
               </select></label>
@@ -662,7 +687,7 @@ export function CanonicalNumberingCreateForm({
             </section> : null}
 
             {showExistingPolicyState ? <section className="canonical-create-section canonical-create-existing-policy">
-              {policy?.reasonRequired ? <label><span>追加原因</span><input ref={appendReasonRef} value={appendReason} onChange={(event) => { setAppendReason(event.target.value); clearFieldError("appendReason"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.appendReason)} aria-describedby={describedBy(`${inputId}-append-error`, fieldErrors.appendReason)} /><InlineError id={`${inputId}-append-error`} message={fieldErrors.appendReason} /></label> : null}
+              {policy?.reasonRequired ? <label><span>追加原因</span><input ref={appendReasonRef} data-task-field={marker("appendReason")} value={appendReason} onChange={(event) => { setAppendReason(event.target.value); clearFieldError("appendReason"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.appendReason)} aria-describedby={describedBy(`${inputId}-append-error`, fieldErrors.appendReason)} /><InlineError id={`${inputId}-append-error`} message={fieldErrors.appendReason} /></label> : null}
               {policy?.locked ? <p className="canonical-create-error" role="alert">此圖料根號已鎖定，無法追加。</p> : null}
               {policyState.status === "loading" ? <p className="canonical-create-help"><LoadingIndicator>正在取得追加限制…</LoadingIndicator></p> : null}
               {policyState.status === "error" ? <p className="canonical-create-inline-state" role="alert">{policyState.message}<button type="button" className="link-button" onClick={() => setPolicyRetry((value) => value + 1)}>重試</button></p> : null}
@@ -683,15 +708,15 @@ export function CanonicalNumberingCreateForm({
           <div className="canonical-create-grid">
             <label>
               <span>主要名詞</span>
-              <input ref={primaryNounRef} value={primaryNoun} onChange={(event) => { setPrimaryNoun(event.target.value); clearFieldError("primaryNoun"); }} maxLength={120} required placeholder="例如：馬達、固定座" aria-invalid={Boolean(fieldErrors.primaryNoun)} aria-describedby={describedBy(`${inputId}-primary-error`, fieldErrors.primaryNoun)} />
+              <input ref={primaryNounRef} data-task-field={marker("primaryNoun")} value={primaryNoun} onChange={(event) => { setPrimaryNoun(event.target.value); clearFieldError("primaryNoun"); }} maxLength={120} required placeholder="例如：馬達、固定座" aria-invalid={Boolean(fieldErrors.primaryNoun)} aria-describedby={describedBy(`${inputId}-primary-error`, fieldErrors.primaryNoun)} />
               <InlineError id={`${inputId}-primary-error`} message={fieldErrors.primaryNoun} />
             </label>
             {itemKind === "purchased" ? <>
-              <label><span>品牌（選填）</span><input value={nameBrand} onChange={(event) => setNameBrand(event.target.value)} maxLength={80} /></label>
-              <label><span>規格／型號（選填）</span><input value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
+              <label><span>品牌（選填）</span><input data-extra-info="" value={nameBrand} onChange={(event) => setNameBrand(event.target.value)} maxLength={80} /></label>
+              <label><span>規格／型號（選填）</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
             </> : <>
-              <label><span>規格／特性（選填）</span><input value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
-              <label htmlFor={`${inputId}-name-suffix`}><span>品名尾碼（選填）<NumberingFieldHelp label="品名尾碼">加在品名最後，用來區分料件。</NumberingFieldHelp></span><input id={`${inputId}-name-suffix`} value={nameSerialIdentifier} onChange={(event) => setNameSerialIdentifier(event.target.value)} maxLength={80} /></label>
+              <label><span>規格／特性（選填）</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
+              <label htmlFor={`${inputId}-name-suffix`}><span>品名尾碼（選填）<NumberingFieldHelp label="品名尾碼">加在品名最後，用來區分料件。</NumberingFieldHelp></span><input id={`${inputId}-name-suffix`} data-extra-info="" value={nameSerialIdentifier} onChange={(event) => setNameSerialIdentifier(event.target.value)} maxLength={80} /></label>
             </>}
           </div>
           <div className={styles.seriesGroup}>
@@ -703,7 +728,7 @@ export function CanonicalNumberingCreateForm({
               </label>
             </div>
             <div className={styles.seriesInput}>
-              <input id={`${inputId}-series`} list={seriesListId} value={activeSeriesCode} disabled={Boolean(seriesLockReason)}
+              <input id={`${inputId}-series`} list={seriesListId} data-extra-info="" value={activeSeriesCode} disabled={Boolean(seriesLockReason)}
                 placeholder={seriesLockReason} onChange={event => setSeriesCode(event.target.value)} maxLength={80} autoComplete="off" />
               {seriesLockReason ? <LockKeyhole size={16} aria-hidden="true" /> : null}
               {!seriesLockReason && seriesState.status === "error" ? <button type="button" className="link-button" title={seriesState.message}
@@ -720,7 +745,7 @@ export function CanonicalNumberingCreateForm({
             </div>
             <label className="canonical-create-confirmed-name">
               <span>決定品名{nameDiffersFromSuggestion ? <small className={styles.nameDifference} role="status">與目前建議不同</small> : null}</span>
-              <input ref={confirmedNameRef} value={confirmedName} onChange={(event) => { setConfirmedName(event.target.value); clearFieldError("confirmedName"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.confirmedName)} aria-describedby={describedBy(`${inputId}-confirmed-error`, fieldErrors.confirmedName)} />
+              <input ref={confirmedNameRef} data-task-field={marker("confirmedName")} value={confirmedName} onChange={(event) => { setConfirmedName(event.target.value); clearFieldError("confirmedName"); }} maxLength={300} required aria-invalid={Boolean(fieldErrors.confirmedName)} aria-describedby={describedBy(`${inputId}-confirmed-error`, fieldErrors.confirmedName)} />
               <InlineError id={`${inputId}-confirmed-error`} message={fieldErrors.confirmedName} />
             </label>
           </div>
@@ -737,5 +762,6 @@ export function CanonicalNumberingCreateForm({
         <button className="primary-button" type="submit" disabled={busy || (!attempt && (paused || !canCreate || !canShowDetails || Boolean(policy?.locked) || localDraft.invalidated || (scope === "existing_root" && !policy)))}>{busy ? <LoadingIndicator>建立中…</LoadingIndicator> : attempt || tracking ? "核對原操作結果" : "建立"}</button>
       </footer>
     </form>
+    <TaskAssistant items={tasks} hasExtraInfo={extra} />
   </main>;
 }

@@ -283,3 +283,35 @@ it("uses the observed receipt when a sibling finishes before this form checks", 
   expect(post.mock.calls[1][0]).toBe("/api/numbering/receipt");
   expect(new Headers(post.mock.calls[1][1].headers).get("idempotency-key")).toBe(key);
 });
+
+it("tracks the active required fields without submitting or counting optional input", async () => {
+  await mount();
+  const progress = () => host.querySelector(".jf-pill")?.textContent;
+  expect(progress()).toContain("0 / 2");
+  await input("主要名詞", "軸承");
+  expect(progress()).toContain("1 / 2");
+  await input("品名", "軸承");
+  expect(progress()).toContain("任務完成");
+  await input("規格／特性", "測試規格");
+  expect(host.querySelector(".jf-message")?.textContent).toContain("謝謝");
+  await input("料件類型", "purchased");
+  const choices = host.querySelectorAll<HTMLInputElement>('input[name="includeReferenceDrawing"]');
+  await act(async () => choices[0].click());
+  expect(progress()).toContain("2 / 3");
+  expect(host.querySelectorAll('input[data-task-field="pending"]')).toHaveLength(1);
+  await act(async () => choices[1].click());
+  expect(progress()).toContain("任務完成");
+  await input("主要名詞", "  ");
+  expect(progress()).toContain("1 / 2");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("counts only the required reason for a fixed existing root", async () => {
+  fetcher.mockImplementation(async (url: string) => url.includes("append-policy")
+    ? Response.json({ root: {rootCode:"A0054", coreName:"固定座"}, reasonRequired:true, nextNumbers:{} })
+    : Response.json({drawingNumbers:[]}));
+  await mount(true);
+  expect(host.querySelector(".jf-pill")?.textContent).toContain("0 / 1");
+  await input("追加原因","試製");
+  expect(host.querySelector(".jf-pill")?.textContent).toContain("任務完成");
+});
