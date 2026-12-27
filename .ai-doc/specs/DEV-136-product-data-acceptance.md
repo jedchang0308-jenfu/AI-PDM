@@ -4,6 +4,16 @@
 
 **責任**　AI-PDM 以原生工作台、附件服務及審核交易判權。承接 [DEV-121](DEV-121-login-session-permissions-and-background-jobs.md) 與 [DEV-134 AI 本人同權](DEV-134-platform-ai-native-connection.md)，不改同號工作台任務。
 
+<a id="stg-prod-parity"></a>
+
+### STG 與 PROD 功能等效（待落實）
+
+依 [共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#stg-prod-parity)與 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)，本站兩個環境共用部署定義，分別注入環境參數，沿既有流程自動比對生效設定與產物。
+
+附件驗收須使用非正式專用私有物件儲存，核對部署與回復後實際承接版本的儲存方式、物件版本及下載判權。保留 N1C 無附件基線，不能用它證明附件可用。若回退到執行個體本機儲存，停止附件驗收及相應發布。
+
+12/27 STG a536abac 已驗 TEST-01 上傳新檔後，另一修訂經網頁與 MCP 讀回同一物件版本，均為 53 bytes，SHA-256 相符。舊檔 503 未據此排除。全域登出後同檔請求仍回 200，拒絕未通過。待 Platform 修復後，保留任用及 AI 連線，只登出真人，驗原生舊請求與 AI 都明確拒絕且無內容。再分開驗撤權並回收測試角色。
+
 <a id="on-demand-ai"></a>
 ### 2026-12-26　圖料與附件按需驗收
 
