@@ -6,9 +6,11 @@
 
 ## 本站工作與驗收
 
-補驗時先恢復 TEST-01 限時最小任用，確認真人及 AI 皆可讀，再保留兩條原連線，比對同一附件。登出後原生及 AI 皆須拒絕，同人重登才可按需恢復，明確撤權不復權。驗後收回指派並停用測試角色。
+**附件交付**　接中央有效性契約，涵蓋原生、AI、既有下載連結、預覽及背景領件。用同一舊連結驗登出立即拒絕，另驗讀取中撤銷、失聯及權限縮減，均不得繼續交付。失聯與明確拒絕分計。驗內建與自訂角色可編輯，升級不覆寫，預覽權不帶下載權。
 
-[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與 25 項決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
+TEST-01 沿用限時最小任用與同一筆合成附件，保留原生及 AI 原連線。先讀取成功，再登出、重登、明確撤權。驗後收回任用並停用測試角色。
+
+[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與授權決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
 
 <a id="stg-prod-parity"></a>
 
@@ -16,7 +18,7 @@
 
 | 核對項目 | 本站條件 |
 | --- | --- |
-| 環境 | 部署與回復均核對中央撤權開關、接收身分、私有物件儲存、物件版本及下載權限。N1C 無附件基線不涵蓋下載。回退至執行個體本機儲存時停止受影響驗收與發布。FMS 故障仍須接收撤權，未證明無關前保留必要回執。 |
+| 環境 | 部署與回復均核對中央撤權開關、接收身分、私有物件儲存、物件版本及下載權限。N1C 無附件基線不涵蓋下載。回退至執行個體本機儲存時停止受影響驗收與發布。FMS 故障仍須接收撤權，未符合 DEV-015 免等條件前保留必要回執。 |
 | 續用與拒絕 | 接 Platform 換證與 OrgMaster 資格後核對隔日可見集合。只有看板權不得列出本站或下載。撤權後在途讀取不可交付內容、縮圖或游標。審核結果失聯查原編號。本站故障不要求其他工具重登。 |
 | 身分 | 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 |
 | 原生權限 | 發布時在既有差異預覽核對既有角色增減、版本及受影響人數。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。實際改權須先驗受影響者全域登出，原生及 AI 舊請求皆拒絕，無關人員不中斷。 |
