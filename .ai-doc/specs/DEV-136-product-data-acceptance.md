@@ -4,6 +4,12 @@
 
 **責任**　AI-PDM 以原生工作台、附件服務及審核交易判權。承接 [DEV-121](DEV-121-login-session-permissions-and-background-jobs.md) 與 [DEV-134 AI 本人同權](DEV-134-platform-ai-native-connection.md)，不改同號工作台任務。
 
+<a id="autonomy-p0"></a>
+
+## P0　依操作縮減相依（待驗收）
+
+依[共同架構原則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#architecture-principles)與[Platform 分工](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0)執行。圖料、版本、鎖定及附件由本站判權。與 Platform 核對工作階段、委託和在途操作覆蓋，證明無關前仍需撤權回執。FMS 故障時仍能接收本人撤權。以 TEST-01 比對原生與 AI 同檔，登出後兩者拒絕、同人重登按需恢復、明確撤權後不可復權。驗後撤回最小指派並停用測試角色。
+
 <a id="stg-prod-parity"></a>
 
 ### STG 與 PROD 功能等效（待落實）
