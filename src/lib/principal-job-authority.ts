@@ -1,5 +1,5 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
-import { hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
+import { CENTRAL_LOGIN_SQL, hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
 import { resolvePrincipalSessionPermissions, type PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 import type { PrincipalResourceScope, PrincipalWorkspacePermission } from "@/lib/jenfu-principal-permission-service";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
@@ -140,7 +140,7 @@ export async function requirePrincipalJobPermissions(client: AsyncDatabaseClient
       AND account.account_status='active' AND account.system_role_enabled
       AND (account.session_invalid_before IS NULL OR session.issued_at>account.session_invalid_before)
       ${initiator.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
-        SELECT 1 FROM ai_pdm_core.local_host_test_people person WHERE person.id=:identitySubject AND person.active)` : ""}
+        SELECT 1 FROM ai_pdm_core.local_host_test_people person WHERE person.id=:identitySubject AND person.active)` : CENTRAL_LOGIN_SQL}
       AND session.permission_snapshot->>'version'='1'
       AND session.permission_snapshot->>'resolutionVersion'='2'
     ${options.lock === false ? "" : "FOR SHARE OF session"}

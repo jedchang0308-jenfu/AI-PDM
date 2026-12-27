@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 describe("principal-first SSO callback routing", () => {
-  it("reads one grant source on first and returning SSO login, then serves the normal permission API locally", async () => {
+  it("reads one grant source on first and returning SSO login, then checks only login validity while resolving permissions locally", async () => {
     vi.stubEnv("PDM_SESSION_REVOCATION_ENABLED", "1");
     vi.stubEnv("PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED", "1");
     let provisioned = false;
@@ -193,7 +193,9 @@ describe("principal-first SSO callback routing", () => {
       expect(await response.json()).toMatchObject({ pages: { "numbering.drawings.view": true } });
     }
     expect(calls.filter(sql => sql.includes("principal_session_records"))).toHaveLength(2);
-    expect(calls.join("\n")).not.toMatch(/orgmaster_contract|platform_contract|role_catalog/u);
+    const queryLog = calls.join("\n");
+    expect(queryLog.match(/platform_contract\.\w+/gu)).toEqual(Array(2).fill("platform_contract.login_active_v1"));
+    expect(queryLog).not.toMatch(/orgmaster_contract|role_catalog/u);
     expect(fetchBroker).toHaveBeenCalledTimes(2);
     expect(sourceCalls).toBe(2);
   });
