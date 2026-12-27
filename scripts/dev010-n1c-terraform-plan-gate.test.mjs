@@ -15,9 +15,42 @@ const expectedInputs = {
   application_image: `asia-east1-docker.pkg.dev/jenfu-platform-nonprod/dev010-n1c/ai-pdm@sha256:${'c'.repeat(64)}`,
   migration_image: `asia-east1-docker.pkg.dev/jenfu-platform-nonprod/dev010-n1c/ai-pdm-migration@sha256:${'d'.repeat(64)}`,
 }
+const runtimeAddress = 'google_cloud_run_v2_service.pdm[0]'
+const storageEnv = () => [
+  { name: 'PDM_STORAGE_PROVIDER', value: 'google_cloud_storage' },
+  { name: 'PDM_GCS_PROJECT_ID', value: 'jenfu-platform-nonprod' },
+  { name: 'PDM_GCS_BUCKET', value: 'jenfu-platform-nonprod-aipdm-files' },
+  { name: 'PDM_GCS_LIVE_ENABLED', value: '1' },
+]
 const plan = (profileName, addresses = contract.profiles[profileName].addresses) => ({
   variables: Object.fromEntries(Object.entries({ ...contract.requiredVariables, ...contract.profiles[profileName].variables, ...expectedInputs }).map(([name, value]) => [name, { value }])),
-  resource_changes: addresses.map((address) => ({ address, change: { actions: ['create'] } })),
+  resource_changes: addresses.map((address) => ({
+    address, change: { actions: ['create'], after: address === runtimeAddress
+      ? { template: [{ containers: [{ name: 'cloud-sql-proxy' }, { name: 'ai-pdm', env: storageEnv() }] }] }
+      : {} },
+  })),
+})
+
+test('DEV136 full runtime requires explicit attachment readiness, even during recovery', () => {
+  for (const value of [false, 'false', null, undefined]) {
+    const candidate = plan('full')
+    candidate.variables.dev136_attachments = { value }
+    assert.throws(() => assertPlanProfile(candidate, contract, 'full'), /PLAN_VARIABLE_MISMATCH/u)
+  }
+  const candidate = plan('full')
+  const service = candidate.resource_changes.find(row => row.address === runtimeAddress)
+  service.change.actions = ['no-op']
+  assert.equal(assertPlanProfile(candidate, contract, 'full').status, 'PASS')
+  const app = service.change.after.template[0].containers[1]
+  for (const [i, wrong] of ['local_repository', 'jenfu-platform-prod', 'jenfu-platform-prod-aipdm-files', '0'].entries()) {
+    app.env = storageEnv()
+    app.env[i].value = wrong
+    assert.throws(() => assertPlanProfile(candidate, contract, 'full'), /DEV136_STG_STORAGE_MISMATCH/u)
+  }
+  for (const env of [undefined, [], [...storageEnv(), storageEnv()[0]]]) {
+    app.env = env
+    assert.throws(() => assertPlanProfile(candidate, contract, 'full'), /DEV136_STG_STORAGE_MISMATCH/u)
+  }
 })
 
 test('N1C-AI-PLAN-01 reviewed full app plan contains exactly thirteen addresses', () => {

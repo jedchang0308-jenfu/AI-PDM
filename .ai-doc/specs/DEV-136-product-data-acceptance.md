@@ -63,5 +63,5 @@ Platform da00f868 同樹、OrgMaster 9d8fdfa3 與本次 AI-PDM，在全新本機
 
 ### STG 附件跨執行個體驗收
 
-N1C 無附件基線保持不變。共用 ai-pdm-stg 執行 DEV-136 時須明確設定 dev136_attachments=true，部署及回復均保留。僅用 jenfu-platform-nonprod 的私有 jenfu-platform-nonprod-aipdm-files，啟用統一存取與禁止公開。既有 dev010-stg-aipdm-runtime 只在此桶取得 storage.objects.create、storage.objects.get。不得改用正式、證據或財務桶。未就緒時停止附件驗收，不能以本機儲存替代。
+N1C smoke 維持無附件測試，未啟用服務的階段不需開啟儲存。共用服務的 full 計畫要求明確確認附件桶就緒，建立及 no-op 均核對實際計畫內的儲存方式、專案、桶及啟用值。未確認時拒絕建立，禁止退回本機儲存。此入口仍禁止 update 或 replace，不能用於修改現役流量。ai-pdm-stg 與 ai-pdm-prod 寫入必須啟用 GCS，讀寫 GCS 均核對各環境專屬專案及業務桶。歷史檔案指標維持原始來源，不重新指向另一個桶。共用 ai-pdm-stg 執行 DEV-136 時須明確設定 dev136_attachments=true，部署及回復均保留。僅用 jenfu-platform-nonprod 的私有 jenfu-platform-nonprod-aipdm-files，啟用統一存取與禁止公開。既有 dev010-stg-aipdm-runtime 只在此桶取得 storage.objects.create、storage.objects.get。不得改用正式、證據或財務桶。未就緒時停止附件驗收，不能以本機儲存替代。
 TEST-01 限時使用合成草稿。上傳新檔後由不同執行個體經原生與 AI 讀回同一物件版本，比對長度與 SHA-256。撤權後兩端均不得交付內容，503 不算拒絕通過。保留舊指標及歷史，不覆寫舊檔或追認遺失內容。測後回收角色和入口。

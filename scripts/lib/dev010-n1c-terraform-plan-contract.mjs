@@ -63,6 +63,21 @@ export function assertPlanProfile(plan, allowlist, profileName) {
   if (observed.length !== profile.addresses.length || profile.addresses.some((address) => !observed.includes(address))) {
     fail('DEV010_N1C_PLAN_PROFILE_MISMATCH', profileName)
   }
+  if (profile.variables.enable_runtime === true) {
+    const rawChanges = Array.isArray(plan.resourceChanges) ? plan.resourceChanges : plan.resource_changes
+    const service = rawChanges?.find(row => row.address === 'google_cloud_run_v2_service.pdm[0]')
+    const containers = service?.change?.after?.template?.[0]?.containers?.filter(row => row.name === 'ai-pdm')
+    const env = containers?.length === 1 ? containers[0].env : null
+    for (const [key, value] of Object.entries({
+      PDM_STORAGE_PROVIDER: 'google_cloud_storage',
+      PDM_GCS_PROJECT_ID: 'jenfu-platform-nonprod',
+      PDM_GCS_BUCKET: 'jenfu-platform-nonprod-aipdm-files',
+      PDM_GCS_LIVE_ENABLED: '1',
+    })) {
+      const rows = env?.filter(row => row.name === key)
+      if (rows?.length !== 1 || rows[0].value !== value) fail('DEV136_STG_STORAGE_MISMATCH', key)
+    }
+  }
   return { ...gate, profile: profileName }
 }
 
