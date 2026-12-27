@@ -29,4 +29,19 @@ describe("native discriminator discovery", () => {
     expect(await nativeOperationVisible(database, actor(), op)).toBe(false);
     expect(await nativeOperationVisible(database, actor(true), op)).toBe(true);
   });
+  it.each([
+    ["action:numbering.workspace.view:part", false],
+    ["action:numbering.workspace.update:part", false],
+    ["page:numbering.search", true],
+    ["action:numbering.attachments.manage", true],
+  ] as const)("requires a native attachment list entry permission for %s", async (key, visible) => {
+    const op = findNativeOperation("native.parts.by_part_number.attachments.get");
+    const user = actor();
+    const verified = { ...user, permissions: { ...user.permissions,
+      permissions: { [key]: [[0, true, "allow", "test"]] } } } as unknown as VerifiedPrincipalRequest;
+    expect(await nativeOperationVisible(database, verified, op)).toBe(visible);
+    const projected = { ...op, projectionPermissions: [...op.projectionPermissions, "numbering.workspace.update"] };
+    expect(await nativeOperationVisible(database, verified, projected)).toBe(visible);
+    expect(await nativeOperationVisible(database, actor(), op)).toBe(false);
+  });
 });
