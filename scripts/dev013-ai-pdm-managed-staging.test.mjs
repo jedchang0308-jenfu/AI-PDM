@@ -32,11 +32,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8')
 const json = (relative) => JSON.parse(read(relative))
 const directPlatformRoot = path.resolve(root, '../Jenfu-Platform')
-const commonGitDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()
-const platformRoot = fs.existsSync(directPlatformRoot) ? directPlatformRoot : path.resolve(path.dirname(commonGitDir), '../Jenfu-Platform')
+const platformRoot = process.env.DEV013_PLATFORM_SOURCE_ROOT || (fs.existsSync(directPlatformRoot) ? directPlatformRoot
+  : path.resolve(path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim()), '../Jenfu-Platform'))
 const profile = json('config/release/dev013-ai-pdm-managed-staging.json')
 const platformManifest = JSON.parse(fs.readFileSync(path.join(platformRoot, 'config/dev-013/l3-managed-staging.json'), 'utf8'))
-const contractLock = json('contracts/jenfu-sso-handoff/v1/contract-lock.json')
+const contractLock = json(profile.authorities.handoffContractLockPath)
 const sourceRevision = 'a'.repeat(40)
 const sourceTree = 'b'.repeat(40)
 const artifactDigest = `${profile.artifact.uri}@sha256:${'c'.repeat(64)}`
@@ -151,6 +151,17 @@ test('profile is bound to the canonical Platform L3 manifest and excludes legacy
   delete driftedCore.contractSha256
   drifted.contractSha256 = sha256(canonicalize(driftedCore))
   expectCode(() => assertDev013AiPdmStagingProfile(drifted, platformManifest, contractLock), 'DEV013_AIPDM_RELEASE_BOUNDARY_INVALID')
+})
+
+test('staging accepts the current v2 lock and rejects the retired v1 wire contract', () => {
+  assert.equal(contractLock.contractVersion, 'jenfu.sso-handoff.v2')
+  assert.throws(() => assertDev013AiPdmStagingProfile(profile, platformManifest,
+    { ...contractLock, contractVersion: 'jenfu.sso-handoff.v1' }), /HANDOFF_LOCK_INVALID/)
+  const retired = structuredClone(profile)
+  retired.authorities.handoffContractLockPath = 'contracts/jenfu-sso-handoff/v1/contract-lock.json'
+  delete retired.contractSha256
+  retired.contractSha256 = sha256(canonicalize(retired))
+  assert.throws(() => assertDev013AiPdmStagingProfile(retired, platformManifest, contractLock), /AUTHORITY_HASH_INVALID/)
 })
 
 test('provider read-only command resolves the Windows gcloud shim without shell execution', () => {
@@ -438,6 +449,7 @@ test('owner receipt is accepted by the canonical Platform L3 validator', async (
 test('existing direct/Firebase login, handoff, permission, logout and startup guards remain present', () => {
   const identityContract = read('src/lib/jenfu-platform-identity-contract.ts')
   const handoff = read('src/lib/jenfu-sso-handoff.ts')
+  const issuance = read('src/lib/jenfu-principal-handoff-session-service.ts')
   const login = read('src/app/login/page.tsx')
   const start = read('src/app/api/auth/jenfu-sso/start/route.ts')
   const callback = read('src/app/api/auth/jenfu-sso/callback/route.ts')
@@ -445,17 +457,18 @@ test('existing direct/Firebase login, handoff, permission, logout and startup gu
   const logout = read('src/app/api/auth/logout/route.ts')
   const readiness = read('src/app/api/health/ready/route.ts')
   assert.match(identityContract, /checkRevoked: true/)
-  assert.match(handoff, /readPrincipalAuthState/)
-  assert.match(handoff, /state[.]revokedBefore/)
-  assert.match(handoff, /authTime: Math[.]floor\(Date[.]parse\(handoff[.]authentication[.]authenticatedAt\)/)
-  assert.match(handoff, /assuranceLevel: assurance[.]assuranceLevel/)
+  assert.match(handoff, /parseJenfuPrincipalHandoff/)
+  assert.match(handoff, /issueSessionForPrincipalHandoff/)
+  assert.match(issuance, /state[.]revokedBefore/)
+  assert.match(issuance, /authenticatedAt: Math[.]floor\(authenticatedAt \/ 1000\)/)
+  assert.match(issuance, /assuranceLevel: assurance[.]assuranceLevel/)
   assert.match(login, /firebase_bff/)
   assert.match(login, /api\/auth\/jenfu-sso\/start/)
   assert.match(start, /jenfuSsoStart/)
   assert.match(callback, /jenfuSsoCallback/)
   assert.match(permission, /requirePdmRouteAuthorizationAsync/)
   assert.match(permission, /permissionCode/)
-  assert.match(logout, /revokeAccountSessionBySessionIdAsync/)
+  assert.match(logout, /JenfuPrincipalSessionRegistry\(getAsyncDatabaseClient\(\)\)[.]revoke\(principalClaims, "logout"\)/)
   assert.match(logout, /createLogoutCookie/)
   assert.match(readiness, /verifyAsyncDatabaseReadiness/)
   assert.match(readiness, /status: "ready"/)
