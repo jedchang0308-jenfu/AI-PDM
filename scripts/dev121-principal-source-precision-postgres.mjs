@@ -69,6 +69,15 @@ try {
     CREATE SCHEMA platform_contract;
     CREATE TABLE platform_contract.principal_state_fixture (
       principal_id text PRIMARY KEY,auth_epoch bigint NOT NULL,revoked_before timestamptz);
+    CREATE FUNCTION platform_contract.login_active_v1(p_principal text,p_epoch bigint,p_source text)
+      RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog
+      AS $active$
+        SELECT p_source='portal' AND EXISTS (
+          SELECT FROM platform_contract.principal_state_fixture state
+          WHERE state.principal_id=p_principal AND state.auth_epoch=p_epoch)
+      $active$;
+    REVOKE ALL ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) TO jenfu_ai_pdm_runtime;
     CREATE FUNCTION platform_contract.read_principal_auth_state_v3(p_principal_id text)
       RETURNS TABLE (principal_id text,auth_epoch bigint,revoked_before timestamptz)
       LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog
