@@ -57,3 +57,21 @@
 .helpContent { position: fixed; z-index: 20; box-sizing: border-box; width: min(19rem, 65vw); max-height: calc(100vh - 16px); overflow: auto; padding: .75rem 1.8rem .75rem .75rem; background: #fff; color: #24364a; border: 1px solid #d1dae4; border-radius: .4rem; box-shadow: 0 4px 15px #18334d26; font-size: .85rem; font-weight: normal; line-height: 1.6; white-space: normal; }
 .helpContent button { position: absolute; inset-block-start: .1rem; inset-inline-end: .3rem; border: 0; background: transparent; font-size: 1.2rem; cursor: pointer; }
 .helpButton:focus-visible, .helpContent button:focus-visible { outline: 2px solid #087f85; outline-offset: 2px; }
+
+.page:has(:global(.jf-assistant)) :global(.canonical-create-footer) {
+  padding-inline-end: clamp(0px, 18rem - (100vw - 960px) / 2, 18rem);
+}
+@media (max-width: 720px) {
+  .page:has(:global(.jf-assistant)) :global(.canonical-create-footer) {
+    padding-inline-end: 0;
+    position: static;
+  }
+  .page:has(:global(.jf-assistant)) { padding-bottom: calc(11rem + env(safe-area-inset-bottom)); }
+}
+.page .group input:is([data-task-field="pending"], [data-task-field="error"]) {
+  border-inline-start: 3px solid var(--jf-task-mark);
+}
+.page .group label:has(input[data-task-field="pending"]) > span:first-child::after {
+  content: " *";
+  color: var(--jf-task-orange);
+}

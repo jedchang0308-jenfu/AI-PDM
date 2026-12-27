@@ -1,0 +1,6 @@
+.tick { background:transparent; color:inherit; min-width:82px; border:0; padding:7px; border-radius:6px; cursor:pointer; font-size:13px; }
+.tick[aria-pressed=true] { color:var(--muted,#4c6b69); background:transparent; }
+article:has(.tick) header strong { margin-right:auto; }
+article:has(.tick) header { gap:8px; flex-wrap:wrap; }
+article:has(.tick) input:focus-visible { outline:2px solid #147975; }
+:global(.dev079-recognition-panel):has(.tick) { padding-bottom: 170px; }

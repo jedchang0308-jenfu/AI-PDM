@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { workbenchEditHeaders } from "@/lib/workbench-edit-contract";
+import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import { resolveAiStagedFiles, finishAiStagedFiles, type AiStagedFile } from "@/lib/ai-upload-store";
 import { NextRequest } from "next/server";
 import { aiNativeLoaders } from "@/lib/ai-native-loaders.generated";
@@ -206,8 +209,34 @@ export async function dispatchNative(db: AsyncDatabaseClient, input: PrincipalRe
   if (!loader) throw new AiAppError("not_onboarded", 503);
   return withAiNativeDatabase(db, async () => {
     const handlers = await loader() as unknown as Record<string, NativeHandler>;
+    // Bind a single edit to this authenticated native transaction. Never expose
+    // lease material to the tool, its arguments or the operation receipt.
+    const partEdit = op.name === "native.pdm.part_change_works.by_work_id.patch" ||
+      op.name === "native.pdm.part_change_works.by_work_id.cancel.post";
+    let release: (() => Promise<unknown>) | undefined;
+    if (partEdit) {
+      const workId = text(params.workId);
+      const path = "/api/pdm/edit-sessions/part/" + encodeURIComponent(workId);
+      if (isProductionSliceEnforced() && !isProductionSliceAllowedApiMutation("POST", path))
+        throw new AiAppError("forbidden",403);
+      const token = randomUUID();
+      const origin = new URL(request.url).origin;
+      const acquire = new NextRequest(new URL(path, origin), {method:"POST",
+        headers:{origin,"x-pdm-edit-token":token,"x-request-id":requestId}});
+      bindAiNativeRequest(acquire,{...input,database:db});
+      const route = await import("@/app/api/pdm/edit-sessions/[kind]/[workId]/route");
+      const body = object(await boundedNativeResponse(await route.POST(acquire,
+        {params:Promise.resolve({kind:"part",workId})})));
+      const lease = object(body.data);
+      if (lease.owned !== true || !Number.isSafeInteger(lease.generation) || Number(lease.generation)<1)
+        throw new AiAppError("operation_conflict",409);
+      const proof = {token,generation:Number(lease.generation)};
+      for (const [key,value] of Object.entries(workbenchEditHeaders(proof))) request.headers.set(key,value);
+      release = () => new WorkbenchEditLease(db).release({companyId:verified.profile.companyId,kind:"part",workId},verified,proof);
+    }
     const result=await boundedNativeResponse(await handlers[op.method](request, { params: Promise.resolve(params) }),
       op.kind === "attachment" ? attachmentChunk(object(raw)) : undefined, op.kind === "query");
+    if(release)await release();
     if(stagedFiles.size)await finishAiStagedFiles(db,verified.session.principalId,stagedFiles.keys());
     return result;
   });

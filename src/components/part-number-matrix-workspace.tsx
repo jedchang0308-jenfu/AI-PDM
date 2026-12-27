@@ -56,8 +56,8 @@ function recoveryFields(columns: MatrixColumn[], values: Record<string, PartMatr
 
 function confirmedAttributeValue(column: MatrixColumn, key: string) {
   const attribute = column.confirmedAttributes.find((item) => item.key === key);
-  if (!attribute) return "—";
-  return attribute.applicabilityState === "not_applicable" ? "無" : attribute.value?.trim() || "—";
+  if (!attribute) return "";
+  return attribute.applicabilityState === "not_applicable" ? "無" : attribute.value?.trim() || "";
 }
 
 function requestId() {
@@ -690,7 +690,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
               </fieldset>);
             })()}
             <button type="button" className="part-number-matrix-attachment" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)} aria-label={`開啟 ${column.partNumber} 附件`}><FileText size={15} aria-hidden="true" />{column.attachmentCount}</button></th>)}</tr></thead>
-          <tbody><tr><th scope="row" className="part-number-matrix-row-header">首次發行</th>{columns.map(column => <td key={column.partId}>{column.canRequestRelease ? <label><input type="checkbox" checked={column.lifecycleIntent === "first_release"} disabled={busy || !column.workId || sessions[column.workId]?.phase !== "editing"} onChange={event => void changeReleaseIntent(column.partId, event.target.checked)} aria-label={`${column.partNumber} 申請首次發行`} />申請首次發行</label> : <span>{column.recordStatus === "Released" ? "已發布" : "—"}</span>}</td>)}</tr>{PART_MATRIX_ROW_REGISTRY.map((row) => { const differs = matrixRowDiffers(draftsForDiff, row.key); return <tr key={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column) => <MatrixCell key={`${column.partId}:${row.key}`} column={columnReviews[column.partId] || column.workId && sessions[column.workId]?.phase !== "editing" ? {...column,canEdit:false} : column} rowKey={row.key} control={row.control} draft={drafts[column.partId] ?? column.payload} onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-workbench-return]"))) void flushPart(column.partId); }} onRevert={() => revertField(column.partId)} onChange={(value) => updateField(column.partId, row.key, value)} />)}</tr>; })}{confirmedRows}<tr><th scope="row" className="part-number-matrix-row-header">附件</th>{columns.map((column) => <td key={column.partId}><button className="part-number-matrix-attachment-link" type="button" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)}>{column.attachmentCount} 件</button></td>)}</tr></tbody>
+          <tbody><tr><th scope="row" className="part-number-matrix-row-header">首次發行</th>{columns.map(column => <td key={column.partId}>{column.canRequestRelease ? <label><input type="checkbox" checked={column.lifecycleIntent === "first_release"} disabled={busy || !column.workId || sessions[column.workId]?.phase !== "editing"} onChange={event => void changeReleaseIntent(column.partId, event.target.checked)} aria-label={`${column.partNumber} 申請首次發行`} />申請首次發行</label> : <span>{column.recordStatus === "Released" ? "已發布" : ""}</span>}</td>)}</tr>{PART_MATRIX_ROW_REGISTRY.map((row) => { const differs = matrixRowDiffers(draftsForDiff, row.key); return <tr key={row.key} data-difference={differs ? "true" : "false"} className={differs ? "is-different" : ""}><th scope="row" className="part-number-matrix-row-header">{row.label}</th>{columns.map((column) => <MatrixCell key={`${column.partId}:${row.key}`} column={columnReviews[column.partId] || column.workId && sessions[column.workId]?.phase !== "editing" ? {...column,canEdit:false} : column} rowKey={row.key} control={row.control} draft={drafts[column.partId] ?? column.payload} onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-workbench-return]"))) void flushPart(column.partId); }} onRevert={() => revertField(column.partId)} onChange={(value) => updateField(column.partId, row.key, value)} />)}</tr>; })}{confirmedRows}<tr><th scope="row" className="part-number-matrix-row-header">附件</th>{columns.map((column) => <td key={column.partId}><button className="part-number-matrix-attachment-link" type="button" data-workbench-return onClick={() => requestReturn(`/parts/${encodeURIComponent(column.partNumber)}/attachments?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`)}>{column.attachmentCount} 件</button></td>)}</tr></tbody>
         </table>
       </div>
       </section> : <PartMaintenanceWorkspaceSections partId={partId} partNumber={sourcePart?.partNumber ?? partId}
@@ -726,7 +726,7 @@ function MatrixCell({ column, rowKey, control, draft, onBlur, onRevert, onChange
   const field = { id: `matrix-${column.partId}-${rowKey}`, onBlur, onKeyDown, "aria-label": `${column.partNumber} ${rowKey}` };
   let editor: ReactNode;
   if (!editable) {
-    editor = <span className="part-number-matrix-readonly-value">{displayMatrixValue(draft, rowKey) || "—"}</span>;
+    editor = <span className="part-number-matrix-readonly-value">{displayMatrixValue(draft, rowKey)}</span>;
   } else if (control === "checkbox") {
     editor = <input {...field} type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} />;
   } else if (control === "select") {
@@ -734,7 +734,7 @@ function MatrixCell({ column, rowKey, control, draft, onBlur, onRevert, onChange
   } else if (control === "textarea") {
     editor = <textarea {...field} value={text(value)} onChange={(event) => onChange(event.target.value)} rows={1} />;
   } else {
-    editor = <input {...field} value={text(value)} placeholder="—" onChange={(event) => onChange(event.target.value)} />;
+    editor = <input {...field} value={text(value)} onChange={(event) => onChange(event.target.value)} />;
   }
   return <td className={`part-number-matrix-cell${editable ? " is-editable" : " is-readonly"}`} data-cell={`${column.partId}:${rowKey}`} data-value-source={column.valueSource} aria-label={`${column.partNumber} ${rowKey}`}>
     {editor}

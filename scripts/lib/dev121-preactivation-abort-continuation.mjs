@@ -1,3 +1,4 @@
+import { NOTICE_OPERATION, noticePaths } from './dev012-production-migration-runner.mjs'
 import { assertProgramOnlyPolicy, assertProgramOnlyExecution, assertProgramOnlyStaticJob, assertProgramOnlyNative, assertProgramOnlySubmission, readProgramOnlyBundles, programOnlyNativeUri, readProgramOnlyReleaseWindow, PROGRAM_ONLY_DISPOSITION } from './dev117-ai-pdm-program-only-baseline.mjs'
 import { assertDev117ReleaseIntent } from './dev117-ai-pdm-continuous-release.mjs'
 import { assertImmutableRef, assertMigrationSubmissionIntent, canonicalize, migrationSubmissionIntentUri, releasePaths, sha256 } from './dev012-owner-release-runtime.mjs'
@@ -1148,8 +1149,22 @@ async function readOrdinaryAbort({ profile, transport, baselineIntentRef, intent
     return readPrebuildAbort({ profile, transport, baselineIntentRef, intent, paths, terminal, terminalFacts, control, service, read, seal, verifyProvider,
       postAbortLedgerReadbackRef, principalOnlyFenceRef, principalOnlyRecovery })
   }
+  // The notice job can fail at provider level after writing its schedule receipt.
+  // A verified cancellation is required in addition to all pre-candidate checks.
+  const noticeFailure = same(terminalFacts.failureSignal, { code: 'MIGRATION_EXECUTION_FAILED', family: 'MIGRATION_STATE' })
+  if (noticeFailure) {
+    if (terminalFacts.databaseDisposition !== 'FORWARD_APPLIED') fail()
+    for (const [phase, revision] of [['schedule', 0], ['cancel', 1]]) {
+      const operation = { schemaVersion: NOTICE_OPERATION, owner: baselineIntentRef.sha256,
+        releaseId: intent.releaseId, sourceRevision: intent.sourceRevision, phase, revision }
+      const receipt = await optionalOrdinaryStage(read, noticePaths(operation).output)
+      const { state, ...actual } = receipt?.value ?? {}
+      if (!same(actual, operation) || state?.revision !== revision + 1 || state.cancelled !== (phase === 'cancel')
+        || !Number.isFinite(Date.parse(state.startsAt))) fail()
+    }
+  }
   const beforeCandidate = terminalFacts.databaseDisposition === 'FORWARD_APPLIED'
-    && same(terminalFacts.failureSignal, { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' })
+    && (noticeFailure || same(terminalFacts.failureSignal, { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' }))
   const evidence = await readOrdinaryAbortEvidence({ profile, baselineIntentRef, intent, paths, terminal, read, beforeCandidate })
   const { prepare, migration, candidate, deployment, entry, rollback, prepareFacts, candidateFacts, repair, fingerprint, optionalRefs } = evidence
   const anchor = await transport.readJson(intent.baselineIntentRef, bucket, ['receipts'])

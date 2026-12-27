@@ -53,6 +53,16 @@ it("uses the same item type labels and human-readable flags in read-only columns
   expect(values).not.toContain("manufactured");
 });
 
+it("leaves empty editable and read-only matrix fields blank", async () => {
+  await render();
+  const input = container.querySelector<HTMLInputElement>('[aria-label="part-one customSpecification"] input')!;
+  expect(input.value).toBe("");
+  expect(input.placeholder).toBe("");
+  for (const key of ["customSpecification", "colorLabel", "surfaceTreatment", "variantNote"]) {
+    expect(container.querySelector(`[aria-label="readonly ${key}"]`)?.textContent).toBe("");
+  }
+});
+
 it("passes only editable text and persisted values to recovery and retains the 800ms If-Match autosave", async () => {
   await render();
   expect(Object.keys(recovery.current.fields)).toEqual(["partName", "customSpecification", "materialLabel", "colorLabel", "surfaceTreatment", "variantNote"].map(field => key(field)));

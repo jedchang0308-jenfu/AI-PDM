@@ -33,7 +33,9 @@ function redirect(target, cookies = []) {
   return new Response(null, { status: 303, headers })
 }
 
-function fakeFlow({ badCallback = false, targetAuthRejected = false, partResponse } = {}) {
+const qaIdentity = { principalId: 'principal-one', employeeId: 'employee-one' }
+
+function fakeFlow({ user = qaIdentity, session = qaIdentity, badCallback = false, targetAuthRejected = false, partResponse } = {}) {
   const calls = []
   let meCount = 0
   const authorize = new URL('/api/sso/authorize', platform)
@@ -50,7 +52,7 @@ function fakeFlow({ badCallback = false, targetAuthRejected = false, partRespons
     }
     if (url.origin === platform && url.pathname === '/api/auth/firebase/session') {
       assert.match(init.body, /idToken/u)
-      return new Response('{}', { status: 200, headers: { 'set-cookie': `jenfu_portal_session=${'p'.repeat(43)}; HttpOnly; Secure` } })
+      return Response.json({ user }, { status: 200, headers: { 'set-cookie': `jenfu_portal_session=${'p'.repeat(43)}; HttpOnly; Secure` } })
     }
     if (url.origin === platform && url.pathname === '/api/auth/logout') {
       assert.match(init.headers.cookie, /^jenfu_portal_session=/u)
@@ -76,7 +78,7 @@ function fakeFlow({ badCallback = false, targetAuthRejected = false, partRespons
     if (url.pathname === '/api/auth/me') {
       meCount += 1
       assert.equal(init.headers.cookie, 'pdm_session=opaque-cookie-secret-value')
-      return meCount === 1 ? Response.json({ session: { principalId: 'principal-one' } })
+      return meCount === 1 ? Response.json({ session })
         : Response.json({ code: 'auth_session_invalid' }, { status: 401 })
     }
     if (url.pathname === '/api/health/ready') return Response.json({ status: 'ready' })
@@ -133,7 +135,23 @@ test('candidate and canonical Principal SSO smoke use the same verified redirect
     assert.deepEqual(result.observations.map((item) => item.status), [200, 200, 303, 303, 303, 200, 200, 401, 401])
     assert.equal(fake.calls.filter((call) => call.path === '/api/auth/me').length, 2)
     assert.equal(fake.calls.filter((call) => call.origin === platform && call.path === '/api/auth/logout').length, 1)
-    assert.doesNotMatch(JSON.stringify(result), /refresh-r{4}|token-x{4}|opaque-cookie-secret-value|principal-one|jenfu_portal_session/u)
+    assert.doesNotMatch(JSON.stringify(result), /refresh-r{4}|token-x{4}|opaque-cookie-secret-value|principal-one|employee-one|jenfu_portal_session/u)
+  }
+})
+
+test('candidate and canonical probes require the same active Principal and employee before reading business data', async () => {
+  for (const origin of [candidate, canonical]) {
+    for (const identity of [{ user: null }, { user: { ...qaIdentity, employeeId: ' ' } }, { session: null },
+      { session: { ...qaIdentity, employeeId: 'different-employee' } },
+      { session: { ...qaIdentity, principalId: 'different-principal' } }]) {
+      const fake = fakeFlow(identity)
+      await assert.rejects(runPrincipalEntrySmoke({ profile, origin, fetchImpl: fake.fetchImpl, environment,
+        ...(origin === candidate ? { candidateTag: tag, candidateRevision: revision, artifactDigest: image } : {}) }),
+      { code: 'user' in identity ? 'PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED' : 'PRINCIPAL_SMOKE_TARGET_SESSION_INVALID' })
+      assert.equal(fake.calls.some(call => ['/api/health/ready', '/api/parts/workbench'].includes(call.path)), false)
+      const logouts = fake.calls.filter(call => call.path === '/api/auth/logout')
+      assert.deepEqual(logouts.map(call => call.origin), 'user' in identity ? [platform] : [origin, platform])
+    }
   }
 })
 

@@ -633,14 +633,14 @@ try {
   const published = await checkFormalRelease(database, allocationRepository, bundleInput, owner)
   mark('DEV-132 native drawing plus three Parts return on drift, rollback on second Part failure, then publish one exact usage snapshot')
   const { checkReleasedPartEdit } = await import('./lib/dev132-released-part-postgres.mjs')
-  await checkReleasedPartEdit(database, allocationRepository, owner, published)
+  const browserReviewId = await checkReleasedPartEdit(database, allocationRepository, owner, published)
   mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
   const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
   await checkRecognitionHandoffPostgres(database, owner, published, allocationRepository)
   mark('DEV-132 native recognition restores divergent work, rejects drift, rolls back late failure and freezes source-only RD evidence')
   if (apiSandboxId) {
     const { checkDev132ApiAcceptance } = await import('./lib/dev132-api-acceptance.mjs')
-    await checkDev132ApiAcceptance({admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})
+    await checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})
     mark('DEV-132 signed local Principal session exercises actual Next API routes and isolated business readback')
   }
 

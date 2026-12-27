@@ -36,7 +36,7 @@ export default function NumberingSearchPage() {
     {error ? <p className="canonical-error" role="alert">{error}</p> : null}
     <section className="canonical-list" aria-label="搜尋結果"><table><thead><tr><th>編號</th><th>品名</th><th>圖料根號</th><th>資料狀態</th></tr></thead><tbody>
       {!loading && !results.length && query.trim() ? <tr><td colSpan={4} className="canonical-empty">沒有符合條件的編號</td></tr> : null}
-      {results.map((result) => <tr key={`${result.entityType}:${result.entityId}`}><td><a href={result.entityType === "part_number" ? `/parts?query=${encodeURIComponent(result.displayCode)}` : `/numbering/drawings?query=${encodeURIComponent(result.displayCode)}`}>{result.displayCode}</a></td><td>{result.displayName || "—"}</td><td>{result.rootCode}</td><td>{result.recordStatus}</td></tr>)}
+      {results.map((result) => <tr key={`${result.entityType}:${result.entityId}`}><td><a href={result.entityType === "part_number" ? `/parts?query=${encodeURIComponent(result.displayCode)}` : `/numbering/drawings?query=${encodeURIComponent(result.displayCode)}`}>{result.displayCode}</a></td><td>{result.displayName || ""}</td><td>{result.rootCode}</td><td>{result.recordStatus}</td></tr>)}
     </tbody></table></section>
   </div>;
 }

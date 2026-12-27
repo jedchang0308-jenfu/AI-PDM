@@ -49,8 +49,8 @@ export function normalizeMatrixText(value: unknown) {
 }
 
 export function matrixPayloadValue(payload: PartMatrixPayload, key: PartMatrixRowKey) {
-  if (key === "materialLabel") return payload.materialLabel ? `${payload.materialCode ? `${payload.materialCode} · ` : ""}${payload.materialLabel}` : "—";
-  if (key === "colorLabel") return payload.colorLabel ? `${payload.colorCode ? `${payload.colorCode} · ` : ""}${payload.colorLabel}` : "—";
+  if (key === "materialLabel") return payload.materialLabel ? `${payload.materialCode ? `${payload.materialCode} · ` : ""}${payload.materialLabel}` : "";
+  if (key === "colorLabel") return payload.colorLabel ? `${payload.colorCode ? `${payload.colorCode} · ` : ""}${payload.colorLabel}` : "";
   const value = payload[key];
   return typeof value === "boolean" ? (value ? "true" : "false") : value ?? "";
 }

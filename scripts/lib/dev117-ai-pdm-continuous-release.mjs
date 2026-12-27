@@ -233,7 +233,10 @@ export function assertDev117WorkflowSource(source) {
   if (JSON.stringify(observedJobs) !== JSON.stringify(expectedJobs)) fail('WORKFLOW_JOB_MISSING', 'Owner workflow must expose five logical stages plus failure recovery')
   if (!/\n  failure:[\s\S]*?needs:\s*\[preflight, installer, build, migrate, candidate-smoke, activate-readback\]/u.test(source)) fail('FINALIZE_FAILURE_WIRING_MISSING')
   if (/CAPSULE_PROVIDER_FETCH_REQUIRED|run:\s*echo\s/iu.test(source)) fail('PROVIDER_PLACEHOLDER_ACTIVE', 'Workflow contains a provider placeholder')
-  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 7 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 3 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 3 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
+  const identityPreflight = "      - name: Preflight release identity configuration\n        env:\n          DEV012_AIPDM_FIREBASE_API_KEY: ${{ secrets.DEV012_AIPDM_FIREBASE_API_KEY }}\n          DEV012_AIPDM_FIREBASE_REFRESH_TOKEN: ${{ secrets.DEV012_AIPDM_FIREBASE_REFRESH_TOKEN }}\n        run: node scripts/release-identity-preflight-cli.mjs AIPDM"
+  if (!source.replace(/\r\n/gu, "\n").includes(identityPreflight) || source.indexOf(identityPreflight) > source.indexOf('name: Execute prepare'))
+    fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT')
+  if ((source.match(/^    environment: production$/gmu) ?? []).length !== 7 || (source.match(/DEV012_AIPDM_FIREBASE_REFRESH_TOKEN:/gu) ?? []).length !== 4 || (source.match(/DEV012_AIPDM_FIREBASE_API_KEY:/gu) ?? []).length !== 4 || source.includes('DEV012_AIPDM_FIREBASE_ID_TOKEN')) fail('WORKFLOW_AUTH_PREFLIGHT_DRIFT', 'Protected environment or refresh-token smoke binding drifted')
   const readback = jobBlocks['canonical-readback'] ?? ''
   const readbackRuns = [...readback.matchAll(/^\s+(?:- )?run: (.+)$/gmu)].map(match => match[1])
   if (!jobBlocks.preflight.includes("if: ${{ inputs.executionMode != 'canonical_readback' }}") ||

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { validateLocalTestAdminIdentityBoundary } from './qc-dev-121-route-classification.mjs'
+import { validateLocalTestAdminIdentityBoundary, validateReceiptDelegation } from './qc-dev-121-route-classification.mjs'
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 const route = read('src/app/api/auth/local-test-admin/route.ts')
@@ -29,5 +29,13 @@ test('classification rejects reintroducing a Platform port, HTTP request or upst
     'SELECT * FROM orgmaster_contract.v_active_principal_accounts_v1',
     'SELECT * FROM platform_contract.read_principal_auth_state_v3']) {
     assert.throws(() => validateLocalTestAdminIdentityBoundary(route, helper + '\n' + call), /must not call SSO/)
+  }
+})
+
+test('receipt must retain guarded delegates, lookup-only flags and denial status', () => {
+  const source = read('src/app/api/numbering/receipt/route.ts')
+  validateReceiptDelegation(source)
+  for (const marker of ['withBomRoute(original', 'lookupOnly: true', 'x-pdm-receipt-only', '403', '../records/route']) {
+    assert.throws(() => validateReceiptDelegation(source.replace(marker, 'missing')))
   }
 })

@@ -146,7 +146,7 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
         expect((await claimRoute(request)).status).toBe(204);
       }
     } finally {await admin.execute("GRANT SELECT ON principal_session_records,principal_accounts TO jenfu_ai_pdm_runtime");}
-  });
+  }, 30_000); // 360 sequential real DB claims. The outer isolated runner still enforces 90 seconds.
   it("serializes completion before confirmed logout and rejects every later write",async()=>{
     let release!:()=>void,locked!:()=>void;
     const held=new Promise<void>(resolve=>{release=resolve;});const acquired=new Promise<void>(resolve=>{locked=resolve;});

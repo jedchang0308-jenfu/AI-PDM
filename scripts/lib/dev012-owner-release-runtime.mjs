@@ -47,6 +47,31 @@ export class OwnerReleaseError extends Error {
   }
 }
 
+// Keep the machine code unchanged. Never print raw response bodies, URLs or exception text.
+export function ownerFailureContext(error) {
+  if (!(error instanceof OwnerReleaseError)) return ''
+  const detail = String(error.detail)
+  const http = /^[45][0-9]{2}$/u.test(detail)
+  if (error.code === 'HTTP_SUITE_CREDENTIAL_MISSING') {
+    if (detail === 'DEV012_AIPDM_FIREBASE_REFRESH_TOKEN') return ' [production REFRESH_TOKEN_MISSING_OR_INVALID]'
+    if (detail === 'DEV012_AIPDM_FIREBASE_API_KEY') return ' [production API_KEY_MISSING_OR_INVALID]'
+    return ' [CHECK_REQUIRED_BINDING]'
+  }
+  if (['AUTH_SMOKE_TOKEN_REFRESH_FAILED', 'AUTH_SMOKE_SESSION_FAILED', 'AUTH_SMOKE_RELOAD_FAILED'].includes(error.code)) {
+    const reason = http ? 'HTTP_' + detail : detail === 'TimeoutError' ? 'TIMEOUT' : 'CHECK_IDENTITY'
+    return ' [AIPDM ' + reason + ']'
+  }
+  if (error.code === 'CONTROL_OWNER_RUN_READBACK_FAILED') {
+    const reason = http ? 'HTTP_' + detail : detail === 'id' ? 'ID_MISMATCH'
+      : detail === 'TimeoutError' ? 'TIMEOUT' : 'TRANSPORT'
+    return ' [GITHUB_RUN ' + reason + ']'
+  }
+  if (!['DENIED', 'AUTH_REQUIRED', 'OUTCOME_UNKNOWN', 'PROVIDER_REQUEST_FAILED'].includes(error.code)) return ''
+  if (/^gcs-(media|write)-[45][0-9]{2}$/u.test(detail)) return ' [' + detail + ']'
+  if (['TimeoutError', 'TypeError', 'network', 'gcs-media', 'gcs-write'].includes(detail)) return ' [' + detail + ']'
+  return http ? ' [HTTP_' + detail + ']' : ''
+}
+
 function fail(code, detail = '') {
   throw new OwnerReleaseError(code, detail)
 }
@@ -1352,11 +1377,11 @@ export function createOwnerTransport({ token, githubToken = null, migrationExecu
     observations.push({ id: 'auth-mode', status: response.status })
     response = await call(definition.sessionPath, { method: 'POST', headers: { origin: sessionOrigin, 'content-type': 'application/json' }, body: JSON.stringify({ idToken }) })
     const setCookie = response.headers.get('set-cookie')
-    if (response.status !== 200 || !setCookie) fail('AUTH_SMOKE_SESSION_FAILED')
+    if (response.status !== 200 || !setCookie) fail('AUTH_SMOKE_SESSION_FAILED', String(response.status))
     const cookie = setCookie.split(';', 1)[0]
     observations.push({ id: 'session-create', status: response.status })
     response = await call(definition.mePath, { headers: { cookie } })
-    if (response.status !== 200) fail('AUTH_SMOKE_RELOAD_FAILED')
+    if (response.status !== 200) fail('AUTH_SMOKE_RELOAD_FAILED', String(response.status))
     observations.push({ id: 'session-reload', status: response.status })
     for (const probe of definition.authenticatedProbes) {
       response = await call(probe.path, { method: probe.method ?? 'GET', headers: { cookie, ...(probe.body ? { 'content-type': 'application/json' } : {}) }, body: probe.body ? JSON.stringify(probe.body) : undefined })

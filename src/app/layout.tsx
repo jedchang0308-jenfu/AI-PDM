@@ -4,6 +4,7 @@ import { SidebarNav } from "@/components/sidebar-nav";
 import { PdmPermissionProvider } from "@/components/pdm-permission-provider";
 import "./styles/tokens.css";
 import "./globals.css";
+import "@jenfu/ui/style.css";
 import "./styles/responsive.css";
 
 export const metadata: Metadata = {

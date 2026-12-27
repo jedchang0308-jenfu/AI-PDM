@@ -96,7 +96,7 @@ try {
     CREATE ROLE dev121_transfer_runtime LOGIN;
     CREATE SCHEMA ai_pdm_core;
     CREATE TABLE ai_pdm_core.users (
-      id text PRIMARY KEY, company_id text NOT NULL, display_name text NOT NULL
+      id text PRIMARY KEY, company_id text NOT NULL, display_name text NOT NULL, email text
     );
     CREATE TABLE ai_pdm_core.approval_platform_requests (
       id text PRIMARY KEY, company_id text NOT NULL, action_code text NOT NULL,
@@ -311,25 +311,34 @@ try {
     await check('canonical official transfer snapshot on real PostgreSQL',
       async () => probe('snapshot', contractUrl))
   } else {
+  // Use the native login state projection for command-time account checks.
+  await admin.query(`
+    CREATE ROLE jenfu_ai_pdm_migrator NOLOGIN;
+    CREATE ROLE jenfu_ai_pdm_runtime NOLOGIN;
+    CREATE ROLE jenfu_orgmaster_migrator NOLOGIN;
+    CREATE ROLE jenfu_orgmaster_runtime NOLOGIN;
+    CREATE SCHEMA ai_pdm_contract AUTHORIZATION jenfu_ai_pdm_migrator;
+    CREATE TABLE ai_pdm_core.principal_identity_cutovers (principal_id text PRIMARY KEY);
+    GRANT USAGE ON SCHEMA ai_pdm_core TO jenfu_ai_pdm_migrator;
+    GRANT SELECT ON ai_pdm_core.principal_accounts, ai_pdm_core.principal_identity_cutovers,
+      ai_pdm_core.users TO jenfu_ai_pdm_migrator;
+    GRANT jenfu_ai_pdm_runtime TO dev121_transfer_runtime;
+  `)
+  await admin.query(fs.readFileSync(path.join(root, 'db/postgres/113_dev121_principal_login_state.sql'), 'utf8'))
   await check('Principal transfer decision, receipt and outbox transaction',
     async () => probe('decision', contractUrl))
 
   const catalog = JSON.parse(fs.readFileSync(path.join(root,
     'config/access-control/jenfu-role-catalog.v7.json'), 'utf8'))
-  const catalogRows = catalog.roles.map((role, displayOrder) => ({
-    stableRoleId: role.stableRoleId, roleCode: role.roleCode,
-    roleDefinitionHash: role.roleDefinitionHash, displayOrder
-  }))
   await admin.query(`
     CREATE SCHEMA orgmaster_contract;
-    CREATE SCHEMA ai_pdm_contract;
     CREATE TABLE orgmaster_contract.v_active_principal_accounts_v1 (
       principal_issuer text NOT NULL, principal_subject text NOT NULL,
       principal_id text NOT NULL, employee_id text NOT NULL,
       account_type text NOT NULL, contract_version text NOT NULL,
       employee_status text NOT NULL
     );
-    CREATE TABLE orgmaster_contract.v_ai_pdm_principal_effective_grants_v3 (
+    CREATE TABLE orgmaster_contract.test_published_grants (
       contract_version text NOT NULL, assignment_version_id text NOT NULL,
       assignment_version integer NOT NULL, assignment_id text NOT NULL,
       grant_kind text NOT NULL, delegation_id text, application_id text NOT NULL,
@@ -340,11 +349,26 @@ try {
       valid_from timestamptz NOT NULL, valid_until timestamptz,
       published_at timestamptz NOT NULL
     );
-    CREATE TABLE ai_pdm_contract.v_application_role_catalog_v1 (
-      contract_version text NOT NULL, application_id text NOT NULL,
-      catalog_version text NOT NULL, catalog_sha256 text NOT NULL,
-      display_order integer NOT NULL, stable_role_id text NOT NULL,
-      role_definition_hash text NOT NULL
+    ALTER TABLE orgmaster_contract.test_published_grants
+      ADD COLUMN source_assignment_id text, ADD COLUMN source_grant_id text,
+      ADD COLUMN admin_catalog_sha256 text, ADD COLUMN role_definition_hash text;
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_active_principal_accounts_v1(text)
+      RETURNS SETOF orgmaster_contract.v_active_principal_accounts_v1 LANGUAGE sql STABLE AS
+      $$ SELECT * FROM orgmaster_contract.v_active_principal_accounts_v1 WHERE principal_id=$1 $$;
+    CREATE FUNCTION orgmaster_contract.read_ai_pdm_principal_effective_grants_v6(text,text)
+      RETURNS SETOF orgmaster_contract.test_published_grants LANGUAGE sql STABLE AS
+      $$ SELECT * FROM orgmaster_contract.test_published_grants WHERE principal_id=$1 AND employee_id=$2 $$;
+    CREATE TABLE ai_pdm_contract.v_application_role_catalog_v3 (
+      contract_version text, application_id text, catalog_version text, published_at timestamptz,
+      catalog_sha256 text, display_order integer, stable_role_id text, role_code text,
+      display_name text, assignable boolean, risk text, subject_kind text,
+      recommendation_allowed boolean, delegation_allowed boolean, allowed_scope_kinds jsonb,
+      assignment_tier text, permissions jsonb, metadata jsonb, role_definition_hash text,
+      publication_format text, canonicalization_version text, role_schema_id text,
+      baseline_role_identity_hash text, role_identity_hash text, protected_policy_hash text,
+      registry_hash text, role_profile_schema_id text, role_profile_hash text, role_status text,
+      permission_role_id text, presentation_name text, presentation_order integer,
+      assignment_disposition text, lifecycle text
     );
     CREATE TABLE ai_pdm_core.role_priority_versions (
       status text NOT NULL, priority_json text NOT NULL
@@ -354,24 +378,28 @@ try {
        'human_personal','organization.active-principal.v1','active');
     GRANT USAGE ON SCHEMA orgmaster_contract,ai_pdm_contract TO dev121_transfer_runtime;
     GRANT SELECT ON ALL TABLES IN SCHEMA orgmaster_contract TO dev121_transfer_runtime;
-    GRANT SELECT ON ai_pdm_contract.v_application_role_catalog_v1,
+    GRANT SELECT ON ai_pdm_contract.v_application_role_catalog_v3,
       ai_pdm_core.role_priority_versions TO dev121_transfer_runtime;
   `)
-  await admin.query(`INSERT INTO ai_pdm_contract.v_application_role_catalog_v1
-    (contract_version,application_id,catalog_version,catalog_sha256,
-     display_order,stable_role_id,role_definition_hash)
-    SELECT $1,$2,$3,$4,role.display_order,role.stable_role_id,role.role_definition_hash
-    FROM jsonb_to_recordset($5::jsonb) AS role(display_order integer,
-      stable_role_id text,role_definition_hash text)`, [
-    catalog.contractVersion, catalog.applicationId, catalog.catalogVersion,
-    catalog.catalogSha256, JSON.stringify(catalogRows.map((row) => ({
-      display_order: row.displayOrder, stable_role_id: row.stableRoleId,
-      role_definition_hash: row.roleDefinitionHash
-    })))
-  ])
+  // The pinned transfer fixture keeps its static v7 catalog. Use the v3 consumer shape.
+  await admin.query(`INSERT INTO ai_pdm_contract.v_application_role_catalog_v3
+    (contract_version, application_id, catalog_version, published_at, catalog_sha256,
+     display_order, stable_role_id, role_code, display_name, assignable, risk, subject_kind,
+     recommendation_allowed, delegation_allowed, allowed_scope_kinds, assignment_tier,
+     permissions, metadata, role_definition_hash, publication_format, role_status, lifecycle)
+    SELECT $1,$2,$3,now(),$4,n-1,role->>'stableRoleId',role->>'roleCode',role->>'displayName',
+      (role->>'assignable')::boolean,role->>'risk',role->>'subjectKind',
+      (role->>'recommendationAllowed')::boolean,(role->>'delegationAllowed')::boolean,
+      role->'allowedScopeKinds',role->>'assignmentTier',role->'permissions',role->'metadata',
+      role->>'roleDefinitionHash','legacy-static-v1','active','active'
+    FROM jsonb_array_elements($5::jsonb) WITH ORDINALITY AS roles(role,n)`,
+    [catalog.contractVersion, catalog.applicationId, catalog.catalogVersion,
+      catalog.catalogSha256, JSON.stringify(catalog.roles)])
+  // Current reviewer selection requires application_system_admin in the priority list.
+  // This adds no assignment or additional role to the historical publication.
   await admin.query(`INSERT INTO ai_pdm_core.role_priority_versions VALUES ('active',$1)`,
-    [JSON.stringify(catalog.roles.map((role) => role.roleCode))])
-  await admin.query(`INSERT INTO orgmaster_contract.v_ai_pdm_principal_effective_grants_v3
+    [JSON.stringify([...catalog.roles.map((role) => role.roleCode), 'application_system_admin'])])
+  await admin.query(`INSERT INTO orgmaster_contract.test_published_grants
     (contract_version,assignment_version_id,assignment_version,assignment_id,
      grant_kind,delegation_id,application_id,principal_id,employee_id,
      subject_kind,target_principal_id,stable_role_id,role_code,catalog_version,
@@ -380,7 +408,7 @@ try {
       'ai-pdm','principal-reviewer','employee-reviewer','employee',NULL,
       'role-rd-manager','rd_manager',$2,'workspace','company-jenfu',
       '2026-01-01T00:00:00Z',NULL,'2026-09-29T00:00:00Z')`,
-    ['jenfu.orgmaster.ai-pdm-principal-grants.v3',catalog.catalogVersion])
+    ['jenfu.orgmaster.ai-pdm-principal-grants.v6',catalog.catalogVersion])
   await admin.query(`
     INSERT INTO ai_pdm_core.approval_platform_requests
       (id,company_id,action_code,request_status,title,reason,requested_by,
@@ -404,15 +432,15 @@ try {
   const grantTest = 'src/lib/transfer-package-principal-grant.postgres-contract.test.ts'
   await check('published Principal grant permits a bound transfer decision and atomic receipt',
     async () => probe('grant-assigned', contractUrl, grantTest))
-  await admin.query(`UPDATE orgmaster_contract.v_ai_pdm_principal_effective_grants_v3
+  await admin.query(`UPDATE orgmaster_contract.test_published_grants
     SET scope_key='company-other' WHERE principal_id='principal-reviewer'`)
   await check('changed published workspace scope denies the transfer decision',
     async () => probe('grant-scoped', contractUrl, grantTest))
-  await admin.query(`DELETE FROM orgmaster_contract.v_ai_pdm_principal_effective_grants_v3
+  await admin.query(`DELETE FROM orgmaster_contract.test_published_grants
     WHERE principal_id='principal-reviewer'`)
   await check('revoked published grant denies the transfer decision without side effects',
     async () => probe('grant-revoked', contractUrl, grantTest))
-  await admin.query(`INSERT INTO orgmaster_contract.v_ai_pdm_principal_effective_grants_v3
+  await admin.query(`INSERT INTO orgmaster_contract.test_published_grants
     (contract_version,assignment_version_id,assignment_version,assignment_id,
      grant_kind,delegation_id,application_id,principal_id,employee_id,
      subject_kind,target_principal_id,stable_role_id,role_code,catalog_version,
@@ -422,11 +450,11 @@ try {
       'employee-reviewer','employee',NULL,'role-rd-manager','rd_manager',$2,
       'workspace','company-jenfu','2026-01-01T00:00:00Z',NULL,
       '2026-09-29T00:00:00Z')`,
-    ['jenfu.orgmaster.ai-pdm-principal-grants.v3',catalog.catalogVersion])
+    ['jenfu.orgmaster.ai-pdm-principal-grants.v6',catalog.catalogVersion])
   await check('explicit delegated reviewer grant decides only its bound transfer request',
     async () => probe('grant-delegated', contractUrl, grantTest))
   await admin.query(`
-    DELETE FROM orgmaster_contract.v_ai_pdm_principal_effective_grants_v3;
+    DELETE FROM orgmaster_contract.test_published_grants;
     INSERT INTO orgmaster_contract.v_active_principal_accounts_v1 VALUES
       ('issuer-legacy','subject-owner','principal-owner','employee-owner',
        'human_personal','organization.active-principal.v1','active');
@@ -443,7 +471,7 @@ try {
        'part-grant-flow','P-GRANT-FLOW','Grant flow part','P-GRANT-FLOW',
        'Active','profile-owner',now());
   `)
-  await admin.query(`INSERT INTO orgmaster_contract.v_ai_pdm_principal_effective_grants_v3
+  await admin.query(`INSERT INTO orgmaster_contract.test_published_grants
     (contract_version,assignment_version_id,assignment_version,assignment_id,
      grant_kind,delegation_id,application_id,principal_id,employee_id,
      subject_kind,target_principal_id,stable_role_id,role_code,catalog_version,
@@ -457,7 +485,7 @@ try {
        'ai-pdm','principal-reviewer','employee-reviewer','employee',NULL,
        'role-pdm-admin','pdm_admin',$2,'workspace','company-jenfu',
        '2026-01-01T00:00:00Z',NULL,'2026-09-29T00:00:00Z')`,
-    ['jenfu.orgmaster.ai-pdm-principal-grants.v3',catalog.catalogVersion])
+    ['jenfu.orgmaster.ai-pdm-principal-grants.v6',catalog.catalogVersion])
   await check('published owner and reviewer grants drive submit, non-owner selection, decision and reload',
     async () => probe('grant-flow', contractUrl, grantTest))
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { RecognitionTasks, ReviewTick } from "./recognition-tasks";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
@@ -39,13 +40,13 @@ type Observation = DrawingRecognitionEvidence & {
   sourceRole?: string | null;
 };
 
-function RecognitionField({ label, sources, signals, onLocate, children, ...props }: React.ComponentProps<"article"> & {
-  label: string; sources?: React.ReactNode; signals?: React.ReactNode; onLocate: () => void;
+function RecognitionField({ reviewId, label, sources, signals, onLocate, children, ...props }: React.ComponentProps<"article"> & {
+  reviewId?: string; label: string; sources?: React.ReactNode; signals?: React.ReactNode; onLocate: () => void;
 }) {
   return <article {...props} onFocusCapture={event => {
     if (event.target instanceof HTMLInputElement) onLocate();
   }}>
-    <header><strong>{label}</strong><span className="dev079-recognition-field-signals">{sources}{signals}</span></header>
+    <header><strong>{label}</strong><span className="dev079-recognition-field-signals">{sources}{signals}</span>{reviewId && <ReviewTick id={reviewId} label={label} />}</header>
     {children}
   </article>;
 }
@@ -983,7 +984,7 @@ export function DrawingRecognitionWorkspacePanel({
     };
 
     return (
-      <RecognitionField key={fieldKey} label={label} className="dev079-recognition-candidate" data-recognition-field-key={fieldKey}
+      <RecognitionField key={fieldKey} label={label} reviewId={eligibleParts.length && (field.value || sources.size) ? "handoff:" + fieldKey : undefined} className="dev079-recognition-candidate" data-recognition-field-key={fieldKey}
         sources={renderEvidenceSources({fieldLabel: label, observations: [...sources.values()]})} onLocate={() => selectEvidence([...sources.values()])}>
         {eligibleParts.length > 0 && session?.status !== "formalized" && session?.ownerConflicts?.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
           <label key={conflict.candidateId}>
@@ -1009,7 +1010,7 @@ export function DrawingRecognitionWorkspacePanel({
         })}
         <div className="dev079-recognition-value-row">
           <label>
-            <input aria-label={`${label}帶入值`} value={value} readOnly={readOnly} onChange={(event) => updateValue(event.target.value)} />
+            <input data-extra-info={!field.value && !sources.size ? "" : undefined} aria-label={`${label}帶入值`} value={value} readOnly={readOnly} onChange={(event) => updateValue(event.target.value)} />
           </label>
           {fieldKey === "material" && value ? <button type="button" className="dev079-recognition-clear"
             aria-label="清除材質內容" title="清除材質內容" disabled={readOnly} onClick={() => updateValue("")}>
@@ -1132,7 +1133,7 @@ export function DrawingRecognitionWorkspacePanel({
             ? <p className="canonical-note">歷史移交關聯範圍未記錄</p> : null}
           {visibleCandidates.length > 0 || session.applicationScope || partSelection ? (
             <>
-              <div className="dev079-recognition-sections">
+              <RecognitionTasks key={session.id + ":" + session.rowVersion} enabled={featureEnabled && !restricted && !snapshotMode && !disabled && session.status === "review_ready" && !loading && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue}>
                 {sections.map((section) => {
                   const showHandoffFields = (snapshotMode || Boolean(session.applicationScope)) && section.key === "part_attribute";
                   const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
@@ -1141,7 +1142,7 @@ export function DrawingRecognitionWorkspacePanel({
                   if (groups.length === 0 && !showHandoffFields && !showPartSelection) return null;
                   return (
                     <section key={section.key} className="dev079-recognition-section" aria-label={section.title}>
-                      {showPartSelection ? <RecognitionField label="關聯料號" className="dev079-recognition-candidate"
+                      {showPartSelection ? <RecognitionField label="關聯料號" reviewId={partSelection.editable ? "related-part" : undefined} className="dev079-recognition-candidate"
                         sources={renderEvidenceSources({fieldLabel: "關聯料號", observations: partCandidates.flatMap(candidate => candidate.observations)})}
                         onLocate={() => selectEvidence(partCandidates.flatMap(candidate => candidate.observations))}>
                         <div className="dev079-recognition-value-row"><label htmlFor={partInputId}>
@@ -1180,6 +1181,7 @@ export function DrawingRecognitionWorkspacePanel({
                         return (
                           <RecognitionField
                             label={group.fieldLabel}
+                            reviewId={unresolvedPartOwner ? undefined : "group:" + group.id}
                             sources={!crossScopeConflict ? renderEvidenceSources(group) : null}
                             onLocate={() => { if (!crossScopeConflict) selectEvidence(group.observations); }}
                             signals={<>{modified ? <small className="is-modified">已修改</small> : null}{unresolvedPartOwner ? <small className="is-owner-required"><AlertTriangle size={12} aria-hidden="true" />需指定料號</small> : exception && exceptionHelp ? <TextHint title={exceptionHelp} className="dev079-recognition-exception-hint"><small className="is-exception">{exception}</small></TextHint> : null}</>}
@@ -1226,7 +1228,7 @@ export function DrawingRecognitionWorkspacePanel({
                     </section>
                   );
                 })}
-              </div>
+              </RecognitionTasks>
               {session.applicationScope && !snapshotMode && (!disabled || handoffOnly) ? (
                 <div className="dev079-recognition-save-status" role="status" aria-live="polite">
                   <CheckCircle2 size={19} aria-hidden="true" />

@@ -22,6 +22,9 @@ it("uses one PDF body for the mounted viewer and automatic OCR, with separate au
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
     const url = String(input);
     if (init?.method === "POST") return Response.json({ session: { ...session, pendingClientAdapters: [] } });
+    if (url === "/api/numbering/recognition-sessions/session") {
+      return Response.json({ session: { ...session, rowVersion: 2, pendingClientAdapters: [] } });
+    }
     const conditional = new Headers(init?.headers).has("if-none-match");
     calls.push({ url, conditional, body: conditional ? 0 : bytes.length });
     return new Response(conditional ? null : bytes, { status: conditional ? 304 : 200,
@@ -38,11 +41,14 @@ it("uses one PDF body for the mounted viewer and automatic OCR, with separate au
       <CanonicalPreviewMedia media={{ href: "/api/pdm/file-assets/pdf?preview=1", mode: "document", title: "A.pdf", fullPdf: true, contentHash: hash }} />
       <Ocr />
     </PdmPreviewImageCacheContext.Provider>));
-    for (let attempt = 0; attempt < 20 && !container.querySelector('[data-testid="pdf-viewer"]'); attempt++) {
+    for (let attempt = 0; attempt < 150 && (!projected.mock.calls.length || !container.querySelector('[data-testid="pdf-viewer"]')); attempt++) {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     }
     expect(container.querySelector('[data-testid="pdf-viewer"]'), JSON.stringify({ html: container.innerHTML, calls, errors: onError.mock.calls })).not.toBeNull();
-    expect(ocr.run).toHaveBeenCalledOnce(); expect(projected).toHaveBeenCalledOnce(); expect(onError).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(ocr.run).toHaveBeenCalledOnce();
+    expect(projected).toHaveBeenCalledOnce();
+    expect(projected).toHaveBeenCalledWith(expect.objectContaining({ id: "session", rowVersion: 2 }));
     expect(calls).toHaveLength(2);
     expect(calls.reduce((sum, call) => sum + call.body, 0)).toBe(bytes.length);
     expect(calls.some(call => call.url.includes("/sources/source/content"))).toBe(true);

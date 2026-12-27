@@ -116,7 +116,7 @@ export function PdfDocumentViewport({ bytes, sourceKey, title, showControls = tr
   return <div className="dev122-pdf-document" data-pdf-render-state={renderState} data-pdf-page={renderedPage} data-pdf-page-count={document?.numPages ?? 0} data-pdf-zoom={zoom} data-pdf-fit-page={fitPage ? "true" : undefined}>
     {showControls ? <div className="dev122-pdf-controls" role="toolbar" aria-label="PDF 閱讀工具">
       <button type="button" className="icon-button" aria-label="上一頁" disabled={!document || pageNumber <= 1} onClick={() => setPageNumber(page => Math.max(1, page - 1))}><ChevronLeft size={16} /></button>
-      <label><input aria-label="PDF 頁碼" type="number" min={1} max={document?.numPages ?? 1} value={pageNumber} disabled={!document} onChange={event => setPageNumber(Math.min(document?.numPages ?? 1, Math.max(1, Math.trunc(Number(event.target.value)) || 1)))} /><span>／{document?.numPages ?? "—"}</span></label>
+      <label><input aria-label="PDF 頁碼" type="number" min={1} max={document?.numPages ?? 1} value={pageNumber} disabled={!document} onChange={event => setPageNumber(Math.min(document?.numPages ?? 1, Math.max(1, Math.trunc(Number(event.target.value)) || 1)))} />{document ? <span>／{document.numPages}</span> : null}</label>
       <button type="button" className="icon-button" aria-label="下一頁" disabled={!document || pageNumber >= document.numPages} onClick={() => setPageNumber(page => Math.min(document?.numPages ?? 1, page + 1))}><ChevronRight size={16} /></button>
       <button type="button" className="icon-button" aria-label="縮小" disabled={!document || zoom <= 0.5} onClick={() => setZoom(value => Math.max(0.5, value - 0.25))}><Minus size={16} /></button>
       <output aria-label="PDF 縮放">{Math.round(zoom * 100)}%</output>

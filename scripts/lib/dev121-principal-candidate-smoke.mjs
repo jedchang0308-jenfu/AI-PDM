@@ -68,7 +68,7 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
   try { target = new URL(origin) } catch { fail('PRINCIPAL_SMOKE_PROFILE_INVALID') }
   const isCandidate = candidateTag !== undefined
   if (definition?.candidateSmokeMode !== 'GITHUB_PRINCIPAL_SSO_V1' ||
-      definition.brokerOrigin !== PLATFORM_ORIGIN ||
+      definition.brokerOrigin !== PLATFORM_ORIGIN || definition.logoutPath !== '/api/auth/logout' ||
       definition.refreshTokenEnvironmentName !== 'DEV012_AIPDM_FIREBASE_REFRESH_TOKEN' ||
       definition.firebaseApiKeyEnvironmentName !== 'DEV012_AIPDM_FIREBASE_API_KEY' ||
       profile?.target?.canonicalOrigin !== 'https://ai-pdm-prod-9536592944.asia-east1.run.app' ||
@@ -112,6 +112,10 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
   const portalCookie = cookiePair(portal, 'jenfu_portal_session')
 
   try {
+  const user = (await portal.json().catch(() => null))?.user
+  if (![user?.principalId, user?.employeeId].every(id => typeof id === 'string' && id.trim() && id === id.trim())) {
+    fail('PRINCIPAL_SMOKE_PORTAL_LOGIN_FAILED')
+  }
   const start = await call(new URL('/api/auth/jenfu-sso/start', target))
   const authorize = location(start, PLATFORM_ORIGIN, '/api/sso/authorize')
   if (authorize.searchParams.get('client_id') !== 'ai-pdm' ||
@@ -142,7 +146,12 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
   location(exchanged, profile.target.canonicalOrigin, '/numbering/search')
   const targetCookie = cookiePair(exchanged, 'pdm_session')
   const me = await call(new URL(definition.mePath, target), { headers: { cookie: targetCookie } })
-  if (me.status !== 200 || typeof (await me.json().catch(() => null))?.session?.principalId !== 'string') {
+  const session = (await me.json().catch(() => null))?.session
+  const logoutTarget = () => call(new URL(definition.logoutPath, target), {
+    method: 'POST', headers: { origin: profile.target.canonicalOrigin, cookie: targetCookie, 'content-type': 'application/json' }, body: '{}'
+  })
+  if (me.status !== 200 || session?.principalId !== user.principalId || session?.employeeId !== user.employeeId) {
+    await logoutTarget()
     fail('PRINCIPAL_SMOKE_TARGET_SESSION_INVALID')
   }
 
@@ -152,8 +161,7 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
   if (!probe || !negative || probe.method !== 'GET' || negative.method !== 'GET' ||
       probe.path !== '/api/health/ready' || negative.path !== '/api/numbering/permissions' ||
       definition.authenticatedProbes.length > 2 || (definition.authenticatedProbes.length === 2 && !isPartWorkbenchPreviewProbe(partProbe)) ||
-      definition.authModePath !== '/api/auth/mode' || definition.mePath !== '/api/auth/me' ||
-      definition.logoutPath !== '/api/auth/logout') fail('PRINCIPAL_SMOKE_PROFILE_INVALID')
+      definition.authModePath !== '/api/auth/mode' || definition.mePath !== '/api/auth/me') fail('PRINCIPAL_SMOKE_PROFILE_INVALID')
   const authenticated = await call(new URL(probe.path, target), { headers: { cookie: targetCookie } })
   if (authenticated.status !== probe.expectedStatus) fail('PRINCIPAL_SMOKE_AUTHENTICATED_PROBE_FAILED')
   let partWorkbench
@@ -167,9 +175,7 @@ export async function runPrincipalEntrySmoke({ profile, origin, candidateTag, ca
   const unauthenticated = await call(new URL(negative.path, target))
   if (unauthenticated.status !== 401 || negative.expectedStatus !== 401) fail('PRINCIPAL_SMOKE_UNAUTHENTICATED_PROBE_FAILED')
 
-  const logout = await call(new URL(definition.logoutPath, target), {
-    method: 'POST', headers: { origin: profile.target.canonicalOrigin, cookie: targetCookie, 'content-type': 'application/json' }, body: '{}'
-  })
+  const logout = await logoutTarget()
   if (logout.status !== 200) fail('PRINCIPAL_SMOKE_LOGOUT_FAILED')
   const revoked = await call(new URL(definition.mePath, target), { headers: { cookie: targetCookie } })
   if (revoked.status !== 401) fail('PRINCIPAL_SMOKE_REVOCATION_FAILED')

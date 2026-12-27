@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import { createCipheriv, createDecipheriv } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createSecureContext } from 'node:tls'
 
 assert.equal(process.getuid(), 65532)
 assert.equal(process.getgid(), 65532)
-assert.equal(process.versions.node, '24.22.3')
+assert.equal(process.versions.node, '24.24.0')
+const inventory = readFileSync('/var/lib/dpkg/status', 'utf8').trim().split(/\n\n+/)
+assert.deepEqual(inventory.map(row => row.match(/^Package: (.+)$/m)[1]).sort(), ['libc6', 'libgcc-s1', 'libstdc++6'])
+assert.ok(inventory.some(row => row.startsWith('Package: libc6\n') && row.includes('Version: 2.39-0ubuntu8.14\n')))
+assert.equal(readdirSync('/usr/lib/x86_64-linux-gnu').some(name => /^lib(ssl|crypto|z)\.so/.test(name)), false)
 for (const unusedOsOpenSslPath of [
   '/usr/lib/x86_64-linux-gnu/libssl.so.3',
   '/usr/lib/x86_64-linux-gnu/libcrypto.so.3',

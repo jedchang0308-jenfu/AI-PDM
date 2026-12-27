@@ -514,7 +514,7 @@ export function RoleCapabilitySettings() {
             <td key={p.stableRoleId}>{legacy ? <span>既有細項</span> : controls(p, g.id)}</td>)}</tr>)}
             <tr><th scope="row">PDM 管理</th>{(selectedProfile ? [selectedProfile] : selectable).map(p =>
               <td key={p.stableRoleId}>{p.stableRoleId === 'role-pdm-admin' ? <><label className="role-policy-action"><input type="checkbox" checked disabled />查看</label>
-                <label className="role-policy-action" title="管理須由 OrgMaster 指派系統管理資格"><input type="checkbox" checked={false} disabled />管理</label></> : '—'}</td>)}</tr></tbody>
+                <label className="role-policy-action" title="管理須由 OrgMaster 指派系統管理資格"><input type="checkbox" checked={false} disabled />管理</label></> : '不適用'}</td>)}</tr></tbody>
         </table></div>
         {legacy ? <details><summary>查看既有權限細項</summary>{roles.map(r => <details key={r.stableRoleId}><summary>{r.displayName}</summary>
           <ul>{r.permissions.map(p => <li key={p.kind + p.code}>{p.code}：{p.allowed ? '允許' : '拒絕'}</li>)}</ul></details>)}</details> : null}
@@ -524,7 +524,8 @@ export function RoleCapabilitySettings() {
           <button type="button" className="secondary-button" disabled={!dirty || locked} onClick={() => { discardLocalChanges(); void load(workspace.selectedDraft?.draftId).catch(() => undefined) }}>取消未保存修改</button>
           <button ref={confirmButton} type="button" className="primary-button" disabled={locked || !editable} onClick={() => void save(true)}>確認差異</button></div> : null}
         {preview ? <div className="access-feedback role-policy-confirmation" role="region" aria-label="套用前差異">
-          {preview.diff.policyTransition === 'legacy-to-dynamic' ? <p>首次套用將使用七角色分組權限；既有指派與範圍保留。保存草稿不會變更生效權限。</p> : null}
+          <p>套用後，OrgMaster 可直接指派使用中的一般角色。既有任用與範圍保留，請確認下列權限變動對現有人員的影響。</p>
+          {preview.diff.policyTransition === 'legacy-to-dynamic' ? <p>首次套用將使用七角色分組權限。保存草稿不會變更生效權限。</p> : null}
           <ul>{preview.diff.roleChanges.map((c, i) => <li key={'r' + i}>
             {profiles.find(p => p.stableRoleId === c.stableRoleId)?.presentationName ?? String(c.displayName ?? c.stableRoleId)}：
             {c.type === 'create' ? '新增' : c.type === 'deactivate' ? '停用' : '恢復'}</li>)}

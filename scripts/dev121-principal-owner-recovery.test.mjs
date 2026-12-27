@@ -591,7 +591,7 @@ test('ordinary abort producer and prepare certify the native released Principal 
   await assert.rejects(executeOwnerStage(result.input),/PREPARE_BASELINE_MISMATCH/)
 })
 
-function ordinaryPreCandidateAbortFixture() {
+function ordinaryPreCandidateAbortFixture(failureSignal = { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' }) {
   const h = ordinaryAbortFixture()
   h.profile.migrations = { jobName: 'ai-pdm-prod-migration-runner' }
   const { failed, objects, controlCore, ownerRun } = h
@@ -604,7 +604,7 @@ function ordinaryPreCandidateAbortFixture() {
   ownerRun.updatedAt = '2026-09-30T00:05:00Z'
   const facts = {
     ...objects.get(failed.paths.terminal).value.facts,
-    failureSignal: { code: 'CANDIDATE_BASELINE_INVALID', family: 'CANDIDATE' },
+    failureSignal,
     entrypointRecovery: { changed: false, result: 'NOT_REQUIRED' },
   }
   const rollback = failed.seal('rollback', {
@@ -2557,4 +2557,28 @@ test('consecutive abort rejects a forged inherited prepared-build projection bef
   facts.preActivationAbortBasis.preparedBuild.failedArtifactDigest = f.h.anchor.image
   f.h.failed.seal('prepare', facts)
   await assert.rejects(readPreActivationAbortContinuation(f.h.helperInput), /CONTINUATION_INVALID/)
+})
+
+test('a failed notice job requires matching schedule, cancellation and absence of a candidate', async () => {
+  const { h, missingRevision } = ordinaryPreCandidateAbortFixture({ code: 'MIGRATION_EXECUTION_FAILED', family: 'MIGRATION_STATE' })
+  const owner = h.failed.intentRow.ref.sha256
+  const { releaseId, sourceRevision } = h.failed.intent
+  const base = 'gs://' + bucket + '/receipts/releases/' + releaseId + '/' + owner + '/notice-'
+  const notice = { schemaVersion: 'ai-pdm.service-notice.v1', owner, releaseId, sourceRevision }
+  const startsAt = '2026-09-30T00:03:00Z'
+  h.put(base + 'schedule-0.json', { ...notice, phase: 'schedule', revision: 0, state: { revision: 1, cancelled: false, startsAt } })
+  const cancel = { ...notice, phase: 'cancel', revision: 1, state: { revision: 2, cancelled: true, startsAt } }
+  const reject = () => assert.rejects(readPreActivationAbortContinuation(h.helperInput), /DEV121_PREACTIVATION_CONTINUATION_INVALID/)
+  await reject()
+  for (const invalid of [{ ...cancel, owner: 'a'.repeat(64) }, { ...cancel, state: { ...cancel.state, cancelled: false } }]) {
+    h.put(base + 'cancel-1.json', invalid)
+    await reject()
+  }
+  h.put(base + 'cancel-1.json', cancel)
+  h.revisions.set(missingRevision, {})
+  await reject()
+  h.revisions.delete(missingRevision)
+  const next = await ordinaryNextRelease(h)
+  const prepare = await executeOwnerStage(next.input)
+  assert.equal(prepare.value.facts.preActivationAbortBasis.schemaVersion, 'ai-pdm.principal-pre-candidate-abort-basis.v1')
 })

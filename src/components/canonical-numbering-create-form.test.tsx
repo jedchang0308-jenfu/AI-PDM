@@ -32,7 +32,22 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 async function mount(existing = false) { await act(async () => root.render(<CanonicalNumberingCreateForm initialGoal={existing ? "part" : "guided"} initialRoot={existing ? "A0054" : ""} initialFrom="drawing" />)); }
-async function submit() { await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); }
+// React does not await the async handler behind onSubmit. Keep external work
+// (Web Crypto, storage locks and fetch) inside act until the expected UI transition.
+async function waitForSubmission(done: () => boolean) {
+  const deadline = performance.now() + 2000;
+  while (!done()) {
+    if (performance.now() >= deadline) throw new Error("Numbering submission did not reach the expected state");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+}
+
+async function submit() {
+  await act(async () => {
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await waitForSubmission(() => !host.querySelector('button[type="submit"] [role="status"]'));
+}
 async function input(label: string, value: string) {
   const target = (label === "品名" ? host.querySelector<HTMLLabelElement>(".canonical-create-confirmed-name") : [...host.querySelectorAll("label")].find(item => item.textContent?.startsWith(label)))!;
   const field = (target.control ?? target.querySelector("input,select")) as HTMLInputElement;
@@ -88,7 +103,16 @@ it("defaults to manufactured with Part; only applicable answers affect the reque
   await act(async () => (host.querySelectorAll<HTMLInputElement>('input[name="includePart"]')[1]).click());
   expect(host.querySelector('button[type="submit"]')?.textContent).toBe("建立");
   post.mockResolvedValue(Response.json({ root: { rootCode: "A0001" }, drawingNumber: { drawingNumber: "A0001-M01" }, drawingWork: { drawingId: "d", workId: "w" } }, { status: 201 }));
-  await submit(); expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ drawingOnly: true, drawingPurposeCode: "M" });
+  const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+  const slowDigest = vi.spyOn(webcrypto.subtle, "digest").mockImplementationOnce(async (algorithm, data) => {
+    await new Promise(resolve => setTimeout(resolve, 60));
+    return digest(algorithm, data);
+  });
+  try {
+    await submit();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(post.mock.calls[0][1].body))).toMatchObject({ drawingOnly: true, drawingPurposeCode: "M" });
+  } finally { slowDigest.mockRestore(); }
   expect(fixture.push).toHaveBeenCalledWith(expect.stringContaining("/d/workspace?workId=w"));
   expect(fetcher.mock.calls.some(([url]) => url.includes("duplicate-check"))).toBe(false);
 });
@@ -144,6 +168,7 @@ it("synchronous double submit sends only one command",async()=>{
   await mount(true);let acknowledge!:(response:Response)=>void;
   post.mockImplementation(()=>new Promise(resolve=>{acknowledge=resolve;}));
   await act(async()=>{const form=host.querySelector('form')!;form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
+  await waitForSubmission(() => post.mock.calls.length > 0);
   expect(post).toHaveBeenCalledTimes(1);
   await act(async()=>acknowledge(Response.json({root:{rootCode:"A0054"},partNumber:{partNumber:"A0054-P03"}})));
   expect(fixture.push).toHaveBeenCalledTimes(1);
@@ -257,4 +282,36 @@ it("uses the observed receipt when a sibling finishes before this form checks", 
   await submit();
   expect(post.mock.calls[1][0]).toBe("/api/numbering/receipt");
   expect(new Headers(post.mock.calls[1][1].headers).get("idempotency-key")).toBe(key);
+});
+
+it("tracks the active required fields without submitting or counting optional input", async () => {
+  await mount();
+  const progress = () => host.querySelector(".jf-pill")?.textContent;
+  expect(progress()).toContain("0 / 2");
+  await input("主要名詞", "軸承");
+  expect(progress()).toContain("1 / 2");
+  await input("品名", "軸承");
+  expect(progress()).toContain("任務完成");
+  await input("規格／特性", "測試規格");
+  expect(host.querySelector(".jf-message")?.textContent).toContain("謝謝");
+  await input("料件類型", "purchased");
+  const choices = host.querySelectorAll<HTMLInputElement>('input[name="includeReferenceDrawing"]');
+  await act(async () => choices[0].click());
+  expect(progress()).toContain("2 / 3");
+  expect(host.querySelectorAll('input[data-task-field="pending"]')).toHaveLength(1);
+  await act(async () => choices[1].click());
+  expect(progress()).toContain("任務完成");
+  await input("主要名詞", "  ");
+  expect(progress()).toContain("1 / 2");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("counts only the required reason for a fixed existing root", async () => {
+  fetcher.mockImplementation(async (url: string) => url.includes("append-policy")
+    ? Response.json({ root: {rootCode:"A0054", coreName:"固定座"}, reasonRequired:true, nextNumbers:{} })
+    : Response.json({drawingNumbers:[]}));
+  await mount(true);
+  expect(host.querySelector(".jf-pill")?.textContent).toContain("0 / 1");
+  await input("追加原因","試製");
+  expect(host.querySelector(".jf-pill")?.textContent).toContain("任務完成");
 });

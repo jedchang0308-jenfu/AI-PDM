@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import test from 'node:test'
 import { crc32cBase64 } from './lib/dev012-production-migration-runner.mjs'
 import { DEV127_OPERATION, DEV127_BUCKET, DEV127_SOURCE_POLICY_SHA256, dev127CommandId } from './lib/dev127-role-policy-upgrade.mjs'
-import { assertRuntimeConfig, buildRuntimeConfig, createOwnerTransport, createAiPdmBuildReadbackTransport, canonicalize, sha256, ownerPrivateObjectMediaWindow, OWNER_PRIVATE_OBJECT_MEDIA_ATTEMPT_TIMEOUT_MS, OWNER_PRIVATE_OBJECT_MEDIA_TIMEOUT_MS } from './lib/dev012-owner-release-runtime.mjs'
+import { assertRuntimeConfig, buildRuntimeConfig, ownerFailureContext, createOwnerTransport, createAiPdmBuildReadbackTransport, canonicalize, sha256, ownerPrivateObjectMediaWindow, OWNER_PRIVATE_OBJECT_MEDIA_ATTEMPT_TIMEOUT_MS, OWNER_PRIVATE_OBJECT_MEDIA_TIMEOUT_MS } from './lib/dev012-owner-release-runtime.mjs'
 
 const H40 = 'a'.repeat(40)
 const RUNNER_H40 = 'e'.repeat(40)
@@ -189,17 +189,17 @@ test('B23 fixed runtime rejects wrong AI target and malformed pre-migration refs
 
 test('production runner is pinned, non-root, and removes unused vulnerable OS libraries', () => {
   const dockerfile = fs.readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8')
-  const runtimeImage = 'gcr.io/distroless/nodejs24-debian13:nonroot-amd64@sha256:d4b8c34560df58c821ebda89a2897d7d183220c0debaf474a2b67a6c7cc22064'
-  const sanitizerImage = 'alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce'
+  const runtimeImage = 'gcr.io/distroless/nodejs24-debian13:nonroot-amd64@sha256:6bbd086c34ff57d3ab3cfa860cec7da9f92da7ace05129aee319f34d217e3a1d'
+  const sanitizerImage = 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09'
   assert.ok(dockerfile.includes(`ARG RUNTIME_NODE_IMAGE=${runtimeImage}`))
   assert.ok(dockerfile.includes(`ARG RUNTIME_SANITIZER_IMAGE=${sanitizerImage}`))
   assert.match(dockerfile, /FROM \$\{RUNTIME_NODE_IMAGE\} AS runtime-base/u)
   assert.match(dockerfile, /FROM \$\{RUNTIME_SANITIZER_IMAGE\} AS runtime-sanitizer/u)
   assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libssl\.so\.3/u)
   assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libcrypto\.so\.3/u)
-  assert.match(dockerfile, /\/rootfs\/var\/lib\/dpkg\/status\.d\/libssl3t64\.md5sums/u)
-  assert.match(dockerfile, /\/rootfs\/usr\/lib\/x86_64-linux-gnu\/libz\.so\.1\.3\.1/u)
-  assert.match(dockerfile, /\/rootfs\/var\/lib\/dpkg\/status\.d\/zlib1g\.md5sums/u)
+  assert.ok(dockerfile.includes('d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6  libc6_2.39-0ubuntu8.14_amd64.deb'));
+  assert.ok(dockerfile.includes('test ! -e /rootfs/usr/lib/x86_64-linux-gnu/libz.so.1'));
+  assert.ok(dockerfile.includes('> /rootfs/var/lib/dpkg/status'));
   assert.match(dockerfile, /COPY --from=runtime-sanitizer \/rootfs \//u)
   assert.match(dockerfile, /^FROM scratch AS runner$/mu)
   assert.doesNotMatch(dockerfile, /FROM \$\{NODE_IMAGE\} AS runner/u)
@@ -1207,4 +1207,33 @@ test('R7 migration read token covers exact fixed Job and Execution GETs without 
     const denied = createOwnerTransport({ token: primary, migrationExecutionReadbackToken: deployer, sleep: async () => {}, fetchImpl: async (_url, options) => { count++; assert.equal(options.headers.authorization, `Bearer ${deployer}`); assert.equal(options.method, 'GET'); return json({}, status) } })
     await assert.rejects(denied.request(job)); assert.equal(count, status === 500 ? 3 : 1)
   }
+})
+
+test('owner run readback keeps its failure code and discloses only safe categories', async () => {
+  const profile = { application: { repository: 'owner/repo' } }
+  for (const [reason, response] of [
+    ['HTTP_403', () => new Response('private-body', { status: 403 })],
+    ['ID_MISMATCH', () => Response.json({ id: 98 })],
+    ['TRANSPORT', () => { throw Object.assign(new Error('private-body'), { name: 'private-name' }) }],
+  ]) {
+    const transport = createOwnerTransport({ token: 'x'.repeat(32), fetchImpl: async () => response() })
+    await assert.rejects(transport.readOwnerRun(profile, 'https://api.github.com/repos/owner/repo/actions/runs/99'), error => {
+      assert.equal(error.code, 'CONTROL_OWNER_RUN_READBACK_FAILED')
+      assert.equal(ownerFailureContext(error), ' [GITHUB_RUN ' + reason + ']')
+      return true
+    })
+  }
+  assert.equal(ownerFailureContext(new Error('private-body')), '')
+})
+
+test('release identity diagnostics use only site labels and bounded error classes', async () => {
+  const { OwnerReleaseError } = await import('./lib/dev012-owner-release-runtime.mjs')
+  const hint = (code, detail) => ownerFailureContext(new OwnerReleaseError(code, detail))
+  for (const key of ['REFRESH_TOKEN', 'API_KEY']) {
+    assert.equal(hint('HTTP_SUITE_CREDENTIAL_MISSING', 'DEV012_AIPDM_FIREBASE_' + key), ' [production ' + key + '_MISSING_OR_INVALID]')
+  }
+  assert.equal(hint('HTTP_SUITE_CREDENTIAL_MISSING', 'private'), ' [CHECK_REQUIRED_BINDING]')
+  assert.equal(hint('AUTH_SMOKE_TOKEN_REFRESH_FAILED', 'private'), ' [AIPDM CHECK_IDENTITY]')
+  assert.equal(hint('AUTH_SMOKE_SESSION_FAILED', '401'), ' [AIPDM HTTP_401]')
+  assert.equal(hint('AUTH_SMOKE_RELOAD_FAILED', '403'), ' [AIPDM HTTP_403]')
 })
