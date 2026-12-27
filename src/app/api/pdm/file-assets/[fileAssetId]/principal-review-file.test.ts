@@ -517,6 +517,17 @@ it("rechecks dynamic download immediately before reading original bytes", async 
   expect(mocks.audit).not.toHaveBeenCalled();
 });
 
+it("withholds loaded bytes when the login is revoked during storage I/O", async () => {
+  const { JenfuPrincipalRequestError } = await import("@/lib/jenfu-principal-request-guard");
+  mocks.readObject.mockImplementationOnce(async () => {
+    mocks.withVerified.mockRejectedValueOnce(new JenfuPrincipalRequestError("auth_session_invalid"));
+    return Buffer.from("review-file");
+  });
+  const response = await GET(request("drawing_attachment"), params);
+  expect(response.status).toBe(401);
+  expect(await response.text()).not.toContain("review-file");
+});
+
 it("rejects a revoked parent capability at the second authorization snapshot", async () => {
   mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]).mockResolvedValueOnce([{ allowed: false }]);
   expect((await GET(request('drawing_attachment'), params)).status).toBe(404);
@@ -537,7 +548,7 @@ it("renders a controlled PDF inline only after a fresh dynamic download decision
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("application/pdf");
   expect(await response.text()).toBe("review-file");
-  expect(mocks.dynamicAuthorize.mock.calls.map((call) => call[3])).toEqual(["view", "download"]);
+  expect(mocks.dynamicAuthorize.mock.calls.map((call) => call[3])).toEqual(["view", "download", "download"]);
   expect(mocks.readLatestPreview).not.toHaveBeenCalled();
   expect(mocks.enqueuePreview).not.toHaveBeenCalled();
 });

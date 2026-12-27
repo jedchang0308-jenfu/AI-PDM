@@ -94,7 +94,7 @@ export class JenfuPrincipalSessionRegistry {
         ${claims.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
           SELECT 1 FROM ai_pdm_core.local_host_test_people person
           WHERE person.id=:localHostPersonId AND person.active
-        )` : ""}
+        )` : "AND platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch, 'portal')"}
         AND session.permission_snapshot->>'version'='1'
         AND session.permission_snapshot->>'resolutionVersion'='2'
       ${lock ? "FOR SHARE OF session" : ""}
