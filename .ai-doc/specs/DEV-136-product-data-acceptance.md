@@ -1,35 +1,29 @@
 # DEV-136｜圖料、審核與檔案同權驗收
 
-2026-12-23 · [Platform DEV-026 分工與相依](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#sequence)／[共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#risk-based-acceptance)。規劃已核定，本任務實作與驗收待辦。
-
 **責任**　AI-PDM 以原生工作台、附件服務及審核交易判權。承接 [DEV-121](DEV-121-login-session-permissions-and-background-jobs.md) 與 [DEV-134 AI 本人同權](DEV-134-platform-ai-native-connection.md)，不改同號工作台任務。
 
 <a id="autonomy-p0"></a>
 
-## P0　依操作縮減相依（待驗收）
+## 本站工作與驗收
 
-依[共同架構原則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#architecture-principles)與[Platform 分工](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0)執行。圖料、版本、鎖定及附件由本站判權。與 Platform 核對工作階段、委託和在途操作覆蓋，證明無關前仍需撤權回執。FMS 故障時仍能接收本人撤權。以 TEST-01 比對原生與 AI 同檔，登出後兩者拒絕、同人重登按需恢復、明確撤權後不可復權。驗後撤回最小指派並停用測試角色。
+先保留 TEST-01 的有效任用、原連線與同意，比對同一附件。登出後原生及 AI 皆須拒絕，同人重登才可按需恢復，明確撤權不復權。驗後收回指派並停用測試角色。
+
+[七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#architecture-principles)
 
 <a id="stg-prod-parity"></a>
 
-### STG 與 PROD 功能等效（待落實）
+<a id="on-demand-ai"></a>
 
-依 [共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#stg-prod-parity)與 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)，本站兩個環境共用部署定義，分別注入環境參數，沿既有流程自動比對生效設定與產物。
-
-附件驗收須使用非正式專用私有物件儲存，核對部署與回復後實際承接版本的儲存方式、物件版本及下載判權。保留 N1C 無附件基線，不能用它證明附件可用。若回退到執行個體本機儲存，停止附件驗收及相應發布。
+| 核對項目 | 本站條件 |
+| --- | --- |
+| 環境 | 部署與回復均核對私有物件儲存、物件版本及下載權限。N1C 無附件基線不涵蓋下載。回退至執行個體本機儲存時停止受影響驗收與發布。FMS 故障仍須接收撤權，未證明無關前保留必要回執。 |
+| 續用與拒絕 | 接 Platform 換證與 OrgMaster 資格後核對隔日可見集合。只有看板權不得列出本站或下載。撤權後在途讀取不可交付內容、縮圖或游標。審核結果失聯查原編號。本站故障不要求其他工具重登。 |
+| 身分 | 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 |
+| 原生權限 | 發布時在既有差異預覽核對既有角色增減與受影響範圍。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。普通改版保留既定登入快照，明確撤權須另驗真人及 AI 同步拒絕。 |
 
 12/27 STG a536abac 已驗 TEST-01 上傳新檔後，另一修訂經網頁與 MCP 讀回同一物件版本，均為 53 bytes，SHA-256 相符。舊檔 503 未據此排除。全域登出後同檔請求仍回 200，拒絕未通過。待 Platform 修復後，保留任用及 AI 連線，只登出真人，驗原生舊請求與 AI 都明確拒絕且無內容。再分開驗撤權並回收測試角色。
 
-<a id="on-demand-ai"></a>
-### 2026-12-26　圖料與附件按需驗收
-
-依 [Platform DEV-023 按需判定](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-023-unified-ai-access.md#on-demand-ai) 及 [AI 與真人同進同出](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#ai-follows-human)。本輪為核定工作，未舉證項維持待驗。
-
-待 Platform 共用換證及 OrgMaster 資格版本就緒，同一人隔日查詢可見圖料及附件須與原生一致。僅授權 ProJet 的外部工具不得列出本站或取得附件。
-
-在隔離環境延遲讀取後撤權，舊請求不可回傳內容、縮圖或游標。審核結果失聯依原操作編號查回，不重送。本站短暫失效不得要求所有工具重登。
-
-## P0 · 原生操作與隔離對照
+### 原生操作與隔離對照
 
 先備合成圖料、草稿與已放行版、兩組可見範圍、可預覽但不可下載的檔案、送審與審核兩人。採拋棄式 PostgreSQL 及隔離附件，禁止使用正式圖檔、號碼或儲存桶。與 OrgMaster DEV-075 的員工、無任用、已撤權等人員配對後走 Platform 交接，再由原生工作台讀回。
 
@@ -41,14 +35,18 @@
 
 外部未獲原生資格時只驗拒絕，不新增讀取能力。涉及 SSO、檔案身分或 AI 時，待相關服務和權限就緒後補非正式真人實際下載或拒絕證據。ProJet 邀請不能授予 PDM 存取權。
 
-## P1–P2 · 自動化與發布
+### 自動化與發布
 
 - P1 以原生讀寫及附件測試覆蓋改權、並行決策、回應遺失後查回及重新登入。比對 [DEV-117 發布契約](SPEC-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001-app-owned-release-adapter.md) 的建置輸入、前端編譯設定、映像、儲存目標與權限版本。無法沿用 digest 時，分別補驗受影響的預覽、下載、簽發與相容讀回。
 - P2 按讀取、寫入、審核和檔案能力交回站點版本、可見集合差異、拒絕及清理證據。未測的大檔、未接操作和外部限制維持原分母。影像排版調整與原檔權限變更須能選出不同測試。
 
-## 固定測試帳號驗收（待驗）
+### STG 附件跨執行個體驗收
 
-依 [Platform 五帳號共同規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts) 與 DEV-026 交接。P1 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 回報版本、環境、代號、成功與拒絕及回收結果。正式身分未證隔離不啟用。
+N1C smoke 維持無附件測試，未啟用服務的階段不需開啟儲存。共用服務的 full 計畫要求明確確認附件桶就緒，建立及 no-op 均核對實際計畫內的儲存方式、專案、桶及啟用值。未確認時拒絕建立，禁止退回本機儲存。此入口仍禁止 update 或 replace，不能用於修改現役流量。ai-pdm-stg 與 ai-pdm-prod 寫入必須啟用 GCS，讀寫 GCS 均核對各環境專屬專案及業務桶。歷史檔案指標維持原始來源，不重新指向另一個桶。共用 ai-pdm-stg 執行 DEV-136 時須明確設定 dev136_attachments=true，部署及回復均保留。僅用 jenfu-platform-nonprod 的私有 jenfu-platform-nonprod-aipdm-files，啟用統一存取與禁止公開。既有 dev010-stg-aipdm-runtime 只在此桶取得 storage.objects.create、storage.objects.get。不得改用正式、證據或財務桶。未就緒時停止附件驗收，不能以本機儲存替代。
+TEST-01 限時使用合成草稿。上傳新檔後由不同執行個體經原生與 AI 讀回同一物件版本，比對長度與 SHA-256。撤權後兩端均不得交付內容，503 不算拒絕通過。保留舊指標及歷史，不覆寫舊檔或追認遺失內容。測後回收角色和入口。
+
+<details>
+<summary>換證、撤權與編輯鎖驗收歷程</summary>
 
 ## 2026-12-26 按需換證隔離驗收
 
@@ -72,12 +70,4 @@ Platform da00f868 同樹、OrgMaster 9d8fdfa3 與本次 AI-PDM，在全新本機
 
 對應原生衝突的修改重播、過期版號、取消與大型上傳驗收已通過。隔離原生對照選跑 6 項全過，另 4 項未隨此組執行。含同人另一頁持鎖拒絕、原鎖不變、無拒絕操作回執，以及原生 CSV、大型附件及同窗 SSO。另五檔 33 項與 lint 通過。先前一般員工任用缺口及真人補驗仍保留。
 
-
-## [角色單次發布與驗收](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#role-authority)
-
-發布時在既有差異預覽核對既有角色增減與受影響範圍。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。普通改版保留既定登入快照，明確撤權須另驗真人及 AI 同步拒絕。
-
-### STG 附件跨執行個體驗收
-
-N1C smoke 維持無附件測試，未啟用服務的階段不需開啟儲存。共用服務的 full 計畫要求明確確認附件桶就緒，建立及 no-op 均核對實際計畫內的儲存方式、專案、桶及啟用值。未確認時拒絕建立，禁止退回本機儲存。此入口仍禁止 update 或 replace，不能用於修改現役流量。ai-pdm-stg 與 ai-pdm-prod 寫入必須啟用 GCS，讀寫 GCS 均核對各環境專屬專案及業務桶。歷史檔案指標維持原始來源，不重新指向另一個桶。共用 ai-pdm-stg 執行 DEV-136 時須明確設定 dev136_attachments=true，部署及回復均保留。僅用 jenfu-platform-nonprod 的私有 jenfu-platform-nonprod-aipdm-files，啟用統一存取與禁止公開。既有 dev010-stg-aipdm-runtime 只在此桶取得 storage.objects.create、storage.objects.get。不得改用正式、證據或財務桶。未就緒時停止附件驗收，不能以本機儲存替代。
-TEST-01 限時使用合成草稿。上傳新檔後由不同執行個體經原生與 AI 讀回同一物件版本，比對長度與 SHA-256。撤權後兩端均不得交付內容，503 不算拒絕通過。保留舊指標及歷史，不覆寫舊檔或追認遺失內容。測後回收角色和入口。
+</details>
