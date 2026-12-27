@@ -1,6 +1,6 @@
 <a id="acceptance-dev-136"></a>
 
-- **[DEV-136　圖料及附件存取](specs/DEV-136-product-data-acceptance.md#autonomy-p0)**　以同一附件驗證全域登出前後的原生及 AI 存取。 · [Git 歷史索引](https://github.com/jedchang0308-jenfu/AI-PDM/blob/37e4cdc3d90ee44baafc11b129717b25679ce7e4/.ai-doc/dev_task.md)
+- **[DEV-136　圖料及附件存取](specs/DEV-136-product-data-acceptance.md#autonomy-p0)**　驗跨實例同檔下載及登出後原生與 AI 同步拒絕。 · [Git 歷史索引](https://github.com/jedchang0308-jenfu/AI-PDM/blob/37e4cdc3d90ee44baafc11b129717b25679ce7e4/.ai-doc/dev_task.md)
 
 - 2026-11-25 Platform DEV-015 consumer source candidate：[SSO 拒絕／取消返回及原目的頁恢復](specs/DEV-013-ai-pdm-sso-consumer.md#dev015-sso-error-return)。68 focused tests／app typecheck／isolated build PASS（限制見契約）；留獨立 worktree 給 Platform 整鏈，未發布。
 
