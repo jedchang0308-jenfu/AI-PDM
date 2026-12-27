@@ -60,3 +60,8 @@ Platform da00f868 同樹、OrgMaster 9d8fdfa3 與本次 AI-PDM，在全新本機
 ## [角色單次發布與驗收](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#role-authority)
 
 發布時在既有差異預覽核對既有角色增減與受影響範圍。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。普通改版保留既定登入快照，明確撤權須另驗真人及 AI 同步拒絕。
+
+### STG 附件跨執行個體驗收
+
+N1C 無附件基線保持不變。共用 ai-pdm-stg 執行 DEV-136 時須明確設定 dev136_attachments=true，部署及回復均保留。僅用 jenfu-platform-nonprod 的私有 jenfu-platform-nonprod-aipdm-files，啟用統一存取與禁止公開。既有 dev010-stg-aipdm-runtime 只在此桶取得 storage.objects.create、storage.objects.get。不得改用正式、證據或財務桶。未就緒時停止附件驗收，不能以本機儲存替代。
+TEST-01 限時使用合成草稿。上傳新檔後由不同執行個體經原生與 AI 讀回同一物件版本，比對長度與 SHA-256。撤權後兩端均不得交付內容，503 不算拒絕通過。保留舊指標及歷史，不覆寫舊檔或追認遺失內容。測後回收角色和入口。

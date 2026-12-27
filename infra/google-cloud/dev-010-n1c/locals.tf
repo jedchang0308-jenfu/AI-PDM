@@ -15,7 +15,7 @@ locals {
     "dev010-n1c-ai-pdm-session-previous",
   ])
   workbench_contract_secret = "dev010-n1c-ai-pdm-workbench-contract"
-  runtime_environment = {
+  runtime_environment = merge({
     NODE_ENV                               = "production"
     PDM_DB_PROVIDER                        = "cloud_sql_postgres"
     DEV010_N1C_TARGET_GUARD                = "required"
@@ -46,11 +46,16 @@ locals {
     PDM_SESSION_AUDIENCE                   = "ai-pdm-staging"
     PDM_SESSION_CURRENT_KEY_ID             = "n1c-staging-current"
     PDM_SESSION_PREVIOUS_KEY_ID            = "n1c-staging-previous"
-    PDM_STORAGE_PROVIDER                   = "local_repository"
-    PDM_SMOKE_GCS_WRITER                   = "disabled"
-    PDM_SMOKE_OUTBOX_CONSUMER              = "disabled"
-    PDM_SMOKE_EXTERNAL_NOTIFICATION        = "disabled"
-  }
+
+    PDM_SMOKE_GCS_WRITER            = "disabled"
+    PDM_SMOKE_OUTBOX_CONSUMER       = "disabled"
+    PDM_SMOKE_EXTERNAL_NOTIFICATION = "disabled"
+    }, var.dev136_attachments ? tomap({
+      PDM_STORAGE_PROVIDER = "google_cloud_storage"
+      PDM_GCS_PROJECT_ID   = var.project_id
+      PDM_GCS_BUCKET       = "jenfu-platform-nonprod-aipdm-files"
+      PDM_GCS_LIVE_ENABLED = "1"
+  }) : tomap({ PDM_STORAGE_PROVIDER = "local_repository" }))
   migration_environment = {
     DEV010_N1C_EXECUTION_ACK               = "AI_PDM_STAGING_MIGRATION"
     DEV010_N1C_SOURCE_REVISION             = var.source_revision
