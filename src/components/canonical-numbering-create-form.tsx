@@ -678,7 +678,7 @@ export function CanonicalNumberingCreateForm({
             </section> : null}
 
             {scope === "existing_root" && content === "part" ? <section className="canonical-create-section">
-              <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖（選填）</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖（選填）" data-extra-info="" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
+              <label htmlFor={`${inputId}-manufacturing-drawing`}><span>製造圖</span><select id={`${inputId}-manufacturing-drawing`} aria-label="製造圖" data-extra-info="" value={selectedDrawing} disabled={drawingChoices.status !== "ready"} onChange={event => setDrawingChoice({ rootCode, drawingNumber: event.target.value })}>
                 <option value="">不連結製造圖</option>
                 {drawingChoices.status === "ready" && drawingChoices.data.rootCode === rootCode ? drawingChoices.data.drawings.map(drawing => <option key={drawing.drawingNumber} value={drawing.drawingNumber}>{drawing.drawingNumber}</option>) : null}
               </select></label>
@@ -712,16 +712,16 @@ export function CanonicalNumberingCreateForm({
               <InlineError id={`${inputId}-primary-error`} message={fieldErrors.primaryNoun} />
             </label>
             {itemKind === "purchased" ? <>
-              <label><span>品牌（選填）</span><input data-extra-info="" value={nameBrand} onChange={(event) => setNameBrand(event.target.value)} maxLength={80} /></label>
-              <label><span>規格／型號（選填）</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
+              <label><span>品牌</span><input data-extra-info="" value={nameBrand} onChange={(event) => setNameBrand(event.target.value)} maxLength={80} /></label>
+              <label><span>規格／型號</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
             </> : <>
-              <label><span>規格／特性（選填）</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
-              <label htmlFor={`${inputId}-name-suffix`}><span>品名尾碼（選填）<NumberingFieldHelp label="品名尾碼">加在品名最後，用來區分料件。</NumberingFieldHelp></span><input id={`${inputId}-name-suffix`} data-extra-info="" value={nameSerialIdentifier} onChange={(event) => setNameSerialIdentifier(event.target.value)} maxLength={80} /></label>
+              <label><span>規格／特性</span><input data-extra-info="" value={customSpecification} onChange={(event) => setCustomSpecification(event.target.value)} maxLength={120} /></label>
+              <label htmlFor={`${inputId}-name-suffix`}><span>品名尾碼<NumberingFieldHelp label="品名尾碼">加在品名最後，用來區分料件。</NumberingFieldHelp></span><input id={`${inputId}-name-suffix`} data-extra-info="" value={nameSerialIdentifier} onChange={(event) => setNameSerialIdentifier(event.target.value)} maxLength={80} /></label>
             </>}
           </div>
           <div className={styles.seriesGroup}>
             <div className={styles.seriesHeading}>
-              <label htmlFor={`${inputId}-series`}>系列代號（選填）</label>
+              <label htmlFor={`${inputId}-series`}>系列代號</label>
               <label className={styles.sharedPart}>
                 <input type="checkbox" checked={isUniversal} onChange={event => setIsUniversal(event.target.checked)} />
                 共用件
