@@ -331,7 +331,15 @@ try {
     WHERE session.company_id = ? AND drawing.drawing_number = 'A0002-M01'
       AND EXISTS (SELECT 1 FROM drawing_recognition_sources source WHERE source.session_id = session.id)
     ORDER BY session.created_at DESC, session.id DESC LIMIT 1`).get(acceptedOwnerless.company_id);
-  const rerun = await recognition.rerunDrawingRecognition({ sessionId: sourceSession.id, companyId: acceptedOwnerless.company_id, actorId: actor.id, roles: [actor.role], client: asyncClient });
+  await assert.rejects(recognition.rerunDrawingRecognition({ sessionId: sourceSession.id, companyId: acceptedOwnerless.company_id, actorId: actor.id, roles: [actor.role], client: asyncClient }),
+    { code: "RECOGNITION_EDITOR_REQUIRED" });
+  const previous = await repository.getProjection(sourceSession.id, acceptedOwnerless.company_id);
+  const rerun = await recognition.createDrawingRecognitionSession({
+    companyId: acceptedOwnerless.company_id, actorId: actor.id, client: asyncClient,
+    sourceContextType: previous.sourceContextType, sourceContextId: previous.sourceContextId,
+    sourceAssetIds: previous.sources.map(source => source.fileAssetId),
+    drawingId: previous.drawingId, drawingRevisionId: previous.drawingRevisionId, supersedesSessionId: previous.id
+  });
   fixtureDb.prepare("UPDATE drawing_recognition_sessions SET not_before = ? WHERE id = ?").run(new Date(0).toISOString(), rerun.id);
   fixtureDb.prepare("UPDATE drawing_recognition_sessions SET not_before = ? WHERE id <> ? AND status = 'queued'").run("2999-12-31T00:00:00.000Z", rerun.id);
   const job = await recognition.claimDrawingRecognitionJob({ workerId: "qc-dev079-invariant", companyId: acceptedOwnerless.company_id,

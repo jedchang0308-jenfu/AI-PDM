@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAsyncDatabaseClient } from "./db-async-provider";
 import { BROWSER_PDF_OCR_ADAPTER_CODE, SOLIDWORKS_NATIVE_ADAPTER_CODE } from "./drawing-recognition-adapters";
@@ -22,7 +23,10 @@ const prototype = DrawingRecognitionAsyncRepository.prototype as any;
 describe.skipIf(!hasEphemeralPostgres)("mixed native and browser PDF recognition on isolated PostgreSQL", () => {
 beforeAll(async () => {
   if (!client) throw new Error("ephemeral PG required");
-  await client.execute(`CREATE SCHEMA ai_pdm_core;
+  await client.execute(`CREATE ROLE jenfu_ai_pdm_migrator;
+    CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
+    CREATE TABLE workbench_edit_leases(company_id text,work_id text,work_kind text,generation bigint,expires_at timestamptz);
+    SET ROLE jenfu_ai_pdm_migrator;
     CREATE TABLE drawing_recognition_sessions (
       id text PRIMARY KEY, company_id text NOT NULL, source_context_type text, source_context_id text, source_lineage_key text,
       drawing_id text, drawing_revision_id text, source_set_fingerprint text, deduplication_key text, session_purpose text,
@@ -43,7 +47,10 @@ beforeAll(async () => {
     );
     CREATE TABLE drawing_recognition_observations (id text PRIMARY KEY, session_id text, company_id text);
     CREATE TABLE drawing_recognition_candidates (id text, session_id text, company_id text, review_state text, current_formal_value text, category text);
+    RESET ROLE;
   `);
+  for (const name of ["122_dev137_recognition_batches.sql","123_dev137_recognition_layout.sql"])
+    await client.execute(await readFile("db/postgres/"+name,"utf8"));
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => client?.close());
@@ -101,6 +108,17 @@ async function appendPdf(id: string, expectedRowVersion: number) {
   });
 }
 
+it.each(["expired", "successor"])("rejects both late sources for a %s batch", async id=>{
+  if(!client) throw new Error("ephemeral PG required");
+  const fingerprint=await seedSession(id);
+  await client.execute(`INSERT INTO workbench_edit_leases VALUES ('test-company',:id,'drawing',2,clock_timestamp()+interval '1 minute')`,{id});
+  await client.execute(`UPDATE drawing_recognition_sessions SET batch_generation=:generation,batch_work_id=:id,
+    batch_deadline=clock_timestamp()+make_interval(secs=>:seconds) WHERE id=:id`,
+    {id,generation:id==="expired"?2:1,seconds:id==="expired"?-1:60});
+  await expect(appendPdf(id,1)).rejects.toMatchObject({code:"RECOGNITION_BATCH_ENDED"});
+  await expect(completeNative(id,fingerprint)).rejects.toMatchObject({code:"RECOGNITION_BATCH_ENDED"});
+  expect(await client.queryOne("SELECT row_version FROM drawing_recognition_sessions WHERE id=:id",{id})).toEqual({row_version:1});
+});
 it("atomically excludes mixed sessions from browser-baseline claims", async () => {
   if (!client) throw new Error("ephemeral PG required");
   await seedSession("claim-guard");

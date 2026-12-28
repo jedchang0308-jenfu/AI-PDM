@@ -247,7 +247,7 @@ function sourceSetFingerprintForRows(sources: FileSourceRow[]) {
 
 function isUnsetFormalValue(value: string | null | undefined) {
   const normalized = value?.trim();
-  return !normalized || normalized === "無";
+  return !normalized;
 }
 
 function mapSession(row: SessionRow) {
@@ -851,6 +851,10 @@ export class DrawingRecognitionAsyncRepository {
       throw new DrawingRecognitionError("RECOGNITION_SOURCE_HASH_REQUIRED", "辨識來源尚未具備內容指紋，請重新整理檔案後再試。", 409, true);
     }
     const currentFingerprint = session.source_context_type === "drawing_revision" ? engineeringSourceFingerprint(sources) : sourceSetFingerprintForRows(sources);
+    // A pre-batch revision may carry the original binding fingerprint. Require
+    // an exact match of every current id, generation, hash and role in that case.
+    if (session.source_context_type === "drawing_revision" && !session.batch_deadline &&
+        session.source_set_fingerprint === sourceSetFingerprintForRows(sources)) return session.source_set_fingerprint;
     if (currentFingerprint !== session.source_set_fingerprint) {
       throw new DrawingRecognitionError("RECOGNITION_SOURCE_SET_STALE", "辨識來源檔案已變更，請重新辨識後再寫入。", 409, true);
     }
