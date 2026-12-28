@@ -37,6 +37,7 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     : (await lockDrawingReleaseMembers(tx, companyId, drawingId)).members;
   const bom = input.assembly && input.actor ? await planJointBom(tx,input.actor,drawingId,input.assembly,members,input.inspect) : undefined;
   const summary:string[]=[];
+  const sourceHashes:string[]=[];
   const replacementIds = input.replacements?.map(p=>p.partId) ?? [];
   for (const pair of input.replacements ?? []) {
     if (!members.some(m=>m.id===pair.sourcePartNumberId && ["Active","Released"].includes(m.record_status)) ||
@@ -50,7 +51,10 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     if(!part) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","替代料號已異動，請核對",409);
     const source=members.find(m=>m.id===pair.sourcePartNumberId)!;
     const original=await new PartChangeWorkAsyncRepository(tx).readPart(tx,companyId,source.id,!input.inspect);
-    const changed=original && reviewPackageHash(rowPayload(original))!==reviewPackageHash(pair.sourceFields);
+    if(!original) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","原料號已異動",409);
+    const hash=reviewPackageHash(rowPayload(original));
+    sourceHashes.push(hash);
+    const changed=hash!==reviewPackageHash(pair.sourceFields);
     summary.push(source.number+" → "+pair.number+(changed ? "（來源正式值已變更，請核對）" : ""));
     members.push(part);
   }
@@ -111,6 +115,8 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     // First release belongs to this drawing review. Returning it leaves the independent Part work's intent intact.
     const lifecycle = await repository.readLifecycleBasis(tx, companyId, { ...work, lifecycle_intent: ref ? "edit" : "first_release" }, input.inspect ? "inspect" : "submit");
     const payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
+    const replacement = input.replacements?.find(pair=>pair.partId===part.id);
+    if (replacement) summary.push(...jointSummary(part.number,replacement.sourceFields,payload));
     if(ref) {
       const original=await repository.readPart(tx,companyId,part.id,!input.inspect);
       if(!original) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","同送料號已異動",409);
@@ -118,7 +124,7 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     }
     parts.push({ partId: part.id, masterStatus: part.record_status as "Active"|"Released"|"Draft", workId, workRowVersion: Number(work.row_version), lifecycle, payload });
   }
-  return { members, parts, bom, replacementIds,summary };
+  return { members, parts, bom, replacementIds,summary,sourceHashes };
 }
 
 export async function prepareFormalReleaseParts(tx: AsyncDatabaseClient, companyId: string, ownerUserId: string, plan: PartPlan[]) {

@@ -347,7 +347,12 @@ export class DrawingRevisionWorkService {
       } });
     if (result.data.targetKind !== "formal" || !result.data.changeImpactRequired) return result;
     const rows = await jointRows(this.client,verified,result.data.entityId);
-    if(!rows.length) return result;
+    if(!rows.length) {
+      delete result.data.payload.replacementPairs;
+      delete result.data.payload.jointParts;
+      delete result.data.payload.jointSummary;
+      return result;
+    }
     const estimates = await estimateReplacements(this.client,verified.profile.companyId,result.data.entityId,rows.length);
     const common = await readRevisionCommonFields(this.client,verified.profile.companyId,result.data.entityId,result.data.revisionId);
     return {...result,data:{...result.data,jointRows:rows,estimates,common}};
@@ -829,7 +834,8 @@ export class DrawingRevisionWorkService {
         ...(plan?.summary?.length ? {summary:plan.summary}:{}),
         ...(joint ? {bom: [joint.number + "（" + joint.configuration + "）",...joint.lines.map(l=>l.number+" × "+l.quantity+" "+l.unit)].join("、")} : {}),
         basis: dev087RequestHash({ workId, revision: locked.revision_id, expectedRowVersion,
-          payload: submittedPayload, ...(joint ? {joint} : {}), members: plan?.members ?? [], parts: plan?.parts ?? [], warnings,
+          payload: submittedPayload, ...(plan?.sourceHashes?.length ? {sourceHashes:plan.sourceHashes} : {}),
+          ...(plan?.summary?.length ? {summary:plan.summary} : {}), ...(joint ? {joint} : {}), members: plan?.members ?? [], parts: plan?.parts ?? [], warnings,
           files: currentFiles.map(f => [f.id, f.source_file_asset_id, f.content_hash, f.file_name, f.role, f.is_primary]),
           assembly: assembly ? [assembly.packageId, assembly.archiveSha256, assembly.selectionVersion,
             assembly.deliveryConfigurations, assembly.referenceDigest, assembly.referenceImports] : null }),
@@ -845,7 +851,7 @@ export class DrawingRevisionWorkService {
     submission?: { proof?: WorkbenchEditProof | null; fromSavedWork?: boolean; checkedBasis?: string }) {
       const { eligibility, plan, locked, editScope, lease, submitProof, currentFiles, submittedPayload, fileReadinessSnapshot, lifecycleBasis } =
         await this.planSubmission(tx, workId, companyId, expectedRowVersion, principalOnly, principalOwnerId, principalCanEditNonOwned, verified, submission);
-      if ((plan?.bom || submission?.checkedBasis) && submission?.checkedBasis !== eligibility.basis)
+      if ((plan?.bom || plan?.replacementIds?.length || submittedPayload.jointParts || submission?.checkedBasis) && submission?.checkedBasis !== eligibility.basis)
         throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "送審內容已變更，請重新檢查", 409);
       const batchParts = plan ? await prepareFormalReleaseParts(tx, companyId, principalOwnerId!, plan.parts) : undefined;
       const reviews = new PdmWorkReviewAsyncRepository(tx);

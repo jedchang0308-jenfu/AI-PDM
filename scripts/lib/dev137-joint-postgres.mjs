@@ -75,6 +75,22 @@ export async function checkJointRevision(database, { drawings, reviews, companyI
     }
     const plan = work => planFormalReleaseParts(tx,{companyId,drawingId,ownerUserId:userId,canEditNonOwned:false,
       inspect:false,joint:work.proposed_payload.jointParts,replacements:work.proposed_payload.replacementPairs,actor})
+    await tx.execute('SAVEPOINT source_change')
+    const pair = pairs[0]
+    const prior = await plan(current)
+    assert.ok(!prior.summary.some(line=>line.includes('來源正式值已變更')))
+    const {row_version} = await tx.queryOne("SELECT row_version FROM canonical_workbench_states WHERE company_id=:companyId AND canonical_entity_id=:partId AND data_layer='part_formal'", {companyId,partId:pair.partId})
+    const manual = await repo.create(tx,{companyId,partId:pair.partId,ownerUserId:userId,expectedFormalRowVersion:Number(row_version)})
+    await repo.update(tx,{companyId,workId:manual.workId,expectedRowVersion:1,payload:{...manual.payload,colorLabel:'手改白色'}})
+    await tx.execute("UPDATE part_variant_attributes SET material_label='SUS316' WHERE part_number_id=:partId",{partId:pair.sourcePartNumberId})
+    const changed = await plan({...current, proposed_payload:{...current.proposed_payload,jointParts:[]}})
+    assert.notDeepEqual(changed.sourceHashes, prior.sourceHashes)
+    assert.equal(changed.summary.filter(line=>line.includes('來源正式值已變更')).length,1)
+    assert.ok(changed.summary.some(line=>line.includes(pair.number) && line.includes('手改白色')))
+    const kept = changed.parts.find(item=>item.partId===pair.partId)
+    assert.equal(kept.payload.materialLabel,pair.sourceFields.materialLabel)
+    assert.equal(kept.payload.colorLabel,'手改白色')
+    await tx.execute('ROLLBACK TO SAVEPOINT source_change')
     await tx.execute('SAVEPOINT cancel_one')
     const edit = edits.find(item=>item.partId===pairs[0].sourcePartNumberId)
     await save([{partId:edit.partId,workId:edit.workId,rowVersion:2,replace:false,headers:workbenchEditHeaders(await acquire('part',edit.workId))}])

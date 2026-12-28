@@ -24,7 +24,7 @@ async function setup(parts: string[], status = 409) {
   request.mockImplementation(async (url: string|URL, options: RequestInit) => {
     if (url instanceof URL) return Response.json({meta:{contractToken:"local"},data:{groups:[{rows}]}});
     if (url.endsWith("check-many")) return Response.json({data:parts.map((id,i) => ({
-      workId:String(i),check:{partIds:[id],parts:["P"+id],rowVersion:1,basis:"hash"+i,warnings:[],formal:true}
+      workId:String(i),check:{partIds:[id],parts:["P"+id],summary:["P"+id+" → 新號（來源正式值已變更，請核對）"],rowVersion:1,basis:"hash"+i,warnings:[],formal:true}
     }))});
     const path = url.split("/").slice(-2).join("/");
     calls.push(path);
@@ -50,6 +50,8 @@ it("marks only rows sharing a draft part and retains the other selections", asyn
   await act(async()=>host.querySelector("tbody input")!.dispatchEvent(new MouseEvent("click",{bubbles:true})));
   expect(button("送審 2 筆").disabled).toBe(false);
   expect(calls).toEqual([]);
+  expect(host.querySelector("dialog")?.textContent).toContain("Pb → 新號（來源正式值已變更，請核對）");
+  expect(host.querySelectorAll("dialog li")).toHaveLength(2);
   await close();
 });
 
