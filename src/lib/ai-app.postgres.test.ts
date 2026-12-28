@@ -45,6 +45,7 @@ async function session(principalId: string, connectionId = randomUUID(), adminis
     profileVersion: 1, companyId: "company-test", authenticatedAt: now - 5, assuranceLevel: "aal1", secondFactor: null,
     assurancePolicyHash: principalAssurancePolicyHash(trust), maxAgeSeconds: 600 }, keyRing, now);
   const claims = verifyJenfuPrincipalSession(signed, keyRing);
+  await admin.query("INSERT INTO platform_contract.test_login VALUES($1,$2) ON CONFLICT DO NOTHING",[principalId,claims.authEpoch]);
   await db.transaction(async snapshot => {
     await snapshot.execute(`INSERT INTO ai_pdm_core.users(id,company_id) VALUES(:principalId,'company-test') ON CONFLICT DO NOTHING`, { principalId });
     await snapshot.execute(`INSERT INTO ai_pdm_core.principal_accounts
@@ -69,6 +70,13 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const marker = (await admin.query(`SELECT shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`)).rows[0].marker;
     expect(marker).toBe(`ai-pdm.dev134.synthetic-native-test.v1:${process.env.DEV134_TEST_NONCE}`);
     await admin.query(`CREATE ROLE jenfu_ai_pdm_migrator; CREATE ROLE jenfu_ai_pdm_runtime;
+      CREATE SCHEMA platform_contract;
+      CREATE TABLE platform_contract.test_login(principal text PRIMARY KEY, epoch bigint);
+      CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+          SELECT $3='portal' AND EXISTS (SELECT FROM platform_contract.test_login WHERE principal=$1 AND epoch=$2)
+        $$;
+      GRANT USAGE ON SCHEMA platform_contract TO jenfu_ai_pdm_runtime,jenfu_ai_pdm_migrator;
       CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
       GRANT USAGE ON SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
       SET ROLE jenfu_ai_pdm_migrator;
@@ -126,10 +134,10 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const description=await call();
     expect(description).toMatchObject({status:200,body:{checkedInvoke:true}});
     const expectedDescriptorVersion=description.body.descriptorVersion;
-    expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v1\.[a-f0-9]{64}$/);
+    expect(expectedDescriptorVersion).toMatch(/^ai-pdm\.checked\.v2\.[a-f0-9]{64}$/);
     const command={operation:"native.numbering.records.post",input:{body:{coreName:"checked"}},operationId,
       expectedKind:"command",expectedDescriptorVersion};
-    const attachment={operation:"native.handoff.export.get",input:{},expectedKind:"attachment",expectedDescriptorVersion};
+    const attachment={operation:"native.handoff.export.get",input:{action:"download"},expectedKind:"attachment",expectedDescriptorVersion};
     native.visible.mockResolvedValue(false);
     const hidden=await call();
     expect(hidden.body).toMatchObject({descriptorVersion:expectedDescriptorVersion,operations:[],coverage:{data:[],operations:[]}});
@@ -141,7 +149,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     for(const expectedDescriptorVersion of [undefined,"","x".repeat(129)]){
       expect((await call({...command,expectedDescriptorVersion})).status).toBe(400);
     }
-    for(const change of [{expectedDescriptorVersion:"previous"},{expectedKind:"query"},{operation:"retired.command"}]){
+    for(const change of [{expectedDescriptorVersion:expectedDescriptorVersion.replace(".v2.",".v1.")},{expectedDescriptorVersion:"previous"},{expectedKind:"query"},{operation:"retired.command"}]){
       expect(await call({...command,...change})).toMatchObject({status:409,body:{error:{code:"descriptor_changed",retryable:false}}});
     }
     native.visible.mockResolvedValueOnce(false);
@@ -173,7 +181,35 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     native.visible.mockResolvedValueOnce(false);
     expect((await call(command)).status).toBe(403);
     expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[operationId])).rowCount).toBe(1);
-    await revokeAiConnection(db,actor.connectionId,1);
+    const audit=randomUUID();
+    native.dispatch.mockImplementationOnce(async(snapshot:AsyncDatabaseClient)=>{
+      await snapshot.execute("INSERT INTO ai_pdm_core.dev134_effects VALUES(:id,'storage-audit')",{id:audit});
+      return {base64:"AQ==",nextOffset:1,sha256:"a".repeat(64)};
+    });
+    const first=await call(attachment);
+    expect(first.status).toBe(200);
+    const cursor=first.body.completeness.nextCursor;
+    expect(cursor).toMatch(/:1$/);
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.dev134_effects WHERE id=$1",[audit])).rowCount).toBe(1);
+    const next={...attachment,input:{...attachment.input,cursor}};
+    native.dispatch.mockResolvedValueOnce({base64:"Ag=="});
+    const beforeChunk=native.dispatch.mock.calls.length;
+    expect(await call(next)).toMatchObject({status:200,body:{data:{base64:"Ag=="}}});
+    expect(native.dispatch.mock.calls.length).toBe(beforeChunk+1);
+    expect(native.dispatch.mock.calls.at(-1)?.[4]).toMatchObject({byteOffset:1,attachmentSha256:"a".repeat(64)});
+    await admin.query("DELETE FROM ai_pdm_core.ai_app_query_pages WHERE token_hash=$1",[hashAiToken(actor.token)]);
+    expect((await call(next)).status).toBe(409);
+    // DEV-136: the owner read completed, but the caller lost access before delivery.
+    const beforeRead=native.dispatch.mock.calls.length;
+    native.dispatch.mockImplementationOnce(async()=>{
+      await revokeAiConnection(db,actor.connectionId,1);
+      return {mimeType:"application/pdf",base64:"AQ==",thumbnail:"private-preview",nextOffset:1,sha256:"a".repeat(64)};
+    });
+    const denied=await call(attachment);
+    expect(native.dispatch.mock.calls.length).toBe(beforeRead+1);
+    expect(denied.status).toBe(401);
+    expect(JSON.stringify(denied.body)).not.toMatch(/AQ==|private-preview|nextCursor|nextOffset/);
+    expect((await admin.query("SELECT 1 FROM ai_pdm_core.ai_app_query_pages WHERE token_hash=$1",[hashAiToken(actor.token)])).rowCount).toBe(0);
     expect((await call(attachment)).status).toBe(401);
   },process.env.DEV023_LOST_FINAL_CHECK==="1"?90000:undefined);
   it("serializes duplicate commands, rejects input conflict, and reads status without replay", async () => {
@@ -314,6 +350,15 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
       await getAsyncDatabaseClient().close();vi.stubEnv("PDM_AI_ORIGIN",keyRing.issuer);
     }
   },30_000);
+
+  it("denies stale AI access even while the native session and connection remain registered", async () => {
+    const actor = await session("central-login-only");
+    const run = vi.fn(async () => "allowed");
+    await expect(withAiSession(db, actor.token, run)).resolves.toBe("allowed");
+    await admin.query("UPDATE platform_contract.test_login SET epoch=epoch+1 WHERE principal=$1",[actor.claims.principalId]);
+    await expect(withAiSession(db, actor.token, run)).rejects.toThrow("auth_session_invalid");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 
   it("serves native RO queries with pool=1 and refuses results revoked during that read",async()=>{
     const single=createAsyncDatabaseClient({kind:"postgres",connectionString:url!,searchPath:"ai_pdm_core,pg_catalog",maxConnections:1,connectionTimeoutMillis:250});

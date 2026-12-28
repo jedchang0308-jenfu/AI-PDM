@@ -163,3 +163,9 @@ variable "alert_notification_channel_ids" {
     error_message = "N1C Cloud Run 5xx alerts must use the exact verified DEV-010 N1B operator route."
   }
 }
+
+variable "dev136_attachments" {
+  type        = bool
+  description = "Enable only after the private DEV-136 bucket and runtime create/get binding are verified. Legacy N1C smoke has no attachments."
+  default     = false
+}

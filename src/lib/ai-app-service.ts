@@ -24,10 +24,25 @@ export async function invokeAiSession(database:AsyncDatabaseClient,token:string,
       throw new AiAppError("descriptor_changed",409);
   };
   const isolation=op.path.startsWith("/api/settings/access/")?"read_committed":"serializable";
-  const prepared=op.kind==="query" && /\/workbench(?:\/|$)/u.test(op.path)
+  const prepared=op.kind==="attachment" || (op.kind==="query" && /\/workbench(?:\/|$)/u.test(op.path))
     ? await withAiReadSession(database,token,async(snapshot,session,principal,verified)=>{
       if(!await nativeOperationVisible(snapshot,verified,op))throw new AiAppError("forbidden",403);
       checkDescriptor();
+      if(op.kind==="attachment") {
+        if(body.operationId!==undefined)throw new AiAppError("invalid_request");
+        // Never hold the delivery lock while fetching bytes. Revalidate the
+        // cursor and connection in the short transaction before disclosure.
+        let chunk=input;
+        if(input.cursor!==undefined) {
+          pageSize(input);
+          const {match,row}=await loadPage(snapshot,session,op,input);
+          if(!row.data.attachment)throw new AiAppError("cursor_stale",409);
+          chunk=chunkInput(row.data.attachment,match[2]);
+        }
+        const data=await dispatchNative(snapshot,principal,verified,op,chunk,text(body.requestId));
+        return {authorizationVersion:session.authorization_version,operation:op.name,inputHash:queryHash(op,chunk),
+          nativePage:false,sourceStamp:undefined,data,queriedAt:new Date().toISOString()};
+      }
       const nativePage=op.path.endsWith("/workbench"),sourceStamp=nativePage?await aiWorkbenchSourceStamp(snapshot):undefined;
       let nativeCursor: string|undefined;
       if(nativePage && input.cursor!==undefined) {
@@ -49,10 +64,10 @@ export async function invokeAiSession(database:AsyncDatabaseClient,token:string,
       }
       return {authorizationVersion:session.authorization_version,operation:op.name,inputHash:queryHash(op,input),nativePage,sourceStamp,
         data,queriedAt:new Date().toISOString()};
-    }):null;
+    },op.kind):null;
   return withAiSession(database,token,async(snapshot,session,principal,verified)=>{
     if(prepared && prepared.authorizationVersion!==session.authorization_version)throw new AiAppError("forbidden",403);
-    if(expected) {
+    if(expected || op.kind==="attachment") {
       // Recheck even a prepared read before exposing its data or saving a cursor.
       if(!await nativeOperationVisible(snapshot,verified,op))throw new AiAppError("forbidden",403);
       checkDescriptor();
@@ -93,7 +108,7 @@ export function nativeOperationInputSchema(op: NativeOperation) {
 const availableOperations: NativeOperation[] = [...aiNativeCatalog.operations.filter(entry => entry.status === "available"),...aiUploadOperations];
 // Bump the dispatch revision for behaviour changes without schema changes.
 // The catalog alone omits multipart transport and generated common fields.
-const descriptorVersion = "ai-pdm.checked.v1." + digest({
+const descriptorVersion = "ai-pdm.checked.v2." + digest({
   catalog: aiNativeCatalog, transport: aiUploadOperations, uploadSchemas: aiUploadInputSchemas, schema, title,
 });
 export async function describeAiApp(db: AsyncDatabaseClient, verified: VerifiedPrincipalRequest) {
@@ -326,18 +341,24 @@ async function pageResult(db: AsyncDatabaseClient, session: AiSession, op: Nativ
     data: JSON.stringify({ result, key: array.key }), sessionExpiry: session.expires_at });
   return { ...sliceResult(result, array.key, array.items, 0, size), completeness: { state: "page" as const, nextCursor: `${id}:${size}` } };
 }
-async function readPage(db: AsyncDatabaseClient, session: AiSession, principal: PrincipalRequestInput,
-  verified: VerifiedPrincipalRequest, op: NativeOperation, input: Record<string, unknown>, requestId: string) {
-  const match = /^([a-f0-9-]{36}):(\d+)$/u.exec(text(input.cursor, 120)), size = pageSize(input);
+async function loadPage(db: AsyncDatabaseClient, session: AiSession, op: NativeOperation, input: Record<string, unknown>) {
+  const match = /^([a-f0-9-]{36}):(\d+)$/u.exec(text(input.cursor, 120));
   if (!match || !uuid.test(match[1]) || Number(match[2]) < 1) throw new AiAppError("cursor_stale", 409);
   const row = await db.queryOne<{ data: { result: Result; key: string | null; attachment?: { input: Record<string, unknown>; sha256: string; length: number } } }>(`SELECT data FROM ai_pdm_core.ai_app_query_pages
     WHERE id=:id AND token_hash=:tokenHash AND principal_id=:principalId AND intent_hash=:intentHash AND expires_at>clock_timestamp()`,
   { id: match[1], tokenHash: session.token_hash, principalId: session.principal_id, intentHash: queryHash(op, input) });
   if (!row) throw new AiAppError("cursor_stale", 409);
+  return {match,row};
+}
+function chunkInput(saved:{input:Record<string,unknown>;length:number;sha256:string},offset:string) {
+  return {...saved.input,byteOffset:Number(offset),byteLength:saved.length,attachmentSha256:saved.sha256};
+}
+async function readPage(db: AsyncDatabaseClient, session: AiSession, principal: PrincipalRequestInput,
+  verified: VerifiedPrincipalRequest, op: NativeOperation, input: Record<string, unknown>, requestId: string) {
+  const size=pageSize(input),{match,row}=await loadPage(db,session,op,input);
   if (row.data.attachment) {
     const saved = row.data.attachment;
-    const nextData = await dispatchNative(db, principal, verified, op, { ...saved.input,
-      byteOffset: Number(match[2]), byteLength: saved.length, attachmentSha256: saved.sha256 }, requestId);
+    const nextData = await readNativePages(db, principal, verified, op, chunkInput(saved,match[2]), requestId);
     const data = object(nextData);
     return { contractVersion: AI_APP_VERSION, appKey: AI_APP_KEY, requestId, data,
       provenance: { queriedAt: preparedQuery.getStore()?.queriedAt ?? new Date().toISOString(), sourceVersion: session.authorization_version, sources: sources(data, op, saved.input) },
@@ -365,6 +386,7 @@ async function readNativePages(db: AsyncDatabaseClient, principal: PrincipalRequ
   op: NativeOperation, input: Record<string, unknown>, requestId: string, operationId?: string): Promise<unknown> {
   const prepared=preparedQuery.getStore();
   if(prepared?.operation===op.name && prepared.inputHash===queryHash(op,input)) return prepared.data;
+  if(prepared && op.kind==="attachment")throw new AiAppError("cursor_stale",409);
   return dispatchNative(db,principal,verified,op,input,requestId,operationId);
 }
 export async function readbackAiOperation(db: AsyncDatabaseClient, session: AiSession, verified: VerifiedPrincipalRequest, body: Record<string, unknown>) {

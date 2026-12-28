@@ -443,6 +443,9 @@ async function serveFileSource(client: AsyncDatabaseClient, source: CanonicalFil
         context: input.context, contextId: input.contextId, bindingId: input.bindingId,
         derivativeId: resolved.record.id === source.id ? null : resolved.record.id
       } });
+    // The storage read and audit may outlive the login or the resource grant.
+    const deliveryFailure = await input.beforeRead(!input.wantsPreview || resolved.record.id === source.id);
+    if (deliveryFailure) return deliveryFailure;
     return new Response(new Uint8Array(bytes), {
       headers: {
         "content-type": resolved.mimeType || "application/octet-stream",
@@ -454,6 +457,7 @@ async function serveFileSource(client: AsyncDatabaseClient, source: CanonicalFil
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     const message = error instanceof Error ? error.message : "";
+    if (error instanceof JenfuPrincipalRequestError) return principalRequestFailure(error);
     // Existing storage/integrity failures remain unavailable. Unknown query,
     // resolver or audit faults use the shared canonical internal-error envelope.
     const knownStorageFailure = ["ENOENT", "EACCES", "EPERM", "EIO", "ETIMEDOUT", "ECONNRESET", "ECONNREFUSED"].includes(code)

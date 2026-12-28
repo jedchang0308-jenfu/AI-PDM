@@ -17,11 +17,12 @@ beforeEach(()=>{vi.clearAllMocks();proof=identity();savedAllowed=true;queryOne.m
   sql.includes("current_account_type")?proof:{permission_snapshot:{version:1,resolutionVersion:2,scopes:[["global",null]],
     permissions:{"action:settings.secret.manage":[[0,savedAllowed,"original-role","original-assignment"]]}}});});
 describe("original-login consent with independent local identity and lifecycle proof",()=>{
-  it("uses exact local typed identity and the original permission snapshot with no upstream SQL",async()=>{
+  it("uses exact local typed identity and the original permission snapshot with one central login check",async()=>{
     await expect(requireCurrentSettingsSecretActivationAuthority(client,intent)).resolves.toEqual({principalId:"principal",pdmUserId:"profile",companyId:"company"});
     expect(queryOne).toHaveBeenCalledTimes(2);
     expect(queryOne.mock.calls[0][1]).toEqual({principalId:"principal",hash:intent.sessionIdHash});
-    for(const [sql] of queryOne.mock.calls){expect(sql).toContain("FOR SHARE OF session");expect(sql).not.toMatch(/orgmaster_contract|platform_contract|read_principal_login_state/);}
+    for(const [sql] of queryOne.mock.calls){expect(sql).toContain("FOR SHARE OF session");expect(sql).not.toMatch(/orgmaster_contract|read_principal_login_state/);}
+    expect(queryOne.mock.calls.flatMap(([sql])=>sql.match(/platform_contract\.\w+/gu)??[])).toEqual(["platform_contract.login_active_v1"]);
   });
   it.each([{identity_issuer:"other"},{identity_subject:"other"},{account_type:"service"},{current_account_type:"human_privileged"},
     {employee_id:"other"},{pdm_user_id:"other"},{company_id:"other"},{profile_version:3},{current_profile_version:3},

@@ -405,6 +405,21 @@ describe("principal review package file read", () => {
     expect(mocks.legacyAuthorization).not.toHaveBeenCalled();
   });
 
+  it("rejects the original part attachment URL after logout without reading storage again", async () => {
+    const original = request("part_attachment");
+    const first = await GET(original.clone(), params);
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe("review-file");
+    expect(mocks.readObject).toHaveBeenCalledTimes(1);
+
+    mocks.withVerified.mockRejectedValueOnce(new JenfuPrincipalRequestError("auth_session_invalid"));
+    const denied = await GET(original.clone(), params);
+    expect(denied.status).toBe(401);
+    expect(await denied.text()).not.toContain("review-file");
+    expect(mocks.readObject).toHaveBeenCalledTimes(1);
+    expect(mocks.legacyAuthorization).not.toHaveBeenCalled();
+  });
+
   it("does not fetch a direct file when permission or exact binding is missing", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: false }]);
     expect((await GET(request("drawing_attachment"), params)).status).toBe(404);
@@ -517,6 +532,17 @@ it("rechecks dynamic download immediately before reading original bytes", async 
   expect(mocks.audit).not.toHaveBeenCalled();
 });
 
+it("withholds loaded bytes when the login is revoked during storage I/O", async () => {
+  const { JenfuPrincipalRequestError } = await import("@/lib/jenfu-principal-request-guard");
+  mocks.readObject.mockImplementationOnce(async () => {
+    mocks.withVerified.mockRejectedValueOnce(new JenfuPrincipalRequestError("auth_session_invalid"));
+    return Buffer.from("review-file");
+  });
+  const response = await GET(request("drawing_attachment"), params);
+  expect(response.status).toBe(401);
+  expect(await response.text()).not.toContain("review-file");
+});
+
 it("rejects a revoked parent capability at the second authorization snapshot", async () => {
   mocks.evaluate.mockResolvedValueOnce([{ allowed: true }]).mockResolvedValueOnce([{ allowed: false }]);
   expect((await GET(request('drawing_attachment'), params)).status).toBe(404);
@@ -537,7 +563,7 @@ it("renders a controlled PDF inline only after a fresh dynamic download decision
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("application/pdf");
   expect(await response.text()).toBe("review-file");
-  expect(mocks.dynamicAuthorize.mock.calls.map((call) => call[3])).toEqual(["view", "download"]);
+  expect(mocks.dynamicAuthorize.mock.calls.map((call) => call[3])).toEqual(["view", "download", "download"]);
   expect(mocks.readLatestPreview).not.toHaveBeenCalled();
   expect(mocks.enqueuePreview).not.toHaveBeenCalled();
 });

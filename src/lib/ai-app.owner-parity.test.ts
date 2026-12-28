@@ -135,6 +135,12 @@ suite("DEV-134 shared disposable native owner parity", () => {
     const fixture=JSON.parse(fs.readFileSync(path.join(task,"business-fixture-readback.json"),"utf8"));
     expect(bytes.length).toBe(fixture.attachment.bytes); expect(hash).toBe(fixture.attachment.sha256);
     checks.push({ name: "large_original_all_chunks", result: "PASS", bytes: bytes.length, sha256: hash, chunks: chunks.length });
+  },60_000);
+
+  it("replays the native change-work command with the original operation id",async()=>{
+    const {principal,delegated}=await ownerSession({principalId:"principal-legacy",employeeId:"employee-legacy",identityIssuer:"issuer-legacy",identitySubject:"subject-legacy"});
+    const invoke = (operation: string,input: Record<string,unknown>) => invokeAiSession(db,delegated.sessionToken,
+      { contractVersion: "jenfu.ai-app.v1",requestId: randomUUID(),operation,input });
     const operationIds={create:randomUUID(),update:randomUUID(),cancel:randomUUID()};
     checks.push({name:"native_command_roundtrip",operationIds,stage:"STARTED"});
     const contract=await withVerifiedJenfuPrincipalRequest(principal,(snapshot,v)=>issueCanonicalWorkbenchContract(snapshot,{companyId:v.profile.companyId,actorId:v.profile.pdmUserId}));
@@ -149,6 +155,21 @@ suite("DEV-134 shared disposable native owner parity", () => {
     const readInput={path:{workId}};
     const original=await withVerifiedJenfuPrincipalRequest(principal,(snapshot,v)=>dispatchNative(snapshot,principal,v,findNativeOperation("native.pdm.part_change_works.by_work_id.get"),readInput,randomUUID())) as {data:{payload:Record<string,unknown>}};
     const updateInput={...readInput,headers,body:{...original.data.payload,partName:"DEV134 native command parity"}};
+    // Another editor tab, even for the same user, owns a distinct lease.
+    const {WorkbenchEditLease}=await import("@/lib/workbench-edit-lease");
+    const tabToken=randomUUID();
+    const target={companyId:await withAiSession(db,delegated.sessionToken,async(_tx,_s,_p,v)=>v.profile.companyId),kind:"part" as const,workId};
+    const tab=await withAiSession(db,delegated.sessionToken,(tx,_s,_p,v)=>
+      new WorkbenchEditLease(tx).acquire(target,v,tabToken));
+    expect(tab.owned).toBe(true);
+    const blockedId=randomUUID();
+    await expect(command("native.pdm.part_change_works.by_work_id.patch",updateInput,blockedId)).rejects.toThrow("operation_conflict");
+    await withAiSession(db,delegated.sessionToken,async(tx,s,_p,v)=>{
+      const lease=new WorkbenchEditLease(tx),proof={token:tabToken,generation:tab.generation};
+      expect((await lease.read(target,v,proof)).owned).toBe(true);
+      expect((await readbackAiOperation(tx,s,v,{operationId:blockedId})).state).toBe("not_found");
+      await lease.release(target,v,proof);
+    });
     const updated=await command("native.pdm.part_change_works.by_work_id.patch",updateInput,operationIds.update);
     const replayed=await command("native.pdm.part_change_works.by_work_id.patch",updateInput,operationIds.update);
     expect(replayed.data).toEqual(updated.data);

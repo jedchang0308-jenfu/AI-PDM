@@ -37,7 +37,7 @@ const request = (client: AsyncDatabaseClient, policy = trustPolicy) =>
     identityIssuer: claims.identityIssuer, trustPolicy: policy, database: client, nowSeconds: now },
   async (_transaction, verified) => verified);
 
-it("reads only the PDM session and resolves its scoped permission without upstream access", async () => {
+it("checks central login in the same statement and resolves scoped permissions locally", async () => {
   vi.stubEnv("PDM_SESSION_REVOCATION_ENABLED", "1");
   vi.stubEnv("PDM_SESSION_PERMISSION_SNAPSHOTS_ENABLED", "1");
   const permissions: PrincipalSessionPermissions = {
@@ -63,7 +63,8 @@ it("reads only the PDM session and resolves its scoped permission without upstre
     expect(queryOne.mock.calls[0][0]).toContain("FOR SHARE OF session");
     expect(queryOne.mock.calls[0][0]).toContain("permission_snapshot->>'version'='1'");
     expect(queryOne.mock.calls[0][0]).toContain("permission_snapshot->>'resolutionVersion'='2'");
-    expect(queryOne.mock.calls[0][0]).not.toMatch(/orgmaster_contract|platform_contract/u);
+    expect(queryOne.mock.calls[0][0]).toContain("platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch, 'portal')");
+    expect(queryOne.mock.calls[0][0]).not.toMatch(/orgmaster_contract/u);
     expect(snapshot.query).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();

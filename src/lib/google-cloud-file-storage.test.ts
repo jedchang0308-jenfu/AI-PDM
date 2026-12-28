@@ -3,6 +3,22 @@ import {describe,it,expect,vi} from "vitest";
 import {GoogleCloudFileStorageAdapter,type GcsTransport} from "@/lib/google-cloud-file-storage";
 import {storagePointerFromStoredObject,storagePointerFromRecord,createConfiguredFileStorageService,createFileStorageServiceForPointer} from "@/lib/file-storage";
 const config={projectId:"jenfu-platform-prod",bucket:"jenfu-platform-prod-aipdm-files"};
+it.each([
+  ["ai-pdm-stg", "jenfu-platform-nonprod", "jenfu-platform-prod"],
+  ["ai-pdm-prod", "jenfu-platform-prod", "jenfu-platform-nonprod"],
+])("binds %s attachment writes to its persistent storage and rejects foreign reads", (service,project,other) => {
+  const env = { NODE_ENV: "test" as const, K_SERVICE: service, PDM_STORAGE_PROVIDER: "google_cloud_storage",
+    PDM_GCS_LIVE_ENABLED: "1", PDM_GCS_PROJECT_ID: project, PDM_GCS_BUCKET: project + "-aipdm-files" };
+  expect(createConfiguredFileStorageService(env)).toBeInstanceOf(GoogleCloudFileStorageAdapter);
+  for (const provider of [undefined, "local_repository", "s3_compatible"]) {
+    expect(() => createConfiguredFileStorageService({...env, PDM_STORAGE_PROVIDER: provider})).toThrow("PDM_PERSISTENT_STORAGE_REQUIRED");
+  }
+  expect(() => createConfiguredFileStorageService({...env, PDM_GCS_LIVE_ENABLED: "0"})).toThrow("PDM_PERSISTENT_STORAGE_REQUIRED");
+  const foreign = {...env, PDM_GCS_PROJECT_ID: other, PDM_GCS_BUCKET: other + "-aipdm-files"};
+  expect(() => createConfiguredFileStorageService(foreign)).toThrow("GCS_POINTER_OWNER_MISMATCH");
+  expect(() => createFileStorageServiceForPointer({provider:"google_cloud_storage",bucket:foreign.PDM_GCS_BUCKET,generation:"1"}, foreign)).toThrow("GCS_POINTER_OWNER_MISMATCH");
+});
+
 const bytes=Buffer.from("synthetic immutable Principal file");
 const digest=crypto.createHash("sha256").update(bytes).digest("hex");
 const key="master-attachments/company-one/part-one/upload-one/file.txt";

@@ -434,8 +434,16 @@ export function sha256(bytes: Buffer) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
+function storageProject(env: NodeJS.ProcessEnv) {
+  if (env.K_SERVICE === "ai-pdm-stg") return "jenfu-platform-nonprod";
+  if (env.K_SERVICE === "ai-pdm-prod") return "jenfu-platform-prod";
+}
+
 export function resolveFileStorageProvider(env: NodeJS.ProcessEnv = process.env): FileStorageProvider {
   const provider = env.PDM_STORAGE_PROVIDER?.trim() || "local_repository";
+  if (storageProject(env) && (provider !== "google_cloud_storage" || env.PDM_GCS_LIVE_ENABLED !== "1")) {
+    throw new Error("PDM_PERSISTENT_STORAGE_REQUIRED");
+  }
   if (provider === "supabase_storage") throw new Error("SUPABASE_STORAGE_RETIRED_USE_GCS:configured_provider");
   if (provider === "local_repository" || provider === "s3_compatible" || provider === "google_cloud_storage") return provider;
   throw new Error(`Unsupported file storage provider: ${provider}`);
@@ -474,6 +482,8 @@ export function resolveGoogleCloudStorageDisabledConfig(env: NodeJS.ProcessEnv =
   const projectId = env.PDM_GCS_PROJECT_ID?.trim();
   const bucket = env.PDM_GCS_BUCKET?.trim();
   if (!projectId || !bucket) throw new Error("GCS pointer configuration requires PDM_GCS_PROJECT_ID and PDM_GCS_BUCKET");
+  const expected = storageProject(env);
+  if (expected && (projectId !== expected || bucket !== expected + "-aipdm-files")) throw new Error("GCS_POINTER_OWNER_MISMATCH");
   return { projectId, bucket };
 }
 
