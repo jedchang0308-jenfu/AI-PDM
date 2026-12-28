@@ -90,3 +90,13 @@ it("clears the previous location when the next field has no source", async () =>
   await act(async () => input("表面處理帶入值").focus());
   expect(locate).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: null, geometry: null, locatable: false }));
 });
+
+it("shows one localized ownership warning per field and removes it when resolved", async () => {
+  await mount();
+  const warning = "欄位「material」缺少可驗證的料號歸屬";
+  await act(async () => ocr.input.onProjection({ ...session(2),
+    handoffControl: { state: "blocked", blockers: [warning, warning] } }));
+  expect(host.textContent?.match(/欄位「材質」缺少可驗證的料號歸屬/g)).toHaveLength(1);
+  await act(async () => ocr.input.onProjection(session(3)));
+  expect(host.textContent).not.toContain("缺少可驗證的料號歸屬");
+});

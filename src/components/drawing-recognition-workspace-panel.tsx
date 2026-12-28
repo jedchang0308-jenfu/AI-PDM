@@ -1282,7 +1282,10 @@ export function DrawingRecognitionWorkspacePanel({
                   <div>
                     <strong>{eligibleParts.length === 0 ? "辨識原文已儲存" : session.status === "formalized" ? "已儲存並帶入料號工作" : session.handoffControl?.state === "blocked" ? "有項目需要處理" : session.handoffControl?.state === "synchronized" && !hasHandoffDraftChanges ? "已儲存並帶入料號工作" : "待儲存並帶入料號工作"}</strong>
                     {eligibleParts.length > 0 ? <><span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
-                    {session.status !== "formalized" ? session.handoffControl?.blockers.map((blocker) => <span key={blocker}>{blocker}</span>) : null}</> : null}
+                    {session.status !== "formalized" ? Array.from(new Set(session.handoffControl?.blockers)).map(blocker => (
+                      <span key={blocker}>{blocker.replace(/「(\w+)」/g, (_, key) =>
+                        "「" + (HANDOFF_FIELD_OPTIONS.find(field => field.fieldKey === key)?.label ?? key) + "」")}</span>
+                    )) : null}</> : null}
                   </div>
                   {eligibleParts.length === 0 ? null : session.status === "formalized" && !hasDraftChanges && !hasHandoffDraftChanges ? null : <button type="button" className="primary-button" disabled={busy || handoffBlocked} onClick={() => void handoffPartWorks()}>
                     {busy ? "儲存並帶入中…" : "儲存並帶入料號工作"}
