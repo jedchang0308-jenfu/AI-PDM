@@ -6,9 +6,9 @@
 
 ## 本站工作與驗收
 
-**附件交付**　接中央有效性契約，涵蓋原生、AI、既有下載連結、預覽及背景領件。用同一舊連結驗登出立即拒絕，另驗讀取中撤銷、失聯及權限縮減，均不得繼續交付。失聯與明確拒絕分計。驗內建與自訂角色可編輯，升級不覆寫，預覽權不帶下載權。
+**附件判權**　原生檔案、預覽及 AI 的每段讀取由 [readPermissions](../../src/lib/jenfu-principal-session-registry.ts) 同時驗原登入（`CENTRAL_LOGIN_SQL`、`portal`）、帳號與有效快照，再按資源和版次分別判預覽、下載權。背景領件走 [requirePrincipalJobPermissions](../../src/lib/principal-job-authority.ts)，帶原發起人的工作階段，不借執行身分。舊網址也須回到本站判權。
 
-TEST-01 沿用限時最小任用與同一筆合成附件，保留原生及 AI 原連線。先讀取成功，再登出、重登、明確撤權。驗後收回任用並停用測試角色。
+TEST-01 限時最小任用，驗內建與自訂角色可編輯且升級不覆寫。依 [Platform 原案例](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-023-unified-ai-access.md#logout-parity) 驗同一合成附件。測後撤銷任用並停用測試角色。
 
 [七站分工與順序](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#autonomy-p0) · [共同規則與授權決策](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#operating-decisions)
 
@@ -23,7 +23,7 @@ TEST-01 沿用限時最小任用與同一筆合成附件，保留原生及 AI �
 | 身分 | 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 |
 | 原生權限 | 發布時在既有差異預覽核對既有角色增減、版本及受影響人數。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。實際改權須先驗受影響者全域登出，原生及 AI 舊請求皆拒絕，無關人員不中斷。 |
 
-[TEST-01 跨修訂下載成立，登出後拒絕未通過](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)。補驗須保留任用與原 AI 連線，只登出真人，再分開驗撤權並回收。
+[原始登出失敗](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)與 [TEST-01 補驗](https://github.com/jedchang0308-jenfu/AI-PDM/pull/736#issuecomment-8137010977)依版本分開。重登先分辨換證、一次性交接、任用查詢與檔案交付。建連 503 時查耗時及等待原因，不清同意、不補授角色。保留原連線，讀回同版同摘要才算恢復，再分開驗明確撤權。
 
 ### 原生操作與隔離對照
 
@@ -49,7 +49,7 @@ TEST-01 限時使用合成草稿。上傳新檔後由不同執行個體經原生
 
 ### 在途撤權與編輯鎖
 
-原生附件讀取期間等待撤權完成時，原本共用鎖使測試回 503。改由讀取階段先依本人權限取得分段，保留原生儲存稽核交易。交付階段重新核對連線、原生資格、授權版本、游標與分段，拒絕時不交付內容或新增游標。命令鎖與重送規則不變。
+原生檔案由 `src/app/api/pdm/file-assets/[fileAssetId]/route.ts` 的 `principalFileRead` 核對資源。[AI 附件](../../src/lib/ai-app-service.ts) 經 `withAiReadSession` 讀取、`dispatchNative` 取分段，保留原儲存稽核，取檔期間不占交付鎖。交付前在短交易重驗原登入、連線、授權版本、物件版次及分段游標。撤權或失聯時停止後續交付，不發內容、縮圖或新游標。另驗讀取中撤權及權限縮減，逾時不算撤權通過。
 
 經核准，既有料件工作修改及取消命令於交易內使用本人原生取鎖入口，僅本次請求保有鎖證明。先前操作編號回執命中時不取鎖或重寫。保持原生版本檢查，其他分頁持鎖即拒絕，完成後按原持有人與世代釋放。無背景續期，未對 AI 公開租約或新增角色。
 
