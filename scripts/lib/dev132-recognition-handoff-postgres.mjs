@@ -66,7 +66,8 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
       expectedSourceSetFingerprint:(await new DrawingRecognitionAsyncRepository(database).getProjection(id,companyId)).sourceSetFingerprint,
       expectedRelationScopeFingerprint:projection.applicationScope.relationScopeFingerprint,
       expectedWorkScopeFingerprint:projection.applicationScope.workScopeFingerprint,
-      draft:{commonValues:[],overrides:[
+      customFields:id==='dev132-pg-restore'?[{label:'tolerance',value:'0.01'}]:undefined,
+      draft:{commonValues:[{fieldKey:'material',intent:'value',value:'SUS304'}],overrides:[
         {partId,fieldKey:['dev132-pg-draft','dev132-pg-rollback'].includes(id) ? 'surface_finish' : 'color',intent:'value',value:'black'},
         {partId,fieldKey:'material',intent:'value',value:'SUS304',conflictResolution:'use_recognition'}],ownerAssignments},
       metadata:{actor,idempotencyKey:id,principalRequest:{token},principalAuthorization:{request,
@@ -101,6 +102,9 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   assert.equal((await database.queryOne('SELECT actor_principal_id FROM drawing_recognition_formalization_events WHERE id=:id',{id:result.eventId})).actor_principal_id,verified.session.principalId);
   assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS316');
   assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.colorLabel,'black');
+  const reopened = await getDrawingRecognitionPartWorkHandoffProjection({sessionId:'dev132-pg-restore',companyId,client:database});
+  assert.equal(reopened.commonFields.find(field=>field.fieldKey==='material').value,'SUS304');
+  assert.equal((await database.queryOne("SELECT proposed_value FROM drawing_recognition_candidates WHERE session_id='dev132-pg-restore' AND field_label='tolerance'")).proposed_value,'0.01');
   const unlinked = await numbering.createNumberingRecord({companyId,createdBy:actorId,coreName:'RD original evidence without Part',
     itemKind:'manufactured',drawingPurposeCode:'M',drawingOnly:true});
   const drawing = unlinked.drawingWork;

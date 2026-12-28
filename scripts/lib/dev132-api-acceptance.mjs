@@ -189,6 +189,7 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
       const page=await context.newPage();page.setDefaultTimeout(90000);
       try {
         await page.goto(`${origin}/numbering/drawings/${encodeURIComponent(work.drawingId)}/workspace?workId=${encodeURIComponent(work.workId)}`,{waitUntil:'domcontentloaded',timeout:120000});
+        await page.getByRole('button',{name:'編輯',exact:true}).first().click();
         await page.getByRole('tab',{name:/圖料關聯/}).click();
         const allocate=page.getByRole('button',{name:'新增新料號',exact:true});
         await allocate.waitFor();
@@ -257,6 +258,10 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
       'target-bound local login','authenticated identity readback','Drawing-only HTTP create with zero Parts','same-request HTTP replay',
       'actual signed work read','actual Edge workspace and early Part allocation','desktop and narrow real API workspace',
       'real HTTP handoff preview without writes','real signed handoff and persisted Part work','event Principal provenance and idempotent replay'],createdResponseHash:createdHash}})+'\n');
+  } catch (error) {
+    // Preserve the first diagnostic even when process cleanup also fails.
+    process.stderr.write('DEV132 first API/browser failure: '+String(error.stack ?? error)+'\n');
+    throw error;
   } finally {
     await browser?.close();
     if(child.exitCode===null) {

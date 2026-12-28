@@ -46,7 +46,7 @@ import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import type { WorkbenchEditProof } from "@/lib/workbench-edit-contract";
 
 type CommandContext = { proof?: WorkbenchEditProof | null; idempotencyKey: string; contractToken: string; expectedRowVersion: number; correlationId?: string; checkedBasis?: string };
-type DrawingCheck = { bom?: string; rowVersion: number; formal: boolean; parts: string[]; partIds: string[]; warnings: string[]; basis: string };
+type DrawingCheck = { summary?:string[]; bom?: string; rowVersion: number; formal: boolean; parts: string[]; partIds: string[]; warnings: string[]; basis: string };
 
 function correlation(value?: string) { return value?.trim() || crypto.randomUUID(); }
 function allow(value: boolean) { if (!value) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403); }
@@ -519,6 +519,9 @@ export class DrawingRevisionWorkService {
       { companyId: profile.companyId, actorId: profile.profileId, token: context.contractToken });
     const payload = validateDrawingPayload(value);
     delete payload.recognitionPartSelection;
+    const finishEditing=payload.finishEditing===true;
+    delete payload.finishEditing;
+    delete payload.jointSummary;
     const edits = payload.jointEdits;
     const changes = jointRefs(edits);
     delete payload.jointEdits;
@@ -527,7 +530,7 @@ export class DrawingRevisionWorkService {
     return runPrincipalDev087Command(this.client, verified, {
       command: "drawing.update", idempotencyKey: context.idempotencyKey,
       request: { workId, expectedRowVersion: context.expectedRowVersion, payload,
-        joint:changes.map((ref,i)=>({...ref,replace:(edits as Record<string,unknown>[])[i].replace,fields:(edits as Record<string,unknown>[])[i].fields})) },
+        finishEditing, joint:changes.map((ref,i)=>({...ref,replace:(edits as Record<string,unknown>[])[i].replace,fields:(edits as Record<string,unknown>[])[i].fields})) },
       effectKey: `drawing-work:${workId}:update`, correlationId: correlation(context.correlationId)
     }, async (tx) => {
       const repository = new DrawingRevisionWorkAsyncRepository(tx);
@@ -567,8 +570,11 @@ export class DrawingRevisionWorkService {
         payload.changeImpact={...impact,replacement:replacements[0] ?? null,replacements};
       }
       if (refs.length) payload.jointParts=refs;
-      return repository.update(tx, { companyId: profile.companyId, workId,
+      const result=await repository.update(tx, { companyId: profile.companyId, workId,
         expectedRowVersion: context.expectedRowVersion, payload: keepRecognitionPartSelection(payload, locked.proposed_payload) });
+      if(finishEditing && context.proof) await new WorkbenchEditLease(tx).release(
+        {companyId:profile.companyId,kind:"drawing",workId},verified,context.proof);
+      return result;
     });
   }
 
@@ -818,7 +824,9 @@ export class DrawingRevisionWorkService {
       const drafts = plan?.members.filter(p => p.record_status === "Draft" || plan.parts.some(item=>item.partId===p.id && "workId" in item)) ?? [];
       const warnings = fileReadinessSnapshot.warnings.map(w => w.message);
       const joint = plan?.bom;
+      delete submittedPayload.jointSummary;
       const eligibility: DrawingCheck = {
+        ...(plan?.summary?.length ? {summary:plan.summary}:{}),
         ...(joint ? {bom: [joint.number + "（" + joint.configuration + "）",...joint.lines.map(l=>l.number+" × "+l.quantity+" "+l.unit)].join("、")} : {}),
         basis: dev087RequestHash({ workId, revision: locked.revision_id, expectedRowVersion,
           payload: submittedPayload, ...(joint ? {joint} : {}), members: plan?.members ?? [], parts: plan?.parts ?? [], warnings,
@@ -849,6 +857,7 @@ export class DrawingRevisionWorkService {
         engineeringSources: currentFiles.map(file => ({source_role:file.role, content_hash:file.content_hash})),
         hasPdf: currentFiles.some((file) => file.file_ext.toLowerCase() === "pdf")
       });
+      if(eligibility.summary) submittedPayload.jointSummary=eligibility.summary;
       submittedPayload.dev130FileReadinessSnapshot = fileReadinessSnapshot;
       submittedPayload.dev130RecognitionSnapshot = recognitionSnapshot;
       await tx.execute(`UPDATE drawing_revision_works SET proposed_payload = :payload, updated_at = CURRENT_TIMESTAMP WHERE id = :workId AND company_id = :companyId`, { workId, companyId, payload: JSON.stringify(submittedPayload) });

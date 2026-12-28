@@ -184,7 +184,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
       CREATE ROLE jenfu_r1_verifier; SET ROLE jenfu_ai_pdm_migrator;
       CREATE TABLE principal_accounts(principal_id text PRIMARY KEY);
       CREATE TABLE preview_jobs(id text PRIMARY KEY, company_id text NOT NULL);
-      CREATE TABLE drawing_recognition_sessions(id text PRIMARY KEY, company_id text NOT NULL);
+      CREATE TABLE drawing_recognition_sessions(id text PRIMARY KEY, company_id text NOT NULL, drawing_revision_id text);
       CREATE TABLE settings_secret_probe_jobs(id text PRIMARY KEY);
       CREATE TABLE worker_capability_heartbeats(worker_id text, capability_code text, status text, last_seen_at timestamptz);
       RESET ROLE;`);
@@ -193,6 +193,8 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
     // by queue diagnostics while native device authorization is tested separately.
     await state.client.execute("ALTER TABLE windows_service_devices ADD COLUMN owner_principal_id text");
     await state.client.execute(await fs.readFile("db/postgres/111_dev131_shared_windows_cad_parser.sql","utf8"));
+    await state.client.execute(await fs.readFile("db/postgres/122_dev137_recognition_batches.sql","utf8"));
+    await state.client.execute(await fs.readFile("db/postgres/123_dev137_recognition_layout.sql","utf8"));
   },30000);
   afterEach(async()=>{
     for (const [workId,{actor,proof}] of heldEdits) await releaseFixtureEdit(workId,actor,proof);

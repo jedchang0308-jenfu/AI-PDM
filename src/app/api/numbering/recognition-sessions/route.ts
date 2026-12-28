@@ -1,3 +1,4 @@
+import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-recognition-async-repository";
 import { workbenchEditProof } from "@/lib/workbench-edit-contract";
 import { requireRecognitionEditor, settleBatch } from "@/lib/drawing-recognition-batch";
 import { randomUUID } from "node:crypto";
@@ -67,6 +68,12 @@ export async function POST(request: Request) {
         }
         if (batch && await settleBatch(snapshot, access.company.companyId, batch.workId)) {
           throw new DrawingRecognitionError("RECOGNITION_BATCH_RUNNING", "目前已有辨識工作執行中。", 409);
+        }
+        if (batch && body.confirmLayoutOnly === true) {
+          return new DrawingRecognitionAsyncRepository(snapshot).adoptLayout({
+            verified, revisionId, sessionId:requireSafeRecognitionId(body.sessionId,"RECOGNITION_SESSION_ID_INVALID"),
+            expectedRowVersion:Number(body.expectedRowVersion), expectedFingerprint:String(body.expectedFingerprint ?? "")
+          });
         }
         const created = await createDrawingRecognitionSession({
           batch,

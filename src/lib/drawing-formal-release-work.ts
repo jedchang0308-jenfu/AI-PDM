@@ -1,3 +1,4 @@
+import { jointSummary } from "./drawing-joint-summary";
 import { jointAccess, type JointPartRef } from "./drawing-joint-parts";
 import { planJointBom } from "./drawing-joint-bom";
 import type { AssemblyReviewSnapshot } from "./drawing-assembly-review";
@@ -35,6 +36,7 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
   const members = input.inspect ? await requireDrawingReleaseParts(tx, companyId, drawingId)
     : (await lockDrawingReleaseMembers(tx, companyId, drawingId)).members;
   const bom = input.assembly && input.actor ? await planJointBom(tx,input.actor,drawingId,input.assembly,members,input.inspect) : undefined;
+  const summary:string[]=[];
   const replacementIds = input.replacements?.map(p=>p.partId) ?? [];
   for (const pair of input.replacements ?? []) {
     if (!members.some(m=>m.id===pair.sourcePartNumberId && ["Active","Released"].includes(m.record_status)) ||
@@ -46,6 +48,10 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
       AND d.id=:drawingId AND NOT EXISTS (SELECT 1 FROM drawing_part_links l WHERE l.part_number_id=p.id AND l.link_type='primary_manufacturing')
       ${input.inspect ? "" : "FOR UPDATE OF p"}`,{companyId,drawingId,partId:pair.partId,number:pair.number});
     if(!part) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","替代料號已異動，請核對",409);
+    const source=members.find(m=>m.id===pair.sourcePartNumberId)!;
+    const original=await new PartChangeWorkAsyncRepository(tx).readPart(tx,companyId,source.id,!input.inspect);
+    const changed=original && reviewPackageHash(rowPayload(original))!==reviewPackageHash(pair.sourceFields);
+    summary.push(source.number+" → "+pair.number+(changed ? "（來源正式值已變更，請核對）" : ""));
     members.push(part);
   }
   if (bom?.childIds.length) {
@@ -73,6 +79,7 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
       parts.push({ partId: part.id, masterStatus: part.record_status });
       continue;
     }
+    if(part.record_status==="Draft") summary.push(part.number+"　首次發行");
     await assertReviewAvailable(tx, companyId, "part", part.id);
     const params = { companyId, partId: part.id };
     const existing = await tx.queryOne<{ id: string }>(
@@ -104,9 +111,14 @@ export async function planFormalReleaseParts(tx: AsyncDatabaseClient, input: {
     // First release belongs to this drawing review. Returning it leaves the independent Part work's intent intact.
     const lifecycle = await repository.readLifecycleBasis(tx, companyId, { ...work, lifecycle_intent: ref ? "edit" : "first_release" }, input.inspect ? "inspect" : "submit");
     const payload = typeof work.proposed_payload === "string" ? JSON.parse(work.proposed_payload) : work.proposed_payload;
+    if(ref) {
+      const original=await repository.readPart(tx,companyId,part.id,!input.inspect);
+      if(!original) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT","同送料號已異動",409);
+      summary.push(...jointSummary(part.number,rowPayload(original),payload));
+    }
     parts.push({ partId: part.id, masterStatus: part.record_status as "Active"|"Released"|"Draft", workId, workRowVersion: Number(work.row_version), lifecycle, payload });
   }
-  return { members, parts, bom, replacementIds };
+  return { members, parts, bom, replacementIds,summary };
 }
 
 export async function prepareFormalReleaseParts(tx: AsyncDatabaseClient, companyId: string, ownerUserId: string, plan: PartPlan[]) {

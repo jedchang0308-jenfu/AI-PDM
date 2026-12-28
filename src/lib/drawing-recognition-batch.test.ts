@@ -1,7 +1,7 @@
 import { parseCustomFields } from "./drawing-recognition-custom-fields";
 import { describe, it, expect, vi } from "vitest";
 import { recognitionEnd, settleBatch, assertBatchLive } from "./drawing-recognition-batch";
-import { engineeringSourceFingerprint } from "./drawing-recognition-engineering-source";
+import { engineeringSourceFingerprint, layoutComparison } from "./drawing-recognition-engineering-source";
 import type { AsyncDatabaseClient } from "./db-async-provider";
 import { drawingRecognitionClientStatus } from "./number-state-flow-feature";
 
@@ -32,6 +32,17 @@ describe("DEV-137 manual recognition", () => {
     await settleBatch(tx, "c", "w", "active");
     expect(tx.execute).toHaveBeenCalledTimes(1);
     await expect(assertBatchLive(tx, {...batch, batch_end:"completed"})).rejects.toThrow("辨識工作已結束");
+  });
+  it("offers an engineering decision only for unambiguous, same-use replacements", () => {
+    const original = { sourceRole:"pdf", contentHash:"old", fileAssetId:"old", fileName:"a.pdf", storageGeneration:"1" };
+    const changed = {...original, fileAssetId:"new", contentHash:"new", storageGeneration:"2"};
+    const review = layoutComparison([original],[changed]);
+    expect(review?.changes).toEqual([{role:"pdf",previousFile:"a.pdf",currentFile:"a.pdf"}]);
+    expect(layoutComparison([original],[{...changed,storageGeneration:"3"}])?.fingerprint).not.toBe(review?.fingerprint);
+    expect(layoutComparison([original],[{...changed,sourceRole:"cad_3d"}])).toBeNull();
+    expect(layoutComparison([original,original],[changed,changed])).toBeNull();
+    expect(layoutComparison([original],[original,changed])).toBeNull();
+    expect(layoutComparison([original],[{...changed,contentHash:"old"}])).toBeNull();
   });
   it("ignores supporting PDF, order, storage and asset identity but binds purpose and bytes", () => {
     const pdf = { source_role:"pdf", content_hash:"drawing", file_asset_id:"first" };

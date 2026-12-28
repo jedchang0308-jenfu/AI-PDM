@@ -1,5 +1,4 @@
 import { saveRecognitionCustomFields } from "@/lib/drawing-recognition-custom-fields";
-import { recognitionAmendmentCandidateId } from "@/lib/drawing-recognition-hash";
 import { requireRecognitionSessionEditor } from "@/lib/drawing-recognition-batch";
 import crypto from "node:crypto";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -11,7 +10,7 @@ import {
   type DrawingRecognitionDecisionInput,
   type DrawingRecognitionSourceContextType
 } from "@/lib/drawing-recognition-contract";
-import { sha256Canonical } from "@/lib/drawing-recognition-hash";
+import { recognitionAmendmentCandidateId, sha256Canonical } from "@/lib/drawing-recognition-hash";
 import type { RecognitionLeaseBasis } from "@/lib/recognition-worker-lease";
 import { isDrawingRecognitionV1Enabled } from "@/lib/number-state-flow-feature";
 import { createPdmCommand, type PdmCommandMetadata } from "@/lib/platform-command";

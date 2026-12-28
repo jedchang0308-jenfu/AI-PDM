@@ -1,7 +1,7 @@
 # DEV-137｜PDM 圖面預覽、智慧辨識、工作區編輯與圖料資料歸屬
 
-**需求已定案 · 2026-12-28 · 供 RD 估工與開發交接**
-本次整合 77 題決策與技術長複審的五項修正。產品尚未依本版規格整體實作或發布，33 個驗收情境尚未執行。
+**需求已定案 · 2026-12-28 · 開發與驗證中**
+本次整合 77 題決策與技術長複審的五項修正。[PR #744](https://github.com/jedchang0308-jenfu/AI-PDM/pull/744) 的測試範圍見[驗證紀錄](#rd-results)。未發布。
 
 [1 核心原則](#principles) · [2 圖面預覽](#preview) · [3 智慧辨識](#recognition) · [4 工作區編輯](#workspace) · [5 圖面進版與料號](#revision) · [6 審核與發行](#release) · [7 驗收條件](#checks) · [附錄 77 題決策](#decisions)
 
@@ -284,6 +284,31 @@
 | 編輯與儲存 | [DEV-134](DEV-134-shared-workbench-edit-save-return.md)、[圖面工作區](../../src/components/canonical-drawing-change-workspace.tsx)、[編輯狀態](../../src/components/use-workbench-edit-session.ts)、[伺服器鑰匙](../../src/lib/workbench-edit-lease.ts)。上傳、移除檔案或完成關聯時，不得順帶儲存其他欄位。本工作區以儲存成功歸還鑰匙取代原 C02「儲存後續編」，同步調整受影響的測試，保留歷史紀錄。 |
 | 建號與料號帶入 | [DEV-133](DEV-133-contextual-drawing-part-numbering.md)、[DEV-132](DEV-132-rd-part-number-batch-formal-release.md#revision-recognition-part-values)、[帶入流程](../../src/lib/drawing-recognition-part-work-handoff.ts)、[差異判斷](../../src/lib/drawing-recognition-work-conflict.ts)。一般再次帶入依第 3.4 節保留個別值，進版與換號依第 5 章。 |
 | 同案生效 | [DEV-135](DEV-135-joint-release.md)、[製造關聯](../../src/lib/drawing-formal-release-scope.ts)、[送審預檢](../../src/lib/drawing-revision-work.ts)、[正式發行](../../src/lib/drawing-formal-release-work.ts)、[核准圖版查詢](../../src/lib/part-approved-drawing-usage.ts)。由既有的「已發行料號一律引用」擴充至本案明確納入的既有料號變更。取消換號時同步移除僅源於該組換號的同送依據。 |
+
+<a id="rd-results"></a>
+
+### 7.4 開發驗證紀錄
+
+以下保留 33 項驗收分母，列出已測行為和待補證據。以本機測試身分、隔離資料及模擬來源執行。未使用正式資料，未驗收真人聯合登入或實體解析機。
+
+| 情境 | 已核對的範圍 | 仍待核對 |
+|---|---|---|
+| A01–A03 | 預覽領件狀態、PDF 分流、失敗、權限及完成品重用的元件與服務測試 | A0002-M01 聯合登入實機恢復、個人機切換及雙人並行 |
+| A04–A05 | 批次期限與原鑰匙先後順序、取消、拒絕過期結果、PDF 與 CAD 轉接程式 | 原生解析機搭配掃描件、斷線與跨人操作 |
+| A06–A07 | 工作區預設唯讀、取鑰匙、取消、成功歸還、儲存失敗保留、斷線後重讀。Edge 1440 及 390 像素實測編輯及歸還 | 多分頁與辨識同時斷線 |
+| A08–A09 | 相同用途及內容指紋、排版沿用授權與漂移拒絕、自訂欄位和共用材質讀回 | 實際衝突圖檔的完整人工核對 |
+| A10–A11 | 零料號、製造關聯、共用與個別值、帶入預覽和送審快照 | 跨根號及多張製造圖的真人核對 |
+| A12–A15 | FFF 來源選擇、多筆替代、品名與材質同案、清空差異及 PostgreSQL 核准回滾 | 三類 FFF 逐一完整 UI 流程 |
+| A16–A19 | 逐筆鎖定、反序換號、正式值預填、預估與實配不同、舊料保留 | 多份實際 BOM 與不同權限帳號可見範圍 |
+| A20–A23 | 最新稿接手、他案阻擋、正式值和草稿分離、換號不補正式空白 | 實際兩人交接及再次換號 |
+| A24–A26 | 最後差異、附件與關聯摘要、逐筆取鑰匙、版本比對及固定審核證據 | 附件增刪及關聯同案混合核准與回滾 |
+| A27–A29 | 隔離 PostgreSQL 一圖三料、末筆失敗回滾、兩組配號、取消一組保留草稿、五筆退回重送及失敗後全案核准 | 完整瀏覽器重開及取消後另案送審 |
+| A30–A32 | 原正式值比對、修訂權限、共用及個別差異、進版逐筆修改 | 人工核對換號後來源更新提醒、歷史重開 |
+| A33 | SQLite、PostgreSQL、API 與元件檢查保留人工清空、明填文字及差異值，僅未填欄位補值 | 真人接手的實際工作樣本 |
+
+整案交易測試在 [dev137-joint-postgres.mjs](../../scripts/lib/dev137-joint-postgres.mjs)，由既有 [PostgreSQL 入口](../../scripts/qc-draft-numbering-delete-repository-postgres.mjs) 執行。辨識輸出使用測試資料。測試身分的操作結果不能代替正式身分驗收。
+
+無視窗 Edge 使用專案 D-0007-MA1 單頁文字 PDF 與 DWG 檔名辨識，三次本機量測 356、206、183 毫秒。未測量上傳、等待解析機、SolidWorks 原生屬性或多頁掃描。批次期限暫用現有 PDF 文件上限 10 分鐘，不依這筆單頁樣本縮短。待以實際混合來源確認。
 
 <a id="decisions"></a>
 

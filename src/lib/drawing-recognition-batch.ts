@@ -1,10 +1,8 @@
-import { workbenchEditProof } from "@/lib/workbench-edit-contract";
+import { workbenchEditProof, type WorkbenchEditProof } from "@/lib/workbench-edit-contract";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { DrawingRecognitionError } from "@/lib/drawing-recognition-contract";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
-import type { WorkbenchEditProof } from "@/lib/workbench-edit-contract";
-
 
 export type Batch = {
   id: string; company_id: string; batch_work_id?: string | null; batch_generation?: string | number;

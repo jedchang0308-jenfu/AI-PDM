@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { jointSummary } from "@/lib/drawing-joint-summary";
 import { WorkbenchEditClient } from "@/lib/workbench-edit-client";
 import { WORKBENCH_EDIT_HEARTBEAT_MS } from "@/lib/workbench-edit-contract";
 import type { PartChangePayload } from "@/lib/repositories/part-change-work-async-repository";
@@ -37,7 +38,10 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
   },[workId]);
   async function start(row:JointRow,replace?:boolean) {
     const existing=entries.current.get(row.partId);
-    if(existing) {existing.replace=replace; refresh(n=>n+1);return true;}
+    if(existing) {
+      if(existing.client.snapshot().phase!=="editing") {error("料號編輯權已失效，請保留輸入並重新核對。");return;}
+      existing.replace=replace; refresh(n=>n+1);return true;
+    }
     if(acquiring.current) return;
     const seq=generation.current.value;
     acquiring.current=true;
@@ -61,8 +65,8 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
       if(seq!==generation.current.value) return;
       entries.current.set(row.partId,{client,replace,dirty:false,row:{...row,workId:id,rowVersion:data.rowVersion,fields:data.payload}});
       client=undefined;
-      return true;
       refresh(n=>n+1);
+      return true;
     } catch(e) {error(e instanceof Error ? e.message : "料號讀取失敗");}
     finally {client?.dispose();acquiring.current=false;setPending(false);}
   }
@@ -71,12 +75,22 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
       partId:row.partId,workId:row.workId,rowVersion:row.rowVersion,fields:dirty ? row.fields : undefined,replace,headers:client.headers()
     }));
   }
+  function summary(rows:JointRow[],selected:string[]) {
+    return rows.flatMap(base=>{
+      const entry=entries.current.get(base.partId);
+      if(!entry?.dirty && !selected.includes(base.partId)) return [];
+      const row=entry?.row ?? base;
+      return jointSummary(row.number,row.formal,row.fields,[...row.attachmentChanges,...(row.relations ? ["圖料關聯 "+row.relations] : [])]);
+    });
+  }
   function table(rows:JointRow[],enabled:boolean,common:Partial<Record<Field,string>>) {
     if(!rows.length) return null;
     return <div style={{overflowX:"auto"}}><table aria-label="進版料號比較"><thead><tr>
       <th>屬性</th><th>本次圖面</th>{rows.map(row=><th key={row.partId}>{row.number}
         {enabled && row.editable && !entries.current.has(row.partId) && <button type="button" disabled={pending}
           onClick={()=>void start(row)}>編輯料號</button>}
+        {enabled && entries.current.has(row.partId) && !entries.current.get(row.partId)?.dirty && row.workId &&
+          <button type="button" onClick={()=>{entries.current.get(row.partId)!.dirty=true;refresh(n=>n+1);}}>納入已存工作稿</button>}
         {row.attachmentChanges.length>0 && <small>{row.attachmentChanges.join("、")}</small>}
         {row.relations && <small>圖料關聯 {row.relations}</small>}
         {!!row.usage.length && <details><summary>受影響 BOM（{row.usage.length}）</summary>{row.usage.join("、")}</details>}
@@ -88,7 +102,10 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
           const formal=row.formal[key] ?? "";
           const change=(value:string)=>{
             if(!entry) return;
-            entry.row={...row,fields:{...row.fields,[key]:value}};
+            const fields={...row.fields,[key]:value};
+            if(key==="materialLabel") fields.materialCode=null;
+            if(key==="colorLabel") fields.colorCode=null;
+            entry.row={...row,fields};
             entry.dirty=true;
             refresh(n=>n+1);
           };
@@ -101,5 +118,5 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
           </td>;
         })}</tr>)}</tbody></table></div>;
   }
-  return {pending,table,clear,commands,start,dirty:[...entries.current.values()].some(e=>e.dirty || e.replace!==undefined)};
+  return {pending,table,summary,clear,commands,start,dirty:[...entries.current.values()].some(e=>e.dirty || e.replace!==undefined)};
 }

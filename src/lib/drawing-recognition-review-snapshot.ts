@@ -29,6 +29,7 @@ type SessionRow = {
   drawing_id: string | null;
   drawing_revision_id: string | null;
   source_set_fingerprint: string;
+  batch_layout_history?: Array<{currentFingerprint:string; priorFingerprint:string}>;
   session_purpose?: "recognition" | "rerun" | "amendment";
   evidence_origin_session_id?: string | null;
   status: string;
@@ -323,7 +324,10 @@ export async function readRecordedRecognition(client: AsyncDatabaseClient, compa
   const sources = await client.query<SourceRow>(`SELECT * FROM drawing_recognition_sources
     WHERE company_id = :companyId AND session_id = :sessionId ORDER BY sort_order, id`, {...params,sessionId:evidenceId});
   const current = engineeringSourceFingerprint(workspace.files.map(file => ({source_role:file.role ?? "",content_hash:file.contentHash})));
-  if (current !== session.source_set_fingerprint || engineeringSourceFingerprint(sources) !== current) {
+  const evidenceFingerprint = engineeringSourceFingerprint(sources);
+  const layout = session.batch_layout_history;
+  const adoptedLayout = layout?.[0]?.priorFingerprint === evidenceFingerprint && layout.at(-1)?.currentFingerprint === current;
+  if (current !== session.source_set_fingerprint || !adoptedLayout && evidenceFingerprint !== current) {
     if (sources.length !== ids.size || sources.some(source => !ids.has(source.file_asset_id))) return null;
   }
   const candidates = await client.query<CandidateRow & { updated_at: string }>(`SELECT * FROM drawing_recognition_candidates

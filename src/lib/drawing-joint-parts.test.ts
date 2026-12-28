@@ -19,3 +19,10 @@ it("A12/A17/A18 preserves explicit pairs in any order and rejects duplicate, mis
   for (const invalid of [[],[a,{...b,sourcePartNumberId:"p3"}],[a,{...b,reservedPartNumber:a.reservedPartNumber}],
     [a,{...b,sourcePartNumberId:"p4"}],[a,{...b,reservedPartNumber:""}]]) expect(()=>apply(invalid)).toThrow();
 });
+
+it("A24 summarizes final values only, including attachments and intentional blanks",async()=>{
+  const {jointSummary}=await import("./drawing-joint-summary");
+  expect(jointSummary("P02",{partName:"舊名",colorLabel:"黑色",materialLabel:"SUS304"},
+    {partName:"新名",colorLabel:null,materialLabel:"SUS304",attachmentAdditions:[{name:"圖.pdf"}]}))
+    .toEqual(["P02　品名 舊名 → 新名","P02　顏色 黑色 → 空白","P02　新增 圖.pdf"]);
+});

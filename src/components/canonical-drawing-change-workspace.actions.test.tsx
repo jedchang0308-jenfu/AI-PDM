@@ -419,3 +419,38 @@ describe("Drawing owner actions", () => {
     expect(calls("DELETE")).toHaveLength(0);
   });
 });
+
+it("A13/A20/A25 acquires only the selected part, reads its current draft and saves one combined command",async()=>{
+  const fields={partName:"閥",materialLabel:"SUS304",colorLabel:"黑色",customSpecification:null,materialCode:null,
+    colorCode:null,itemKind:"manufactured" as const,isUniversal:false,surfaceTreatment:null,variantNote:null};
+  work.jointRows=["P01","P02"].map(number=>({partId:number,number,formal:fields,formalVersion:1,
+    fields,editable:true,workId:number+"-work",rowVersion:1,relations:"",usage:[],attachmentChanges:[],additions:0,removals:0}));
+  work.common={materialLabel:"SUS316",colorLabel:""};
+  const base=fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url,init)=>{
+    if(String(url).includes("/edit-sessions/part/"))return json({data:{owned:true,generation:7}});
+    if(String(url).endsWith("/part-change-works/P02-work"))return json({data:{workId:"P02-work",entityId:"P02",rowVersion:8,
+      payload:{...fields,materialLabel:"SUS316"}}});
+    return base(url,init);
+  });
+  await render();
+  expect(calls("POST")).toHaveLength(0);
+  const edit=[...container.querySelectorAll("button")].filter(b=>b.textContent==="編輯料號");
+  await act(async()=>edit[1].click());
+  expect(String(calls("POST")[0][0])).toMatch(/part\/P02-work$/);
+  expect(container.querySelector('[aria-label="P01品名"]')).toBeNull();
+  expect(container.textContent).not.toContain("採用圖面值");
+  const input=container.querySelector<HTMLInputElement>('[aria-label="P02品名"]')!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"閥體");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  expect(container.textContent).toContain("材質 SUS304 → SUS316");
+  await editNote("同案");
+  await act(async()=>button("儲存").click());
+  const patch=JSON.parse(String(calls("PATCH")[0][1]?.body));
+  expect(patch.changeImpact.note).toBe("同案");
+  expect(patch.jointEdits).toHaveLength(1);
+  expect(patch.jointEdits[0]).toMatchObject({partId:"P02",rowVersion:8,fields:{partName:"閥體",materialLabel:"SUS316"},
+    headers:{"x-pdm-edit-generation":"7"}});
+});

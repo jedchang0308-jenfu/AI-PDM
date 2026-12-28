@@ -114,6 +114,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   sharedNativeWorkPending?: boolean;
   batchRunning?: boolean;
   sourceStale?: boolean;
+  layoutReview?: { fingerprint:string; changes:Array<{role:string;previousFile:string;currentFile:string}> } | null;
   warningCount: number;
   conflictCount: number;
   errorSummary: string | null;
@@ -429,6 +430,7 @@ export function DrawingRecognitionWorkspacePanel({
   const sessionProjectionRef = useRef<Session | null>(immutableSession);
   const [loading, setLoading] = useState(!snapshotMode);
   const [busy, setBusy] = useState(false);
+  const [layout, setLayout] = useState<{ id:string; rowVersion:number; review:NonNullable<Session["layoutReview"]> } | null>(null);
   const [customDraft, setCustomDraft] = useState<CustomField[] | null>(null);
   const customFields = customDraft ?? customNotes(session);
   const [cancelArmed, setCancelArmed] = useState(false);
@@ -574,10 +576,12 @@ export function DrawingRecognitionWorkspacePanel({
         }
         if (!response.ok || !body.session) throw new Error(messageFrom(body, "辨識結果目前無法載入。"));
         const next = { ...body.session, contractToken: body.meta?.contractToken ?? null } as Session;
+        setLayout(next.sourceStale && next.layoutReview && next.status !== "cancelled"
+          ? { id:next.id, rowVersion:next.rowVersion, review:next.layoutReview } : null);
         if (next.sourceStale || next.status === "cancelled") {
           sessionProjectionRef.current = null;
           setSession(null);
-          setNotice(next.sourceStale ? "工程來源已變更，請重新辨識。" : "辨識已停止。");
+          setNotice(next.sourceStale ? "" : "辨識已停止。");
           return;
         }
         setRestricted(null);
@@ -593,6 +597,7 @@ export function DrawingRecognitionWorkspacePanel({
 
   const loadLatest = useCallback(async (start = false) => {
     latestLoadAbortRef.current?.abort();
+    setLayout(null);
     const controller = new AbortController();
     latestLoadAbortRef.current = controller;
     setLoading(true);
@@ -876,6 +881,23 @@ export function DrawingRecognitionWorkspacePanel({
     await loadLatest(true);
   }
 
+  async function confirmLayout() {
+    if (!layout || busy || disabled || snapshotMode) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/numbering/recognition-sessions", {
+        method: "POST", headers: { ...editHeaders?.(), "content-type": "application/json" },
+        body: JSON.stringify({ sourceContextType, sourceContextId, confirmLayoutOnly:true,
+          sessionId:layout.id, expectedRowVersion:layout.rowVersion, expectedFingerprint:layout.review.fingerprint })
+      });
+      if (!response.ok) throw new Error(messageFrom(await response.json(), "無法沿用辨識結果。"));
+      await loadSession(layout.id,true);
+      setNotice("已記錄排版變更，沿用原始辨識證據。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "無法沿用辨識結果。");
+    } finally { setBusy(false); }
+  }
+
   async function stopRecognition() {
     if (!session || !pollingSessionId || busy || disabled || snapshotMode) return;
     setBusy(true);
@@ -1086,7 +1108,17 @@ export function DrawingRecognitionWorkspacePanel({
           {recognitionProcessing ? "停止辨識" : session ? "重新辨識" : "開始辨識"}
         </button>
       ) : null}
-      {!loading && !restricted && featureEnabled && !session && !error ? (
+      {layout && !loading && !restricted && !snapshotMode ? (
+        <div className="dev079-recognition-state">
+          <strong>工程來源已變更</strong>
+          {layout.review.changes.map(change => <span key={change.role}>{change.previousFile} → {change.currentFile}</span>)}
+          <span>工程要求或辨識答案有變更時，請重新辨識。</span>
+          {!disabled ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void confirmLayout()}>
+            我確認僅改排版，沿用原辨識結果
+          </button> : null}
+        </div>
+      ) : null}
+      {!layout && !loading && !restricted && featureEnabled && !session && !error ? (
         <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>{stableSourceAssetIds.length ? "尚未辨識" : "尚無可辨識的檔案"}</strong><span>{disabled ? "取得編輯鑰匙後可開始辨識。" : "開始後將一次處理本版全部工程來源。"}</span></div>
       ) : null}
 

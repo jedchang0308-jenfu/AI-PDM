@@ -1,4 +1,5 @@
 import { authorizeDynamicResourceCapabilityInSnapshot } from "./principal-resource-capability";
+import { describeLinks } from "./drawing-joint-summary";
 import { allocateReplacement } from "./drawing-replacement-allocation";
 import type { AsyncDatabaseClient } from "./db-async-provider";
 import type { VerifiedPrincipalRequest } from "./jenfu-principal-request-guard";
@@ -59,9 +60,9 @@ export async function jointRows(tx:AsyncDatabaseClient, actor:VerifiedPrincipalR
     const attachmentChanges=[...(draft?.additions ?? []).map(a=>"新增 "+a.name),...(draft?.removals ?? []).map(a=>"移除 "+a.name),
       ...(draft?.restorations ?? []).map(a=>"復原 "+a.name)];
     const relation=draft?.relationChange;
-    const describe=(links:NonNullable<typeof relation>["baseline"])=>links.map(l=>l.drawingNumberId+" "+(l.relationType==="reference"?"參考":"製造")).join("、") || "無";
+
     rows.push({partId,number:member.number,attachmentChanges,
-      relations:relation ? describe(relation.baseline)+" → "+describe(relation.proposed) : "",
+      relations:relation ? describeLinks(relation.baseline)+" → "+describeLinks(relation.proposed) : "",
       usage:usages.filter(u=>u.part_id===partId).map(u=>u.number),formal:rowPayload(master),formalVersion:Number(state?.version),
       editable:access.update && !!state && (!state.id || (readable && state.handling==="owner")),
       workId:readable ? work.id : null, rowVersion:readable ? Number(work.row_version) : null,

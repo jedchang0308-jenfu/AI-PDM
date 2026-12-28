@@ -157,6 +157,7 @@ try {
   await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '118_dev134_workbench_edit_leases.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '122_dev137_recognition_batches.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '123_dev137_recognition_layout.sql'), 'utf8'))
   await admin.query('SET search_path = ai_pdm_core, public')
   const { createAsyncDatabaseClient } = await import(pathToFileURL(path.join(root, 'src/lib/db-async-provider.ts')).href)
   const { AsyncNumberingRepository, readV3OccupiedRootCodes } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/numbering-async-repository.ts')).href)
