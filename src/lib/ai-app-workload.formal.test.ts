@@ -99,7 +99,7 @@ describe("formal AI reuses the exact native Platform workload identity", () => {
     expect(target).toBe(`${platform}/api/ai/v1/handoffs/exchange`);
     expect(init.redirect).toBe("error");
     expect(init.headers.authorization).toBe("Bearer synthetic-app-service-token");
-    expect(JSON.parse(init.body)).toEqual({ contractVersion: "jenfu.ai-app.v1", appKey: "ai_pdm", handoffCode: "synthetic-one-use-code" });
+    expect(JSON.parse(init.body)).toEqual({ contractVersion: "jenfu.ai-app.v1", appKey: "ai_pdm", handoffCode: "synthetic-one-use-code", loginSourceVersion: 1 });
   });
 });
 

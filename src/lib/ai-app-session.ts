@@ -46,6 +46,8 @@ export async function lockAiConnection(db: AsyncDatabaseClient, connectionId: st
 export async function establishAiSession(database: AsyncDatabaseClient, raw: unknown) {
   if (!principalPermissionSnapshotsEnabled() || database.kind !== "postgres") throw new AiAppError("source_unavailable", 503);
   const proof = object(raw), principal = object(proof.principal), auth = object(proof.authentication);
+  const loginSource = proof.loginSource;
+  if (loginSource !== "portal" && loginSource !== "projed") throw new AiAppError("contract_mismatch", 409);
   const context = object(auth.context);
   if (proof.contractVersion !== AI_APP_VERSION || proof.appKey !== AI_APP_KEY || proof.environment !== aiEnvironment()) {
     throw new AiAppError("contract_mismatch", 409);
@@ -67,7 +69,7 @@ export async function establishAiSession(database: AsyncDatabaseClient, raw: unk
   const connectionId = text(proof.connectionId), generation = Number(proof.connectionGeneration);
   return database.transaction(async db => {
     await lockAiConnection(db, connectionId, generation);
-    const native = await issueSessionForPrincipalHandoff({ handoff, database: db,
+    const native = await issueSessionForPrincipalHandoff({ handoff, database: db, verifiedAiLoginSource: loginSource,
       expectedIdentityIssuer: expectedAiIssuer(handoff.identity.identityIssuer),
       keyRing: getPlatformSessionKeyRing(), trustPolicy: getGoogleWorkspaceMfaTrustPolicy() });
     const nativeHash = hashJenfuPrincipalSessionId(native.claims.sessionId);

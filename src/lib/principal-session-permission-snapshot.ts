@@ -18,6 +18,7 @@ type Scope = ["global" | "workspace" | "project", string | null];
 type Candidate = [scope: number, allowed: boolean, roleCode: string, assignmentId: string];
 export type PrincipalSessionPermissions = {
   version: 1;
+  verifiedAiLoginSource?: "portal" | "projed";
   resolutionVersion: 2;
   sourceVersion: string;
   assignmentVersion: number;

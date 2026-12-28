@@ -31,10 +31,10 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
     await admin.execute(`CREATE ROLE jenfu_ai_pdm_migrator;CREATE ROLE jenfu_ai_pdm_runtime;
       CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
       CREATE SCHEMA platform_contract;
-      CREATE TABLE platform_contract.test_login(principal text PRIMARY KEY, epoch bigint NOT NULL);
+      CREATE TABLE platform_contract.test_login(principal text PRIMARY KEY, epoch bigint NOT NULL, source text NOT NULL DEFAULT 'portal');
       CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-        SELECT $3='portal' AND EXISTS (SELECT FROM platform_contract.test_login WHERE principal=$1 AND epoch=$2)
+        SELECT EXISTS (SELECT FROM platform_contract.test_login WHERE principal=$1 AND epoch=$2 AND source=$3)
         $$;
       REVOKE ALL ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
       GRANT USAGE ON SCHEMA platform_contract TO jenfu_ai_pdm_runtime;
@@ -82,6 +82,15 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
       {authority:JSON.stringify(initiator)});
   });
   afterAll(async()=>{await runtime?.close();await revoker?.close();await admin?.close();});
+  it("requires the original server-selected login even with the same person and epoch",async()=>{
+    const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
+    await admin.execute(`UPDATE principal_session_records SET permission_snapshot=permission_snapshot || '{"verifiedAiLoginSource":"projed"}'::jsonb`);
+    await expect(check()).rejects.toMatchObject({status:403});
+    await admin.execute("UPDATE platform_contract.test_login SET source='projed'");
+    await check();
+    await admin.execute("UPDATE principal_session_records SET permission_snapshot=permission_snapshot-'verifiedAiLoginSource'");
+    await expect(check()).rejects.toMatchObject({status:403});
+  });
   it("claims, renews and rejects wrong owner/attempt using real lease predicates",async()=>{
     const repository=new AsyncSettingsSecretRepository(runtime);
     expect(await repository.claimProbeJob(worker.id,"c",new Date().toISOString(),2,{...owner,principalId:"other"},worker)).toBeNull();

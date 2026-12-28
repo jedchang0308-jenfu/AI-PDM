@@ -3,7 +3,10 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import type { PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 
-export const CENTRAL_LOGIN_SQL = "AND platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch, 'portal')";
+// The server stores only the source from Platform's one-time exchange.
+export const CENTRAL_LOGIN_SQL = `AND platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch,
+  CASE WHEN session.permission_snapshot->'verifiedAiLoginSource' IS NULL THEN 'portal'
+       ELSE session.permission_snapshot->>'verifiedAiLoginSource' END)`;
 
 export function hashJenfuPrincipalSessionId(sessionId: string) {
   if (typeof sessionId !== "string" || sessionId.length < 16 || sessionId.length > 512) {
