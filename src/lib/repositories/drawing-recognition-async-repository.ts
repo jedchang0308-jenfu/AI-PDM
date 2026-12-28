@@ -1,3 +1,4 @@
+import { projectCustomField } from "@/lib/drawing-recognition-custom-fields";
 import { authorizeDynamicResourceCapabilityInSnapshot, canonicalCapabilityGroups } from "@/lib/principal-resource-capability";
 import { engineeringSource, engineeringSourceFingerprint, layoutComparison, type LayoutFile } from "@/lib/drawing-recognition-engineering-source";
 import { batchEnd, assertBatchLive, type Batch } from "@/lib/drawing-recognition-batch";
@@ -337,15 +338,16 @@ function hasConcurrentNativeAndPdfSources(session: SessionRow, sources: SourceRo
 }
 
 function mapCandidate(row: CandidateRow) {
+  const note = projectCustomField(row);
   const semantics = canonicalizeRecognitionSemantics({ category: row.category, fieldKey: row.field_key, ownerType: row.proposed_owner_type, ownerId: row.proposed_owner_id });
   const currentFormalValue = canonicalizeRecognitionValue(semantics.fieldKey, row.current_formal_value);
   return {
     id: row.id,
     category: semantics.category,
-    fieldKey: semantics.fieldKey,
-    fieldLabel: canonicalRecognitionFieldLabel(semantics.fieldKey, row.field_label),
+    fieldKey: note?.fieldKey ?? semantics.fieldKey,
+    fieldLabel: note?.fieldLabel ?? canonicalRecognitionFieldLabel(semantics.fieldKey, row.field_label),
     rawValue: row.raw_value,
-    proposedValue: canonicalizeRecognitionValue(semantics.fieldKey, row.proposed_value),
+    proposedValue: note?.proposedValue ?? canonicalizeRecognitionValue(semantics.fieldKey, row.proposed_value),
     normalizedValue: canonicalizeRecognitionValue(semantics.fieldKey, row.normalized_value),
     proposedOwnerType: semantics.ownerType,
     proposedOwnerId: semantics.ownerId,

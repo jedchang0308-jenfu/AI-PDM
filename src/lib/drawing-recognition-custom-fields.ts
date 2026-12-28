@@ -1,6 +1,16 @@
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { DrawingRecognitionError } from "@/lib/drawing-recognition-contract";
 
+// Manual notes use a server-assigned key and verbatim text. OCR key and
+// engineering-value normalization would change both when reopening a revision.
+export function projectCustomField(row: {
+  category: string; field_key: string | null; group_key: string; field_label: string; proposed_value: string | null;
+}) {
+  if (row.category !== "unclassified" || !row.field_key || row.group_key !== row.field_key ||
+      !/^manual-note-\d+$/.test(row.field_key)) return null;
+  return { fieldKey: row.field_key, fieldLabel: row.field_label, proposedValue: row.proposed_value ?? "" };
+}
+
 export function parseCustomFields(input: unknown) {
   const invalid = () => new DrawingRecognitionError("RECOGNITION_CUSTOM_INVALID", "自訂欄位名稱限 80 字，內容限 2000 字，最多 40 欄。", 400);
   if (!Array.isArray(input) || input.length > 40) throw invalid();

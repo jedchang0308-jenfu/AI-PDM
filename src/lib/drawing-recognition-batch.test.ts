@@ -1,4 +1,4 @@
-import { parseCustomFields } from "./drawing-recognition-custom-fields";
+import { parseCustomFields, projectCustomField } from "./drawing-recognition-custom-fields";
 import { describe, it, expect, vi } from "vitest";
 import { recognitionEnd, settleBatch, assertBatchLive } from "./drawing-recognition-batch";
 import { engineeringSourceFingerprint, layoutComparison } from "./drawing-recognition-engineering-source";
@@ -10,6 +10,14 @@ describe("DEV-137 manual recognition", () => {
     expect(parseCustomFields([{label:"",value:""},{label:"材質",value:"無",ownerId:"other"}]))
       .toEqual([{label:"自訂欄位",value:""},{label:"材質",value:"無"}]);
     expect(() => parseCustomFields([{label:"x",value:"x".repeat(2001)}])).toThrow();
+  });
+  it("preserves saved note identity and multiline content without promoting OCR candidates", () => {
+    const row = { category: "unclassified", field_key: "manual-note-1", group_key: "manual-note-1",
+      field_label: "測試備註", proposed_value: "待定\n  第二行" };
+    expect(projectCustomField(row)).toEqual({ fieldKey: "manual-note-1", fieldLabel: "測試備註", proposedValue: "待定\n  第二行" });
+    expect(projectCustomField({ ...row, group_key: "pdf" })).toBeNull();
+    expect(projectCustomField({ ...row, category: "part_attribute" })).toBeNull();
+    expect(projectCustomField({ ...row, proposed_value: "" })?.proposedValue).toBe("");
   });
   it("is available without a dedicated flag", () => {
     expect(drawingRecognitionClientStatus({}).enabled).toBe(true);
