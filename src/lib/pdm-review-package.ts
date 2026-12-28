@@ -716,7 +716,7 @@ function formalReleaseScopeHash(envelope: ReviewPackageEnvelope, members: Formal
 /** Input comes from locked manufacturing links, Draft works and their current master baselines in the submit transaction. */
 export type FormalReleasePartInput =
   | { partId: string; masterStatus: "Released" | "Active" }
-  | { partId: string; masterStatus: "Draft"; workId: string; workRowVersion: number;
+  | { partId: string; masterStatus: "Draft" | "Active" | "Released"; workId: string; workRowVersion: number;
       lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
 
 export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[], bom?: import("./pdm-review-package-contract").JointBom, children: ReviewPackageWorkspaceSnapshot[] = []): FormalReleasePackage {
@@ -739,13 +739,15 @@ export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: 
     const key = reviewPackageTargetKey("part", part.partId);
     const target = targets.get(key);
     if (!target) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "送審料號缺少關聯快照", 409);
-    if (part.masterStatus !== "Draft") {
+    if (!("workId" in part)) {
       return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash: target.evidenceHash, firstRelease: null };
     }
     const workspace = { ...target.workspace, payload: part.payload };
     const workspaceHash = reviewPackageWorkspaceEvidenceHash(workspace);
+    const paths = Object.keys(workspace.payload).filter(key => key!=="clearedFields" &&
+      reviewPackageHash(workspace.payload[key]) !== reviewPackageHash(workspace.baselinePayload?.[key] ?? null)).sort();
     targets.set(key, { ...target, workspace, evidenceHash: workspaceHash, scope: "submitted",
-      markers: { ...target.markers, submitted: true, change: { kind: "lifecycle", paths: ["lifecycle"] } } });
+      markers: { ...target.markers, submitted: true, change: part.masterStatus==="Draft" ? { kind: "lifecycle", paths: ["lifecycle"] } : paths.length ? {kind:"field",paths} : null } });
     return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash, firstRelease: {
       workId: part.workId, workRowVersion: part.workRowVersion, lifecycle: part.lifecycle,
       decisionHash: reviewDecisionBasisHash({ payload: part.payload, lifecycle: part.lifecycle, workRowVersion: part.workRowVersion })

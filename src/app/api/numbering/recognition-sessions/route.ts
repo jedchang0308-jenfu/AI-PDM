@@ -1,3 +1,5 @@
+import { workbenchEditProof } from "@/lib/workbench-edit-contract";
+import { requireRecognitionEditor, settleBatch } from "@/lib/drawing-recognition-batch";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createDrawingRecognitionSession, prepareDrawingRecognitionBrowserBaseline } from "@/lib/drawing-recognition";
@@ -54,14 +56,27 @@ export async function POST(request: Request) {
       actorId: access.actor.pdmUserId, companyId: access.company.companyId,
       execute: async (snapshot, _decision, verified) => {
         stage = "business";
+        const revisionId = requireSafeRecognitionId(body.sourceContextId ?? body.source_context_id, "RECOGNITION_CONTEXT_ID_INVALID");
+        const batch = sourceContextType === "drawing_revision"
+          ? await requireRecognitionEditor(snapshot, verified, revisionId, workbenchEditProof(request)) : undefined;
+        if (body.stopSessionId) {
+          if (!batch) throw new DrawingRecognitionError("RECOGNITION_EDITOR_REQUIRED", "請從圖面工作區操作。", 409);
+          await settleBatch(snapshot, access.company.companyId, batch.workId,
+            requireSafeRecognitionId(body.stopSessionId, "RECOGNITION_SESSION_ID_INVALID"));
+          return null;
+        }
+        if (batch && await settleBatch(snapshot, access.company.companyId, batch.workId)) {
+          throw new DrawingRecognitionError("RECOGNITION_BATCH_RUNNING", "目前已有辨識工作執行中。", 409);
+        }
         const created = await createDrawingRecognitionSession({
+          batch,
           companyId: access.company.companyId,
           actorId: access.actor.pdmUserId,
           initiatorPrincipalId: verified.session.principalId,
           verifiedInitiator: verified,
           sourceContextType,
           sourceContextId: requireSafeRecognitionId(body.sourceContextId ?? body.source_context_id, "RECOGNITION_CONTEXT_ID_INVALID"),
-          sourceAssetIds,
+          sourceAssetIds: batch ? undefined : sourceAssetIds,
           client: snapshot
         });
         return prepareDrawingRecognitionBrowserBaseline({

@@ -124,6 +124,8 @@ it("shows unformalized recognition values only from the frozen submission", asyn
 
 async function render() {
   await act(async () => root.render(<CanonicalDrawingChangeWorkspace drawingId="drawing-one" workId="work-one" />));
+  const edit = [...container.querySelectorAll("button")].find(b => b.textContent === "編輯");
+  if (edit) await act(async () => edit.click());
 }
 async function editNote(value: string) {
   const field = container.querySelector("textarea")!;
@@ -183,7 +185,7 @@ describe("drawing workspace return", () => {
     await act(async () => window.dispatchEvent(new Event("offline")));
     work = { ...work, rowVersion: 8, payload: { serverField: "新資料",
       changeImpact: { ...work.payload.changeImpact as object, note: "同事的備註", fitState: "suspected_impact" } } };
-    await act(async () => button("繼續編輯").click());
+    await act(async () => button("重新取得編輯權").click());
     expect(container.querySelector("textarea")?.disabled).toBe(true);
     expect(container.textContent).toContain("目前已儲存 · 同事的備註");
     await act(async () => button("我的輸入 · 我的備註").click());
@@ -309,8 +311,8 @@ describe("Drawing owner actions", () => {
   });
   it("saves in place, preserves preview and scroll, and submits with the saved row version", async () => {
     await render();
-    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["刪除", "儲存", "送審"]);
-    expect(button("儲存").disabled).toBe(true);
+    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["刪除", "儲存", "取消編輯", "送審"]);
+    expect(button("儲存").disabled).toBe(false);
     const panel = container.querySelector(".dev079-workspace-detail > .dev079-unified-task-content")!; panel.scrollTop = 240;
     const previewNode = container.querySelector('[data-testid="preview"]');
     await editNote("保留這筆修改");
@@ -322,8 +324,9 @@ describe("Drawing owner actions", () => {
     expect(container.querySelector("textarea")!.value).toBe("保留這筆修改");
     expect(container.querySelector('[data-testid="preview"]')).toBe(previewNode);
     expect(panel.scrollTop).toBe(240);
-    expect(button("儲存").disabled).toBe(true);
+    expect(container.querySelector("textarea")!.disabled).toBe(true);
     expect(navigation.push).not.toHaveBeenCalled();
+    await act(async () => button("編輯").click());
     await act(async () => button("送審").click());
     expect(calls("PATCH")).toHaveLength(1);
     expect(calls("POST")[0][1]?.headers).toMatchObject({ "if-match": '"5"' });
@@ -373,7 +376,7 @@ describe("Drawing owner actions", () => {
     expect(calls("PATCH")).toHaveLength(1);
     expect(container.querySelector("textarea")!.value).toBe("確實已儲存");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("工作內容已儲存");
-    expect(button("儲存").disabled).toBe(true);
+    expect(container.querySelector("textarea")!.disabled).toBe(true);
   });
   it("opens three unselected delete scopes without mutating and allows dismissal", async () => {
     await render(); await openDelete();

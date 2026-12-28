@@ -595,6 +595,22 @@ it("preserves a typed dependency failure from the fresh preview authorization", 
   expect(mocks.readObject).not.toHaveBeenCalled();
 });
 
+it("does not create missing previews on open and requires an explicit same-origin generation request", async () => {
+  mocks.dynamic.mockResolvedValue(true);
+  mocks.queryOne.mockResolvedValue({ ...source, file_name: "model.sldprt", file_ext: "sldprt",
+    mime_type: "application/octet-stream", capability_role: "cad_3d" });
+  mocks.readLatestPreview.mockResolvedValue(null);
+  const request = previewRequest("drawing_revision");
+  const missing = await GET(request, params);
+  expect(await missing.json()).toMatchObject({ error: { code: "PREVIEW_NOT_CREATED", retryable: false } });
+  expect(mocks.enqueuePreview).not.toHaveBeenCalled();
+  request.headers.set("x-pdm-generate-preview", "1");
+  request.headers.set("sec-fetch-site", "same-origin");
+  mocks.readLatestPreview.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "queued" });
+  expect((await GET(request, params)).status).toBe(202);
+  expect(mocks.enqueuePreview).toHaveBeenCalledOnce();
+});
+
 it("requeues only a legacy worker-unavailable CAD preview after fresh download authorization", async () => {
   mocks.dynamic.mockResolvedValue(true);
   mocks.queryOne.mockResolvedValue({ ...source, file_name: "model.sldprt", file_ext: "sldprt",

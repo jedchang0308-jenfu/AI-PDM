@@ -44,6 +44,7 @@ const render = async () => { await act(async () => root.render(<CanonicalDrawing
 
 it("keeps unsaved drawing text editable and savable after an assembly 403, without polling the denial", async () => {
   await render();
+  await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "編輯")!.click());
   await act(async () => {
     const field = container.querySelector("textarea")!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "尚未儲存的備註");
@@ -55,7 +56,7 @@ it("keeps unsaved drawing text editable and savable after an assembly 403, witho
   expect(container.querySelector("textarea")?.value).toBe("尚未儲存的備註");
   expect(container.querySelector("textarea")?.disabled).toBe(false);
   expect(container.textContent).not.toContain("身分或權限已變更");
-  expect(Object.values(localStorage).join(" ")).toContain("尚未儲存的備註");
+  expect(Object.values(localStorage).join(" ")).not.toContain("尚未儲存的備註");
   await act(async () => vi.advanceTimersByTimeAsync(45_000));
   expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/assembly-packages"))).toHaveLength(1);
   await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "儲存")!.click());
@@ -82,20 +83,21 @@ it("retains the editor pending identity verification, then clears it on confirme
   expect(container.querySelector("textarea")).toBeNull();
   expect(container.textContent).toContain("身分或權限已變更");
 });
-it("enables local draft protection when identity resolves after an initial assembly denial", async () => {
-  const normal = fetcher.getMockImplementation()!;
-  let finishIdentity!: (response: Response) => void;
-  fetcher.mockImplementation((input, init) => String(input) === "/api/auth/me"
-    ? new Promise<Response>(resolve => { finishIdentity = resolve; }) : normal(input, init));
+it("starts read-only and cancels in-memory edits without storing them", async () => {
   await render();
+  expect(container.querySelector("textarea")?.disabled).toBe(true);
+  const click = async (label: string) => act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === label)!.click());
+  await click("編輯");
+  const original = container.querySelector("textarea")!.value;
   await act(async () => {
     const field = container.querySelector("textarea")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "身分確認前的文字");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "暫存文字");
     field.dispatchEvent(new Event("input", { bubbles: true }));
-    finishPackage(json({ error: { message: "拒絕" } }, 403));
   });
-  await act(async () => finishIdentity(json({ user: { id: "user" }, session: { principalId: "principal", companyId: "company" } })));
-  expect(container.querySelector("textarea")?.value).toBe("身分確認前的文字");
-  expect(container.textContent).toContain("已保留本機草稿，尚未儲存至伺服器。");
-  expect(Object.values(localStorage).join(" ")).toContain("身分確認前的文字");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await click("取消編輯");
+  expect(container.querySelector("textarea")?.value).toBe(original);
+  expect(container.querySelector("textarea")?.disabled).toBe(true);
+  expect(Object.values(localStorage).join(" ")).not.toContain("暫存文字");
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
 });

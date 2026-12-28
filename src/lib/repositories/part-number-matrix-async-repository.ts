@@ -29,6 +29,7 @@ export type PartNumberMatrixColumn = {
   valueSource: "formal" | "work";
   payload: PartChangePayload;
   formalPayload: PartChangePayload;
+  replacementNumbers?:string;
   attachmentCount: number;
   confirmedAttributes: Array<{ key: string; label: string; value: string | null; applicabilityState: string }>;
 };
@@ -72,6 +73,7 @@ type MatrixPartRow = {
   work_row_version: number | string | null;
   handling: string | null;
   blocker_reason: string | null;
+  replacements?:string;
   attachment_count: number | string;
 };
 
@@ -157,6 +159,9 @@ export class PartNumberMatrixAsyncRepository {
              work.id AS work_id, work.owner_user_id AS work_owner_user_id,
              work.proposed_payload AS work_payload, work.row_version AS work_row_version,
              work_state.handling, work_state.blocker_reason,
+             ${this.client.kind==="postgres" ? `(SELECT string_agg(next_part.part_number, '、' ORDER BY next_part.part_number)
+               FROM part_replacement_links r JOIN part_numbers next_part ON next_part.id=r.new_part_number_id AND next_part.company_id=r.company_id
+               WHERE r.company_id=part.company_id AND r.old_part_number_id=part.id)` : "NULL"} AS replacements,
              (SELECT COUNT(*) FROM file_assets asset
                WHERE asset.linked_entity_type = 'part_number'
                  AND asset.linked_entity_id = part.id AND asset.deleted_at IS NULL) AS attachment_count
@@ -229,6 +234,7 @@ export class PartNumberMatrixAsyncRepository {
           valueSource: workPayload && canEdit ? "work" : "formal",
           payload: effective,
           formalPayload: formal,
+          ...(row.replacements ? {replacementNumbers:row.replacements} : {}),
           attachmentCount: Number(row.attachment_count ?? 0),
           confirmedAttributes: (attrsByPart.get(row.part_id) ?? [])
             .filter((attribute) => !LEGACY_ATTRIBUTE_KEYS.has(attribute.key))

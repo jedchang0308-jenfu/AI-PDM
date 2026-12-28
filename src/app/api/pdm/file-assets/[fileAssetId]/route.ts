@@ -357,6 +357,7 @@ async function serveFileSource(client: AsyncDatabaseClient, source: CanonicalFil
   input: { wantsPreview: boolean; derivativeId: string | null; actorId: string; initiatorPrincipalId: string;
     principalInitiator: PrincipalJobInitiator;
     context: PdmFileReadContext; contextId: string; bindingId: string; requireSafePreview: boolean;
+    generatePreview: boolean;
     ifNoneMatch?: string | null;
     beforeRead: (original: boolean) => Promise<Response | null> }) {
   try {
@@ -384,7 +385,7 @@ async function serveFileSource(client: AsyncDatabaseClient, source: CanonicalFil
           sourceContentHash: source.content_hash ?? "", requestedKind: requestedPreviewKindForSource(source.file_ext) };
         await recoverStalePreviewJobsAsync(client, { companyId: source.company_id, sourceFileAssetIds: [source.id] });
         let job = await readLatestPreviewJobForSourceAsync(client, scope);
-        if (!job || isRecoverableUnavailablePreviewJob(job)) {
+        if ((!job && input.generatePreview) || isRecoverableUnavailablePreviewJob(job)) {
           await enqueuePreviewJobForSourceAsync(client, {
             source: {
               ...source,
@@ -595,6 +596,7 @@ async function principalFileRead(request: Request, token: string, input: {
       derivativeId: input.derivativeId,
       context: input.context, contextId: input.contextId, bindingId: input.bindingId,
       requireSafePreview: source.dynamicPolicy,
+      generatePreview: request.headers.get("x-pdm-generate-preview") === "1" && request.headers.get("sec-fetch-site") === "same-origin",
       ifNoneMatch: request.headers.get("if-none-match"),
       beforeRead: async original => {
         const fresh = await readSource(original ? 'download' : 'view');

@@ -14,7 +14,7 @@ import {
 } from "@/components/drawing-recognition-pdf-ocr";
 import { TextHint } from "@/components/compact-hints";
 import { getStatusDisplay } from "@/lib/status-display";
-import { hasHandoffWorkConflict } from "@/lib/drawing-recognition-work-conflict";
+import { handoffDecision } from "@/lib/drawing-recognition-work-conflict";
 import type { DrawingRecognitionReviewProjection, RecognitionReviewField } from "@/lib/drawing-recognition-review-projection";
 import styles from "./drawing-recognition-workspace-panel.module.css";
 
@@ -112,6 +112,8 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   sourceContextId?: string;
   rowVersion: number;
   sharedNativeWorkPending?: boolean;
+  batchRunning?: boolean;
+  sourceStale?: boolean;
   warningCount: number;
   conflictCount: number;
   errorSummary: string | null;
@@ -124,7 +126,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   sessionPurpose?: "recognition" | "rerun" | "amendment";
   evidenceOriginSessionId?: string | null;
   applicationScope?: { eligibleParts: Array<{ id: string; partNumber: string; partName: string; partRootId: string }>; eligiblePartCount: number; relationScopeFingerprint: string; workScopeFingerprint?: string };
-  workValues?: Array<{ partId: string; partNumber: string; fieldKey: string; formalValue: string | null; workValue: string | null }>;
+  workValues?: Array<{ partId: string; partNumber: string; fieldKey: string; formalValue: string | null; workValue: string | null; manuallyCleared?: boolean }>;
   contractToken?: string | null;
   commonFields?: Array<{ fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string; exceptionCount: number }>;
   exceptions?: Array<{ partId: string; partNumber: string; fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string }>;
@@ -229,6 +231,13 @@ export function shouldAcceptRecognitionProjection(current: Pick<Session, "id" | 
 
 export function shouldShowSharedNativePdfOcrStatus(session: (Pick<Session, "sharedNativeWorkPending"> & Partial<Pick<Session, "pdfOcrSources">>) | null): session is Session {
   return Boolean(session && (session.sharedNativeWorkPending === true || session.pdfOcrSources?.some(source => source.status !== "succeeded")));
+}
+
+type CustomField = { label: string; value: string };
+function customNotes(session: Session | null) {
+  return (session?.candidates ?? []).filter(candidate => candidate.category === "unclassified"
+    && candidate.fieldKey?.startsWith("manual-note-") && candidate.reviewState !== "ignored")
+    .map(candidate => ({ label: candidate.fieldLabel, value: candidate.proposedValue ?? "" }));
 }
 
 function isHiddenCandidate(candidate: Candidate) {
@@ -395,6 +404,8 @@ export function DrawingRecognitionWorkspacePanel({
   handoffOnly = false,
   onEvidenceSelect,
   onDirtyChange,
+  editHeaders,
+  onRunningChange,
   onRequestPdfUpload,
   partSelection
 }: {
@@ -406,6 +417,8 @@ export function DrawingRecognitionWorkspacePanel({
   disabled?: boolean;
   handoffOnly?: boolean;
   onEvidenceSelect?: (evidence: DrawingRecognitionEvidence) => void;
+  editHeaders?: () => Record<string, string>;
+  onRunningChange?: (running: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onRequestPdfUpload?: () => void;
   partSelection?: DrawingPartSelection;
@@ -416,6 +429,8 @@ export function DrawingRecognitionWorkspacePanel({
   const sessionProjectionRef = useRef<Session | null>(immutableSession);
   const [loading, setLoading] = useState(!snapshotMode);
   const [busy, setBusy] = useState(false);
+  const [customDraft, setCustomDraft] = useState<CustomField[] | null>(null);
+  const customFields = customDraft ?? customNotes(session);
   const [cancelArmed, setCancelArmed] = useState(false);
   const [restricted, setRestricted] = useState<RecognitionAccessFailure | null>(null);
   const [featureEnabled, setFeatureEnabled] = useState(true);
@@ -426,7 +441,6 @@ export function DrawingRecognitionWorkspacePanel({
   const [handoffOverrideDraft, setHandoffOverrideDraft] = useState<Record<string, string>>({});
   const [handoffOwnerAssignments, setHandoffOwnerAssignments] = useState<Record<string, string>>({});
   const ownerPreviewPending = useRef(false);
-  const [handoffWorkChoices, setHandoffWorkChoices] = useState<Record<string, { resolution: "keep_work" | "use_recognition"; value: string | null; workFingerprint: string }>>({});
   const [newException, setNewException] = useState<{ fieldKey: string; partId: string; value: string } | null>(null);
   const loadedSourceContextRef = useRef<string | null>(null);
   const latestLoadAbortRef = useRef<AbortController | null>(null);
@@ -437,13 +451,13 @@ export function DrawingRecognitionWorkspacePanel({
   const handoffRequestFingerprintRef = useRef<string | null>(null);
   const sourceKey = useMemo(() => [...sourceAssetIds].filter(Boolean).sort().join("|"), [sourceAssetIds]);
   const stableSourceAssetIds = useMemo(() => sourceKey ? sourceKey.split("|") : [], [sourceKey]);
-  const visibleCandidates = useMemo(() => session?.candidates.filter((candidate) => !isHiddenCandidate(candidate)) ?? [], [session]);
+  const visibleCandidates = useMemo(() => session?.candidates.filter((candidate) => !isHiddenCandidate(candidate) && candidate.category !== "unclassified") ?? [], [session]);
   const partInputId = useId();
   const partCandidates = useMemo(() => visibleCandidates.filter(item => item.fieldKey === "part_number"
     && item.reviewState !== "ignored" && item.reviewState !== "deferred"), [visibleCandidates]);
   const recognize = partSelection?.recognize;
   useEffect(() => {
-    if (!recognize || snapshotMode || disabled || restricted || !session || !featureEnabled || loading ||
+    if (!recognize || session?.batchRunning || snapshotMode || disabled || restricted || !session || !featureEnabled || loading ||
         ["queued", "extracting"].includes(session.status) || session.sourceContextId !== sourceContextId ||
         session.sourceContextType !== sourceContextType || !sameSourceSet(stableSourceAssetIds, session.sources.map(source => source.fileAssetId))) return;
     const values = new Set(partCandidates.map(item => item.proposedValue?.trim().toUpperCase()).filter((item): item is string => Boolean(item)));
@@ -451,7 +465,7 @@ export function DrawingRecognitionWorkspacePanel({
   }, [recognize, snapshotMode, disabled, restricted, session, featureEnabled, loading, sourceContextId, sourceContextType, stableSourceAssetIds, partCandidates]);
   const visibleReviewGroups = useMemo(() => {
     if (!session) return [];
-    const groups = session.reviewGroups?.filter((group) => group.category !== "part_attribute" && !isHiddenCandidate({ fieldKey: group.fieldKey } as Candidate));
+    const groups = session.reviewGroups?.filter((group) => group.category !== "part_attribute" && group.category !== "unclassified" && !isHiddenCandidate({ fieldKey: group.fieldKey } as Candidate));
     return groups && groups.length > 0 ? groups : visibleCandidates.map((candidate) => ({
       id: candidate.id,
       category: candidate.category,
@@ -468,9 +482,10 @@ export function DrawingRecognitionWorkspacePanel({
     }));
   }, [session, visibleCandidates]);
   const displayReviewGroups = useMemo(() => session?.reviewFields?.length
-    ? session.reviewFields.filter((field) => !isHiddenCandidate({ fieldKey: field.fieldKey } as Candidate)).map((field) => ({ ...field, reviewGroups: field.scopes as unknown as ReviewGroup[] })) as unknown as DisplayReviewGroup[]
+    ? session.reviewFields.filter((field) => field.category !== "unclassified" && !isHiddenCandidate({ fieldKey: field.fieldKey } as Candidate)).map((field) => ({ ...field, reviewGroups: field.scopes as unknown as ReviewGroup[] })) as unknown as DisplayReviewGroup[]
     : coalesceReviewGroupsForDisplay(visibleReviewGroups, visibleCandidates), [session, visibleCandidates, visibleReviewGroups]);
-  const hasDraftChanges = useMemo(() => visibleCandidates.some((candidate) => (drafts[candidate.id] ?? "") !== (candidate.proposedValue ?? "")), [drafts, visibleCandidates]);
+  const hasCandidateChanges = useMemo(() => visibleCandidates.some((candidate) => (drafts[candidate.id] ?? "") !== (candidate.proposedValue ?? "")), [drafts, visibleCandidates]);
+  const hasDraftChanges = hasCandidateChanges || customDraft !== null;
   const handoffFieldRows = HANDOFF_FIELD_OPTIONS.map((option) => ({
     ...option,
     value: session?.commonFields?.find((field) => field.fieldKey === option.fieldKey)?.value ?? ""
@@ -490,13 +505,8 @@ export function DrawingRecognitionWorkspacePanel({
     const value = key in handoffOverrideDraft ? handoffOverrideDraft[key].trim() || null
       : exception ? exception.value : work.fieldKey in handoffCommonDraft ? handoffCommonDraft[work.fieldKey].trim() || null
       : common?.value;
-    return value !== undefined && hasHandoffWorkConflict(work.formalValue, work.workValue, value) ? [{ ...work, key, value }] : [];
+    return value !== undefined && handoffDecision(work.formalValue, work.workValue, value, work.manuallyCleared) === "preserve" ? [{ ...work, key, value }] : [];
   });
-  const workChoiceFor = (conflict: (typeof workConflicts)[number]) => {
-    const choice = handoffWorkChoices[conflict.key];
-    return choice?.value === conflict.value && choice.workFingerprint === session?.applicationScope?.workScopeFingerprint ? choice.resolution : "";
-  };
-  const workConflictBlocked = workConflicts.some(conflict => !workChoiceFor(conflict));
   const hasUnresolvedPartOwner = useMemo(() => displayReviewGroups.some((group) => Boolean(group.blockingReason)) || visibleCandidates.some(requiresPartOwner), [displayReviewGroups, visibleCandidates]);
   const hasDecisionsToSave = visibleReviewGroups.some((group) => {
     const modified = group.memberCandidateIds.some((id) => {
@@ -520,10 +530,10 @@ export function DrawingRecognitionWorkspacePanel({
       !reset && candidate.id in current && previousValues.has(candidate.id) && current[candidate.id] !== previousValues.get(candidate.id)
         ? current[candidate.id] : candidate.proposedValue ?? ""])));
     if (!reset) return;
+    setCustomDraft(null);
     setHandoffCommonDraft({});
     setHandoffOverrideDraft({});
     setHandoffOwnerAssignments({});
-    setHandoffWorkChoices({});
     setNewException(null);
   }, []);
 
@@ -540,7 +550,8 @@ export function DrawingRecognitionWorkspacePanel({
   }, [immutableSession, snapshotMode]);
 
   const pdfOcr = useDrawingRecognitionBrowserOcr({
-    session: snapshotMode ? null : session,
+    session: snapshotMode || disabled || session?.sourceStale || session?.batchRunning === false ? null : session,
+    editHeaders,
     onProjection: setProjection,
     onError: setError,
     onNotice: setNotice
@@ -550,8 +561,8 @@ export function DrawingRecognitionWorkspacePanel({
     if (!quiet) setLoading(true);
     setError("");
     try {
-      let currentSessionId = sessionId;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      const currentSessionId = sessionId;
+      {
         const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(currentSessionId)}`, { cache: "no-store", signal });
         const body = await response.json().catch(() => ({}));
         if (signal?.aborted) return;
@@ -563,37 +574,11 @@ export function DrawingRecognitionWorkspacePanel({
         }
         if (!response.ok || !body.session) throw new Error(messageFrom(body, "辨識結果目前無法載入。"));
         const next = { ...body.session, contractToken: body.meta?.contractToken ?? null } as Session;
-        const hasLocatablePdfEvidence = [
-          ...(next.reviewGroups ?? []).flatMap((group) => group.observations ?? []),
-          ...(next.candidates ?? []).flatMap((candidate) => candidate.observations ?? [])
-        ].some((observation) => {
-          const sourceFileName = observation.sourceFileName ?? next.sources.find((source) => source.id === observation.sourceId)?.fileName ?? "";
-          return /\.pdf$/iu.test(sourceFileName)
-            && observation.geometry?.coordinateSpace === "normalized_page"
-            && observation.geometry?.origin === "top_left";
-        });
-        const needsPdfPlanUpgrade = next.sharedNativeWorkPending !== true
-          && next.sourceContextType === "candidate_revision"
-          && next.sources.some((source) => /\.pdf$/iu.test(source.fileName))
-          && (next.pdfOcrSources?.length ?? 0) === 0
-          && !hasLocatablePdfEvidence
-          && next.status !== "review_ready"
-          && !["queued", "extracting"].includes(next.status);
-        const needsBrowserBaselineResume = needsQueuedBrowserBaselineResume(next);
-        if ((needsBrowserBaselineResume || needsPdfPlanUpgrade) && attempt === 0) {
-          const rerunResponse = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(next.id)}/reruns`, {
-            method: "POST",
-            signal,
-            headers: { "idempotency-key": needsBrowserBaselineResume
-              ? `dev122:queued-browser-baseline:${next.id}`
-              : `dev082:legacy-plan-upgrade:${next.id}` }
-          });
-          const rerunBody = await rerunResponse.json().catch(() => ({}));
-          if (signal?.aborted) return;
-          if (!rerunResponse.ok || !rerunBody.session?.id) throw new Error(messageFrom(rerunBody,
-            needsBrowserBaselineResume ? "PDF 辨識工作目前無法續跑。" : "PDF 辨識升級批次目前無法建立。"));
-          currentSessionId = String(rerunBody.session.id);
-          continue;
+        if (next.sourceStale || next.status === "cancelled") {
+          sessionProjectionRef.current = null;
+          setSession(null);
+          setNotice(next.sourceStale ? "工程來源已變更，請重新辨識。" : "辨識已停止。");
+          return;
         }
         setRestricted(null);
         setProjection(next, resetDrafts);
@@ -606,7 +591,7 @@ export function DrawingRecognitionWorkspacePanel({
     }
   }, [setProjection]);
 
-  const loadLatest = useCallback(async () => {
+  const loadLatest = useCallback(async (start = false) => {
     latestLoadAbortRef.current?.abort();
     const controller = new AbortController();
     latestLoadAbortRef.current = controller;
@@ -636,12 +621,12 @@ export function DrawingRecognitionWorkspacePanel({
         return;
       }
       const latest = body.session as ({ id?: string; sourceAssetIds?: string[]; sourceContextType?: string; sourceContextId?: string } | null | undefined);
-      if (latest?.id && latest.sourceContextType === sourceContextType && latest.sourceContextId === sourceContextId && sameSourceSet(stableSourceAssetIds, latest.sourceAssetIds ?? [])) {
+      if (!start && latest?.id && latest.sourceContextType === sourceContextType && latest.sourceContextId === sourceContextId && (sourceContextType === "drawing_revision" || sameSourceSet(stableSourceAssetIds, latest.sourceAssetIds ?? []))) {
         await loadSession(latest.id, true, controller.signal);
-      } else if (stableSourceAssetIds.length > 0 && !disabled) {
+      } else if (start && stableSourceAssetIds.length > 0 && !disabled) {
         const startResponse = await fetch("/api/numbering/recognition-sessions", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { ...editHeaders?.(), "content-type": "application/json" },
           body: JSON.stringify({ sourceContextType, sourceContextId, sourceAssetIds: stableSourceAssetIds }),
           signal: controller.signal
         });
@@ -653,7 +638,7 @@ export function DrawingRecognitionWorkspacePanel({
           setSession(null);
           return;
         }
-        if (!startResponse.ok || !startBody.session?.id) throw new Error(messageFrom(startBody, "自動辨識工作目前無法建立。"));
+        if (!startResponse.ok || !startBody.session?.id) throw new Error(messageFrom(startBody, "辨識工作目前無法建立。"));
         await loadSession(String(startBody.session.id), true, controller.signal);
       } else {
         sessionProjectionRef.current = null;
@@ -668,7 +653,7 @@ export function DrawingRecognitionWorkspacePanel({
         setLoading(false);
       }
     }
-  }, [disabled, drawingNumber, loadSession, sourceContextId, sourceContextType, stableSourceAssetIds]);
+  }, [disabled, editHeaders, drawingNumber, loadSession, sourceContextId, sourceContextType, stableSourceAssetIds]);
 
   useEffect(() => {
     if (snapshotMode) return;
@@ -683,7 +668,11 @@ export function DrawingRecognitionWorkspacePanel({
   useEffect(() => () => latestLoadAbortRef.current?.abort(), []);
   useEffect(() => { onDirtyChange?.(hasDraftChanges || hasHandoffDraftChanges); }, [hasDraftChanges, hasHandoffDraftChanges, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-  const pollingSessionId = session && ["queued", "extracting"].includes(session.status) ? session.id : null;
+  const pollingSessionId = session && (session.batchRunning ?? ["queued", "extracting"].includes(session.status)) ? session.id : null;
+  useEffect(() => {
+    onRunningChange?.(Boolean(pollingSessionId));
+    return () => onRunningChange?.(false);
+  }, [onRunningChange, pollingSessionId]);
   useEffect(() => {
     if (snapshotMode || !pollingSessionId) return;
     const controller = new AbortController();
@@ -722,24 +711,26 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function commitPdm() {
-    if (!session || disabled || busy || session.status === "formalized") return;
+    if (!session || disabled || busy) return;
     const decisions = collectDecisions();
     setBusy(true);
     setError("");
     setNotice("");
     try {
+      const target = await confirmationTarget(session, decisions);
       const idempotencyKey = commitIdempotencyKeyRef.current ?? `recognition-commit:${crypto.randomUUID()}`;
       commitIdempotencyKeyRef.current = idempotencyKey;
-      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/commit`, {
+      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(target.id)}/commit`, {
         method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
-        body: JSON.stringify({ expectedRowVersion: session.rowVersion, decisions })
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": idempotencyKey },
+        body: JSON.stringify({ expectedRowVersion: target.rowVersion, decisions, customFields: customDraft ?? undefined })
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(messageFrom(body, "寫入 PDM 失敗；目前修改仍保留在畫面上。"));
       setNotice(Number(body.result?.appliedCount ?? 0) === 0 ? "PDM 已是最新，已完成同步確認。" : "已寫入 PDM，送審前仍可編輯辨識結果。");
       commitIdempotencyKeyRef.current = null;
-      await loadSession(session.id, true, undefined, true);
+      amendmentIdempotencyKeyRef.current = null;
+      await loadSession(target.id, true, undefined, true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "寫入 PDM 失敗；目前修改仍保留在畫面上。");
     } finally {
@@ -754,7 +745,7 @@ export function DrawingRecognitionWorkspacePanel({
     const owners = { ...handoffOwnerAssignments, [candidateId]: partId };
     try {
       const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/handoff`, {
-        method: "POST", headers: { "content-type": "application/json", "idempotency-key": `recognition-preview:${crypto.randomUUID()}`,
+        method: "POST", headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": `recognition-preview:${crypto.randomUUID()}`,
           "x-pdm-workbench-contract": session.contractToken ?? "" },
         body: JSON.stringify({ previewOnly: true, expectedRowVersion: session.rowVersion,
           expectedSourceSetFingerprint: (session as Session & {sourceSetFingerprint?: string}).sourceSetFingerprint,
@@ -777,12 +768,14 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function handoffPartWorks() {
-    if (!session || (disabled && !handoffOnly) || busy || snapshotMode || !session.applicationScope || session.status === "formalized") return;
+    if (!session || (disabled && !handoffOnly) || busy || snapshotMode || !session.applicationScope) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const fingerprint = JSON.stringify([session.id, session.rowVersion, session.applicationScope.workScopeFingerprint, handoffCommonDraft, handoffOverrideDraft, handoffOwnerAssignments, handoffWorkChoices]);
+      const target = await confirmationTarget(session, []);
+      if (!target.applicationScope) throw new Error("料號適用範圍已變更，請重新核對。");
+      const fingerprint = JSON.stringify([target.id, target.rowVersion, customDraft, target.applicationScope.workScopeFingerprint, handoffCommonDraft, handoffOverrideDraft, handoffOwnerAssignments]);
       if (handoffRequestFingerprintRef.current !== fingerprint) {
         handoffIdempotencyKeyRef.current = null;
         handoffRequestFingerprintRef.current = fingerprint;
@@ -794,17 +787,15 @@ export function DrawingRecognitionWorkspacePanel({
         const separator = key.lastIndexOf(":");
         return [key, { partId: key.slice(0, separator), ...normalizeEntry({ fieldKey: key.slice(separator + 1), value }), conflictResolution: null as string | null }];
       }));
-      for (const conflict of workConflicts) {
-        overrides.set(conflict.key, { partId: conflict.partId, ...normalizeEntry({ fieldKey: conflict.fieldKey, value: conflict.value }), conflictResolution: workChoiceFor(conflict) });
-      }
-      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/handoff`, {
+      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(target.id)}/handoff`, {
         method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": session.contractToken ?? "" },
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": target.contractToken ?? "" },
         body: JSON.stringify({
-          expectedRowVersion: session.rowVersion,
-          expectedSourceSetFingerprint: (session as Session & { sourceSetFingerprint?: string }).sourceSetFingerprint,
-          expectedRelationScopeFingerprint: session.applicationScope.relationScopeFingerprint,
-          expectedWorkScopeFingerprint: session.applicationScope.workScopeFingerprint,
+          expectedRowVersion: target.rowVersion,
+          customFields: customDraft ?? undefined,
+          expectedSourceSetFingerprint: (target as Session & { sourceSetFingerprint?: string }).sourceSetFingerprint,
+          expectedRelationScopeFingerprint: target.applicationScope.relationScopeFingerprint,
+          expectedWorkScopeFingerprint: target.applicationScope.workScopeFingerprint,
           ownerAssignments: Object.entries(handoffOwnerAssignments).map(([candidateId,partId]) => ({candidateId,partId})),
           commonValues: Object.entries(handoffCommonDraft).map(([fieldKey, value]) => normalizeEntry({ fieldKey, value })),
           overrides: [...overrides.values()]
@@ -813,9 +804,10 @@ export function DrawingRecognitionWorkspacePanel({
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(messageFrom(body, "儲存並帶入料號工作失敗；目前修改仍保留在畫面上。"));
       handoffIdempotencyKeyRef.current = null;
+      amendmentIdempotencyKeyRef.current = null;
       const result = body.handoff;
       setNotice(Number(result?.workMutationCount ?? 0) > 0 ? `已儲存並帶入 ${result.workMutationCount} 個料號工作` : "資料已儲存且一致，沒有需要新增的料號工作");
-      await loadSession(session.id, true, undefined, true);
+      await loadSession(target.id, true, undefined, true);
       const destination = typeof result?.destination?.path === "string" ? result.destination.path : "";
       if (destination && !snapshotMode) window.location.assign(destination);
     } catch (cause) {
@@ -825,29 +817,25 @@ export function DrawingRecognitionWorkspacePanel({
     }
   }
 
-  async function openAmendment() {
-    if (!session || (disabled && !handoffOnly) || busy || snapshotMode || session.status !== "formalized") return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const idempotencyKey = amendmentIdempotencyKeyRef.current ?? `recognition-amendment:${crypto.randomUUID()}`;
-      amendmentIdempotencyKeyRef.current = idempotencyKey;
-      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/amendments`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
-        body: JSON.stringify({ expectedRowVersion: session.rowVersion, ...(session.applicationScope ? {destination:"part_work"} : {}) })
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok || !body.session?.id) throw new Error(messageFrom(body, "辨識編輯版本建立失敗。"));
-      amendmentIdempotencyKeyRef.current = null;
-      await loadSession(String(body.session.id), true);
-      setNotice("已建立辨識編輯版本；原始證據保持不變。");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "辨識編輯版本建立失敗。");
-    } finally {
-      setBusy(false);
+  // No successor exists until the user confirms a changed value.
+  async function confirmationTarget(current: Session, decisions: BatchDecision[]) {
+    if (current.status !== "formalized") return current;
+    const key = amendmentIdempotencyKeyRef.current ??= `recognition-amendment:${crypto.randomUUID()}`;
+    const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(current.id)}/amendments`, {
+      method: "POST", headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ expectedRowVersion: current.rowVersion, ...(current.applicationScope?.eligiblePartCount ? {destination:"part_work"} : {}) })
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.session?.id) throw new Error(messageFrom(body, "無法建立修訂。"));
+    for (const decision of decisions) {
+      const id = body.candidateIds?.[decision.candidateId];
+      if (!id) throw new Error("找不到本次修訂的原始欄位。");
+      decision.candidateId = id;
     }
+    const read = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(body.session.id)}`, { cache: "no-store" });
+    const next = await read.json().catch(() => ({}));
+    if (!read.ok || !next.session) throw new Error(messageFrom(next, "無法讀取修訂。"));
+    return { ...next.session, contractToken: next.meta?.contractToken } as Session;
   }
 
   async function cancelAmendment() {
@@ -864,7 +852,7 @@ export function DrawingRecognitionWorkspacePanel({
       cancelAmendmentIdempotencyKeyRef.current = idempotencyKey;
       const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/cancel-amendment`, {
         method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
+        headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": idempotencyKey },
         body: JSON.stringify({ expectedRowVersion: session.rowVersion })
       });
       const body = await response.json().catch(() => ({}));
@@ -881,23 +869,26 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function rerunNativeMetadata() {
-    if (!session || disabled || busy || hasDraftChanges || hasHandoffDraftChanges || ["queued", "extracting"].includes(session.status)) return;
-    setBusy(true);
-    setError("");
+    if (busy || disabled || pollingSessionId || snapshotMode) return;
+    if ((hasDraftChanges || hasHandoffDraftChanges) &&
+        !window.confirm("重新辨識會捨棄尚未確認的修改，要繼續嗎？")) return;
     setNotice("");
+    await loadLatest(true);
+  }
+
+  async function stopRecognition() {
+    if (!session || !pollingSessionId || busy || disabled || snapshotMode) return;
+    setBusy(true);
     try {
-      const response = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/reruns`, {
-        method: "POST",
-        headers: { "idempotency-key": `recognition-rerun:${crypto.randomUUID()}` }
+      const response = await fetch("/api/numbering/recognition-sessions", {
+        method: "POST", headers: { ...editHeaders?.(), "content-type": "application/json" },
+        body: JSON.stringify({ sourceContextType, sourceContextId, stopSessionId: session.id })
       });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok || !body.session?.id) throw new Error(messageFrom(body, "重新辨識建立失敗。"));
-      await loadSession(String(body.session.id), true);
+      if (!response.ok) throw new Error(messageFrom(await response.json(), "停止辨識失敗。"));
+      await loadLatest();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "重新辨識建立失敗。");
-    } finally {
-      setBusy(false);
-    }
+      setError(cause instanceof Error ? cause.message : "停止辨識失敗。");
+    } finally { setBusy(false); }
   }
 
   function selectEvidence(observations: ReviewGroup["observations"], preferredObservationId?: string) {
@@ -944,7 +935,7 @@ export function DrawingRecognitionWorkspacePanel({
 
   function renderHandoffField(field: (typeof handoffFieldRows)[number]) {
     const { fieldKey, label } = field;
-    const readOnly = (disabled && !handoffOnly) || busy || snapshotMode || session?.status === "formalized" || eligibleParts.length === 0;
+    const readOnly = (disabled && !handoffOnly) || busy || snapshotMode || eligibleParts.length === 0;
     const commonValue = handoffCommonDraft[fieldKey] ?? field.value;
     const singlePart = eligibleParts.length === 1 ? eligibleParts[0] : null;
     const singleException = singlePart && handoffExceptions.find((entry) => entry.partId === singlePart.id && entry.fieldKey === fieldKey);
@@ -1018,18 +1009,9 @@ export function DrawingRecognitionWorkspacePanel({
           </button> : null}
         </div>
         {workConflicts.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
-          <label key={conflict.key}>
-            <span>{conflict.partNumber} · 工作值 {conflict.workValue ?? "空白"} → 本次值 {conflict.value ?? "空白"}</span>
-            <select aria-label={`${conflict.partNumber} ${label}工作值衝突`} disabled={readOnly} value={workChoiceFor(conflict)}
-              onChange={event => {
-                const resolution = event.target.value;
-                if (resolution !== "keep_work" && resolution !== "use_recognition") return;
-                setHandoffWorkChoices(current => ({ ...current, [conflict.key]: { resolution, value: conflict.value,
-                  workFingerprint: session?.applicationScope?.workScopeFingerprint ?? "" } }));
-              }}>
-              <option value="">選擇使用值</option><option value="keep_work">保留工作值</option><option value="use_recognition">使用辨識值</option>
-            </select>
-          </label>
+          <span key={conflict.key} role="status">
+            {conflict.partNumber} · 保留{conflict.manuallyCleared ? "人工清空" : `原值 ${conflict.workValue}`}（本次辨識 {conflict.value}）
+          </span>
         ))}
         {eligibleParts.length > 1 && (exceptions.length > 0 || !readOnly) ? (
           <details className={styles.fieldDetails}>
@@ -1088,7 +1070,7 @@ export function DrawingRecognitionWorkspacePanel({
     );
   }
 
-  const recognitionProcessing = Boolean(session && ["queued", "extracting"].includes(session.status));
+  const recognitionProcessing = Boolean(pollingSessionId);
   const hasPdfSource = Boolean(session?.sources.some((source) => /\.pdf$/iu.test(source.fileName)));
   return (
     <div className={`${styles.panelStyles} dev079-recognition-panel`} data-dev079-recognition={snapshotMode ? "immutable-review" : "embedded"}>
@@ -1099,8 +1081,13 @@ export function DrawingRecognitionWorkspacePanel({
       {error ? <div className="dev079-recognition-alert is-error" role="alert"><AlertTriangle size={15} />{error}<button type="button" className="link-button" onClick={() => void loadLatest()}><RefreshCcw size={14} />重試</button></div> : null}
       {notice ? <div className="dev079-recognition-alert is-success" role="status"><Check size={15} />{notice}</div> : null}
 
+      {!snapshotMode && !loading && !restricted && featureEnabled && !disabled && (recognitionProcessing || stableSourceAssetIds.length > 0) ? (
+        <button className="secondary-button" type="button" disabled={busy} onClick={() => void (recognitionProcessing ? stopRecognition() : rerunNativeMetadata())}>
+          {recognitionProcessing ? "停止辨識" : session ? "重新辨識" : "開始辨識"}
+        </button>
+      ) : null}
       {!loading && !restricted && featureEnabled && !session && !error ? (
-        <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>尚無可辨識的檔案</strong><span>檔案上傳完成後，系統會自動開始辨識。</span></div>
+        <div className="dev079-recognition-state"><ScanSearch size={18} /><strong>{stableSourceAssetIds.length ? "尚未辨識" : "尚無可辨識的檔案"}</strong><span>{disabled ? "取得編輯鑰匙後可開始辨識。" : "開始後將一次處理本版全部工程來源。"}</span></div>
       ) : null}
 
       {recognitionProcessing && session?.parserStatus
@@ -1123,7 +1110,6 @@ export function DrawingRecognitionWorkspacePanel({
       {session && !recognitionProcessing ? (
         <>
           {session.errorSummary ? <div className="dev079-recognition-alert is-error" role="alert"><AlertTriangle size={15} />{session.errorSummary}</div> : null}
-          {session.adapterHealth?.nativeMetadata?.state === "unavailable" && !disabled ? <button type="button" className="link-button" disabled={busy || hasDraftChanges} title={busy || hasDraftChanges ? "請先儲存或還原目前修改" : undefined} onClick={() => void rerunNativeMetadata()}><RefreshCcw size={14} />重新辨識</button> : null}
           <NativeMetadataHealthBanner
             health={session.adapterHealth?.nativeMetadata}
             onRetry={disabled ? undefined : () => void rerunNativeMetadata()}
@@ -1131,9 +1117,38 @@ export function DrawingRecognitionWorkspacePanel({
           />
           {snapshotMode && snapshotProjection?.handoff && !snapshotProjection.handoff.relationScopeFingerprint?.trim()
             ? <p className="canonical-note">歷史移交關聯範圍未記錄</p> : null}
-          {visibleCandidates.length > 0 || session.applicationScope || partSelection ? (
+          <section aria-label="自訂欄位" className="dev079-recognition-section">
+            <details>
+              <summary>未歸類原文（選用）</summary>
+              {session.candidates.filter(item => item.category === "unclassified" && !item.fieldKey?.startsWith("manual-note-")).map(item => {
+                const raw = item.observations.map(observation => observation.rawText).join("\n") || item.proposedValue || "";
+                return <div key={item.id}>
+                  <pre>{raw}</pre>
+                  <button type="button" className="link-button" onClick={() => void navigator.clipboard.writeText(raw)
+                    .catch(() => setError("無法複製，請選取原文後手動複製。"))}>複製</button>
+                  {!disabled && !snapshotMode ? <button type="button" className="link-button" aria-label="帶入自訂欄位"
+                    disabled={busy || customFields.length >= 40} onClick={() => setCustomDraft([...customFields,{label:"",value:raw}])}>＋</button> : null}
+                </div>;
+              })}
+            </details>
+            {customFields.map((field,index) => (
+              <div key={index} className="dev079-recognition-candidate">
+                <input aria-label={`自訂欄位 ${index+1} 名稱`} value={field.label} placeholder="欄位名稱" maxLength={80}
+                  readOnly={disabled || busy || snapshotMode} onChange={event => setCustomDraft(customFields.map((item,i) =>
+                    index === i ? {...item,label:event.target.value} : item))}/>
+                <textarea aria-label={`自訂欄位 ${index+1} 內容`} value={field.value} maxLength={2000}
+                  readOnly={disabled || busy || snapshotMode} onChange={event => setCustomDraft(customFields.map((item,i) =>
+                    index === i ? {...item,value:event.target.value} : item))}/>
+                {!disabled && !snapshotMode ? <button type="button" className="link-button" disabled={busy}
+                  onClick={() => setCustomDraft(customFields.filter((_,i) => index !== i))}>移除欄位</button> : null}
+              </div>
+            ))}
+            {!disabled && !snapshotMode ? <button type="button" className="link-button" disabled={busy || customFields.length >= 40}
+              onClick={() => setCustomDraft([...customFields,{label:"",value:""}])}>＋ 新增空白欄位</button> : null}
+          </section>
+          {visibleCandidates.length > 0 || session.applicationScope || partSelection || customDraft || customFields.length > 0 ? (
             <>
-              <RecognitionTasks key={session.id + ":" + session.rowVersion} enabled={featureEnabled && !restricted && !snapshotMode && !disabled && session.status === "review_ready" && !loading && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !workConflictBlocked && !partSelection?.issue}>
+              <RecognitionTasks key={session.id + ":" + session.rowVersion} enabled={featureEnabled && !restricted && !snapshotMode && !disabled && session.status === "review_ready" && !loading && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue}>
                 {sections.map((section) => {
                   const showHandoffFields = (snapshotMode || Boolean(session.applicationScope)) && section.key === "part_attribute";
                   const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
@@ -1209,7 +1224,7 @@ export function DrawingRecognitionWorkspacePanel({
                                     <div key={reviewGroup.id} className="dev079-recognition-scope-row">
                                       <div className={styles.sourceHeading}><small>{reviewScope}</small>{renderEvidenceSources(reviewGroup)}</div>
                                       <label>
-                                        <input aria-label={`${group.fieldLabel}－${reviewScope}辨識／修正值${reviewModified ? "，已修改" : ""}`} aria-invalid={requiresPartOwner(reviewCandidate) || undefined} aria-describedby={requiresPartOwner(reviewCandidate) ? ownerErrorId : undefined} value={drafts[reviewCandidate.id] ?? ""} readOnly={disabled || busy || session.status === "formalized" || requiresPartOwner(reviewCandidate)} onFocus={() => selectEvidence(reviewGroup.observations)} onChange={(event) => updateDrafts(reviewGroup.memberCandidateIds, event.target.value)} />
+                                        <input aria-label={`${group.fieldLabel}－${reviewScope}辨識／修正值${reviewModified ? "，已修改" : ""}`} aria-invalid={requiresPartOwner(reviewCandidate) || undefined} aria-describedby={requiresPartOwner(reviewCandidate) ? ownerErrorId : undefined} value={drafts[reviewCandidate.id] ?? ""} readOnly={disabled || busy || requiresPartOwner(reviewCandidate)} onFocus={() => selectEvidence(reviewGroup.observations)} onChange={(event) => updateDrafts(reviewGroup.memberCandidateIds, event.target.value)} />
                                       </label>
                                     </div>
                                   );
@@ -1218,7 +1233,7 @@ export function DrawingRecognitionWorkspacePanel({
                             ) : (
                               <div className="dev079-recognition-value-row">
                                 <label>
-                                  <input aria-label={`${group.fieldLabel}辨識／修正值${modified ? "，已修改" : ""}`} aria-invalid={unresolvedPartOwner || undefined} aria-describedby={unresolvedPartOwner ? ownerErrorId : undefined} value={drafts[candidate.id] ?? ""} readOnly={disabled || busy || session.status === "formalized" || unresolvedPartOwner} data-merged-candidate-count={group.memberCandidateIds.length} onChange={(event) => updateDrafts(group.memberCandidateIds, event.target.value)} />
+                                  <input aria-label={`${group.fieldLabel}辨識／修正值${modified ? "，已修改" : ""}`} aria-invalid={unresolvedPartOwner || undefined} aria-describedby={unresolvedPartOwner ? ownerErrorId : undefined} value={drafts[candidate.id] ?? ""} readOnly={disabled || busy || unresolvedPartOwner} data-merged-candidate-count={group.memberCandidateIds.length} onChange={(event) => updateDrafts(group.memberCandidateIds, event.target.value)} />
                                 </label>
                               </div>
                             )}
@@ -1237,7 +1252,7 @@ export function DrawingRecognitionWorkspacePanel({
                     {eligibleParts.length > 0 ? <><span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
                     {session.status !== "formalized" ? session.handoffControl?.blockers.map((blocker) => <span key={blocker}>{blocker}</span>) : null}</> : null}
                   </div>
-                  {eligibleParts.length === 0 ? null : session.status === "formalized" ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void openAmendment()}>編輯辨識</button> : <button type="button" className="primary-button" disabled={busy || handoffBlocked || workConflictBlocked} onClick={() => void handoffPartWorks()}>
+                  {eligibleParts.length === 0 ? null : session.status === "formalized" && !hasDraftChanges && !hasHandoffDraftChanges ? null : <button type="button" className="primary-button" disabled={busy || handoffBlocked} onClick={() => void handoffPartWorks()}>
                     {busy ? "儲存並帶入中…" : "儲存並帶入料號工作"}
                   </button>}
                   {session.sessionPurpose === "amendment" && session.status !== "formalized" ? <>
@@ -1246,11 +1261,13 @@ export function DrawingRecognitionWorkspacePanel({
                   </> : null}
                 </div>
               ) : null}
-              {!session.applicationScope && !snapshotMode && !disabled ? (
+              {session.status === "formalized" && !snapshotMode && !disabled && (hasDraftChanges || hasHandoffDraftChanges) ?
+                <button type="button" className="secondary-button" disabled={busy} onClick={() => setProjection(session, true)}>取消修訂</button> : null}
+              {(!session.applicationScope || !eligibleParts.length) && !snapshotMode && !disabled ? (
                 <div className="dev079-recognition-save-status" role="status" aria-live="polite">
                   <CheckCircle2 size={19} aria-hidden="true" />
                   <div><strong>{session.status === "formalized" ? "已寫入 PDM" : hasDraftChanges || hasDecisionsToSave ? "待寫入 PDM" : "核對結果已儲存"}</strong><span>{session.status === "formalized" ? "料號與圖面正式資料已更新" : "按一次即可保存核對並同步料號資料"}</span></div>
-                  {session.status === "formalized" ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void openAmendment()}>編輯辨識</button> : <><button type="button" className="primary-button" disabled={busy || hasUnresolvedPartOwner} onClick={() => void commitPdm()}>{busy ? "寫入中…" : session.sessionPurpose === "amendment" ? "更新寫入 PDM" : "確認寫入 PDM"}</button>{session.sessionPurpose === "amendment" ? <><button type="button" className="secondary-button" disabled={busy} onClick={() => void cancelAmendment()}>{cancelArmed ? "確認取消編輯" : "取消編輯"}</button>{cancelArmed ? <><span role="alert">尚未提交的修改會捨棄，原本已寫入的 PDM 不會回復。</span><button type="button" className="link-button" onClick={() => setCancelArmed(false)}>繼續編輯</button></> : null}</> : null}</>}
+                  {session.status === "formalized" && !hasDraftChanges && !hasHandoffDraftChanges ? null : <><button type="button" className="primary-button" disabled={busy || hasUnresolvedPartOwner} onClick={() => void commitPdm()}>{busy ? "寫入中…" : session.sessionPurpose === "amendment" ? "更新寫入 PDM" : "確認寫入 PDM"}</button>{session.sessionPurpose === "amendment" ? <><button type="button" className="secondary-button" disabled={busy} onClick={() => void cancelAmendment()}>{cancelArmed ? "確認取消編輯" : "取消編輯"}</button>{cancelArmed ? <><span role="alert">尚未提交的修改會捨棄，原本已寫入的 PDM 不會回復。</span><button type="button" className="link-button" onClick={() => setCancelArmed(false)}>繼續編輯</button></> : null}</> : null}</>}
                 </div>
               ) : null}
             </>

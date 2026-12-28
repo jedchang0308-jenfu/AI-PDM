@@ -1,3 +1,4 @@
+import { trackClearedFields } from "@/lib/drawing-recognition-work-conflict";
 import crypto from "node:crypto";
 import type { ReviewPackageLifecycleBasis } from "@/lib/pdm-review-package-contract";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -263,6 +264,8 @@ export class PartChangeWorkAsyncRepository {
     const part = await this.readPart(tx, input.companyId, work.part_id, true);
     if (!part) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號資料已不存在，請重新載入", 409);
     const payload = normalizePartChangePayload(input.payload, rowPayload(part));
+    const previous = splitPartWorkPayload(work.proposed_payload);
+    const clearedFields = trackClearedFields(previous.fields, payload, previous.clearedFields);
     const lifecycleIntent = input.lifecycleIntent ?? work.lifecycle_intent ?? "edit";
     if (lifecycleIntent === "first_release" && (tx.kind !== "postgres" || part.record_status !== "Draft")) {
       throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "只有未發行料號可申請首次發行", 409);
@@ -275,7 +278,7 @@ export class PartChangeWorkAsyncRepository {
     await tx.execute(
       `UPDATE part_change_works SET proposed_payload = :payload, ${tx.kind === "postgres" ? "lifecycle_intent = :lifecycleIntent," : ""} row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
        WHERE id = :workId AND company_id = :companyId AND row_version = :expectedRowVersion`,
-      { ...input, lifecycleIntent, payload: JSON.stringify(withPartAttachmentChanges(payload, changes ?? splitPartWorkPayload(work.proposed_payload))) }
+      { ...input, lifecycleIntent, payload: JSON.stringify(withPartAttachmentChanges(payload, { ...(changes ?? previous), clearedFields })) }
     );
     await tx.execute(
       `UPDATE canonical_workbench_states SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
@@ -364,7 +367,7 @@ export class PartChangeWorkAsyncRepository {
       }
     }
     const before = rowPayload(part);
-    const { fields, removals, restorations, additions, previewChange, relationChange } = splitPartWorkPayload(input.work.proposed_payload);
+    const { fields, clearedFields, removals, restorations, additions, previewChange, relationChange } = splitPartWorkPayload(input.work.proposed_payload);
     const after = validatePartChangePayload(fields);
     if (removals.length || restorations.length || additions.length || previewChange) {
       if (!input.approval || input.lifecycle?.intent !== "edit" || tx.kind !== "postgres") {
@@ -391,7 +394,7 @@ export class PartChangeWorkAsyncRepository {
       }
       await applyPartRelationChange(tx, input.companyId, input.work.part_id, input.work.owner_user_id, relationChange);
     }
-    const approvedPayload = withPartAttachmentChanges(after, { removals, restorations, additions, previewChange, relationChange });
+    const approvedPayload = withPartAttachmentChanges(after, { clearedFields, removals, restorations, additions, previewChange, relationChange });
     const snapshotId = crypto.randomUUID();
     const approvalContext = input.lifecycle ? { version: 1, reviewCycleId: input.reviewCycleId,
       ...input.approval, lifecycle: input.lifecycle,

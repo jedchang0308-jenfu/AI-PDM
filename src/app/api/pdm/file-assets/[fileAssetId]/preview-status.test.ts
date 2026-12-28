@@ -6,7 +6,7 @@ import { canonicalPreviewJobResponse, readLatestPreviewJobForSourceAsync } from 
 describe("canonical file preview terminal contract", () => {
   it.each(["queued", "running"] as const)("only %s remains pending", status => {
     const response = canonicalPreviewJobResponse({ status } as MasterAttachmentPreviewJob);
-    expect(response).toMatchObject({ status: 202, headers: { "retry-after": "2", "x-pdm-preview-state": "pending" }, body: { error: { retryable: true } } });
+    expect(response).toMatchObject({ status: 202, headers: { "retry-after": "2", "x-pdm-preview-state": "pending" }, body: { error: { retryable: true, jobStatus: status, message: status === "queued" ? "等待解析機" : "正在解析" } } });
   });
   it.each([
     ["skipped", 422, "PREVIEW_UNSUPPORTED", "unsupported"], ["failed", 409, "PREVIEW_FAILED", "failed"],

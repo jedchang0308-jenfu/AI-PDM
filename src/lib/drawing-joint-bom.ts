@@ -47,9 +47,9 @@ export async function planJointBom(tx: AsyncDatabaseClient, actor: VerifiedPrinc
   return bom;
 }
 
-export async function jointTargets(tx: AsyncDatabaseClient, companyId: string, bom: JointBom | undefined, parts: {partId:string;workId?:string}[]) {
+export async function jointTargets(tx: AsyncDatabaseClient, companyId: string, bom: JointBom | undefined, parts: {partId:string;workId?:string}[], replacements:string[] = []) {
   const result = [];
-  for (const entityId of bom?.childIds ?? []) {
+  for (const entityId of [...(bom?.childIds ?? []),...replacements]) {
     const workId = parts.find(p=>p.partId === entityId)?.workId;
     if (!workId) conflict("找不到子件發行工作");
     const target = await readCurrentReviewTarget(tx,{companyId,entityType:"part",entityId,workId});

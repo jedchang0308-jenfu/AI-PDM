@@ -12,6 +12,7 @@ import bomStyles from "./assembly-bom-workspace.module.css";
 import { WorkbenchDeleteAction } from "./draft-numbering-delete-action";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, FileText, History, LoaderCircle, ScanSearch, Send, XCircle } from "lucide-react";
 import { mergeWorkbenchFields, type WorkbenchFieldConflict } from "@/lib/workbench-draft-merge";
+import { useJointPartEditor, type JointRow } from "./drawing-joint-parts";
 import { useWorkbenchEditSession } from "@/components/use-workbench-edit-session";
 import { useRouter } from "next/navigation";
 import { DrawingDetailPreview, type DrawingDetailPreviewCard, type DrawingDetailPreviewKind } from "@/components/drawing-detail-preview";
@@ -76,6 +77,9 @@ export type DrawingWorkspacePayload = {
   identity?: { code?: string; name?: string } | null;
   files?: FileRow[];
   relationMatrix?: CanonicalRelationMatrixProjection;
+  common?: Record<string,string>;
+  estimates?:string[];
+  jointRows?: JointRow[];
   changeImpactRequired?: boolean;
   changeImpactReset?: boolean;
   relatedParts?: Array<{ id: string; code: string; name: string | null }>;
@@ -228,7 +232,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const [data, setData] = useState<DrawingWorkspacePayload | null>(initialData ?? null);
   const editableWork = data?.workId === workId && data?.entityId === drawingId && !reviewRequestId && !snapshotMode
     && Boolean(data && (data.interaction?.canMutateContent ?? !data.readonly));
-  const editSession = useWorkbenchEditSession("drawing", editableWork ? workId ?? null : null, editableWork);
+  const editSession = useWorkbenchEditSession("drawing", editableWork ? workId ?? null : null);
   const [checkingRecovery, setCheckingRecovery] = useState(false);
   const [recovery, setRecovery] = useState<DrawingRecovery | null>(null);
   const canMutateContent = editableWork && editSession.canEdit && !checkingRecovery && !recovery;
@@ -246,6 +250,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const [reloadAvailable, setReloadAvailable] = useState(false);
   const [visualKind, setVisualKind] = useState<DrawingDetailPreviewKind>("two-d");
   const [workspaceView, setWorkspaceView] = useState<DrawingWorkspaceView>("two-d");
+  const [editRound,setEditRound]=useState(0);
+  const [recognitionRunning, setRecognitionRunning] = useState(false);
   const [recognitionDirty, setRecognitionDirty] = useState(false);
   const [relationDirty, setRelationDirty] = useState(false);
   const [selectedEvidence, setSelectedEvidence] = useState<DrawingRecognitionEvidence | null>(null);
@@ -277,7 +283,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     fields: { note: noteOf(payload) },
     labels: { note: "判定備註" },
     dirty: payloadDirty && noteOf(payload) !== noteOf(data?.payload ?? {}),
-    enabled: Boolean(data?.workId === workId && data?.entityId === drawingId && data?.workId && !loading && !reviewRequestId && !snapshotMode && !initialData && (data.interaction?.canMutateContent ?? !data.readonly)),
+    enabled: false, // Drawing input stays in memory only. Keep the identity invalidation guard.
     apply(fields) {
       if (typeof fields.note !== "string") return;
       setPayload(current => ({ ...current, changeImpact: { ...(current.changeImpact as Record<string, unknown> ?? {}), note: fields.note || null } }));
@@ -285,6 +291,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     },
     reset() { loadSequenceRef.current++; loadControllerRef.current?.abort(); setPayload({}); setPayloadDirty(false); setContractToken(""); setData(null); },
   });
+  const parts = useJointPartEditor(workId, contractToken, setError);
   const draftScopeCurrent = localDraft.isCurrent;
   async function updateAssemblyBinding(blocked: boolean, binding: string | null) {
     setAssemblyBlocked(blocked);
@@ -456,12 +463,12 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   }
   async function persistPayload(expectedRowVersion: number) {
     if (localDraft.invalidated) return { ok: false, rowVersion: expectedRowVersion };
-    if (!data?.workId || !payloadDirty) return { ok: true, rowVersion: expectedRowVersion };
+    if (!data?.workId || (!payloadDirty && !parts.dirty)) return { ok: true, rowVersion: expectedRowVersion };
     try {
       const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}`, {
         method: "PATCH",
         headers: headers(expectedRowVersion),
-        body: JSON.stringify(payload)
+        body: JSON.stringify(parts.dirty ? {...payload,jointEdits:parts.commands()} : payload)
       });
       const body = await response.json().catch(() => null);
       if (!localDraft.isCurrent()) return { ok: false, rowVersion: expectedRowVersion };
@@ -470,6 +477,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         return { ok: false, rowVersion: expectedRowVersion };
       }
       const rowVersion = Number((body as { data?: { rowVersion?: number } } | null)?.data?.rowVersion ?? expectedRowVersion + 1);
+      parts.clear();
       localDraft.clear();
       setData((current) => current ? { ...current, rowVersion, payload, changeImpactReset: false } : current);
       setPayloadDirty(false);
@@ -481,7 +489,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     }
   }
   async function saveDraft() {
-    if (!data?.workId || busy || commandPending.current || !payloadDirty || recognitionDirty
+    if (!data?.workId || busy || commandPending.current || (!payloadDirty && !parts.dirty) || recognitionDirty
       || !canMutateContent) return false;
     commandPending.current = true;
     setBusy(true); setSaveNotice(""); setError("");
@@ -500,6 +508,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           if (!response.ok || latest.data.workId !== data.workId || latest.data.rowVersion !== saved.rowVersion) throw new Error();
           setData(latest.data); setPayload(latest.data.payload); setContractToken(latest.meta.contractToken);
         } catch {
+          await editSession.release();
           setError("工作內容已儲存，但無法確認最新資料；請重新載入後繼續。");
           setReloadAvailable(true);
           return false;
@@ -514,7 +523,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   async function ownerCommand(kind: "submit" | "cancel"): Promise<string | null> {
     if (!localDraft.isCurrent()) return "身分已變更，請重新開啟工作資料。";
     const interactionState = data?.interaction;
-    if (!data?.workId || busy || commandPending.current || kind === "submit" && (!canMutateContent || recognitionDirty || interactionState && !interactionState.canSubmit) || kind === "cancel" && (editableWork && !editSession.canEdit || interactionState && !interactionState.canCancel)) return "目前無法執行此操作。";
+    if (!data?.workId || busy || parts.pending || commandPending.current || kind === "submit" && (!canMutateContent || recognitionDirty || interactionState && !interactionState.canSubmit) || kind === "cancel" && (editableWork && !editSession.canEdit || interactionState && !interactionState.canCancel)) return "目前無法執行此操作。";
     commandPending.current = true;
     const base = `/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}`;
     setBusy(true); setTerminalTransition(true); setError(""); setReloadAvailable(false);
@@ -564,14 +573,16 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     const latest = await response.json() as ResponseShape;
     if (!localDraft.isCurrent()) throw new Error("身分已變更，請重新開啟工作資料。");
     if (!response.ok || latest.data?.workId !== data.workId) throw new Error("無法確認最新工作資料，請重新載入。");
-    setData(latest.data); setPayload(latest.data.payload); setPayloadDirty(latest.data.changeImpactReset === true); setContractToken(latest.meta.contractToken);
+    if (latest.data.rowVersion < data.rowVersion || JSON.stringify(latest.data.payload) !== JSON.stringify(data.payload)) {
+      throw new Error("工作稿已變更，請重新載入核對。");
+    }
+    setData(latest.data);
+    setContractToken(latest.meta.contractToken);
   }
   async function beginUnifiedUpload() {
     if (busy || commandPending.current || !data?.workId || !canMutateContent) throw new Error("目前無法上傳。");
     commandPending.current = true; setBusy(true); setError(""); setReloadAvailable(false); setSaveNotice("");
     try {
-      const saved = await persistPayload(data.rowVersion);
-      if (!saved.ok) throw new Error("請先處理尚未儲存的欄位，再重試上傳。");
       await refreshUploadWorkspace();
     } catch (reason) { commandPending.current = false; setBusy(false); throw reason; }
   }
@@ -587,12 +598,13 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     if (!window.confirm(`確定移除「${fileName}」？移除後需重新上傳才能送審。`)) return;
     setBusy(true); setError(""); setReloadAvailable(false);
     try {
-      const saved = await persistPayload(data.rowVersion);
-      if (!saved.ok) return;
-      const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/files/${encodeURIComponent(file.id)}`, { method: "DELETE", headers: headers(saved.rowVersion) });
+      const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/files/${encodeURIComponent(file.id)}`, { method: "DELETE", headers: headers(data.rowVersion) });
       const body = await response.json().catch(() => null);
       if (!response.ok) { handleMutationFailure(body, "檔案移除失敗，請重新整理後再試。"); return; }
-      await load();
+      await refreshUploadWorkspace();
+    } catch {
+      setError("請重新載入核對移除結果，未存輸入已保留。");
+      setReloadAvailable(true);
     } finally {
       setBusy(false);
     }
@@ -667,7 +679,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   function updateReplacement(patch: Record<string, unknown>) {
     const current = payload.changeImpact && typeof payload.changeImpact === "object" ? payload.changeImpact as Record<string, unknown> : {};
     const currentReplacement = current.replacement && typeof current.replacement === "object" ? current.replacement as Record<string, unknown> : {};
-    updateChangeImpact({ replacement: { sourcePartNumberId: text(currentReplacement.sourcePartNumberId) || affectedPartIds[0] || "", ...currentReplacement, ...patch } });
+    updateChangeImpact({ replacement: { sourcePartNumberId: text(currentReplacement.sourcePartNumberId) || "", ...currentReplacement, ...patch } });
   }
 
   const files = useMemo(() => data?.files ?? [], [data?.files]);
@@ -774,7 +786,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         ...(selection && { rowVersion: selection.rowVersion + 1, payload: { ...current.payload, recognitionPartSelection: marker } }) } : current);
       if (marker) setPayload(current => ({ ...current, recognitionPartSelection: marker }));
       partSelection.committed();
-      if (!initialData && !recognitionDirty && (!payloadDirty || commandPending.current)) void load();
+      if (!initialData && !recognitionDirty && !payloadDirty && !parts.dirty) void load();
     }
   });
   const saved = data?.payload.recognitionPartSelection;
@@ -839,28 +851,31 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     else finishRecovery(recovery.latest, fields);
   }
   const navigation = useWorkbenchReturn({
-    dirty: payloadDirty || recognitionDirty || pendingRelations || uploadPending,
-    save: saveWorkspace, release: editSession.release, leave: () => router.push(safeReturn)
+    dirty: payloadDirty || parts.dirty || recognitionDirty || recognitionRunning || pendingRelations || uploadPending,
+    save: pendingRelations ? async () => { setError("請先完成關聯，再儲存並返回。"); return false; } : saveWorkspace, release: editSession.release, leave: () => router.push(safeReturn)
   });
   const selectPart = (id: string) => partSelection.select(id);
   async function saveWorkspace(): Promise<boolean> {
-    if (!data || !canMutateContent || busy || commandPending.current) return false;
+    if (!data || !canMutateContent || busy || parts.pending || commandPending.current) return false;
     if (uploadPending || recognitionDirty && !pendingRelations) {
       setError(uploadPending ? "請等候檔案上傳完成。" : "請先確認智慧辨識欄位的儲存及帶入範圍。");
       return false;
     }
     if (relationEditor.recoveryActionLabel) { await relationEditor.handleRecovery(); return false; }
-    if (!pendingRelations) return payloadDirty ? saveDraft() : true;
+    if (!pendingRelations) {
+      if ((payloadDirty || parts.dirty) && !await saveDraft()) return false;
+      if (await editSession.release()) { parts.clear(); return true; }
+      editSession.lose("無法確認編輯權已歸還，請重新查詢。");
+      return false;
+    }
     if (partSelection.issue) return false;
     commandPending.current = true;
     setBusy(true);
     try {
-      const work = await persistPayload(data.rowVersion);
-      if (!work.ok) return false;
       const drawing = matrix.drawings.find(item => item.number === title);
-      const confirmed = await relationEditor.save(drawing && data.workId ? { workId: data.workId, rowVersion: work.rowVersion,
+      const confirmed = await relationEditor.save(drawing && data.workId ? { workId: data.workId, rowVersion: data.rowVersion,
         drawingNumberId: drawing.id, partId: partSelection.id } : undefined);
-      return confirmed && !recognitionDirty;
+      return confirmed && !recognitionDirty && !payloadDirty && !parts.dirty;
     } finally {
       commandPending.current = false;
       setBusy(false);
@@ -885,11 +900,14 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const fffStatesComplete = fffStates.every((state) => state === "no_impact" || state === "suspected_impact" || state === "confirmed_impact");
   const confirmedImpact = [formState, fitState, functionState].includes("confirmed_impact");
   const reasonRequired = fffStates.includes("suspected_impact") || confirmedImpact;
-  const affectedPartIds = Array.isArray(changeImpact.affectedPartNumberIds) ? changeImpact.affectedPartNumberIds.map(String) : [];
+  const pairs = (payload.replacementPairs ?? []) as {sourcePartNumberId:string;number:string;sourceFields:JointRow["formal"]}[];
+  const selection = (data?.jointRows ?? []).filter(row=>parts.commands().find(c=>c.partId===row.partId)?.replace ??
+    pairs.some(p=>p.sourcePartNumberId===row.partId));
+  const planned = selection.filter(r=>!pairs.some(p=>p.sourcePartNumberId===r.partId));
   const replacement = changeImpact.replacement && typeof changeImpact.replacement === "object" ? changeImpact.replacement as Record<string, unknown> : null;
   const fffReady = !changeImpactRequired || fffStatesComplete
     && (!reasonRequired || Boolean(text(changeImpact.reasonCategory)))
-    && (!confirmedImpact || Boolean(text(replacement?.sourcePartNumberId)) && Boolean(text(replacement?.reservedPartNumber)));
+    && (!confirmedImpact || (isFormal ? selection.length>0 : Boolean(text(replacement?.sourcePartNumberId)) && Boolean(text(replacement?.reservedPartNumber))));
   function submitFromWorkspace() {
     const hasManufacturingPart = data?.relationMatrix?.cells.some(cell =>
       cell.drawingNumber === data.identity?.code && cell.relationType === "manufacturing_basis");
@@ -942,8 +960,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     {error ? <div className="dev079-workspace-notice is-error" role="alert"><span>{error}</span>{reloadAvailable ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void load()}>重新載入資料</button> : null}</div> : null}
     {editableWork && !editSession.canEdit && <div className="dev079-workspace-notice is-readonly" role="status">
       {editSession.error || (editSession.status?.editor ? editSession.status.editor.name + " 正在編輯" : editSession.phase === "checking" || editSession.phase === "acquiring" ? "正在確認編輯權…" : "目前為唯讀")}
-      {(editSession.phase === "lost" || editSession.phase === "viewing" && !editSession.status?.editor) &&
-        <button type="button" className="secondary-button" disabled={checkingRecovery} onClick={() => void resumeDrawing()}>繼續編輯</button>}
+      {(editSession.phase === "lost" || editSession.phase === "viewing") &&
+        <button type="button" className="secondary-button" disabled={checkingRecovery} onClick={() => void resumeDrawing()}>{editSession.phase === "lost" ? "重新取得編輯權" : "編輯"}</button>}
     </div>}
     {editableWork && editSession.canEdit && recovery?.conflicts.map(conflict => <div key={conflict.key} className="dev079-workspace-notice" role="group" aria-label="核對圖號修改">
       <strong>{conflict.key === "note" ? "判定備註" : "三軸判定與替代料號"}已變更</strong>
@@ -1061,6 +1079,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           })}</ul> : null}
           {historyFiles.length > 0 ? <button type="button" className="secondary-button dev079-history-drawer-trigger" onClick={() => setHistoryDrawerOpen(true)}><History size={15} aria-hidden="true" />歷史版本（{historyFiles.length}）</button> : null}
         </section>
+        {parts.table(data.jointRows ?? [],canMutateContent && !busy,data.common ?? {})}
         {changeImpactRequired ? <section className="dev079-unified-task-section dev079-workspace-editor" aria-labelledby="dev079-impact-heading">
           <h2 id="dev079-impact-heading" className="dev079-unified-task-heading"><FileText size={16} aria-hidden="true" />進板料號影響評估/FFF原則</h2>
           {data.changeImpactReset ? <p className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />料號關聯範圍已變更，原判定已清除；請重新確認後儲存。</p> : null}
@@ -1070,7 +1089,26 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
             {reasonRequired ? <label><span>原因分類</span><select aria-label="原因分類" value={text(changeImpact.reasonCategory)} disabled={!canMutateContent} onChange={(event) => updateChangeImpact({ reasonCategory: event.target.value || null })}><option value="">請選擇原因</option><option value="form_change">外形變更</option><option value="fit_review">裝配／配合需確認</option><option value="function_change">功能變更</option><option value="material_process_change">材料／製程變更</option>{text(changeImpact.reasonCategory) && !["form_change", "fit_review", "function_change", "material_process_change"].includes(text(changeImpact.reasonCategory)) ? <option value={text(changeImpact.reasonCategory)}>其他既有原因</option> : null}</select></label> : null}
             <label className="pdm-edit-page-field-wide"><span>判定備註</span><textarea rows={2} value={text(changeImpact.note)} disabled={!canMutateContent} onChange={(event) => updateChangeImpact({ note: event.target.value || null })} /></label>
           </div>
-          {confirmedImpact ? <div className="canonical-fff-replacement"><strong>不相容需指定替代料號</strong><label><span>替代料號</span><input value={text(replacement?.reservedPartNumber)} disabled={!canMutateContent} onChange={(event) => updateReplacement({ reservedPartNumber: event.target.value })} placeholder="例如 A0001-P01" /></label><label><span>料件類型</span><select value={text(replacement?.itemType) || "self_made"} disabled={!canMutateContent} onChange={(event) => updateReplacement({ itemType: event.target.value })}><option value="self_made">自製</option><option value="purchased">外購</option></select></label><small>來源料號沿用目前關聯清單的第一個正式料號；若資料已變更，送審會阻擋並要求重新整理。</small></div> : null}
+          {confirmedImpact && <div className="canonical-fff-replacement"><strong>指定換號來源</strong>
+            {isFormal ? data.jointRows?.map(row=>{
+              const pair=pairs.find(p=>p.sourcePartNumberId===row.partId);
+              const index=planned.indexOf(row);
+              const changed=pair && Object.entries(pair.sourceFields).some(([key,v])=>row.formal[key as keyof JointRow["formal"]]!==v);
+              return <label key={row.partId}><input type="checkbox" checked={selection.includes(row)}
+                disabled={!canMutateContent || !row.editable || busy || parts.pending}
+                onChange={event=>void parts.start(row,event.target.checked)}/>{row.number}
+                {selection.includes(row) && (pair ? " → "+pair.number : " → 預估 "+(data.estimates?.[index] ?? "儲存時配號"))}
+                {changed && <small>來源正式值已變更，請核對新號內容。</small>}
+              </label>;
+            }) : <>
+              <select aria-label="來源料號" value={text(replacement?.sourcePartNumberId)} disabled={!canMutateContent}
+                onChange={event=>updateReplacement({sourcePartNumberId:event.target.value})}>
+                <option value="">請選擇</option>{matrix.parts.map(row=><option key={row.id} value={row.id}>{row.number}</option>)}
+              </select>
+              <input aria-label="替代料號" value={text(replacement?.reservedPartNumber)} disabled={!canMutateContent}
+                onChange={event=>updateReplacement({reservedPartNumber:event.target.value})}/>
+            </>}
+          </div>}
           {!fffReady && canMutateContent ? <p className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請完成三軸判定，以及適用的原因與替代料號。</p> : null}
         </section> : null}
         </>
@@ -1079,13 +1117,13 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {snapshotMode ? isReviewPackageRecognitionProjection(data.recognition) && (!frozenSessionId || data.recognition.session.id === frozenSessionId)
             ? <DrawingRecognitionWorkspacePanel drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId ?? ""} sourceAssetIds={sourceAssetIds} snapshotProjection={data.recognition} disabled />
             : <SubmittedRecognition snapshot={frozenRecognition} />
-            : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!editableWork && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
+            : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId+":"+editRound} editHeaders={editSession.headers} onRunningChange={setRecognitionRunning} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!editableWork && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
         </section>
       </div>
       {suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">
         {recognitionDirty ? <span className="dev079-workspace-footer-blocker" role="status"><AlertTriangle size={15} aria-hidden="true" />請先儲存智慧辨識欄位修改</span> : null}
-        {!snapshotMode && canMutateContent && !recognitionDirty && !uploadPending && <span className="workbench-save-state" role="status">
-          {relationEditor.saveState === "saving" ? "儲存中…" : relationEditor.saveState === "readback" ? "核對中…" : payloadDirty || pendingRelations ? "尚未儲存" : saveNotice || "已儲存"}
+        {!snapshotMode && (canMutateContent || saveNotice) && !recognitionDirty && !uploadPending && <span className="workbench-save-state" role="status">
+          {relationEditor.saveState === "saving" ? "儲存中…" : relationEditor.saveState === "readback" ? "核對中…" : payloadDirty || parts.dirty || pendingRelations ? "尚未儲存" : saveNotice || "已儲存"}
         </span>}
         {reviewRequestId ? <>
           {canReturn ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void decide("return_for_correction")}><XCircle size={15} />退回修改</button> : null}
@@ -1099,9 +1137,23 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
             onBeforeDelete={() => !busy && !commandPending.current}
             onDeleteWork={() => ownerCommand("cancel")}
             onPermanentDeleted={() => router.push(safeReturn)} /> : null}
-          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || (!relationEditor.recoveryActionLabel && ((recognitionDirty && !pendingRelations) || Boolean(pendingRelations && partSelection.issue) || (!payloadDirty && !pendingRelations))) || relationEditor.saveState === "saving" || relationEditor.saveState === "readback"}
+          {canMutateContent ? <button className="secondary-button" type="button" disabled={busy || (!relationEditor.recoveryActionLabel && ((recognitionDirty && !pendingRelations) || Boolean(pendingRelations && partSelection.issue))) || relationEditor.saveState === "saving" || relationEditor.saveState === "readback"}
             onClick={() => void saveWorkspace()}>
-            {relationEditor.recoveryActionLabel ?? (busy ? "處理中…" : "儲存")}</button> : null}
+            {relationEditor.recoveryActionLabel ?? (busy ? "處理中…" : pendingRelations ? "完成關聯" : "儲存")}</button> : null}
+          {canMutateContent && <button type="button" className="secondary-button" disabled={busy || uploadPending}
+            onClick={async () => {
+              if ((payloadDirty || parts.dirty || pendingRelations || recognitionDirty || recognitionRunning) && !window.confirm("放棄未儲存的修改並停止進行中的辨識？")) return;
+              setBusy(true);
+              try {
+                if (!await editSession.release()) { setError("無法歸還編輯權，請重試。"); return; }
+                parts.clear();
+                setEditRound(n=>n+1);
+                setRecognitionDirty(false);
+                setRecognitionRunning(false);
+                partSelection.reset();
+                await load();
+              } finally { setBusy(false); }
+            }}>取消編輯</button>}
           {canSubmit ? <button className="primary-button" type="button" disabled={busy || uploadPending} onClick={submitFromWorkspace}><Send size={15} />送審</button> : null}
         </>}
       </div></footer>}</aside>

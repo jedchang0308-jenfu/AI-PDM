@@ -717,18 +717,18 @@ export class DrawingRevisionWorkAsyncRepository {
       impact: proposed.changeImpact,
       mode: "submit"
     });
-    if (changeImpact?.replacement) {
-      if (!changeImpact.affectedPartNumberIds.includes(changeImpact.replacement.sourcePartNumberId)) {
+    if (changeImpact?.replacement) for (const pair of changeImpact.replacements ?? [changeImpact.replacement]) {
+      if (!changeImpact.affectedPartNumberIds.includes(pair.sourcePartNumberId)) {
         throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "替代料號的來源料件已不在本次影響集合，請重新整理後再送審", 409);
       }
       const [sourcePart, replacementPart, drawingIdentity] = await Promise.all([
         tx.queryOne<{ id: string }>(
           `SELECT id FROM part_numbers WHERE id = :partId AND company_id = :companyId`,
-          { companyId: input.companyId, partId: changeImpact.replacement.sourcePartNumberId }
+          { companyId: input.companyId, partId: pair.sourcePartNumberId }
         ),
         tx.queryOne<{ id: string }>(
           `SELECT id FROM part_numbers WHERE part_number = :partNumber AND company_id = :companyId`,
-          { companyId: input.companyId, partNumber: changeImpact.replacement.reservedPartNumber }
+          { companyId: input.companyId, partNumber: pair.reservedPartNumber }
         ),
         tx.queryOne<{ formal_drawing_number_id: string | null }>(
           `SELECT formal_drawing_number_id FROM drawings WHERE id = :drawingId AND company_id = :companyId`,

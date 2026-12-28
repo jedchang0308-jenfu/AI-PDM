@@ -156,6 +156,21 @@ export async function previewMemberNumber(client: AsyncDatabaseClient, scope: Me
   return chooseMemberNumber(scope, await readMemberNumberPool(client, scope));
 }
 
+/** Simulate consecutive allocations from one read snapshot, including released numbers. */
+export async function previewMemberNumbers(client: AsyncDatabaseClient, scope: MemberNumberScope, count: number) {
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error("INVALID_MEMBER_COUNT");
+  if (!count) return [];
+  const pool = await readMemberNumberPool(client, scope);
+  const codes: string[] = [];
+  while (codes.length < count) {
+    const member = chooseMemberNumber(scope, pool);
+    pool.occupied.add(member.sequenceNo);
+    pool.next = Math.max(pool.next, member.sequenceNo + 1);
+    codes.push(member.code);
+  }
+  return codes;
+}
+
 export async function previewReleasedMemberNumbers(
   client: AsyncDatabaseClient, scope: MemberNumberScope, codes: readonly string[], masterIds: readonly string[]
 ): Promise<Array<{ code: string; kind: MemberNumberScope["kind"]; status: "reusable" | "not_reusable" | "unknown" }>> {

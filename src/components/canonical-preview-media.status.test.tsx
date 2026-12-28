@@ -39,6 +39,26 @@ it("explains a disconnected Windows preview worker and offers a result refresh",
   expect(read).toHaveBeenCalledOnce();
 });
 
+it("manually starts an old preview once and distinguishes waiting for a claim from running", async () => {
+  const pending = (jobStatus: string) => Response.json({
+    error: { code: "PREVIEW_NOT_READY", retryable: true, jobStatus }
+  }, { status: 202, headers: { "x-pdm-preview-state": "pending" } });
+  const read = vi.fn().mockResolvedValueOnce(Response.json({
+    error: { code: "PREVIEW_NOT_CREATED", retryable: false }
+  }, { status: 409, headers: { "x-pdm-preview-state": "missing" } }))
+    .mockResolvedValueOnce(pending("queued")).mockResolvedValueOnce(pending("running"));
+  vi.stubGlobal("fetch", read);
+  await act(async () => root.render(<CanonicalPreviewMedia media={{ href: "/old", mode: "image", title: "3D" }} />));
+  expect(read).toHaveBeenCalledOnce();
+  expect(host.querySelector("button")?.textContent).toBe("產生預覽");
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.textContent).toContain("等待解析機");
+  expect(host.textContent).not.toContain("已接單");
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(host.textContent).toContain("正在解析");
+  expect(read.mock.calls.map(([, init]) => init.headers?.["x-pdm-generate-preview"])).toEqual([undefined, "1", undefined]);
+});
+
 it("bounds a hung non-PDF preview request", async () => {
   let signal: AbortSignal | null | undefined;
   const read = vi.fn((_href: unknown, init?: RequestInit) => {

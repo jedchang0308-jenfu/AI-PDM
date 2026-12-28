@@ -156,6 +156,7 @@ try {
   await admin.query(fs.readFileSync(path.join(pgDir, '107_dev121_shared_work_review.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '108_dev121_shared_work_review_guards.sql'), 'utf8'))
   await admin.query(fs.readFileSync(path.join(pgDir, '118_dev134_workbench_edit_leases.sql'), 'utf8'))
+  await admin.query(fs.readFileSync(path.join(pgDir, '122_dev137_recognition_batches.sql'), 'utf8'))
   await admin.query('SET search_path = ai_pdm_core, public')
   const { createAsyncDatabaseClient } = await import(pathToFileURL(path.join(root, 'src/lib/db-async-provider.ts')).href)
   const { AsyncNumberingRepository, readV3OccupiedRootCodes } = await import(pathToFileURL(path.join(root, 'src/lib/repositories/numbering-async-repository.ts')).href)
@@ -637,7 +638,7 @@ try {
   mark('DEV-132 released Part fields stay effective through edits and return, then change together on approval')
   const { checkRecognitionHandoffPostgres } = await import('./lib/dev132-recognition-handoff-postgres.mjs')
   await checkRecognitionHandoffPostgres(database, owner, published, allocationRepository)
-  mark('DEV-132 native recognition restores divergent work, rejects drift, rolls back late failure and freezes source-only RD evidence')
+  mark('DEV-132 native recognition protects divergent work and saved clears, rejects drift, rolls back late failure and freezes source-only RD evidence')
   if (apiSandboxId) {
     const { checkDev132ApiAcceptance } = await import('./lib/dev132-api-acceptance.mjs')
     await checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})

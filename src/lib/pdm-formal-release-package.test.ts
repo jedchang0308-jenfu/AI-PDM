@@ -86,3 +86,17 @@ it("seals A0054 usage separately from manufacturing links and rejects tampered q
   joint.manufacturing.bom!.lines[1].quantity="1";
   expect(()=>verifyReviewPackageIntegrity(joint,joint.packageHash)).toThrow();
 });
+
+it("A14/A20 seals only explicitly selected released changes and rejects changed lifecycle or partial evidence",()=>{
+  const {envelope,parts,draft}=fixture();
+  const released=draft("released");
+  const edit={...released,masterStatus:"Released" as const,lifecycle:{...released.lifecycle,intent:"edit" as const,masterStatus:"Released"}};
+  const sealed=sealFormalDrawingReview(envelope,[...parts.slice(0,3),edit]);
+  const changed=sealed.targets.find(row=>row.workspace.entityId==="released")!;
+  expect(changed.scope).toBe("submitted");
+  expect(changed.markers.change).toEqual({kind:"field",paths:["name"]});
+  expect(changed.workspace.baselinePayload).toEqual({name:"released"});
+  expect(()=>sealFormalDrawingReview(envelope,[...parts.slice(0,3),{...edit,lifecycle:released.lifecycle}])).toThrow();
+  changed.workspace.payload.name="修改後";
+  expect(()=>verifyReviewPackageIntegrity(sealed,sealed.packageHash)).toThrow();
+});

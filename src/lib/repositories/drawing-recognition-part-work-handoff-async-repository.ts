@@ -1,8 +1,10 @@
+import { handoffKeys, type ClearedFields } from "@/lib/drawing-recognition-work-conflict";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { sha256Canonical } from "@/lib/drawing-recognition-hash";
 import { DRAWING_RECOGNITION_HANDOFF_MAX_PARTS, type HandoffEligiblePart } from "@/lib/drawing-recognition-part-work-handoff-contract";
 
 export type HandoffScopePart = HandoffEligiblePart & {
+  clearedFields?: ClearedFields;
   recordStatus: string;
   formalRowVersion: number;
   formalPayload: Record<string, unknown>;
@@ -71,7 +73,30 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
     if (rows.length > DRAWING_RECOGNITION_HANDOFF_MAX_PARTS) {
       return { session, parts: null, relationScopeFingerprint: "limit-exceeded", relationId: session.drawing_id };
     }
+    // One bounded read for the eligible parts. A historical non-empty value
+    // followed by a blank also protects clears saved before DEV-137.
+    const history = new Map<string, ClearedFields>();
+    if (rows.length) {
+      const params = Object.fromEntries(rows.map((row, i) => ["part" + i, row.id]));
+      const keys = Object.keys(handoffKeys) as Array<keyof typeof handoffKeys>;
+      const columns = keys.map(field => {
+        const values = handoffKeys[field].flatMap(key => ["before_payload", "after_payload"].map(
+          column => `NULLIF(${column}->>'${key}', '') IS NOT NULL`));
+        values.push(`after_payload->'clearedFields'->>'${field}' IS NOT NULL`);
+        return `MAX(CASE WHEN ${values.join(" OR ")} THEN 1 ELSE 0 END) AS ${field}`;
+      });
+      const prior = await this.client.query<{ part_id: string } & Record<keyof typeof handoffKeys, number>>(
+        `SELECT part_id, ${columns.join(", ")} FROM part_approved_change_snapshots
+         WHERE company_id = :companyId AND part_id IN (${Object.keys(params).map(key => ":" + key).join(", ")})
+         GROUP BY part_id`, { companyId: input.companyId, ...params });
+      for (const item of prior) {
+        const cleared: ClearedFields = {};
+        for (const field of keys) if (bool(item[field])) cleared[field] = true;
+        history.set(item.part_id, cleared);
+      }
+    }
     const parts = rows.map((row): HandoffScopePart => ({
+      clearedFields: { ...history.get(row.id), ...parse(parse(row.work_payload)?.clearedFields) } as ClearedFields,
       id: row.id, partNumber: row.part_number, partName: row.part_name, partRootId: row.part_root_id, recordStatus: row.record_status,
       formalRowVersion: Number(row.formal_row_version ?? 1),
       formalPayload: {
@@ -89,7 +114,7 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
       parts: parts.map((part) => ({ id: part.id, partNumber: part.partNumber, partRootId: part.partRootId, recordStatus: "current", formalRowVersion: part.formalRowVersion }))
     });
     const workScopeFingerprint = sha256Canonical(parts.map(part => ({
-      id: part.id, formalRowVersion: part.formalRowVersion, formalPayload: part.formalPayload,
+      id: part.id, clearedFields: part.clearedFields, formalRowVersion: part.formalRowVersion, formalPayload: part.formalPayload,
       workId: part.workId, workRowVersion: part.workRowVersion, workPayload: part.workPayload, handling: part.workHandling
     })));
     return { session, parts, relationScopeFingerprint, workScopeFingerprint, relationId: session.drawing_id };

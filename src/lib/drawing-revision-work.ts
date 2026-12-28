@@ -1,3 +1,5 @@
+import { engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
+import { assertRecognitionFilesUnlocked } from "@/lib/drawing-recognition-batch";
 import { jointTargets, jointTransition } from "./drawing-joint-bom";
 import { principalJobInitiatorFromVerifiedRequest } from "@/lib/principal-job-authority";
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
@@ -27,6 +29,9 @@ import { resolvePrincipalReviewResourceGroupsInSnapshot,
   requirePrincipalReviewResourceCapabilitiesInSnapshot, sharedWorkReviewAssignment } from "@/lib/pdm-principal-review-resource";
 import { hydrateDrawingChangeImpactForWork, validateDrawingChangeImpactForWork, type DrawingChangeImpactProjection } from "@/lib/drawing-change-impact";
 import { readDrawingReleaseParts, requireDrawingReleaseParts } from "@/lib/drawing-formal-release-scope";
+import { estimateReplacements } from "./drawing-replacement-allocation";
+import { readRevisionCommonFields } from "./drawing-recognition-revision-common-fields";
+import { jointRefs, jointRows, saveJointParts, type ReplacementPair } from "./drawing-joint-parts";
 import { planFormalReleaseParts, prepareFormalReleaseParts, publishFormalReleaseWorks, setFormalReleaseHandling, validateFormalReleaseWorks } from "@/lib/drawing-formal-release-work";
 import { createFileStorageService, createFileStorageServiceForPointer, storagePointerFromRecord } from "@/lib/file-storage";
 import { deriveDrawingRevisionBasis, type DrawingRevisionBasisState } from "@/lib/drawing-revision-lifecycle-policy";
@@ -164,10 +169,11 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
   drawingId: string;
   revisionId: string;
   sourceAssetIds: string[];
+  engineeringSources: Array<{source_role:string;content_hash:string | null}>;
   hasPdf: boolean;
 }) {
-  const sessions = await client.query<{ id: string; status: string; warning_count: number | string; error_code: string | null; error_summary: string | null; updated_at: string }>(
-    `SELECT id, status, warning_count, error_code, error_summary, updated_at
+  const sessions = await client.query<{ evidence_origin_session_id?:string; source_set_fingerprint?:string; batch_deadline?:string; batch_end?:string; id: string; status: string; warning_count: number | string; error_code: string | null; error_summary: string | null; updated_at: string }>(
+    `SELECT *
        FROM drawing_recognition_sessions
       WHERE company_id = :companyId AND drawing_id = :drawingId
         AND drawing_revision_id = :revisionId
@@ -176,7 +182,16 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
   );
   const expected = [...new Set(input.sourceAssetIds)].sort();
   let selected: typeof sessions[number] | null = null;
+  const current = engineeringSourceFingerprint(input.engineeringSources);
   for (const session of sessions) {
+    if (session.status === "cancelled" || session.batch_deadline && !session.batch_end) continue;
+    if (session.batch_deadline || session.evidence_origin_session_id) {
+      if (session.source_set_fingerprint === current) {
+        selected = session;
+        break;
+      }
+      continue;
+    }
     const sources = await client.query<{ file_asset_id: string }>(
       `SELECT file_asset_id FROM drawing_recognition_sources WHERE company_id = :companyId AND session_id = :sessionId ORDER BY file_asset_id`,
       { companyId: input.companyId, sessionId: session.id }
@@ -194,7 +209,7 @@ async function drawingRecognitionSubmissionSnapshot(client: AsyncDatabaseClient,
        FROM drawing_recognition_adapter_results
       WHERE company_id = :companyId AND session_id = :sessionId
       ORDER BY completed_at DESC, id DESC`,
-    { companyId: input.companyId, sessionId: selected.id }
+    { companyId: input.companyId, sessionId: selected.evidence_origin_session_id ?? selected.id }
   ) : [];
   const pdfAdapter = adapters.find(adapter => adapter.adapter_code === 'browser-pdf-ocr.v1');
   // Preserve display values from the exact matching session independently of
@@ -322,7 +337,7 @@ export class DrawingRevisionWorkService {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     const decisions = await drawingWorkReadPermissions(this.client, verified);
-    return this.readForProfile(workId, { profileId: verified.profile.pdmUserId,
+    const result = await this.readForProfile(workId, { profileId: verified.profile.pdmUserId,
       companyId: verified.profile.companyId,
       canEditNonOwned: true,
       principalCapabilities: {
@@ -330,6 +345,12 @@ export class DrawingRevisionWorkService {
         submit: decisions[2]?.allowed === true,
         cancel: decisions[3]?.allowed === true
       } });
+    if (result.data.targetKind !== "formal" || !result.data.changeImpactRequired) return result;
+    const rows = await jointRows(this.client,verified,result.data.entityId);
+    if(!rows.length) return result;
+    const estimates = await estimateReplacements(this.client,verified.profile.companyId,result.data.entityId,rows.length);
+    const common = await readRevisionCommonFields(this.client,verified.profile.companyId,result.data.entityId,result.data.revisionId);
+    return {...result,data:{...result.data,jointRows:rows,estimates,common}};
   }
 
   private async readForProfile(workId: string, actor: {
@@ -477,6 +498,9 @@ export class DrawingRevisionWorkService {
 
   async update(workId: string, value: unknown, actor: DrawingRevisionActor, context: CommandContext) {
     allow(actor.permissions.update); await this.verify(actor, context.contractToken); const repository = new DrawingRevisionWorkAsyncRepository(this.client); const work = await repository.readWork(this.client, actor.companyId, workId); if (!work) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖面工作資料不存在", 404); edit(actor, work.owner_user_id); const payload = validateDrawingPayload(value);
+    const original=sanitizeDrawingRevisionWorkPayload(typeof work.proposed_payload==="string" ? JSON.parse(work.proposed_payload) : work.proposed_payload);
+    if (original.jointParts || original.replacementPairs || payload.jointEdits || payload.jointParts || payload.replacementPairs)
+      throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST","同案修改須使用圖面工作區",403);
     delete payload.recognitionPartSelection;
     if (work.predecessor_revision_id === null) {
       if (Object.prototype.hasOwnProperty.call(payload, "changeImpact")) throw new CanonicalWorkbenchError("DRAWING_FFF_NOT_APPLICABLE", "首版工作不可寫入 FFF 判定", 422);
@@ -495,9 +519,15 @@ export class DrawingRevisionWorkService {
       { companyId: profile.companyId, actorId: profile.profileId, token: context.contractToken });
     const payload = validateDrawingPayload(value);
     delete payload.recognitionPartSelection;
+    const edits = payload.jointEdits;
+    const changes = jointRefs(edits);
+    delete payload.jointEdits;
+    delete payload.jointParts;
+    delete payload.replacementPairs;
     return runPrincipalDev087Command(this.client, verified, {
       command: "drawing.update", idempotencyKey: context.idempotencyKey,
-      request: { workId, expectedRowVersion: context.expectedRowVersion, payload },
+      request: { workId, expectedRowVersion: context.expectedRowVersion, payload,
+        joint:changes.map((ref,i)=>({...ref,replace:(edits as Record<string,unknown>[])[i].replace,fields:(edits as Record<string,unknown>[])[i].fields})) },
       effectKey: `drawing-work:${workId}:update`, correlationId: correlation(context.correlationId)
     }, async (tx) => {
       const repository = new DrawingRevisionWorkAsyncRepository(tx);
@@ -521,6 +551,22 @@ export class DrawingRevisionWorkService {
         });
         if (!payload.changeImpact) delete payload.changeImpact;
       }
+      const stored = sanitizeDrawingRevisionWorkPayload(typeof locked.proposed_payload==="string" ? JSON.parse(locked.proposed_payload) : locked.proposed_payload);
+      if (changes.length && (!locked.predecessor_revision_id || Number(locked.target_minor)!==0))
+        throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST","僅正式進版可同案修改料號",422);
+      const pairs = (stored.replacementPairs ?? []) as ReplacementPair[];
+      const refs = await saveJointParts(tx,verified,locked.drawing_id,stored.jointParts,edits,pairs);
+      if (pairs.length) payload.replacementPairs=pairs;
+      if (locked.predecessor_revision_id && Number(locked.target_minor)===0 && payload.changeImpact) {
+        const impact=payload.changeImpact as import("./drawing-change-impact").DrawingChangeImpact;
+        if (pairs.length && ![impact.formState,impact.fitState,impact.functionState].includes("confirmed_impact"))
+          throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST","請先取消已指定的換號",422);
+        const replacements=pairs.map(pair=>({sourcePartNumberId:pair.sourcePartNumberId,reservedPartNumber:pair.number,
+          itemType:pair.sourceFields.itemKind==="purchased" ? "purchased" as const : "self_made" as const,
+          detectedPartNumber:null,correctedPartNumber:null,attachmentSnapshot:null}));
+        payload.changeImpact={...impact,replacement:replacements[0] ?? null,replacements};
+      }
+      if (refs.length) payload.jointParts=refs;
       return repository.update(tx, { companyId: profile.companyId, workId,
         expectedRowVersion: context.expectedRowVersion, payload: keepRecognitionPartSelection(payload, locked.proposed_payload) });
     });
@@ -611,6 +657,7 @@ export class DrawingRevisionWorkService {
       throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
     }
     if (editor) await new WorkbenchEditLease(tx).assert({ companyId, kind: "drawing", workId }, editor.verified, editor.proof);
+    await assertRecognitionFilesUnlocked(tx, companyId, workId);
     await repository.assertWorkMutationBasis(tx, locked);
     const binding = await tx.queryOne<{
       file_binding_id: string; drawing_revision_id: string;
@@ -747,8 +794,8 @@ export class DrawingRevisionWorkService {
       const assembly = await currentAssemblySubmission(tx,locked);
       const plan = targetKind === "formal" && principalOnly
         ? await planFormalReleaseParts(tx, { companyId, drawingId: locked.drawing_id, ownerUserId: principalOwnerId!,
-          canEditNonOwned: principalCanEditNonOwned, inspect: inspecting, actor: verified, assembly }) : undefined;
-      if (plan?.parts.some(part => part.masterStatus === "Draft")) {
+          canEditNonOwned: principalCanEditNonOwned, inspect: inspecting, actor: verified, assembly, replacements:(submittedPayload.replacementPairs ?? []) as ReplacementPair[], joint:jointRefs(submittedPayload.jointParts) }) : undefined;
+      if (plan?.parts.some(part => part.masterStatus === "Draft" || "workId" in part)) {
         const decision = verified && (await evaluatePrincipalWorkspacePermissionsInSnapshot(tx, verified, [
           { permissionKind: "action", permissionCode: "numbering.candidate.review.submit", resourceGroup: "part" }
         ]))[0];
@@ -768,7 +815,7 @@ export class DrawingRevisionWorkService {
           required: Number(locked.target_minor) === 0, ...(inspecting ? { inspect: true } : {})
         })
         : null;
-      const drafts = plan?.members.filter(p => p.record_status === "Draft") ?? [];
+      const drafts = plan?.members.filter(p => p.record_status === "Draft" || plan.parts.some(item=>item.partId===p.id && "workId" in item)) ?? [];
       const warnings = fileReadinessSnapshot.warnings.map(w => w.message);
       const joint = plan?.bom;
       const eligibility: DrawingCheck = {
@@ -799,6 +846,7 @@ export class DrawingRevisionWorkService {
         drawingId: locked.drawing_id,
         revisionId: locked.revision_id,
         sourceAssetIds: currentFiles.map((file) => file.source_file_asset_id),
+        engineeringSources: currentFiles.map(file => ({source_role:file.role, content_hash:file.content_hash})),
         hasPdf: currentFiles.some((file) => file.file_ext.toLowerCase() === "pdf")
       });
       submittedPayload.dev130FileReadinessSnapshot = fileReadinessSnapshot;
@@ -816,9 +864,10 @@ export class DrawingRevisionWorkService {
       const singlePackage = principalOnly || reviewPackageV2WriteEnabled()
         ? await buildReviewPackage(tx, { companyId, requestKind: "drawing_revision", entityType: "drawing", canonicalEntityId: locked.drawing_id, workId, branchId: locked.branch_id, decisionBasis: { hash: legacySnapshotHash, ...decisionBasis } })
         : { payload: snapshotPayload, revisionId: locked.revision_id, claimId: locked.target_claim_id };
-      const formalPackage = !batchParts ? null : plan?.bom
-        ? sealFormalDrawingReview(singlePackage as ReviewPackageEnvelope, batchParts, plan.bom, await jointTargets(tx,companyId,plan.bom,batchParts))
-        : sealFormalDrawingReview(singlePackage as ReviewPackageEnvelope, batchParts);
+      const formalPackage = !batchParts ? null : plan?.bom || plan?.replacementIds?.length
+        ? sealFormalDrawingReview(singlePackage as ReviewPackageEnvelope,batchParts,plan.bom,
+          await jointTargets(tx,companyId,plan.bom,batchParts,plan.replacementIds))
+        : sealFormalDrawingReview(singlePackage as ReviewPackageEnvelope,batchParts);
       const packagePayload = formalPackage ?? singlePackage;
       const assignment = principalOnly && sharedWorkReviewWritesEnabled()
         ? await sharedWorkReviewAssignment(tx, {

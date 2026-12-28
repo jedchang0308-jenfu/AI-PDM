@@ -238,7 +238,10 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
       expectedRelationScopeFingerprint:projection.applicationScope.relationScopeFingerprint,expectedWorkScopeFingerprint:projection.applicationScope.workScopeFingerprint,
       commonValues:[],overrides:[{partId:part.id,fieldKey:'material',intent:'value',value:'SUS304',conflictResolution:'use_recognition'}],
       ownerAssignments:[{candidateId:'dev132-api-material',partId:part.id}]};
-    const handoffHeaders={'idempotency-key':'dev132-real-api-handoff','x-pdm-workbench-contract':recognition.result.meta.contractToken};
+    const editToken=randomUUID();
+    const editLease=await request(leasePath,{},200,{'x-pdm-edit-token':editToken});
+    assert.equal(editLease.result.data.owned,true);
+    const handoffHeaders={'x-pdm-edit-token':editToken,'x-pdm-edit-generation':String(editLease.result.data.generation),'idempotency-key':'dev132-real-api-handoff','x-pdm-workbench-contract':recognition.result.meta.contractToken};
     const preview=await request(`/api/numbering/recognition-sessions/${sessionId}/handoff`,{...handoffBody,previewOnly:true},200,handoffHeaders);
     assert.equal(preview.result.preview.ownerConflicts.length,0);
     assert.equal((await database.queryOne('SELECT count(*)::int AS count FROM drawing_recognition_formalization_events WHERE session_id=:id',{id:sessionId})).count,0);

@@ -286,6 +286,17 @@ function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, m
     || !Array.isArray(bom.childIds) || !bom.childIds.every(id => typeof id === "string" && (bom.lines as JointBom["lines"]).some(line => line.partId === id))
     || !value.members.some(member => member.partId === bom.motherId))) return false;
   const children = new Set((bom as JointBom | undefined)?.childIds ?? []);
+  const pairs=primary.workspace.payload.replacementPairs;
+  if(pairs!==undefined) {
+    if(!Array.isArray(pairs)) return false;
+    const sources=new Set<string>();
+    for(const p of pairs) {
+      if(!object(p) || typeof p.partId!=="string" || children.has(p.partId) || typeof p.sourcePartNumberId!=="string"
+        || sources.has(p.sourcePartNumberId) || !value.members.some(m=>m.partId===p.sourcePartNumberId && m.masterStatus!=="Draft")) return false;
+      children.add(p.partId);
+      sources.add(p.sourcePartNumberId);
+    }
+  }
   if (value.members.length !== manufacturingAxes.size + children.size) return false;
   const parts = new Map(targets.filter(target => target.workspace.kind === "part").map(target => [target.workspace.entityId, target]));
   const workIds = new Set<string>();
@@ -297,17 +308,16 @@ function validManufacturingScope(value: unknown, primary: ReviewPackageTarget, m
     if (!part || !(children.delete(member.partId) ? member.masterStatus === "Draft" && !manufacturingAxes.has(part.axisId)
       : manufacturingAxes.delete(part.axisId)) || part.evidenceHash !== member.workspaceHash) return false;
     if (member.masterStatus === "Active" || member.masterStatus === "Released") {
-      if (member.firstRelease !== null) return false;
-      continue;
+      if (member.firstRelease === null) continue;
     }
     const first = member.firstRelease;
-    if (member.masterStatus !== "Draft" || !object(first) || !exactKeys(first, ["workId", "workRowVersion", "lifecycle", "decisionHash"])
+    if (!["Draft","Active","Released"].includes(String(member.masterStatus)) || !object(first) || !exactKeys(first, ["workId", "workRowVersion", "lifecycle", "decisionHash"])
       || typeof first.workId !== "string" || !first.workId || workIds.has(first.workId)
       || !Number.isSafeInteger(first.workRowVersion) || Number(first.workRowVersion) < 1
       || typeof first.decisionHash !== "string" || !SHA256.test(first.decisionHash)) return false;
     const life = first.lifecycle;
     if (!object(life) || !exactKeys(life, ["intent", "masterId", "masterStatus", "masterHash", "formalRowVersion"])
-      || life.intent !== "first_release" || life.masterId !== member.partId || life.masterStatus !== "Draft"
+      || life.intent !== (member.masterStatus==="Draft" ? "first_release" : "edit") || life.masterId !== member.partId || life.masterStatus !== member.masterStatus
       || typeof life.masterHash !== "string" || !SHA256.test(life.masterHash)
       || !Number.isSafeInteger(life.formalRowVersion) || Number(life.formalRowVersion) < 1) return false;
     workIds.add(first.workId);
