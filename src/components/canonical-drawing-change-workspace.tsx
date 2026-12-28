@@ -582,7 +582,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     setContractToken(latest.meta.contractToken);
   }
   async function beginUnifiedUpload() {
-    if (busy || commandPending.current || !data?.workId || !canMutateContent) throw new Error("目前無法上傳。");
+    if (busy || recognitionRunning || commandPending.current || !data?.workId || !canMutateContent) throw new Error("目前無法上傳。");
     commandPending.current = true; setBusy(true); setError(""); setReloadAvailable(false); setSaveNotice("");
     try {
       await refreshUploadWorkspace();
@@ -594,7 +594,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     finally { commandPending.current = false; setBusy(false); }
   }
   async function removeFile(file: FileRow) {
-    if (!data?.workId || busy || !canMutateContent) return;
+    if (!data?.workId || busy || recognitionRunning || !canMutateContent) return;
     if (!Boolean(file.current_revision_upload)) return;
     const fileName = file.display_name || file.file_name || "這個檔案";
     if (!window.confirm(`確定移除「${fileName}」？移除後需重新上傳才能送審。`)) return;
@@ -697,7 +697,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
   const selectedPdfBindingId = pdfSelection?.contextKey === pdfContextKey ? pdfSelection.bindingId : undefined;
   const twoDSelection = useMemo(() => selectWorkspacePreviewSource(currentFiles, "two-d", selectedPdfBindingId), [currentFiles, selectedPdfBindingId]);
   const nativeTwoDFile = useMemo(() => currentFiles.find((file) => file.role === "drawing_2d" && Boolean(file.is_primary)) ?? null, [currentFiles]);
-  const uploadInputId = data?.workId ? `drawing-workspace-upload-${data.workId}` : undefined;
+  const uploadInputId = data?.workId && !recognitionRunning ? `drawing-workspace-upload-${data.workId}` : undefined;
   const hasCurrent2d = currentFiles.some((file) => file.role === "drawing_2d" && Boolean(file.is_primary));
   const hasCurrent3d = currentFiles.some((file) => file.role === "cad_3d" && Boolean(file.is_primary));
   const filesReady = hasCurrent2d && hasCurrent3d;
@@ -1055,7 +1055,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
                 originalHref={fileDownloadHref(assemblyFile)} archive={archive} />}
               view={assemblyView} onViewChange={setAssemblyView} showViewSwitch={embedded || snapshotMode}
               uploadControl={context => <DrawingWorkspaceUpload base={assemblyBase} editHeaders={editSession.headers}
-                code={data.identity?.code ?? title} compact={files.length > 0 || Boolean(context.downloadHref)} inputId={uploadInputId} disabled={busy || !context.ready}
+                code={data.identity?.code ?? title} compact={files.length > 0 || Boolean(context.downloadHref)} inputId={uploadInputId} disabled={busy || recognitionRunning || !context.ready}
                 activePackageId={context.activePackageId} unfinished={context.unfinished} downloadHref={context.downloadHref} archiveName={context.archiveName}
                 onBegin={beginUnifiedUpload} onComplete={completeUnifiedUpload} onUploadFile={uploadWorkFile}
                 onPendingChange={setUploadPending} onPackageBusy={context.setBusy} />}
@@ -1091,7 +1091,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
               </div>
               <div className="dev079-workspace-file-actions">
                 {isAssembly ? <div ref={setAssemblyDownloadTarget} /> : <WorkspaceFileDownload fileName={fileName} originalHref={downloadHref} />}
-                {canMutateContent && <button type="button" className="dev079-file-action dev079-file-remove" disabled={busy}
+                {canMutateContent && <button type="button" className="dev079-file-action dev079-file-remove" disabled={busy || recognitionRunning}
                   onClick={() => void removeFile(file)}>移除</button>}
               </div>
             </li>;

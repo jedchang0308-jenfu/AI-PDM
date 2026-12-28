@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 vi.mock("@/components/drawing-detail-preview", () => ({ DrawingDetailPreview: () => <div data-testid="preview" /> }));
-vi.mock("@/components/drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: () => null }));
+vi.mock("@/components/drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: ({ onRunningChange }: { onRunningChange: (running: boolean) => void }) => <><button onClick={() => onRunningChange(true)}>開始辨識</button><button onClick={() => onRunningChange(false)}>停止辨識</button></> }));
 vi.mock("@/components/file-dropzone", () => ({ FileDropzone: () => null }));
 
 import { CanonicalDrawingChangeWorkspace, type DrawingWorkspacePayload } from "./canonical-drawing-change-workspace";
@@ -178,6 +178,20 @@ describe("drawing workspace return", () => {
     expect(container.textContent?.includes("無權查看此圖號工作")).toBe(status === 403);
     expect(container.textContent?.includes("重新載入資料")).toBe(status === 503);
     expect(container.textContent).toContain("返回圖號清單");
+  });
+  it("locks file actions only while recognition runs", async () => {
+    await render();
+    const remove = Array.from(container.querySelectorAll("button.dev079-file-remove"));
+    const folder = container.querySelector<HTMLButtonElement>('button[aria-label="選取資料夾"]');
+    expect(remove).toHaveLength(2);
+    expect(folder?.disabled).toBe(false);
+    await act(async () => button("開始辨識").click());
+    expect(folder?.disabled).toBe(true);
+    expect(remove.every(item => item.matches(":disabled"))).toBe(true);
+    expect(button("取消編輯").disabled).toBe(false);
+    await act(async () => button("停止辨識").click());
+    expect(folder?.disabled).toBe(false);
+    expect(remove.every(item => item.matches(":enabled"))).toBe(true);
   });
   it("reconciles a changed note after another editor saved and keeps their other fields", async () => {
     await render();
