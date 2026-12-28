@@ -1,3 +1,7 @@
+<a id="dev-137"></a>
+
+- **DEV-137 · 需求已定案，待估工**　[圖面預覽、智慧辨識、工作區編輯與圖料資料歸屬](specs/DEV-137-drawing-workspace-simplification.md)。七章規格已納入[技術長複審的五項修正](specs/DEV-137-drawing-workspace-simplification.md#cto-adoption)。[核心原則](specs/DEV-137-drawing-workspace-simplification.md#principles) · [圖面預覽](specs/DEV-137-drawing-workspace-simplification.md#preview) · [智慧辨識](specs/DEV-137-drawing-workspace-simplification.md#recognition) · [工作區編輯](specs/DEV-137-drawing-workspace-simplification.md#workspace) · [圖面進版與料號](specs/DEV-137-drawing-workspace-simplification.md#revision) · [審核與發行](specs/DEV-137-drawing-workspace-simplification.md#release) · [驗收條件](specs/DEV-137-drawing-workspace-simplification.md#checks)。[附錄保留第 1–77 題決策](specs/DEV-137-drawing-workspace-simplification.md#decisions)。尚未依本版整體實作，原 33 個驗收情境未執行。
+
 <a id="acceptance-dev-136"></a>
 
 - **DEV-136 · 待實作與驗證**　[圖料、審核與檔案同權驗收](specs/DEV-136-product-data-acceptance.md)。先備合成圖料、附件與兩人審核對照。相依及驗收見 [Platform DEV-026](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#owners)。
