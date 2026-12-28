@@ -134,7 +134,7 @@ async function drawingFiles(client: AsyncDatabaseClient, input: { companyId: str
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
-async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
+export async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
   const rows = await client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
       asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
       asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
@@ -717,7 +717,8 @@ function formalReleaseScopeHash(envelope: ReviewPackageEnvelope, members: Formal
 export type FormalReleasePartInput =
   | { partId: string; masterStatus: "Released" | "Active" }
   | { partId: string; masterStatus: "Draft" | "Active" | "Released"; workId: string; workRowVersion: number;
-      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
+      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"];
+      attachments?: ReviewPackageWorkspaceSnapshot["attachments"] };
 
 export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[], bom?: import("./pdm-review-package-contract").JointBom, children: ReviewPackageWorkspaceSnapshot[] = []): FormalReleasePackage {
   if (envelope.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA || envelope.requestKind !== "drawing_revision"
@@ -742,7 +743,7 @@ export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: 
     if (!("workId" in part)) {
       return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash: target.evidenceHash, firstRelease: null };
     }
-    const workspace = { ...target.workspace, payload: part.payload };
+    const workspace = { ...target.workspace, payload: part.payload, attachments: part.attachments ?? target.workspace.attachments };
     const workspaceHash = reviewPackageWorkspaceEvidenceHash(workspace);
     const paths = Object.keys(workspace.payload).filter(key => key!=="clearedFields" &&
       reviewPackageHash(workspace.payload[key]) !== reviewPackageHash(workspace.baselinePayload?.[key] ?? null)).sort();

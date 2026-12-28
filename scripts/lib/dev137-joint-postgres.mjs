@@ -60,6 +60,17 @@ export async function checkJointRevision(database, { drawings, reviews, companyI
     assert.equal(await count(),3)
     assert.equal(Number((await saved()).row_version),1)
     for (const edit of edits) assert.equal(Number((await repo.readWork(tx,companyId,edit.workId)).row_version),1)
+    // A26: a staged file belongs to the Part work until the whole case passes.
+    const edited = edits[0]
+    const attachmentId = randomUUID()
+    await tx.execute(`INSERT INTO file_assets
+      (id,file_name,file_ext,document_category,file_size,content_hash,linked_entity_type,linked_entity_id)
+      VALUES (:attachmentId,'inspection.pdf','pdf','other',120,:hash,'part_change_work',:workId)`,
+      {attachmentId,hash:'e'.repeat(64),workId:edited.workId})
+    await repo.stageAttachmentChange(tx,{companyId,workId:edited.workId,actorId:userId,attachmentId,kind:'add',reason:'Inspection'})
+    edited.rowVersion = Number((await repo.readWork(tx,companyId,edited.workId)).row_version)
+    const binding = () => tx.queryOne('SELECT linked_entity_type,linked_entity_id FROM file_assets WHERE id=:attachmentId',{attachmentId})
+    const staged = {linked_entity_type:'part_change_work',linked_entity_id:edited.workId}
     await save(edits.toReversed())
     const current = await saved()
     const pairs = current.proposed_payload.replacementPairs
@@ -120,8 +131,11 @@ export async function checkJointRevision(database, { drawings, reviews, companyI
       return {review,envelope:verifyReviewPackageIntegrity(review.snapshotPayload,review.snapshotHash)}
     }
     const first = await submit()
+    assert.ok(first.envelope.targets.some(target => target.workspace.entityId === edited.partId &&
+      target.workspace.attachments.some(file => file.id === attachmentId)))
     await setFormalReleaseHandling(tx,first.review,first.envelope,true)
     await returnDev087WorkForCorrection(tx,first.review,userId)
+    assert.deepEqual(await binding(),staged)
     assert.deepEqual((await saved()).proposed_payload.replacementPairs,pairs)
     const {review,envelope} = await submit()
     assert.deepEqual(envelope.manufacturing.members.map(row=>row.firstRelease.workId),first.envelope.manufacturing.members.map(row=>row.firstRelease.workId))
@@ -138,10 +152,12 @@ export async function checkJointRevision(database, { drawings, reviews, companyI
     assert.match(last,/^[a-zA-Z0-9_-]+$/u)
     await tx.execute(`ALTER TABLE part_numbers ADD CONSTRAINT qc_dev137_last CHECK (id <> '${last}' OR record_status <> 'Released')`)
     await fail('partial_approval',approve,/qc_dev137_last/)
+    assert.deepEqual(await binding(),staged)
     for (const pair of pairs) assert.equal((await repo.readPart(tx,companyId,pair.partId)).record_status,'Draft')
     for (const item of edits) assert.ok(!String((await repo.readPart(tx,companyId,item.partId)).material_label).startsWith('dev137-'))
     await tx.execute('ALTER TABLE part_numbers DROP CONSTRAINT qc_dev137_last')
     await approve()
+    assert.deepEqual(await binding(),{linked_entity_type:'part_number',linked_entity_id:edited.partId})
     for (const pair of pairs) assert.equal((await repo.readPart(tx,companyId,pair.partId)).record_status,'Released')
     for (const item of edits) assert.equal((await repo.readPart(tx,companyId,item.partId)).material_label,item.fields.materialLabel)
     assert.equal(await count(),5)

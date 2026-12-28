@@ -7,7 +7,7 @@ import { assertReviewAvailable } from "@/lib/repositories/pdm-work-review-async-
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { requireDrawingReleaseParts } from "@/lib/drawing-formal-release-scope";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
-import { readCurrentReviewTarget, reviewDecisionBasisHash, reviewPackageHash, reviewPackageWorkspaceEvidenceHash, type FormalReleasePartInput } from "@/lib/pdm-review-package";
+import { partAttachments, readCurrentReviewTarget, reviewDecisionBasisHash, reviewPackageHash, reviewPackageWorkspaceEvidenceHash, type FormalReleasePartInput } from "@/lib/pdm-review-package";
 import type { FormalReleasePackage } from "@/lib/pdm-review-package-contract";
 import { PDM_REVIEW_PACKAGE_MAX_TARGETS } from "@/lib/pdm-review-package-contract";
 import { PartChangeWorkAsyncRepository, rowPayload } from "@/lib/repositories/part-change-work-async-repository";
@@ -131,7 +131,17 @@ export async function prepareFormalReleaseParts(tx: AsyncDatabaseClient, company
   const repository = new PartChangeWorkAsyncRepository(tx);
   const parts: FormalReleasePartInput[] = [];
   for (const part of plan) {
-    if (!("createFrom" in part)) { parts.push(part); continue; }
+    if (!("createFrom" in part)) {
+      // The drawing matrix contains only effective attachments. Approval reads
+      // the submitted work as well, including staged uploads and restorations.
+      if ("workId" in part && (part.payload.attachmentAdditions || part.payload.attachmentRestorations)) {
+        const attachments = await partAttachments(tx, { companyId, partId: part.partId, restorationWorkId: part.workId });
+        parts.push({ ...part, attachments });
+      } else {
+        parts.push(part);
+      }
+      continue;
+    }
     const created = await repository.create(tx, { companyId, ownerUserId, partId: part.partId, expectedFormalRowVersion: part.createFrom });
     const work = await repository.readWork(tx, companyId, created.workId, true);
     if (!work || reviewDecisionBasisHash({ payload: created.payload }) !== reviewDecisionBasisHash({ payload: part.payload }))
