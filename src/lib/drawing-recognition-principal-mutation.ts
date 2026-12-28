@@ -39,6 +39,10 @@ export async function withPrincipalDrawingRecognitionMutation<T>(input: {
   if (!policy || policy.authorizationMode !== "permission" || policy.scopeResolver !== "workspace") {
     throw new DrawingRecognitionError("RECOGNITION_ROUTE_POLICY_UNAVAILABLE", "辨識授權契約暫時無法使用。", 503, true);
   }
+  // A heartbeat can update the edit lease while OCR is finishing. Use the
+  // provider's bounded serialization retry for this database-only write so
+  // every attempt rechecks the principal, lease and batch in a fresh snapshot.
+  const clientResult = route.routePath === "src/app/api/numbering/recognition-sessions/[sessionId]/client-adapter-results/route.ts";
   try {
     return await withVerifiedJenfuPrincipalRequest(
       { ...principalRequest, database: input.client ?? getAsyncDatabaseClient() },
@@ -56,7 +60,7 @@ export async function withPrincipalDrawingRecognitionMutation<T>(input: {
             decision.permissionCode !== input.permissionCode ||
             decision.principalId !== verified.session.principalId) throw denied();
         return input.execute(snapshot, decision, verified);
-      }, { readOnly: false, isolationLevel: "repeatable_read" });
+      }, { readOnly: false, isolationLevel: clientResult ? "serializable" : "repeatable_read" });
   } catch (error) {
     if (error instanceof JenfuPrincipalRequestError) {
       throw error.code === "principal_dependency_unavailable"
