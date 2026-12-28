@@ -30,6 +30,15 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
     admin=createAsyncDatabaseClient(config);runtime=createAsyncDatabaseClient(config);revoker=createAsyncDatabaseClient(config);
     await admin.execute(`CREATE ROLE jenfu_ai_pdm_migrator;CREATE ROLE jenfu_ai_pdm_runtime;
       CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
+      CREATE SCHEMA platform_contract;
+      CREATE TABLE platform_contract.test_login(principal text PRIMARY KEY, epoch bigint NOT NULL);
+      CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+        SELECT $3='portal' AND EXISTS (SELECT FROM platform_contract.test_login WHERE principal=$1 AND epoch=$2)
+        $$;
+      REVOKE ALL ON FUNCTION platform_contract.login_active_v1(text,bigint,text) FROM PUBLIC;
+      GRANT USAGE ON SCHEMA platform_contract TO jenfu_ai_pdm_runtime;
+      GRANT EXECUTE ON FUNCTION platform_contract.login_active_v1(text,bigint,text) TO jenfu_ai_pdm_runtime;
       GRANT USAGE ON SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
       CREATE TABLE users(id text PRIMARY KEY,company_id text);
       CREATE TABLE principal_accounts(principal_id text PRIMARY KEY,pdm_user_id text,company_id text,employee_id text,
@@ -60,6 +69,7 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
     await runtime.execute("SET ROLE jenfu_ai_pdm_runtime");
   });
   beforeEach(async()=>{
+    await admin.execute("TRUNCATE platform_contract.test_login; INSERT INTO platform_contract.test_login VALUES('p',0)");
     await admin.execute("TRUNCATE test_job_writes,settings_secret_probe_jobs,principal_session_records,principal_accounts,users,local_host_test_people,windows_service_devices,secret_references");
     await admin.execute("INSERT INTO secret_references VALUES('reference','google_secret_manager',1,'fingerprint')");
     await admin.execute("INSERT INTO users VALUES('u','c');INSERT INTO principal_accounts VALUES('p','u','c','e',1,1,'active',true,NULL,'human_personal')");
@@ -112,7 +122,13 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
   const consent={consentPrincipalId:"p",consentEmployeeId:"e",consentPdmUserId:"u",companyId:"c",
     identityIssuer:"issuer",identitySubject:"subject",profileVersion:1,accountLifecycleVersion:1,authEpoch:0,
     authenticatedAt:initiator.authenticatedAt,sessionIssuedAt:initiator.sessionIssuedAt,sessionIdHash:initiator.sessionIdHash} as SettingsSecretActivationIntent;
-  it("proves original consent locally without any upstream schemas or roles",async()=>{
+  it("denies the original job after central logout even when local records are unchanged",async()=>{
+    const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
+    await check();
+    await admin.execute("UPDATE platform_contract.test_login SET epoch=epoch+1");
+    await expect(check()).rejects.toMatchObject({status:403});
+  });
+  it("proves original consent with local authority and only the shared login predicate available",async()=>{
     expect(await runtime.transaction(tx=>requireOriginalSettingsSecretActivationAuthority(tx,consent))).toEqual({principalId:"p",pdmUserId:"u",companyId:"c"});
     await admin.execute("UPDATE principal_accounts SET account_status='suspended'");
     await expect(runtime.transaction(tx=>requireOriginalSettingsSecretActivationAuthority(tx,consent))).rejects.toMatchObject({code:"consent_auth_barrier"});

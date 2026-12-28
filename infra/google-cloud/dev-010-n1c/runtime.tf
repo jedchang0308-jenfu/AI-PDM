@@ -122,6 +122,10 @@ resource "google_cloud_run_v2_service" "pdm" {
   lifecycle {
     prevent_destroy = true
     precondition {
+      condition     = var.dev136_attachments
+      error_message = "Verify the private STG attachment bucket and runtime create/get access before enabling ai-pdm-stg. Local fallback is forbidden."
+    }
+    precondition {
       condition     = var.enable_security_resources && var.session_versions_ready && var.workbench_contract_version_ready
       error_message = "Session and dedicated workbench contract secret versions must be verified before runtime creation."
     }

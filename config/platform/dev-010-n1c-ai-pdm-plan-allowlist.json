@@ -71,6 +71,7 @@
         "enable_security_resources": true,
         "enable_migration_job": true,
         "enable_runtime": true,
+        "dev136_attachments": true,
         "enable_hosting": true,
         "session_versions_ready": true,
         "workbench_contract_version_ready": true

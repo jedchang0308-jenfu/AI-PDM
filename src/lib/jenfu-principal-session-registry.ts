@@ -3,6 +3,8 @@ import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
 import type { PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
 
+export const CENTRAL_LOGIN_SQL = "AND platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch, 'portal')";
+
 export function hashJenfuPrincipalSessionId(sessionId: string) {
   if (typeof sessionId !== "string" || sessionId.length < 16 || sessionId.length > 512) {
     throw new Error("PRINCIPAL_SESSION_ID_INVALID");
@@ -94,7 +96,7 @@ export class JenfuPrincipalSessionRegistry {
         ${claims.identityIssuer === "urn:ai-pdm:standalone-test" ? `AND EXISTS (
           SELECT 1 FROM ai_pdm_core.local_host_test_people person
           WHERE person.id=:localHostPersonId AND person.active
-        )` : ""}
+        )` : CENTRAL_LOGIN_SQL}
         AND session.permission_snapshot->>'version'='1'
         AND session.permission_snapshot->>'resolutionVersion'='2'
       ${lock ? "FOR SHARE OF session" : ""}

@@ -45,6 +45,7 @@ async function session(principalId: string, connectionId = randomUUID(), adminis
     profileVersion: 1, companyId: "company-test", authenticatedAt: now - 5, assuranceLevel: "aal1", secondFactor: null,
     assurancePolicyHash: principalAssurancePolicyHash(trust), maxAgeSeconds: 600 }, keyRing, now);
   const claims = verifyJenfuPrincipalSession(signed, keyRing);
+  await admin.query("INSERT INTO platform_contract.test_login VALUES($1,$2) ON CONFLICT DO NOTHING",[principalId,claims.authEpoch]);
   await db.transaction(async snapshot => {
     await snapshot.execute(`INSERT INTO ai_pdm_core.users(id,company_id) VALUES(:principalId,'company-test') ON CONFLICT DO NOTHING`, { principalId });
     await snapshot.execute(`INSERT INTO ai_pdm_core.principal_accounts
@@ -69,6 +70,13 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const marker = (await admin.query(`SELECT shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`)).rows[0].marker;
     expect(marker).toBe(`ai-pdm.dev134.synthetic-native-test.v1:${process.env.DEV134_TEST_NONCE}`);
     await admin.query(`CREATE ROLE jenfu_ai_pdm_migrator; CREATE ROLE jenfu_ai_pdm_runtime;
+      CREATE SCHEMA platform_contract;
+      CREATE TABLE platform_contract.test_login(principal text PRIMARY KEY, epoch bigint);
+      CREATE FUNCTION platform_contract.login_active_v1(text,bigint,text) RETURNS boolean
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+          SELECT $3='portal' AND EXISTS (SELECT FROM platform_contract.test_login WHERE principal=$1 AND epoch=$2)
+        $$;
+      GRANT USAGE ON SCHEMA platform_contract TO jenfu_ai_pdm_runtime,jenfu_ai_pdm_migrator;
       CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
       GRANT USAGE ON SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
       SET ROLE jenfu_ai_pdm_migrator;
@@ -342,6 +350,15 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
       await getAsyncDatabaseClient().close();vi.stubEnv("PDM_AI_ORIGIN",keyRing.issuer);
     }
   },30_000);
+
+  it("denies stale AI access even while the native session and connection remain registered", async () => {
+    const actor = await session("central-login-only");
+    const run = vi.fn(async () => "allowed");
+    await expect(withAiSession(db, actor.token, run)).resolves.toBe("allowed");
+    await admin.query("UPDATE platform_contract.test_login SET epoch=epoch+1 WHERE principal=$1",[actor.claims.principalId]);
+    await expect(withAiSession(db, actor.token, run)).rejects.toThrow("auth_session_invalid");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 
   it("serves native RO queries with pool=1 and refuses results revoked during that read",async()=>{
     const single=createAsyncDatabaseClient({kind:"postgres",connectionString:url!,searchPath:"ai_pdm_core,pg_catalog",maxConnections:1,connectionTimeoutMillis:250});

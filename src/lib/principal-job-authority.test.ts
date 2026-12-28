@@ -31,7 +31,7 @@ describe("original-login background job authority", () => {
     expect(parsePrincipalJobInitiator({ ...initiator, sessionIdHash: sessionId })).toBeNull();
     expect(parsePrincipalJobInitiator({ ...initiator, sessionId: "not-permitted" })).toBeNull();
   });
-  it("reads one exact local login, keeps mutation locks, and never queries upstream", async () => {
+  it("checks the central login with the locked local snapshot without resolving roles again", async () => {
     await requireCurrentPrincipalJobAuthority(client, initiator,
       { linkedEntityType: "drawing_revision", documentCategory: "cad_3d", action: "view_and_download" });
     expect(queryOne).toHaveBeenCalledOnce();
@@ -40,6 +40,7 @@ describe("original-login background job authority", () => {
     expect(sql).toContain("session.session_id_hash=:sessionIdHash");
     expect(sql).toContain("FOR SHARE OF session");
     expect(sql).toContain("session.revoked_at IS NULL");
+    expect(sql.match(/platform_contract\.\w+/gu)).toEqual(["platform_contract.login_active_v1"]);
     expect(sql).toContain("account.account_status='active'");
     expect(sql).not.toMatch(/orgmaster_contract|read_principal_login_state|local_host_test_people/);
   });
