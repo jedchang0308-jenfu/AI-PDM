@@ -296,8 +296,41 @@ function mapSource(row: SourceRow) {
   };
 }
 
-function hasSharedNativeBrowserMixedSources(session: SessionRow, sources: SourceRow[]) {
-  if (!session.company_dispatch) return false;
+async function reservePersonalNativeWork(client: AsyncDatabaseClient, session: SessionRow) {
+  if (!session.batch_deadline || session.company_dispatch || !session.initiator_principal_id) return false;
+  const device = await client.queryOne<{ available: number }>(
+    `SELECT 1 AS available FROM windows_service_devices device
+     WHERE device.company_id=:companyId AND device.owner_principal_id=:principalId
+       AND NOT device.is_company_parser AND device.status='active' AND device.instance_id IS NOT NULL
+       AND device.last_seen_at > clock_timestamp()-interval '30 seconds'
+       AND NOT EXISTS (
+         SELECT 1 FROM worker_capability_heartbeats heartbeat
+         WHERE heartbeat.worker_id=(device.id || ':' || device.instance_id)
+           AND heartbeat.capability_code='solidworks_document_manager'
+           AND heartbeat.status='blocked' AND heartbeat.last_seen_at > clock_timestamp()-interval '30 seconds'
+       )
+       AND EXISTS (SELECT 1 FROM drawing_recognition_sources source
+         WHERE source.company_id=:companyId AND source.session_id=:sessionId
+           AND source.adapter_plan_json::jsonb @> :nativePlan::jsonb)
+     LIMIT 1`,
+    {companyId:session.company_id,principalId:session.initiator_principal_id,sessionId:session.id,
+      nativePlan:JSON.stringify([SOLIDWORKS_NATIVE_ADAPTER_CODE])}
+  );
+  if (!device) return false;
+  // A device heartbeat alone does not authorize CAD downloads. Keep the
+  // filename/PDF fallback when only the browser path is authorized.
+  try {
+    await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: true });
+    return true;
+  } catch (error) {
+    if (error instanceof DrawingRecognitionError && error.code === "RECOGNITION_INITIATOR_AUTHORITY_DENIED") return false;
+    throw error;
+  }
+}
+
+
+function hasConcurrentNativeAndPdfSources(session: SessionRow, sources: SourceRow[]) {
+  if (!session.company_dispatch && !session.batch_deadline) return false;
   const plans = sources.map(source => parseJsonValue<string[]>(source.adapter_plan_json, []));
   return plans.some(plan => plan.includes(SOLIDWORKS_NATIVE_ADAPTER_CODE))
     && plans.some(plan => plan.includes(BROWSER_PDF_OCR_ADAPTER_CODE));
@@ -969,7 +1002,7 @@ export class DrawingRecognitionAsyncRepository {
     if (timedOut || stopped) {
       for (const source of pdfOcrSources) if (source.status === "pending") source.status = "timeout";
     }
-    const sharedNativeWorkPending = hasSharedNativeBrowserMixedSources(session, sources)
+    const sharedNativeWorkPending = hasConcurrentNativeAndPdfSources(session, sources)
       && ["queued", "extracting"].includes(session.status);
     return {
       ...mapSession(session),
@@ -1155,6 +1188,7 @@ export class DrawingRecognitionAsyncRepository {
         if (!browserBaseline && !input.companyParser && session.initiator_principal_id !== input.ownerPrincipalId) return null;
         try {
           await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: !browserBaseline });
+          if (browserBaseline && await reservePersonalNativeWork(client, session)) return null;
           if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
         } catch (error) {
           if (!(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status) ||
@@ -1389,7 +1423,7 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT * FROM drawing_recognition_sources WHERE session_id = :sessionId AND company_id = :companyId",
         { sessionId: input.sessionId, companyId: session.company_id }
       );
-      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sources);
+      const sharedNativeSession = hasConcurrentNativeAndPdfSources(session, sources);
       const sourceById = new Map(sources.map((source) => [source.id, source]));
       let observationCount = 0;
       let warningCount = 0;
@@ -1616,7 +1650,7 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT * FROM drawing_recognition_sources WHERE session_id=:sessionId AND company_id=:companyId",
         { sessionId: session.id, companyId: session.company_id }
       );
-      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sessionSources);
+      const sharedNativeSession = hasConcurrentNativeAndPdfSources(session, sessionSources);
       if (session.batch_deadline || sharedNativeSession) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
       if (["queued", "extracting"].includes(session.status) && !sharedNativeSession) {
         throw new DrawingRecognitionError("RECOGNITION_WORKER_BASELINE_PENDING", "基礎辨識仍在執行，請稍後再試。", 409, true);
