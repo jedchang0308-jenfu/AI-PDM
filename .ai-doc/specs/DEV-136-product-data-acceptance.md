@@ -23,7 +23,7 @@ TEST-01 沿用限時最小任用與同一筆合成附件，保留原生及 AI �
 | 身分 | 依 DEV-075 有效資格，以 TEST-01 核對指定版次及圖檔，TEST-03 僅看分享範圍，TEST-04 直接下載或送審拒絕，無新版本。 |
 | 原生權限 | 發布時在既有差異預覽核對既有角色增減、版本及受影響人數。沿用現行目錄與歷史查詢，舊任用不重寫。驗自訂角色直接指派、停用與復原、到期不復活，TEST-01 限時使用合成圖料，測後撤權並停用測試角色。實際改權須先驗受影響者全域登出，原生及 AI 舊請求皆拒絕，無關人員不中斷。 |
 
-[TEST-01 跨修訂下載成立，登出後拒絕未通過](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)。補驗須保留任用與原 AI 連線，只登出真人，再分開驗撤權並回收。
+[原始登出失敗](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/DEV-026-risk-based-acceptance.md#parity-p0)與 [TEST-01 補驗](https://github.com/jedchang0308-jenfu/AI-PDM/pull/736#issuecomment-8137010977)依版本分開。原生與 AI 依同一業務權限判定。驗登出時保留任用與原 AI 連線，只登出真人。重登後分辨 Platform 換證、一次性交接、本站資格查詢與檔案交付。若建連回 503，先查授權查詢耗時及等待原因，不清同意、不補授角色。恢復須以原連線讀回同版本、同摘要的合成附件，再分開驗明確撤權。
 
 ### 原生操作與隔離對照
 
