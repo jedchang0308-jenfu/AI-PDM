@@ -571,7 +571,7 @@ export class DrawingRecognitionAsyncRepository {
     const conflict = await this.client.queryOne<{ count: number | string }>(
       `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
        WHERE session_id = :sessionId AND review_state = 'conflict'
-         AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+         AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
       { sessionId }
     );
     return Number(conflict?.count ?? 0);
@@ -1531,7 +1531,7 @@ export class DrawingRecognitionAsyncRepository {
       const conflict = await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
          WHERE session_id = :sessionId AND review_state = 'conflict'
-           AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+           AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
         { sessionId: session.id }
       );
       const unclassified = await client.queryOne<{ count: number | string }>(
@@ -1834,7 +1834,7 @@ export class DrawingRecognitionAsyncRepository {
       const conflict = await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
          WHERE session_id = :sessionId AND review_state = 'conflict'
-           AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+           AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
         { sessionId: session.id }
       );
       const unclassified = await client.queryOne<{ count: number | string }>(

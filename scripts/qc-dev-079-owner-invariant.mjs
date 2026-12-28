@@ -408,6 +408,19 @@ try {
   assert.equal(candidateCountAfterPdf, candidateCountBeforePdf, "native and PDF observations must share one canonical candidate");
   assert.equal(fixtureDb.prepare("SELECT COUNT(*) AS count FROM drawing_recognition_candidate_observations WHERE candidate_id=?").get(nativeCandidate.id).count, 2);
 
+  fixtureDb.exec("SAVEPOINT dev137_explicit_value");
+  try {
+    const setFormal = fixtureDb.prepare("UPDATE drawing_recognition_candidates SET current_formal_value=?, review_state='conflict' WHERE id=?");
+    const conflicts = async () => (await repository.getProjection(rerun.id, acceptedOwnerless.company_id)).conflictCount;
+    setFormal.run(null, nativeCandidate.id);
+    const baseline = await conflicts();
+    for (const value of ["", "   ", "無", "待定", "不適用", "TBD"]) {
+      setFormal.run(value, nativeCandidate.id);
+      assert.equal(await conflicts(), baseline + Number(Boolean(value.trim())), "DEV-137 formal value " + value);
+    }
+  } finally {
+    fixtureDb.exec("ROLLBACK TO dev137_explicit_value; RELEASE dev137_explicit_value");
+  }
   assert.throws(() => fixtureDb.prepare("UPDATE drawing_recognition_candidates SET proposed_owner_id=NULL, review_state='accepted' WHERE id=?").run(nativeCandidate.id), /RECOGNITION_PART_OWNER_INVARIANT/);
   assert.throws(() => fixtureDb.prepare("UPDATE drawing_recognition_candidates SET proposed_owner_id=?, review_state='accepted' WHERE id=?").run(invalidOwner.id, nativeCandidate.id), /RECOGNITION_PART_OWNER_INVARIANT/);
   fixtureDb.prepare("UPDATE drawing_recognition_candidates SET proposed_owner_id=NULL, review_state='blocked' WHERE id=?").run(nativeCandidate.id);
