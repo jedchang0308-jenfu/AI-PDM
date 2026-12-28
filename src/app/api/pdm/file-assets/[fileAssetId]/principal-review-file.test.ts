@@ -405,6 +405,21 @@ describe("principal review package file read", () => {
     expect(mocks.legacyAuthorization).not.toHaveBeenCalled();
   });
 
+  it("rejects the original part attachment URL after logout without reading storage again", async () => {
+    const original = request("part_attachment");
+    const first = await GET(original.clone(), params);
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe("review-file");
+    expect(mocks.readObject).toHaveBeenCalledTimes(1);
+
+    mocks.withVerified.mockRejectedValueOnce(new JenfuPrincipalRequestError("auth_session_invalid"));
+    const denied = await GET(original.clone(), params);
+    expect(denied.status).toBe(401);
+    expect(await denied.text()).not.toContain("review-file");
+    expect(mocks.readObject).toHaveBeenCalledTimes(1);
+    expect(mocks.legacyAuthorization).not.toHaveBeenCalled();
+  });
+
   it("does not fetch a direct file when permission or exact binding is missing", async () => {
     mocks.evaluate.mockResolvedValueOnce([{ allowed: false }]);
     expect((await GET(request("drawing_attachment"), params)).status).toBe(404);
