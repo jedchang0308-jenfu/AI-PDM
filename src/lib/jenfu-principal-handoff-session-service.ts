@@ -22,6 +22,7 @@ export async function issueSessionForPrincipalHandoff(input: {
   keyRing: PlatformSessionKeyRing;
   trustPolicy: GoogleWorkspaceMfaTrustPolicy;
   nowMs?: number;
+  verifiedAiLoginSource?: "portal" | "projed";
   expectedAssignmentVersion?: number;
   expectedMappingVersion?: number;
   localPersistence?: { mode: "standalone" | "integrated"; origin: string; source: "central-test" | "google" };
@@ -213,7 +214,9 @@ export async function issueSessionForPrincipalHandoff(input: {
     const claims = verifyJenfuPrincipalSession(token, input.keyRing, { nowSeconds: actualNowSeconds });
     try {
       const registry = new JenfuPrincipalSessionRegistry(snapshot);
-      if (permissions) await registry.register(claims, permissions.snapshot);
+      if (permissions) await registry.register(claims, input.verifiedAiLoginSource
+        ? { ...permissions.snapshot, verifiedAiLoginSource: input.verifiedAiLoginSource }
+        : permissions.snapshot);
       else await registry.register(claims);
       if (input.replaceLocalSession) await registry.revoke(input.replaceLocalSession, "local_login_replaced_session");
     } catch (error) {

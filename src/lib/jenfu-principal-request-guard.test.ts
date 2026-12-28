@@ -63,7 +63,8 @@ it("checks central login in the same statement and resolves scoped permissions l
     expect(queryOne.mock.calls[0][0]).toContain("FOR SHARE OF session");
     expect(queryOne.mock.calls[0][0]).toContain("permission_snapshot->>'version'='1'");
     expect(queryOne.mock.calls[0][0]).toContain("permission_snapshot->>'resolutionVersion'='2'");
-    expect(queryOne.mock.calls[0][0]).toContain("platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch, 'portal')");
+    expect(queryOne.mock.calls[0][0]).toContain("session.permission_snapshot->>'verifiedAiLoginSource'");
+    expect(queryOne.mock.calls[0][0]).toContain("platform_contract.login_active_v1(session.principal_id, session.principal_auth_epoch,");
     expect(queryOne.mock.calls[0][0]).not.toMatch(/orgmaster_contract/u);
     expect(snapshot.query).not.toHaveBeenCalled();
   } finally {

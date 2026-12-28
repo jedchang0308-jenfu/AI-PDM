@@ -30,7 +30,7 @@ it('binds staging handoff and site status to the same verified portal and employ
     expect(init.redirect).toBe('error')
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer synthetic')
   }
-  expect(JSON.parse(a[1].body)).toEqual({contractVersion:'jenfu.ai-app.v1',appKey,handoffCode:'opaque'})
+  expect(JSON.parse(a[1].body)).toEqual({contractVersion:'jenfu.ai-app.v1',appKey,handoffCode:'opaque',loginSourceVersion:1})
   expect(JSON.parse(b[1].body)).toEqual({appKey,principalId:'test',employeeId:'employee'})
   await expect(agentStatus('test',null)).rejects.toThrow()
   expect(send).toHaveBeenCalledTimes(2)

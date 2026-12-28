@@ -42,7 +42,7 @@ async function ownerSession(identity: {principalId:string;employeeId:string;iden
       handoff: { contractVersion: "jenfu.sso-handoff.v2", issuer: "explicit-owner-fixture", audience: "ai-pdm", identity, authentication,
         authState: state, sourceSessionExpiresAt: expiry, issuedAt: now.toISOString(), expiresAt: new Date(now.getTime()+60_000).toISOString() } });
     const delegated = await establishAiSession(db, { contractVersion: "jenfu.ai-app.v1", appKey: "ai_pdm", environment: "local",
-      principal: identity, authEpoch: state.authEpoch, connectionId: randomUUID(), connectionGeneration: 1, expiresAt: expiry,
+      loginSource: "portal", principal: identity, authEpoch: state.authEpoch, connectionId: randomUUID(), connectionGeneration: 1, expiresAt: expiry,
       authentication: { authenticatedAt: authentication.authenticatedAt, assuranceLevel: authentication.assuranceLevel, context: authentication } });
     const principal = nativeAiSessionInput(native.token,db);
     return {principal,delegated};

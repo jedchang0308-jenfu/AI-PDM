@@ -53,7 +53,7 @@ export async function authenticateAiWorkload(request: Request, rawBody: string) 
 export async function exchangeAiHandoff(handoffCode: string) {
   const origin = aiOrigin("PDM_AI_PLATFORM_ORIGIN");
   const url = `${origin}/api/ai/v1/handoffs/exchange`;
-  const body = JSON.stringify({ contractVersion: AI_APP_VERSION, appKey: AI_APP_KEY, handoffCode });
+  const body = JSON.stringify({ contractVersion: AI_APP_VERSION, appKey: AI_APP_KEY, handoffCode, loginSourceVersion: 1 });
   const authorization = process.env.PORTAL_AI_ENVIRONMENT === "local"
     ? `JenfuLocal ${signLocalAiRequest({ privateKey: pem(process.env.JENFU_AI_LOCAL_WORKLOAD_PRIVATE_KEY),
       subject: AI_APP_KEY, audience: origin, method: "POST", url, body })}`
