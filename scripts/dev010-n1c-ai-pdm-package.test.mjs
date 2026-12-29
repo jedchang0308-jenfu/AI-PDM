@@ -4,7 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { assertN1cAiPdmTarget, buildAiPdmPackage, deriveAiPdmMigration, loadN1cAiPdmConfig } from './dev010-n1c-ai-pdm-package.mjs'
+import { compareStagingLedger, assertN1cAiPdmTarget, buildAiPdmPackage, deriveAiPdmMigration, loadN1cAiPdmConfig } from './dev010-n1c-ai-pdm-package.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const config = loadN1cAiPdmConfig()
@@ -86,4 +86,28 @@ test('N1C-AI-07 fresh replay uses the foundation scratch schema and leaves publi
   const boundary = value.entries.find((entry) => entry.sourcePath.includes('/062_'))
   assert.ok(boundary)
   assert.match(boundary.sql, /DROP SCHEMA ai_pdm_legacy_stage;/u)
+})
+
+test('STG compares each owner receipt even when a later version exists', () => {
+  const entries = ['119', '120', '121'].map(version => ({
+    version, name: 'change-' + version, outputSha256: 'applied-' + version, sourceSha256: 'raw-' + version,
+  }))
+  const rows = entries.map(({version, name, outputSha256}) => ({version, name, checksum_sha256: outputSha256}))
+  const compare = input => compareStagingLedger(input, entries, [])
+  assert.equal(compare([...rows].reverse()).equivalent, true)
+  assert.deepEqual(compare([rows[0], {...rows[2], checksum_sha256: 'raw-121'}]), {
+    matched: 1, missing: ['120'], sourceOnly: ['121'], changed: [], unknown: [], equivalent: false,
+  })
+  assert.equal(compare([...rows, {version:'other'}]).equivalent, false)
+  assert.deepEqual(compare([{...rows[0], name:'other'}, ...rows.slice(1)]).changed, ['119'])
+  assert.throws(() => compare([...rows, rows[0]]), /DUPLICATE_LEDGER_VERSION/)
+})
+
+test('STG accepts only exact inherited baseline receipts alongside current entries', () => {
+  const { entries, legacyLedger } = buildAiPdmPackage()
+  const rows = entries.map(({version, name, outputSha256}) => ({version, name, checksum_sha256: outputSha256}))
+  const legacy = legacyLedger.map(({version, name, checksum}) => ({version, name, checksum_sha256: checksum}))
+  assert.equal(compareStagingLedger([...rows, ...legacy], entries, legacyLedger).equivalent, true)
+  legacy[0].checksum_sha256 = '0'.repeat(64)
+  assert.deepEqual(compareStagingLedger([...rows, ...legacy], entries, legacyLedger).unknown, [legacy[0].version])
 })

@@ -201,10 +201,48 @@ async function executePackage(value, config) {
   }
 }
 
+// Local readback only. The N1C bootstrap is not the current release inventory.
+// Never infer an applied prefix from the newest row or rewrite older receipts.
+export function compareStagingLedger(rows, entries, legacyLedger) {
+  const remaining = new Map(rows.map(row => [row.version, row]))
+  if (remaining.size !== rows.length) fail('DEV136_DUPLICATE_LEDGER_VERSION')
+  const missing = [], sourceOnly = [], changed = []
+  for (const { version, name, outputSha256, sourceSha256 } of entries) {
+    const row = remaining.get(version)
+    if (!row) missing.push(version)
+    else if (row.name !== name) changed.push(version)
+    else if (row.checksum_sha256 !== outputSha256) {
+      if (row.checksum_sha256 === sourceSha256) sourceOnly.push(version)
+      else changed.push(version)
+    }
+    remaining.delete(version)
+  }
+  // Only the original bootstrap's numeric receipts have a legacy counterpart.
+  for (const { version, name, checksum } of legacyLedger) {
+    const row = remaining.get(version)
+    if (row?.name === name && row.checksum_sha256 === checksum) remaining.delete(version)
+  }
+  const unknown = [...remaining.keys()]
+  return { matched: entries.length - missing.length - sourceOnly.length - changed.length,
+    missing, sourceOnly, changed, unknown, equivalent: !(missing.length || sourceOnly.length || changed.length || unknown.length) }
+}
+
 async function main() {
   const config = loadN1cAiPdmConfig()
   const value = buildAiPdmPackage(config)
   const args = process.argv.slice(2)
+  if (args.includes('--compare-staging-ledger')) {
+    if (args.length !== 1) fail('DEV136_READBACK_ONLY')
+    const { assertDev117V3Profile, buildDev117MigrationPackage } = await import('./lib/dev117-ai-pdm-continuous-release.mjs')
+    const profile = JSON.parse(fs.readFileSync(path.join(root, 'config/release/dev117-ai-pdm-independent-production-v3.json'), 'utf8'))
+    const v1 = JSON.parse(fs.readFileSync(path.join(root, 'config/release/dev117-ai-pdm-independent-production.json'), 'utf8'))
+    assertDev117V3Profile(profile, v1, config)
+    const { entries } = buildDev117MigrationPackage(profile, config)
+    const result = compareStagingLedger(JSON.parse(fs.readFileSync(0, 'utf8')), entries, value.legacyLedger)
+    process.stdout.write(JSON.stringify(result) + '\n')
+    if (!result.equivalent) process.exitCode = 1
+    return
+  }
   if (args.includes('--execute')) {
     await executePackage(value, config)
     process.stdout.write(`${JSON.stringify({ entries: value.entries.length, manifestSha256: value.manifest.manifestSha256, status: 'PASS' })}\n`)
