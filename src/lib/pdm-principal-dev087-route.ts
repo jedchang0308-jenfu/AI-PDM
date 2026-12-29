@@ -74,6 +74,6 @@ export async function withPrincipalDev087Route(request: Request, token: string,
   } catch (error) {
     if (error instanceof PrincipalRouteWriteRejected) return error.response;
     return error instanceof JenfuPrincipalRequestError
-      ? principalRequestFailure(error) : dev087RouteError(error);
+      ? principalRequestFailure(error) : dev087RouteError(error, { route: input.path, stage: "principal_transaction" });
   }
 }
