@@ -102,6 +102,11 @@ if(process.argv.includes('--pending-review')){
  console.log('DEV137_SUBMITTED_LOCK_PASS')
  return
 }
+if(process.argv.includes('--cad-first')){
+ const {check}=await import('./cad-first.mjs')
+ await check(context,pdm)
+ return
+}
 if(seat==='05'&&competing){
  const {randomUUID}=await import('node:crypto')
  const peer=await context.request.post(competing,{headers:{origin:pdm,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
@@ -210,7 +215,10 @@ await show()
 if(process.argv.includes('--pending-review')){
  assert.deepEqual(pairs.map(([s])=>s),['02','01'])
  for(const pair of pairs)await task(pair)
-}else{assert.deepEqual(pairs.map(([s])=>s),['01','05']);await task(pairs[0])}
+}else{
+ assert.deepEqual(pairs.map(([s])=>s),process.argv.includes('--cad-first')?['01']:['01','05'])
+ await task(pairs[0])
+}
 }finally{await browser.close()}
 
 
