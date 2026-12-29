@@ -23,7 +23,7 @@ export async function checkInterruptedBatch(context,origin,mode='expiry',peer=nu
  const [upload]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),page.locator('input[type=file][id^=drawing-workspace-upload]').first().setInputFiles({name:'DEV137-STG.pdf',mimeType:'application/pdf',buffer:bytes})])
  assert.ok(upload.ok());results.push('PDF_UPLOAD')
  await page.route('**/client-adapter-results',route=>route.abort(),{times:1})
- const [session]=await Promise.all([
+ const [session,delayed]=await Promise.all([
   page.waitForResponse(r=>r.url().endsWith('/api/numbering/recognition-sessions')&&r.request().method()==='POST'),
   page.waitForRequest('**/client-adapter-results'),
   page.getByRole('button',{name:'開始辨識',exact:true}).first().click()
@@ -36,6 +36,48 @@ export async function checkInterruptedBatch(context,origin,mode='expiry',peer=nu
   return (await r.json()).session
  }
  assert.equal((await status()).batchRunning,true,'DEV137_BATCH_RUNNING')
+ if(mode==='stop'){
+  const proof=upload.request().headers()
+  const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}
+  const sessionPost=r=>r.url().endsWith('/api/numbering/recognition-sessions')&&r.request().method()==='POST'
+  try{
+   const [stop]=await Promise.all([page.waitForResponse(sessionPost),page.getByRole('button',{name:'停止辨識',exact:true}).first().click()])
+   assert.equal(stop.request().postDataJSON().stopSessionId,first.id)
+   assert.ok(stop.ok())
+   assert.equal((await status()).batchRunning,false)
+   const fresh=await context.newPage()
+   let buffer
+   try{await fresh.setContent('<p>Material: SUS316</p>');buffer=await fresh.pdf()}finally{await fresh.close()}
+   const [added]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),
+    page.locator('input[type=file][id^=drawing-workspace-upload]').first().setInputFiles({name:'DEV137-STG.pdf',mimeType:'application/pdf',buffer})])
+   assert.ok(added.ok(),'DEV137_UPLOAD_AFTER_STOP')
+   console.log('DEV137_STOP_UPLOAD_PASS',w.workId)
+   const [restart,adapter]=await Promise.all([page.waitForResponse(sessionPost),page.waitForResponse('**/client-adapter-results'),
+    page.getByRole('button',{name:/^(重新辨識|開始辨識)$/}).first().click()])
+   assert.ok(restart.ok()&&adapter.ok())
+   const {session:next}=await restart.json()
+   assert.notEqual(next.id,first.id)
+   const readNext=async()=>{const r=await request.get(origin+'/api/numbering/recognition-sessions/'+next.id);assert.ok(r.ok());return (await r.json()).session}
+   const before=await readNext()
+   assert.equal(before.batchRunning,false)
+   assert.ok(before.pdfOcrSources.length&&before.pdfOcrSources.every(f=>f.status==='succeeded'))
+   assert.ok(before.candidates.some(c=>c.proposedValue==='SUS316'))
+   assert.equal(delayed.url(),origin+'/api/numbering/recognition-sessions/'+first.id+'/client-adapter-results')
+   const late=await request.post(delayed.url(),{headers,data:delayed.postDataJSON(),maxRedirects:0})
+   console.log('DEV137_LATE_RESPONSE',late.status())
+   assert.ok([200,409].includes(late.status()))
+   const after=await readNext()
+   assert.equal(after.rowVersion,before.rowVersion)
+   assert.deepEqual(after.candidates,before.candidates)
+   assert.equal((await status()).batchRunning,false)
+   console.log('DEV137_STOP_RERUN_PASS',w.workId)
+  }finally{
+   await page.close()
+   assert.equal((await request.delete(origin+lease,{headers})).status(),200)
+   assert.equal((await (await request.get(origin+lease)).json()).data.editor,null)
+  }
+  return
+ }
  if(mode==='timeout'){
   const proof=upload.request().headers()
   const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}

@@ -4,6 +4,13 @@ import {mkdir,rmdir} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
+const seatsByMode=new Map([
+ ['--file-access',['05','03','04']],['--pending-review',['02','01']],
+ ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
+ ['--part-handoff',['01','05']],['--cad-first',['01']],['--integrated',['01','05']]
+])
+const mode=process.argv[2]??'--integrated'
+if(process.argv.length>3||!seatsByMode.has(mode))throw Error('DEV137_MODE_INVALID')
 if(process.stdin.isTTY)process.stdin.setRawMode(true)
 process.stdin.setEncoding('utf8')
 let pairs=await new Promise(resolve=>{let s='';process.stdin.on('data',function input(c){s+=c;if(/[\r\n]/.test(s)){process.stdin.off('data',input);process.stdin.pause();resolve(JSON.parse(s.trim()))}});console.log('READY137')})
@@ -26,6 +33,7 @@ async function uploadModel(ctx,workId,token,generation){
  if(!file)throw Error('DEV137_FILE_BINDING_MISSING')
  return {workId,binding:file.id}
 }
+const fileAccess=mode==='--file-access'?(await import('./file-access.mjs')).fileAccessCheck():null
 const logged=new Set();let competing=null,firstUpload=null,partPeer=null
 await mkdir(root,{recursive:true})
 const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -77,7 +85,31 @@ async function task([seat,pair]){
  console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
  }
 
-if(process.argv.includes('--pending-review')){
+if(mode==='--stop-rerun'){
+ await (await import('./interrupted.mjs')).checkInterruptedBatch(context,pdm,'stop')
+ return
+}
+if(mode==='--check-exit'){
+ const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
+ for(const drawingOnly of [true,false]){
+  try{await checkRecognitionRevision(context,pdm,{drawingOnly,checkExit:true})}
+  catch(e){console.log('DEV137_EXIT_INCOMPLETE',drawingOnly);deferredFailure=e}
+ }
+ if(deferredFailure)throw deferredFailure
+ return
+}
+if(fileAccess){await fileAccess(context,pdm,seat,resourceId);return}
+if(mode==='--prepare-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm);return}
+if(mode==='--part-handoff'){
+ if(seat==='05'){await partPeer(context);return}
+ const {checkHandoff}=await import('./handoff.mjs')
+ let completed=false
+ partPeer=async peer=>{await checkHandoff(context,peer,pdm);completed=true}
+ await task(pairs[1])
+ assert.ok(completed,'DEV137_HANDOFF_NOT_COMPLETED')
+ return
+}
+if(mode==='--pending-review'){
  if(seat==='02'){
   const id='ffd09f24-2d6d-4b51-a6c6-a4e2119ba317'
   const review=await context.request.get(pdm+'/api/pdm/review-requests/'+id)
@@ -102,7 +134,7 @@ if(process.argv.includes('--pending-review')){
  console.log('DEV137_SUBMITTED_LOCK_PASS')
  return
 }
-if(process.argv.includes('--cad-first')){
+if(mode==='--cad-first'){
  const {check}=await import('./cad-first.mjs')
  await check(context,pdm)
  return
@@ -206,24 +238,29 @@ await show()
   ok=probe?.status()===401
  }
  if(!ok)ok=await hooks.cleanup(context,allowed?[pdm]:[]).catch(()=>false)
- if(!ok){const p=await context.request.get(site+'/api/auth/me',{maxRedirects:0,headers:{'X-Jenfu-Session-Probe':'1'}}).catch(()=>null);const m=await context.request.get(pdm+'/api/auth/me',{maxRedirects:0}).catch(()=>null);ok=p?.status()===401&&m?.status()===401}
+ // Keep the original context until both sites confirm revocation. Recheck
+ // ambiguous writes before retrying logout on the same isolated session.
+ for(let attempt=0;!ok&&attempt<5;attempt++){
+  if(attempt)await new Promise(resolve=>setTimeout(resolve,5000*attempt))
+  ok=true
+  for(const host of allowed?[pdm,site]:[site]){
+   const probe=()=>context.request.get(host+'/api/auth/me',{maxRedirects:0,timeout:15000,
+    headers:{'X-Jenfu-Session-Probe':host===site?'1':'v1'}}).then(r=>r.status()).catch(()=>0)
+   const status=await probe()
+   if(status===401)continue
+   if(status!==200){ok=false;continue}
+   await context.request.post(host+'/api/auth/logout',{maxRedirects:0,timeout:15000,
+    headers:{origin:host},data:{}}).catch(()=>null)
+   if(await probe()!==401)ok=false
+  }
+ }
  await context.close()
  if(ok)await rmdir(lock);else process.exitCode=1
  console.log(seat,'LOGOUT',ok)
  }
 }
-if(process.argv.includes('--pending-review')){
- assert.deepEqual(pairs.map(([s])=>s),['02','01'])
+assert.deepEqual(pairs.map(([seat])=>seat),seatsByMode.get(mode))
+if(fileAccess||mode==='--pending-review'){
  for(const pair of pairs)await task(pair)
-}else{
- assert.deepEqual(pairs.map(([s])=>s),process.argv.includes('--cad-first')?['01']:['01','05'])
- await task(pairs[0])
-}
+}else await task(pairs[0])
 }finally{await browser.close()}
-
-
-
-
-
-
-

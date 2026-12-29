@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 
 // Creates a dedicated STG fixture; never point this helper at business records.
-export async function checkRecognitionRevision(context,origin){
+export async function checkRecognitionRevision(context,origin,{drawingOnly=false,checkExit=false}={}){
  const allowed='https://ai-pdm-stg-1055054506544.asia-east1.run.app'
  assert.equal(origin,allowed,'DEV137_STG_ONLY')
  const request=context.request
  const created=await request.post(origin+'/api/numbering/records',{
   headers:{origin,'idempotency-key':randomUUID()},
   data:{coreName:'DEV137 STG recognition '+randomUUID(),itemKind:'manufactured',
-   drawingOnly:false,structureType:'single_part',drawingRequested:true,drawingPurposeCode:'M'}
+   drawingOnly,structureType:'single_part',drawingRequested:true,drawingPurposeCode:'M'}
  })
  assert.equal(created.status(),201)
  const {drawingWork:w}=await created.json()
@@ -19,7 +19,17 @@ export async function checkRecognitionRevision(context,origin){
  const url=origin+'/numbering/drawings/'+w.drawingId+'/workspace?workId='+w.workId
  const p=await context.newPage()
  const q=await context.newPage()
+ if(checkExit&&!drawingOnly)await p.route(url=>url.pathname==='/parts'||url.pathname.startsWith('/parts/'),
+  route=>route.request().isNavigationRequest()?route.abort():route.continue())
  let stage='EDIT'
+ let prompts=0
+ if(checkExit)p.on('dialog',async d=>{
+    console.log('DEV137_EXIT_DIALOG',stage,d.type(),d.type()==='confirm'&&d.message().includes('放棄未儲存的修改'))
+    if(d.type()==='confirm'&&d.message().includes('放棄未儲存的修改')){
+     prompts++
+     await d.accept()
+    }else{prompts+=10;await d.dismiss()}
+   })
  try{
   await p.goto(url)
   await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
@@ -51,13 +61,13 @@ export async function checkRecognitionRevision(context,origin){
   assert.equal(recognized.pdfOcrSources[0].status,'succeeded')
   stage='SAVE'
   const material=p.getByRole('textbox',{name:'材質帶入值'})
-  await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
+  if(!drawingOnly)await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
   assert.equal(await material.inputValue(),'SUS304')
   await q.goto(url)
   await q.waitForFunction(()=>Boolean(document.querySelector('input[aria-label="材質帶入值"]')))
   assert.notEqual(await q.getByRole('textbox',{name:'材質帶入值'}).getAttribute('readonly'),null)
   await q.close()
-  await material.fill('SUS316')
+  if(!drawingOnly)await material.fill('SUS316')
   stage='CUSTOM'
   const values=['待定','TBD','無','不適用']
   const add=p.getByRole('button',{name:/新增空白欄位/})
@@ -82,15 +92,52 @@ export async function checkRecognitionRevision(context,origin){
   }
   stage='READBACK'
   const stored=await read()
-  assert.equal(stored.commonFields.find(x=>x.fieldKey==='material').value,'SUS316')
+  if(!drawingOnly)assert.equal(stored.commonFields.find(x=>x.fieldKey==='material').value,'SUS316')
   const notes=stored.candidates.filter(c=>c.fieldKey?.startsWith('manual-note-')&&c.reviewState!=='ignored')
   assert.equal(notes.length,values.length)
   for(const [i,value] of values.entries()){
    assert.equal(notes.find(c=>c.fieldLabel==='DEV137-'+i)?.proposedValue,value)
   }
   console.log('DEV137_CUSTOM_FIELDS_PASS',w.workId)
+  if(checkExit){
+   stage='CANCEL'
+   const cancel=p.getByRole('button',{name:'取消編輯',exact:true})
+   const begin=async()=>{
+    await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
+    await add.waitFor()
+    assert.equal(await add.isEnabled(),true,'ADD_DISABLED')
+   }
+   const leave=async()=>{
+    const [r]=await Promise.all([p.waitForResponse(r=>r.url()===lease&&r.request().method()==='DELETE'),cancel.click()])
+    assert.equal(r.status(),200)
+    await cancel.waitFor({state:'hidden'})
+    assert.equal((await (await request.get(lease)).json()).data.editor,null)
+   }
+   if(!drawingOnly)await p.getByText('已儲存並帶入料號工作',{exact:true}).waitFor()
+   stage='AFTER_SAVE'
+   if(await cancel.isVisible())await leave()
+   assert.equal(prompts,0,'UNEXPECTED_SAVED_PROMPT')
+   await p.reload()
+   await begin()
+   await leave()
+   assert.equal(prompts,0,'UNEXPECTED_CLEAN_PROMPT')
+   await begin()
+   stage='UNSAVED'
+   await add.click()
+   await p.locator('textarea[aria-label^="自訂欄位"]').last().fill('DEV137-UNSAVED')
+   await leave()
+   assert.equal(prompts,1,'DIRTY_PROMPT_COUNT')
+   await p.reload()
+   await material.waitFor()
+   assert.equal(await material.inputValue(),drawingOnly?'SUS304':'SUS316','REOPEN_VALUE')
+   assert.ok(!(await p.locator('textarea').evaluateAll(items=>items.map(e=>e.value))).includes('DEV137-UNSAVED'))
+   const reopened=await read()
+   assert.ok(!JSON.stringify(reopened).includes('DEV137-UNSAVED'))
+   if(!drawingOnly)assert.equal(reopened.commonFields.find(x=>x.fieldKey==='material').value,'SUS316')
+   console.log('DEV137_CANCEL_PASS',w.workId,drawingOnly,prompts)
+  }
  }catch(error){
-  console.log('DEV137_RECOGNITION_FAILURE',stage,error.name,String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[url]').slice(0,160))
+  console.log('DEV137_RECOGNITION_FAILURE',stage,error.name,String(error.stack).match(/recognition-revision.mjs:[0-9]+/)?.[0],String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[url]').slice(0,160))
   throw Error('DEV137_RECOGNITION_'+stage,{cause:error})
  }finally{
   const cancel=p.getByRole('button',{name:'取消編輯',exact:true})

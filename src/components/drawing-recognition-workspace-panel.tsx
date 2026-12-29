@@ -4,6 +4,7 @@ import { RecognitionTasks, ReviewTick } from "./recognition-tasks";
 import { CompanyParserWorkNotice } from "./company-parser-work-notice";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
+import { flushSync } from "react-dom";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { DrawingPartSelection } from "./use-drawing-part-selection";
 import { AlertTriangle, Check, CheckCircle2, LoaderCircle, RefreshCcw, ScanSearch, X } from "lucide-react";
@@ -829,7 +830,12 @@ export function DrawingRecognitionWorkspacePanel({
       setNotice(Number(result?.workMutationCount ?? 0) > 0 ? `已儲存並帶入 ${result.workMutationCount} 個料號工作` : "資料已儲存且一致，沒有需要新增的料號工作");
       await loadSession(target.id, true, undefined, true);
       const destination = typeof result?.destination?.path === "string" ? result.destination.path : "";
-      if (destination && !snapshotMode) window.location.assign(destination);
+      if (destination && !snapshotMode) {
+        // Commit the acknowledged recognition save before the browser runs
+        // beforeunload. The parent still guards independent workspace changes.
+        flushSync(() => onDirtyChange?.(false));
+        window.location.assign(destination);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "儲存並帶入料號工作失敗；目前修改仍保留在畫面上。");
     } finally {
