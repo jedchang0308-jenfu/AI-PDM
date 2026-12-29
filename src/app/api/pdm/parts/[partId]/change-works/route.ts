@@ -7,12 +7,12 @@ export const runtime = "nodejs";
 export async function POST(request: Request, { params }: { params: Promise<{ partId: string }> }) {
   const token = principalSessionTokenFromRequest(request);
   if (!token) return principalRequestFailure(new JenfuPrincipalRequestError("auth_session_invalid"));
+  const body = await dev087Json(request);
   return withPrincipalDev087Route(request, token, {
     path: "src/app/api/pdm/parts/[partId]/change-works/route.ts", method: "POST",
     permissionCode: "numbering.workspace.create", resourceGroup: "part", readOnly: false
   }, async (tx, verified) => {
     const { partId } = await params;
-    const body = await dev087Json(request);
     return dev087Success(await new PartChangeWorkService(tx)
       .createPrincipal(partId, verified, dev087CommandContext(request), body.initialPayload));
   });

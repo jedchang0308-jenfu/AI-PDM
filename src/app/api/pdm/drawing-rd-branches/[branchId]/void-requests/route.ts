@@ -7,12 +7,12 @@ export const runtime = "nodejs";
 export async function POST(request: Request, { params }: { params: Promise<{ branchId: string }> }) {
   const token = principalSessionTokenFromRequest(request);
   if (!token) return principalRequestFailure(new JenfuPrincipalRequestError("auth_session_invalid"));
+  const body = await dev087Json(request);
   return withPrincipalDev087Route(request, token, {
     path: "src/app/api/pdm/drawing-rd-branches/[branchId]/void-requests/route.ts",
     method: "POST", permissionCode: "numbering.draft.obsolete", resourceGroup: "drawing", readOnly: false
   }, async (tx, verified, capability) => {
     const { branchId } = await params;
-    const body = await dev087Json(request);
     if (Object.keys(body).length !== 1 || typeof body.rowKey !== "string") {
       return Response.json({ code: "invalid_void_request" }, { status: 422 });
     }
