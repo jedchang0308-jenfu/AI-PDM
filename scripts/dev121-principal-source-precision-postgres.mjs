@@ -746,7 +746,7 @@ try {
     assert.equal(decision.decisionCode, 'allowed');
     const {assignment,publication,role}=decision;
     await new JenfuPrincipalSessionRegistry(snapshot).register(managerClaims,{
-      version:1,resolutionVersion:2,sourceVersion:String(publication.assignmentVersion),
+      version:1,resolutionVersion:2,grantsExpireAt:assignment.validUntil,sourceVersion:String(publication.assignmentVersion),
       assignmentVersion:publication.assignmentVersion,assignmentVersionId:publication.assignmentVersionId,
       catalogVersion:catalog.catalogVersion,employeeName:null,scopes:[[assignment.scopeKind,assignment.scopeKey]],
       permissions:{'action:settings.secret.manage':[[0,true,role.roleCode,assignment.assignmentId]]}
