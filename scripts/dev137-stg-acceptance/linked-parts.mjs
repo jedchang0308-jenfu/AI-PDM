@@ -27,6 +27,14 @@ function trackLease(page,context,origin,workId){
  }
 }
 
+// The handoff normally opens the destination part editor. These checks stay
+// on the drawing and explicitly acquire part leases later, so prevent that
+// navigation from opening an untracked editor.
+async function stayOnDrawing(page){
+ await page.route(url=>url.pathname==='/parts'||url.pathname.startsWith('/parts/'),route=>
+  route.request().isNavigationRequest()?route.abort():route.continue())
+}
+
 export async function checkLinkedParts(context,origin){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const request=context.request
@@ -95,6 +103,7 @@ export async function checkLinkedRecognition(context,origin,fixture){
   const material=p.getByRole('textbox',{name:'材質帶入值'})
   await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
   await material.fill('SUS316')
+  await stayOnDrawing(p)
   const [save]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/handoff')&&r.request().postDataJSON()?.previewOnly!==true),
    p.getByRole('button',{name:'儲存並帶入料號工作',exact:true}).click()
@@ -118,7 +127,9 @@ export async function checkLinkedRecognition(context,origin,fixture){
     linkDrawingNumber:fixture.drawing,linkRelationType:'primary_manufacturing',sourceEntrypoint:'root_drawer'}
   })
   assert.equal(fourth.status(),201,'DEV137_FOURTH_PART')
-  return {eligible:3,materialReviewed:true,workValues:values.length,individualPartSaved:true,fourthCreated:true,partWorkId:target.workId}
+  const first=handoff.targets.find(x=>x.partNumber.endsWith('P01'))
+  assert.ok(first?.workId)
+  return {eligible:3,materialReviewed:true,workValues:values.length,individualPartSaved:true,fourthCreated:true,partWorkId:target.workId,firstWorkId:first.workId}
  }finally{
   const cancel=p.getByRole('button',{name:'取消編輯',exact:true})
   if(await cancel.isVisible().catch(()=>false))await cancel.click().catch(()=>{})
@@ -126,13 +137,16 @@ export async function checkLinkedRecognition(context,origin,fixture){
  }
 }
 
-export async function savePartOverride(context,origin,workId,colorLabel='WHITE'){
+export async function savePartOverride(context,origin,workId,colorLabel='WHITE',existingLease=null){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
   const partUrl=origin+'/api/pdm/part-change-works/'+workId
-  const token=randomUUID()+randomUUID(),partLease=origin+'/api/pdm/edit-sessions/part/'+workId
-  const acquired=await context.request.post(partLease,{headers:{origin,'x-pdm-edit-token':token},data:{}})
-  assert.equal(acquired.status(),200)
-  const {data:lock}=await acquired.json()
+  const token=existingLease?.token??randomUUID()+randomUUID(),partLease=origin+'/api/pdm/edit-sessions/part/'+workId
+  let lock=existingLease?.lock
+  if(!lock){
+   const acquired=await context.request.post(partLease,{headers:{origin,'x-pdm-edit-token':token},data:{}})
+   assert.equal(acquired.status(),200)
+   lock=(await acquired.json()).data
+  }
   assert.equal(lock.owned,true)
   try{
    const before=await context.request.get(partUrl);assert.equal(before.status(),200)
@@ -154,8 +168,10 @@ export async function savePartOverride(context,origin,workId,colorLabel='WHITE')
    const readPart=await context.request.get(partUrl);assert.equal(readPart.status(),200)
    assert.equal((await readPart.json()).data.payload.colorLabel,colorLabel)
   }finally{
-   const released=await context.request.delete(partLease,{headers:{origin,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(lock.generation)}})
-   assert.equal(released.status(),200)
+   if(!existingLease){
+    const released=await context.request.delete(partLease,{headers:{origin,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(lock.generation)}})
+    assert.equal(released.status(),200)
+   }
   }
 }
 
@@ -177,6 +193,7 @@ export async function checkRehandoff(context,origin,fixture,previous){
   const {session:initial}=await session.json()
   await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
   await p.getByRole('textbox',{name:'材質帶入值'}).fill('SUS316')
+  await stayOnDrawing(p)
   const [save]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/handoff')&&r.request().postDataJSON()?.previewOnly!==true),
    p.getByRole('button',{name:'儲存並帶入料號工作',exact:true}).click()
@@ -209,6 +226,7 @@ export async function checkClearedRehandoff(context,origin,fixture,previous){
   await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
   await p.waitForFunction(()=>document.querySelector('input[aria-label="顏色帶入值"]')?.readOnly===false)
   await p.getByRole('textbox',{name:'顏色帶入值'}).fill('BLACK')
+  await stayOnDrawing(p)
   const [save]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/handoff')&&r.request().postDataJSON()?.previewOnly!==true),
    p.getByRole('button',{name:'儲存並帶入料號工作',exact:true}).click()
@@ -231,4 +249,43 @@ export async function checkClearedRehandoff(context,origin,fixture,previous){
   assert.equal((await part.json()).data.payload.colorLabel,null,'DEV137_CLEAR_PERSISTED')
   return {manualClearPreserved:true}
  }finally{await finish()}
+}
+
+export async function checkPartConcurrency(context,origin,previous,runPeer){
+ assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const url=origin+'/api/pdm/edit-sessions/part/'+previous.partWorkId,token=randomUUID()+randomUUID()
+ const acquired=await context.request.post(url,{headers:{origin,'x-pdm-edit-token':token},data:{}})
+ assert.equal(acquired.status(),200)
+ const {data:lock}=await acquired.json();assert.equal(lock.owned,true)
+ let released=false,completed=false
+ const release=async()=>{
+  const r=await context.request.delete(url,{headers:{origin,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(lock.generation)}})
+  assert.equal(r.status(),200,'DEV137_PART_OWNER_RELEASE');released=true
+ }
+ try{
+  await runPeer(async peer=>{
+   const denied=await peer.request.post(url,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
+   if(denied.status()!==200){const body=await denied.json().catch(()=>({}));console.log('DEV137_PART_PEER_DENIAL',JSON.stringify({status:denied.status(),code:body.error?.code??null}))}
+   if(denied.status()===403)throw Error('DEV137_CROSS_OWNER_DENIED')
+   assert.equal(denied.status(),200)
+   const state=(await denied.json()).data;assert.equal(state.owned,false);assert.ok(state.editor)
+   await savePartOverride(peer,origin,previous.firstWorkId,'BLUE')
+   await savePartOverride(context,origin,previous.partWorkId,'GREEN',{token,lock})
+   await release()
+   const peerToken=randomUUID()+randomUUID()
+   const next=await peer.request.post(url,{headers:{origin,'x-pdm-edit-token':peerToken},data:{}})
+   assert.equal(next.status(),200)
+   const {data:nextLock}=await next.json();assert.equal(nextLock.owned,true)
+   try{
+    const r=await peer.request.get(origin+'/api/pdm/part-change-works/'+previous.partWorkId)
+    assert.equal(r.status(),200);assert.equal((await r.json()).data.payload.colorLabel,'GREEN')
+    completed=true
+   }finally{
+    const r=await peer.request.delete(url,{headers:{origin,'x-pdm-edit-token':peerToken,'x-pdm-edit-generation':String(nextLock.generation)}})
+    assert.equal(r.status(),200,'DEV137_PART_PEER_RELEASE')
+   }
+  })
+  assert.ok(completed,'DEV137_PART_PEER_INCOMPLETE')
+  return {independentPartEditable:true,occupiedPartProtected:true,latestReadAfterRelease:true}
+ }finally{if(!released)await release()}
 }

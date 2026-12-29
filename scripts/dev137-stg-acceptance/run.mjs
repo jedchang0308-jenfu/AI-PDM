@@ -26,11 +26,12 @@ async function uploadModel(ctx,workId,token,generation){
  if(!file)throw Error('DEV137_FILE_BINDING_MISSING')
  return {workId,binding:file.id}
 }
-const logged=new Set();let competing=null,firstUpload=null
+const logged=new Set();let competing=null,firstUpload=null,partPeer=null
 await mkdir(root,{recursive:true})
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
 async function task([seat,pair]){
+ let deferredFailure=null
  const lock=join(root,'TEST-'+seat)
  try{await mkdir(lock)}catch{console.log(seat,'BUSY');process.exitCode=1;return}
  let allowed=false,exchangeStarted=false
@@ -94,6 +95,7 @@ if(seat==='05'&&competing){
  if(!freed.ok())throw Error('DEV137_INDEPENDENT_RELEASE')
  console.log('DEV137 TWO_ACTOR_MUTEX PASS')
  }
+if(seat==='05'&&partPeer)await partPeer(context)
 if(seat==='01'){
  const {randomUUID}=await import('node:crypto')
  const created=await context.request.post(pdm+'/api/numbering/records',{headers:{origin:pdm,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG concurrent '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
@@ -103,7 +105,19 @@ if(seat==='01'){
  const {data:a}=await acquired.json()
  if(!acquired.ok()||!a.owned)throw Error('DEV137_LEASE_FAILED')
  firstUpload=()=>uploadModel(context,w.workId,token,a.generation)
- try{competing=concurrentLease;await task(pairs.find(([s])=>s==='05'))}finally{
+ try{
+ const {checkLinkedParts,checkLinkedRecognition,checkRehandoff,checkClearedRehandoff,checkPartConcurrency}=await import('./linked-parts.mjs')
+ const linked=await checkLinkedParts(context,pdm)
+ const previous=await checkLinkedRecognition(context,pdm,linked)
+ const rehandoff=await checkRehandoff(context,pdm,linked,previous)
+ const cleared=await checkClearedRehandoff(context,pdm,linked,previous)
+ console.log('DEV137_LINKED_PARTS',JSON.stringify({rehandoff,cleared}))
+ competing=concurrentLease
+ try{
+  const parts=await checkPartConcurrency(context,pdm,previous,async callback=>{partPeer=callback;await task(pairs.find(([s])=>s==='05'))})
+  console.log('DEV137_PART_CONCURRENCY',JSON.stringify(parts))
+ }catch(e){deferredFailure=e;console.log('DEV137_PART_CONCURRENCY_INCOMPLETE')}
+ }finally{
  const release=await context.request.delete(concurrentLease,{headers:{origin:pdm,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(a.generation)}})
  console.log('DEV137 LEASE_RELEASE',release.status());if(!release.ok())throw Error('DEV137_RELEASE_FAILED');competing=null
  }
@@ -141,14 +155,9 @@ const show=async()=>{
 await show()
  const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
  console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
- const {checkLinkedParts,checkLinkedRecognition,checkRehandoff,checkClearedRehandoff}=await import('./linked-parts.mjs')
- const linked=await checkLinkedParts(context,pdm)
- const previous=await checkLinkedRecognition(context,pdm,linked)
- const rehandoff=await checkRehandoff(context,pdm,linked,previous)
- const cleared=await checkClearedRehandoff(context,pdm,linked,previous)
- console.log('DEV137_LINKED_PARTS',JSON.stringify({rehandoff,cleared}))
+ if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE')}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:linked-parts|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})
