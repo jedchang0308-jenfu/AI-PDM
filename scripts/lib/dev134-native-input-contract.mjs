@@ -3,6 +3,10 @@ import path from 'node:path'
 import ts from 'typescript'
 
 // Build discovery from existing TypeScript DTOs and native parser expressions.
+// Route code reads browser and workflow selectors too. Only expose approved transport and CAS fields.
+const aiHeaders = new Set(['x-pdm-workbench-contract', 'if-none-match', 'content-length', 'if-match', 'content-range', 'range', 'content-type'])
+export const isAiInputHeader = key => aiHeaders.has(key.toLowerCase())
+
 // These schemas describe requests; they never replace native validation/PEP.
 export function createNativeInputContractBuilder(root) {
   const cache = new Map()
@@ -132,7 +136,7 @@ export function createNativeInputContractBuilder(root) {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
         const owner = node.expression.expression.getText(ast), key = node.arguments[0].text
         if (/searchParams$/u.test(owner)) query[key] = { type: 'string' }
-        if (/headers$/u.test(owner) && !/cookie|authorization|principal|idempotency|request-id|correlation-id|host|origin|forwarded/iu.test(key)) headers[key.toLowerCase()] = { type: 'string' }
+        if (/headers$/u.test(owner) && isAiInputHeader(key)) headers[key.toLowerCase()] = { type: 'string' }
         if (/form(?:Data)?$/u.test(owner)) form[key] = { type: 'string' }
       }
       if (ts.isIfStatement(node) && /throw |status:\s*(?:400|422)/u.test(node.thenStatement.getText(ast)) &&

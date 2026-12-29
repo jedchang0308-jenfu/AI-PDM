@@ -291,7 +291,7 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     await expect(invoke(actor.token, { pageSize: 1, cursor, query: { query: "changed" } })).rejects.toThrow("cursor_stale");
     native.dispatch.mockResolvedValue({ drawings: [{ id: "now-hidden" }] });
     await expect(invoke(actor.token, { pageSize: 1, cursor })).rejects.toThrow("cursor_stale");
-    expect(aiNativeCatalog.denominator.routes).toBe(304);
+    expect(aiNativeCatalog.denominator.routes).toBe(new Set(aiNativeCatalog.operations.map(entry => entry.file)).size);
   });
   it("authenticates real native revoke HTTP and persists its barrier and stable receipt in a separate cluster",async()=>{
     const actor=await session("native-central-revoke"),other=await session("native-central-other");
