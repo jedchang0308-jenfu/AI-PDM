@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 
 // Creates a dedicated STG fixture; never point this helper at business records.
-export async function checkRecognitionRevision(context,origin,{drawingOnly=false,checkExit=false}={}){
+export async function checkRecognitionRevision(context,origin,{drawingOnly=false,checkExit=false,rawNotes=false}={}){
  const allowed='https://ai-pdm-stg-1055054506544.asia-east1.run.app'
  assert.equal(origin,allowed,'DEV137_STG_ONLY')
  const request=context.request
@@ -35,7 +35,7 @@ export async function checkRecognitionRevision(context,origin,{drawingOnly=false
   stage='UPLOAD'
   const pdf=await context.newPage()
   let buffer
-  try{await pdf.setContent('<p>Material: SUS304</p><p>Color: BLACK</p>');buffer=await pdf.pdf()}
+  try{await pdf.setContent('<p>Material: SUS304</p><p>Color: BLACK</p>'+(rawNotes?'<p>Deburr both ends</p><p>Weld inside only</p><p>Inspection before machining</p>':''));buffer=await pdf.pdf()}
   finally{await pdf.close()}
   const [upload]=await Promise.all([
    p.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),
@@ -77,6 +77,25 @@ export async function checkRecognitionRevision(context,origin,{drawingOnly=false
   await add.click()
   await p.getByLabel('自訂欄位 5 名稱').fill('DEV137-discard')
   await p.getByRole('button',{name:'移除欄位'}).last().click()
+  if(rawNotes){
+   stage='UNCLASSIFIED'
+   const section=p.getByRole('region',{name:'自訂欄位'})
+   await section.getByText('未歸類原文（選用）',{exact:true}).click()
+   const original=section.locator('pre')
+   console.log('DEV137_UNCLASSIFIED_COUNT',await original.count())
+   assert.ok(await original.count()>=2)
+   const raw=await original.first().innerText()
+   assert.match(raw,/deburr|weld|inspection|machining/i)
+   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+   await p.bringToFront()
+   await section.getByRole('button',{name:'複製',exact:true}).first().click()
+   await p.waitForFunction(async expected=>(await navigator.clipboard.readText())===expected,raw,{timeout:5000})
+   await context.clearPermissions()
+   await section.getByRole('button',{name:'帶入自訂欄位',exact:true}).first().click()
+   assert.equal(await p.getByLabel('自訂欄位 5 內容').inputValue(),raw)
+   await p.getByLabel('自訂欄位 5 名稱').fill('DEV137-4')
+   values.push(raw)
+  }
   stage='SAVE'
   const [saved]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&/\/(handoff|commit)$/.test(r.url())&&r.request().postDataJSON()?.previewOnly!==true),
@@ -97,6 +116,13 @@ export async function checkRecognitionRevision(context,origin,{drawingOnly=false
    assert.equal(notes.find(c=>c.fieldLabel==='DEV137-'+i)?.proposedValue,value)
   }
   console.log('DEV137_CUSTOM_FIELDS_PASS',w.workId)
+  if(rawNotes){
+   await p.reload()
+   await p.getByLabel('自訂欄位 5 內容').waitFor()
+   assert.equal(await p.getByLabel('自訂欄位 5 內容').inputValue(),values[4])
+   assert.ok(stored.candidates.filter(c=>c.category==='unclassified'&&!c.fieldKey?.startsWith('manual-note-')).length>=2)
+   console.log('DEV137_RAW_NOTE_PASS',w.workId)
+  }
   if(checkExit){
    stage='CANCEL'
    const cancel=p.getByRole('button',{name:'取消編輯',exact:true})

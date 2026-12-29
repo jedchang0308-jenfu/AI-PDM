@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
 const seatsByMode=new Map([
  ['--approve-research',['02']],['--return-research',['02']],
- ['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
+ ['--raw-note',['05']],['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
  ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
  ['--part-handoff',['01','05']],['--cad-first',['01']],['--integrated',['01','05']]
 ])
@@ -88,6 +88,10 @@ async function task([seat,pair]){
 
 if(mode==='--approve-research'||mode==='--return-research'){
  await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
+ return
+}
+if(mode==='--raw-note'){
+ await (await import('./recognition-revision.mjs')).checkRecognitionRevision(context,pdm,{drawingOnly:true,rawNotes:true})
  return
 }
 if(mode==='--preview-queue'){
