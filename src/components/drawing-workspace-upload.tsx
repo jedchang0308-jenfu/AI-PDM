@@ -10,7 +10,7 @@ import styles from "./drawing-workspace-upload.module.css";
 
 type Props = { editHeaders?:()=>Record<string,string>; base: string; code: string; compact: boolean; inputId?: string; disabled?: boolean; activePackageId: string | null; downloadHref: string | null; archiveName?: string;
   unfinished?: {packageId:string;fileName:string;transferBusy?:boolean;canFinalize?:boolean;stalled?:boolean;byteSize:number;nextOffset:number};
-  onBegin: () => Promise<void>; onComplete: () => Promise<void>; onUploadFile: (file: File, key: string) => Promise<void>; onPendingChange: (pending: boolean) => void; onPackageBusy: (busy: boolean) => void };
+  onBegin: () => Promise<void | false>; onComplete: () => Promise<void>; onUploadFile: (file: File, key: string) => Promise<void>; onPendingChange: (pending: boolean) => void; onPackageBusy: (busy: boolean) => void };
 type Plan = PreparedDrawingUpload & { id: string; replaceId?: string; activePackageId: string | null };
 type Task = { id: string; label: string; state: "uploading" | "done" | "failed"; progress?: number; error?: string };
 function suggested(choices: DrawingUploadFile[], code: string, archive: File | null) {
@@ -54,7 +54,7 @@ export function DrawingWorkspaceUpload(props: Props) {
     if (pending.current || props.disabled || !unfinished?.canFinalize || unfinished.transferBusy) return;
     pending.current = true; setBusy(true); callbacks.current.onPackageBusy(true);
     try {
-      await callbacks.current.onBegin();
+      if (await callbacks.current.onBegin() === false) return;
       try {
         await assemblyRequest(props.base+"/"+encodeURIComponent(unfinished.packageId)+"/finalize", {method:"POST",headers:callbacks.current.editHeaders?.()});
         resetSelection();
@@ -109,7 +109,8 @@ export function DrawingWorkspaceUpload(props: Props) {
     let begun = false, failed = false;
     const update = (task: Task) => { if (mounted.current) setTasks(rows => [...rows.filter(row => row.id !== task.id), task]); };
     try {
-      await callbacks.current.onBegin(); begun = true; setPreparing("");
+      if (await callbacks.current.onBegin() === false) { resetSelection(); return; }
+      begun = true; setPreparing("");
       if (current.archive && !completed.current.has(current.id)) {
         const task = { id: current.id, label: `組立檔案 · ${current.fileCount} 個檔案`, state: "uploading" as const };
         update(task);

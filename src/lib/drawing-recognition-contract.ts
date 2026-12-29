@@ -1,4 +1,8 @@
 
+export function isEngineeringSourceRole(role?: string) {
+  return Boolean(role && ["pdf", "cad_3d", "drawing_2d", "dwg_dxf", "intermediate"].includes(role));
+}
+
 export const DRAWING_RECOGNITION_CATEGORIES = [
   "identity_relation",
   "part_attribute",

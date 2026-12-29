@@ -95,7 +95,7 @@ type DisplayReviewGroup = Omit<ReviewGroup, "ownerId" | "primaryCandidateId" | "
 
 type BatchDecision = {
   candidateId: string;
-  action: "accept" | "correct" | "ignore";
+  action: "accept" | "correct" | "ignore" | "defer";
   value?: string;
   fieldKey?: string | null;
   fieldLabel?: string;
@@ -127,7 +127,7 @@ type Session = DrawingRecognitionBrowserOcrSession & {
   sessionPurpose?: "recognition" | "rerun" | "amendment";
   evidenceOriginSessionId?: string | null;
   applicationScope?: { eligibleParts: Array<{ id: string; partNumber: string; partName: string; partRootId: string }>; eligiblePartCount: number; relationScopeFingerprint: string; workScopeFingerprint?: string };
-  workValues?: Array<{ partId: string; partNumber: string; fieldKey: string; formalValue: string | null; workValue: string | null; manuallyCleared?: boolean }>;
+  workValues?: Array<{ partId: string; partNumber: string; fieldKey: string; formalValue: string | null; workValue: string | null; manuallyCleared?: boolean; unknownBlank?: boolean }>;
   contractToken?: string | null;
   commonFields?: Array<{ fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string; exceptionCount: number }>;
   exceptions?: Array<{ partId: string; partNumber: string; fieldKey: string; label: string; intent: "value" | "clear" | "not_applicable"; value: string | null; origin: string }>;
@@ -402,7 +402,6 @@ export function DrawingRecognitionWorkspacePanel({
   sourceAssetIds,
   snapshotProjection,
   disabled = false,
-  handoffOnly = false,
   onEvidenceSelect,
   onDirtyChange,
   editHeaders,
@@ -416,7 +415,6 @@ export function DrawingRecognitionWorkspacePanel({
   sourceAssetIds: string[];
   snapshotProjection?: DrawingRecognitionReviewProjection | null;
   disabled?: boolean;
-  handoffOnly?: boolean;
   onEvidenceSelect?: (evidence: DrawingRecognitionEvidence) => void;
   editHeaders?: () => Record<string, string>;
   onRunningChange?: (running: boolean) => void;
@@ -507,9 +505,13 @@ export function DrawingRecognitionWorkspacePanel({
     const value = key in handoffOverrideDraft ? handoffOverrideDraft[key].trim() || null
       : exception ? exception.value : work.fieldKey in handoffCommonDraft ? handoffCommonDraft[work.fieldKey].trim() || null
       : common?.value;
-    return value !== undefined && handoffDecision(work.formalValue, work.workValue, value, work.manuallyCleared) === "preserve" ? [{ ...work, key, value }] : [];
+    return value !== undefined && handoffDecision(work.formalValue, work.workValue, value, work.manuallyCleared || work.unknownBlank) === "preserve" ? [{ ...work, key, value }] : [];
   });
-  const hasUnresolvedPartOwner = useMemo(() => displayReviewGroups.some((group) => Boolean(group.blockingReason)) || visibleCandidates.some(requiresPartOwner), [displayReviewGroups, visibleCandidates]);
+  const drawingOnly = session?.sourceContextType === "drawing_revision"
+    && session.applicationScope?.eligiblePartCount === 0 && eligibleParts.length === 0;
+  const hasUnresolvedPartOwner = displayReviewGroups.some(group =>
+    group.blockingReason && !(drawingOnly && group.category === "part_attribute"))
+    || visibleCandidates.some(candidate => requiresPartOwner(candidate) && !(drawingOnly && candidate.category === "part_attribute"));
   const hasDecisionsToSave = visibleReviewGroups.some((group) => {
     const modified = group.memberCandidateIds.some((id) => {
       const candidate = visibleCandidates.find((item) => item.id === id);
@@ -581,6 +583,11 @@ export function DrawingRecognitionWorkspacePanel({
         if (next.sourceStale || next.status === "cancelled") {
           sessionProjectionRef.current = null;
           setSession(null);
+          setCustomDraft(null);
+          setHandoffCommonDraft({});
+          setHandoffOverrideDraft({});
+          setHandoffOwnerAssignments({});
+          setNewException(null);
           setNotice(next.sourceStale ? "" : "辨識已停止。");
           return;
         }
@@ -691,6 +698,11 @@ export function DrawingRecognitionWorkspacePanel({
   }, [loadSession, pollingSessionId, snapshotMode]);
 
   function collectDecisions() {
+    // A drawing can be confirmed before its first Part exists. Keep the
+    // unassigned suggestions as evidence, without designating a Part owner.
+    const deferred: BatchDecision[] = drawingOnly ? visibleCandidates
+      .filter(candidate => candidate.category === "part_attribute" && requiresPartOwner(candidate) && isPendingReview(candidate))
+      .map(candidate => ({ candidateId: candidate.id, action: "defer" })) : [];
     return visibleReviewGroups.reduce<BatchDecision[]>((result, group) => {
       const allMembers = group.memberCandidateIds.map((id) => visibleCandidates.find((candidate) => candidate.id === id)).filter((candidate): candidate is Candidate => Boolean(candidate));
       const members = allMembers.filter((candidate) => !requiresPartOwner(candidate));
@@ -712,7 +724,7 @@ export function DrawingRecognitionWorkspacePanel({
         else result.push({ candidateId: candidate.id, action: "correct", value, fieldKey: candidate.fieldKey, fieldLabel: candidate.fieldLabel, category: candidate.category, ownerType: candidate.proposedOwnerType, ownerId: candidate.proposedOwnerId });
       }
       return result;
-    }, []);
+    }, deferred);
   }
 
   async function commitPdm() {
@@ -744,7 +756,7 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function assignCandidateOwner(candidateId: string, partId: string) {
-    if (!session?.applicationScope || (disabled && !handoffOnly) || busy || snapshotMode || ownerPreviewPending.current || !eligibleParts.some(part => part.id === partId)) return;
+    if (!session?.applicationScope || disabled || busy || snapshotMode || ownerPreviewPending.current || !eligibleParts.some(part => part.id === partId)) return;
     ownerPreviewPending.current = true;
     setBusy(true); setError("");
     const owners = { ...handoffOwnerAssignments, [candidateId]: partId };
@@ -773,14 +785,16 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function handoffPartWorks() {
-    if (!session || (disabled && !handoffOnly) || busy || snapshotMode || !session.applicationScope) return;
+    if (!session || disabled || busy || snapshotMode || !session.applicationScope) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const target = await confirmationTarget(session, []);
+      const decisions = collectDecisions().filter(decision => visibleCandidates.some(candidate =>
+        candidate.id === decision.candidateId && ["drawing_revision", "controlled_note", "engineering_evidence"].includes(candidate.category)));
+      const target = await confirmationTarget(session, decisions);
       if (!target.applicationScope) throw new Error("料號適用範圍已變更，請重新核對。");
-      const fingerprint = JSON.stringify([target.id, target.rowVersion, customDraft, target.applicationScope.workScopeFingerprint, handoffCommonDraft, handoffOverrideDraft, handoffOwnerAssignments]);
+      const fingerprint = JSON.stringify([target.id, target.rowVersion, decisions, customDraft, target.applicationScope.workScopeFingerprint, handoffCommonDraft, handoffOverrideDraft, handoffOwnerAssignments]);
       if (handoffRequestFingerprintRef.current !== fingerprint) {
         handoffIdempotencyKeyRef.current = null;
         handoffRequestFingerprintRef.current = fingerprint;
@@ -797,6 +811,7 @@ export function DrawingRecognitionWorkspacePanel({
         headers: { ...editHeaders?.(), "content-type": "application/json", "idempotency-key": idempotencyKey, "x-pdm-workbench-contract": target.contractToken ?? "" },
         body: JSON.stringify({
           expectedRowVersion: target.rowVersion,
+          decisions,
           customFields: customDraft ?? undefined,
           expectedSourceSetFingerprint: (target as Session & { sourceSetFingerprint?: string }).sourceSetFingerprint,
           expectedRelationScopeFingerprint: target.applicationScope.relationScopeFingerprint,
@@ -844,7 +859,7 @@ export function DrawingRecognitionWorkspacePanel({
   }
 
   async function cancelAmendment() {
-    if (!session || (disabled && !handoffOnly) || busy || snapshotMode || session.sessionPurpose !== "amendment" || !session.evidenceOriginSessionId) return;
+    if (!session || disabled || busy || snapshotMode || session.sessionPurpose !== "amendment" || !session.evidenceOriginSessionId) return;
     if (!cancelArmed) {
       setCancelArmed(true);
       return;
@@ -957,7 +972,7 @@ export function DrawingRecognitionWorkspacePanel({
 
   function renderHandoffField(field: (typeof handoffFieldRows)[number]) {
     const { fieldKey, label } = field;
-    const readOnly = (disabled && !handoffOnly) || busy || snapshotMode || eligibleParts.length === 0;
+    const readOnly = disabled || busy || snapshotMode || eligibleParts.length === 0;
     const commonValue = handoffCommonDraft[fieldKey] ?? field.value;
     const singlePart = eligibleParts.length === 1 ? eligibleParts[0] : null;
     const singleException = singlePart && handoffExceptions.find((entry) => entry.partId === singlePart.id && entry.fieldKey === fieldKey);
@@ -985,6 +1000,7 @@ export function DrawingRecognitionWorkspacePanel({
       if (!original && !(key in handoffOverrideDraft)) return [];
       return [{ part, key, original, value: handoffOverrideDraft[key] ?? original?.value ?? "" }];
     });
+    const allowExceptions = !readOnly && !(sourceContextType === "drawing_revision" && session?.workValues);
     const availableParts = eligibleParts.filter((part) => !exceptions.some((entry) => entry.part.id === part.id));
     const pendingException = newException?.fieldKey === fieldKey ? newException : null;
     const updateValue = (next: string) => {
@@ -1032,17 +1048,17 @@ export function DrawingRecognitionWorkspacePanel({
         </div>
         {workConflicts.filter(conflict => conflict.fieldKey === fieldKey).map(conflict => (
           <span key={conflict.key} role="status">
-            {conflict.partNumber} · 保留{conflict.manuallyCleared ? "人工清空" : `原值 ${conflict.workValue}`}（本次辨識 {conflict.value}）
+            {conflict.partNumber} · 保留{conflict.manuallyCleared ? "人工清空" : conflict.unknownBlank ? "空白（無填寫紀錄）" : `原值 ${conflict.workValue}`}（本次辨識 {conflict.value}）
           </span>
         ))}
-        {eligibleParts.length > 1 && (exceptions.length > 0 || !readOnly) ? (
+        {eligibleParts.length > 1 && (exceptions.length > 0 || allowExceptions) ? (
           <details className={styles.fieldDetails}>
             <summary>{exceptions.length > 0 ? `${exceptions.length} 個料號例外` : "設定料號例外"}</summary>
             {exceptions.map(({ part, key, original, value: exceptionValue }) => (
               <div key={key} className={styles.exceptionRow}>
                 <label>
                   <span>{part.partNumber}</span>
-                  <input aria-label={`${part.partNumber} ${label}例外值`} value={exceptionValue} readOnly={readOnly} onChange={(event) => {
+                  <input aria-label={`${part.partNumber} ${label}例外值`} value={exceptionValue} readOnly={!allowExceptions} onChange={(event) => {
                     const next = event.target.value;
                     setNotice("");
                     setHandoffOverrideDraft((current) => original
@@ -1050,7 +1066,7 @@ export function DrawingRecognitionWorkspacePanel({
                       : { ...current, [key]: next });
                   }} />
                 </label>
-                {!readOnly && key in handoffOverrideDraft ? (
+                {allowExceptions && key in handoffOverrideDraft ? (
                   <button type="button" className="link-button" onClick={() => {
                     setNotice("");
                     setHandoffOverrideDraft((current) => {
@@ -1062,7 +1078,7 @@ export function DrawingRecognitionWorkspacePanel({
                 ) : null}
               </div>
             ))}
-            {!readOnly && availableParts.length > 0 ? (
+            {allowExceptions && availableParts.length > 0 ? (
               <>
                 <select aria-label={`新增${label}例外料號`} value={pendingException?.partId ?? ""} onChange={(event) => {
                   const partId = event.target.value;
@@ -1180,7 +1196,7 @@ export function DrawingRecognitionWorkspacePanel({
           </section>
           {visibleCandidates.length > 0 || session.applicationScope || partSelection || customDraft || customFields.length > 0 ? (
             <>
-              <RecognitionTasks key={session.id + ":" + session.rowVersion} enabled={featureEnabled && !restricted && !snapshotMode && !disabled && session.status === "review_ready" && !loading && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue}>
+              <RecognitionTasks key={session.id + ":" + session.rowVersion} enabled={featureEnabled && !restricted && !snapshotMode && !disabled && session.status === "review_ready" && !loading && !hasUnresolvedPartOwner && !handoffBlocked && !partSelection?.issue}>
                 {sections.map((section) => {
                   const showHandoffFields = (snapshotMode || Boolean(session.applicationScope)) && section.key === "part_attribute";
                   const groups = displayReviewGroups.filter((group) => group.category === section.key && !(partSelection && group.fieldKey === "part_number")
@@ -1276,18 +1292,18 @@ export function DrawingRecognitionWorkspacePanel({
                   );
                 })}
               </RecognitionTasks>
-              {session.applicationScope && !snapshotMode && (!disabled || handoffOnly) ? (
+              {session.applicationScope && !snapshotMode && !disabled ? (
                 <div className="dev079-recognition-save-status" role="status" aria-live="polite">
                   <CheckCircle2 size={19} aria-hidden="true" />
                   <div>
-                    <strong>{eligibleParts.length === 0 ? "辨識原文已儲存" : session.status === "formalized" ? "已儲存並帶入料號工作" : session.handoffControl?.state === "blocked" ? "有項目需要處理" : session.handoffControl?.state === "synchronized" && !hasHandoffDraftChanges ? "已儲存並帶入料號工作" : "待儲存並帶入料號工作"}</strong>
+                    <strong>{eligibleParts.length === 0 ? "辨識原文已儲存" : handoffBlocked ? "有項目需要處理" : session.handoffControl?.state === "synchronized" && !hasDraftChanges && !hasHandoffDraftChanges ? "已儲存並帶入料號工作" : "待儲存並帶入料號工作"}</strong>
                     {eligibleParts.length > 0 ? <><span>適用 {session.applicationScope.eligiblePartCount} 個關聯料號</span>
-                    {session.status !== "formalized" ? Array.from(new Set(session.handoffControl?.blockers)).map(blocker => (
+                    {handoffBlocked ? Array.from(new Set(session.handoffControl?.blockers)).map(blocker => (
                       <span key={blocker}>{blocker.replace(/「(\w+)」/g, (_, key) =>
                         "「" + (HANDOFF_FIELD_OPTIONS.find(field => field.fieldKey === key)?.label ?? key) + "」")}</span>
                     )) : null}</> : null}
                   </div>
-                  {eligibleParts.length === 0 ? null : session.status === "formalized" && !hasDraftChanges && !hasHandoffDraftChanges ? null : <button type="button" className="primary-button" disabled={busy || handoffBlocked} onClick={() => void handoffPartWorks()}>
+                  {eligibleParts.length === 0 || (session.status === "formalized" && !hasDraftChanges && !hasHandoffDraftChanges && !session.handoffControl?.workMutationCount) ? null : <button type="button" className="primary-button" disabled={busy || handoffBlocked} onClick={() => void handoffPartWorks()}>
                     {busy ? "儲存並帶入中…" : "儲存並帶入料號工作"}
                   </button>}
                   {session.sessionPurpose === "amendment" && session.status !== "formalized" ? <>

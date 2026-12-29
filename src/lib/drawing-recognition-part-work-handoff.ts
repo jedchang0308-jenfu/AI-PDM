@@ -1,6 +1,7 @@
 import "server-only";
 
 import { saveRecognitionCustomFields } from "@/lib/drawing-recognition-custom-fields";
+import type { DrawingRecognitionDecisionInput } from "@/lib/drawing-recognition-contract";
 import { requireRecognitionSessionEditor } from "@/lib/drawing-recognition-batch";
 import { WorkbenchEditLease } from "@/lib/workbench-edit-lease";
 import crypto from "node:crypto";
@@ -43,6 +44,7 @@ type HandoffInput = {
   expectedRelationScopeFingerprint: string;
   expectedWorkScopeFingerprint?: string;
   draft: unknown;
+  decisions?: unknown;
   customFields?: unknown;
   metadata: PdmCommandMetadata;
   access?: DrawingRecognitionPartWorkAccess;
@@ -72,12 +74,13 @@ function fieldStatus(part: HandoffScopePart, field: HandoffFieldKey) {
   const formalValue = valueForField(part.formalPayload, field) as string | null;
   const workValue = valueForField(part.workPayload ?? part.formalPayload, field) as string | null;
   const manuallyCleared = !workValue && Boolean(formalValue || part.clearedFields?.[field === "surface_treatment" ? "surface_finish" : field]);
-  return { formalValue, workValue, manuallyCleared };
+  const unknownBlank = !workValue && !manuallyCleared && Boolean(part.unknownBlankHistory);
+  return { formalValue, workValue, manuallyCleared, unknownBlank };
 }
 
 function shouldFill(part: HandoffScopePart, entry: PlannedField) {
-  const { formalValue, workValue, manuallyCleared } = fieldStatus(part, entry.fieldKey);
-  return entry.conflictResolution !== "keep_work" && handoffDecision(formalValue, workValue, entry.value, manuallyCleared) === "fill";
+  const { formalValue, workValue, manuallyCleared, unknownBlank } = fieldStatus(part, entry.fieldKey);
+  return entry.conflictResolution !== "keep_work" && handoffDecision(formalValue, workValue, entry.value, manuallyCleared || unknownBlank) === "fill";
 }
 
 function partWorkDestination(partId: unknown, workId?: unknown) {
@@ -265,7 +268,24 @@ export async function deriveRecognitionPlan(input: {
   }
   for (const [key, entry] of explicit.common) if (!options.has(`common:${key}`)) common.set(key, entry);
   for (const [key, entry] of explicit.overrides) if (!options.has(key)) overrides.set(key, entry);
-  return { common, overrides, candidateLink, blockers, sourceConflicts, ownerConflicts };
+  return { common, overrides, candidateLink, blockers, sourceConflicts, ownerConflicts,
+    drawingIds: new Set(projection.candidates.filter(candidate =>
+      ["drawing_revision", "controlled_note", "engineering_evidence"].includes(candidate.category)).map(candidate => candidate.id)) };
+}
+
+// Keep the original field, owner and category. Part decisions go through the handoff plan only.
+function drawingDecisions(raw: unknown, eligible: Set<string>): DrawingRecognitionDecisionInput[] {
+  if (raw === undefined) return [];
+  const invalid = () => error("RECOGNITION_DECISION_BATCH_INVALID", "圖版核對內容有誤，請重新核對。", 400);
+  if (!Array.isArray(raw) || raw.length > 100) throw invalid();
+  return raw.map(item => {
+    if (!item || typeof item.candidateId !== "string" || !eligible.delete(item.candidateId)) throw invalid();
+    const { candidateId, action, value, reason } = item;
+    if (action === "accept") return { candidateId, action };
+    if (action === "correct" && typeof value === "string") return { candidateId, action, value };
+    if (action === "ignore" && typeof reason === "string") return { candidateId, action, reason };
+    throw invalid();
+  });
 }
 
 function plannedFor(partId: string, common: Map<string, PlannedField>, overrides: Map<string, PlannedField>) {
@@ -279,7 +299,8 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
   let draft: HandoffDraft;
   try { draft = parseHandoffDraft(input.draft); }
   catch { throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "帶入欄位設定無效，請重新確認。", 400); }
-  const draftHash = handoffDraftHash(draft);
+  const draftHash = input.decisions === undefined ? handoffDraftHash(draft)
+    : sha256Canonical([handoffDraftHash(draft), input.decisions]);
   const command = createPdmCommand({
     commandName: DRAWING_RECOGNITION_HANDOFF_COMMAND,
     schemaVersion: 2,
@@ -318,6 +339,11 @@ export async function handoffDrawingRecognitionToPartWorks(input: HandoffInput) 
       }
       const plan = await deriveRecognitionPlan({ client: tx, sessionId: input.sessionId, companyId: input.companyId, eligibleParts: scope.parts, draft });
       if (plan.blockers.length) throw error("RECOGNITION_HANDOFF_OWNER_UNRESOLVED", `${plan.blockers.slice(0, 3).join("；")}。`, 422);
+      const decisions = drawingDecisions(input.decisions, plan.drawingIds);
+      if (decisions.length) await new DrawingRecognitionAsyncRepository(tx).saveDecisions({
+        companyId: input.companyId, sessionId: input.sessionId, actorId: input.actorId,
+        actorPrincipalId: verified?.session.principalId, expectedRowVersion: input.expectedRowVersion, decisions
+      });
       const partRepo = new PartChangeWorkAsyncRepository(tx);
       await partRepo.lockBatch(tx, {
         companyId: input.companyId,

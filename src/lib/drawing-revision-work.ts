@@ -1,4 +1,4 @@
-import { engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
+import { engineeringSource, engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
 import { assertRecognitionFilesUnlocked } from "@/lib/drawing-recognition-batch";
 import { jointTargets, jointTransition } from "./drawing-joint-bom";
 import { principalJobInitiatorFromVerifiedRequest } from "@/lib/principal-job-authority";
@@ -790,7 +790,7 @@ export class DrawingRevisionWorkService {
       });
       const targetKind: DrawingRevisionTargetKind = Number(locked.target_minor) === 0 ? "formal" : "research";
       const readinessInputs = await Promise.all(currentFiles.map(async (file) => readinessFile(file,
-        file.file_ext.toLowerCase() === "pdf" ? await verifyPdfObject(file) : undefined)));
+        file.role !== "other" && file.file_ext.toLowerCase() === "pdf" ? await verifyPdfObject(file) : undefined)));
       try {
         assertDrawingRevisionFileReadiness(readinessInputs, targetKind);
       } catch (error) {
@@ -859,9 +859,10 @@ export class DrawingRevisionWorkService {
         companyId,
         drawingId: locked.drawing_id,
         revisionId: locked.revision_id,
-        sourceAssetIds: currentFiles.map((file) => file.source_file_asset_id),
+        sourceAssetIds: currentFiles.filter(file => engineeringSource({ source_role: file.role, content_hash: file.content_hash }))
+          .map(file => file.source_file_asset_id),
         engineeringSources: currentFiles.map(file => ({source_role:file.role, content_hash:file.content_hash})),
-        hasPdf: currentFiles.some((file) => file.file_ext.toLowerCase() === "pdf")
+        hasPdf: currentFiles.some((file) => file.role !== "other" && file.file_ext.toLowerCase() === "pdf")
       });
       if(eligibility.summary) submittedPayload.jointSummary=eligibility.summary;
       submittedPayload.dev130FileReadinessSnapshot = fileReadinessSnapshot;

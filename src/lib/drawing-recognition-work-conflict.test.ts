@@ -46,3 +46,15 @@ it("A33 keeps a saved clear through owner changes, approval and subsequent unrel
     db.close();
   }
 });
+
+it("A33 distinguishes a released blank without history from a new draft", async () => {
+  const repo = new DrawingRecognitionPartWorkHandoffAsyncRepository({
+    queryOne: async () => ({ drawing_id: "d" }),
+    query: async (sql: string) => sql.includes("part_approved_change_snapshots") ? [] : [
+      { id: "a", part_number: "P01", record_status: "Released", work_payload: null },
+      { id: "b", part_number: "P02", record_status: "Draft", work_payload: null }
+    ]
+  } as unknown as AsyncDatabaseClient);
+  const result = await repo.readScope({ companyId: "company", sessionId: "session" });
+  expect(result.parts?.map(row => row.unknownBlankHistory)).toEqual([true, false]);
+});

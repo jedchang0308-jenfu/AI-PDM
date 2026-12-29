@@ -110,6 +110,7 @@ export function useJointPartEditor(workId:string|null|undefined, token:string, e
             refresh(n=>n+1);
           };
           return <td key={row.partId}>
+            {common[key]?.trim() && common[key] !== current && <small>與圖面不同</small>}
             {current!==formal && <small>正式值 {formal || "空白"} → 未核准</small>}
             {enabled && entry?.client.snapshot().phase==="editing" ? <>
               <input aria-label={row.number+labels[key]} value={current} onChange={event=>change(event.target.value)}/>

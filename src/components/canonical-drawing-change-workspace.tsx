@@ -27,7 +27,7 @@ import { pdmFileReadHref, type PdmFileReadContext } from "@/lib/pdm-file-read-co
 import { isWorkspacePdf, selectWorkspacePreviewSource, workspaceCurrentSourceAssetIds } from "@/lib/pdm-canonical-preview";
 import { normalizeMediaType } from "@/lib/media-type";
 import { isReviewPackageRecognitionProjection } from "@/lib/pdm-review-package-contract";
-import { canonicalRecognitionFieldLabel } from "@/lib/drawing-recognition-contract";
+import { canonicalRecognitionFieldLabel, isEngineeringSourceRole } from "@/lib/drawing-recognition-contract";
 import type { DrawingRecognitionReviewProjection } from "@/lib/drawing-recognition-review-projection";
 import { isManufacturingDrawingPurpose, parseNumberingIdentity } from "@/lib/numbering-identity";
 import { DrawingEarlyPartAction } from "./drawing-early-part-action";
@@ -581,8 +581,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     setData(latest.data);
     setContractToken(latest.meta.contractToken);
   }
-  async function beginUnifiedUpload() {
+  async function beginUnifiedUpload(): Promise<void | false> {
     if (busy || recognitionRunning || commandPending.current || !data?.workId || !canMutateContent) throw new Error("目前無法上傳。");
+    if (recognitionDirty && !window.confirm("工程來源改變時，尚未確認的辨識修改會捨棄。要繼續上傳嗎？")) return false;
     commandPending.current = true; setBusy(true); setError(""); setReloadAvailable(false); setSaveNotice("");
     try {
       await refreshUploadWorkspace();
@@ -597,7 +598,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     if (!data?.workId || busy || recognitionRunning || !canMutateContent) return;
     if (!Boolean(file.current_revision_upload)) return;
     const fileName = file.display_name || file.file_name || "這個檔案";
-    if (!window.confirm(`確定移除「${fileName}」？移除後需重新上傳才能送審。`)) return;
+    const warning = recognitionDirty && isEngineeringSourceRole(file.role)
+      ? "尚未確認的辨識修改會捨棄。" : "";
+    if (!window.confirm(`確定移除「${fileName}」？${warning}移除後需重新上傳才能送審。`)) return;
     setBusy(true); setError(""); setReloadAvailable(false);
     try {
       const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/files/${encodeURIComponent(file.id)}`, { method: "DELETE", headers: headers(data.rowVersion) });
@@ -1139,7 +1142,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           {snapshotMode ? isReviewPackageRecognitionProjection(data.recognition) && (!frozenSessionId || data.recognition.session.id === frozenSessionId)
             ? <DrawingRecognitionWorkspacePanel drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId ?? ""} sourceAssetIds={sourceAssetIds} snapshotProjection={data.recognition} disabled />
             : <SubmittedRecognition snapshot={frozenRecognition} />
-            : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId+":"+editRound} editHeaders={editSession.headers} onRunningChange={setRecognitionRunning} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} handoffOnly={!editableWork && !busy && !stale && !reviewRequestId} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
+            : data.revisionId ? <DrawingRecognitionWorkspacePanel key={data.revisionId+":"+editRound} editHeaders={editSession.headers} onRunningChange={setRecognitionRunning} drawingNumber={data.identity?.code || title} sourceContextType="drawing_revision" sourceContextId={data.revisionId} sourceAssetIds={sourceAssetIds} disabled={!canMutateContent || busy} partSelection={editableRelations ? partSelection : undefined} onEvidenceSelect={locateRecognitionEvidence} onDirtyChange={setRecognitionDirty} onRequestPdfUpload={canMutateContent && uploadInputId ? () => document.getElementById(uploadInputId)?.click() : undefined} /> : <p className="canonical-empty">這筆工作資料尚無可辨識的版次來源。</p>}
         </section>
       </div>
       {suppressFooter ? null : <footer className="dev079-workspace-footer" aria-label="圖號工作區操作列"><div className="dev079-workspace-footer-actions">

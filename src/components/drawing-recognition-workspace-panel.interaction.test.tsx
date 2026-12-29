@@ -100,3 +100,34 @@ it("shows one localized ownership warning per field and removes it when resolved
   await act(async () => ocr.input.onProjection(session(3)));
   expect(host.textContent).not.toContain("缺少可驗證的料號歸屬");
 });
+
+it.each([false, true])("saves the corrected drawing measurement when linked parts exist = %s", async linked => {
+  await mount();
+  const current = session(2);
+  const size = { ...current.candidates[0], id: "size", fieldKey: "dimensions", fieldLabel: "尺寸",
+    category: "engineering_evidence", proposedValue: "125 mm", reviewState: "proposed" };
+  const material = { ...current.candidates[3], proposedOwnerType: "part_number", proposedOwnerId: null, reviewState: "blocked" };
+  await act(async () => ocr.input.onProjection({ ...current, candidates: [size, material],
+    applicationScope: linked ? current.applicationScope : { ...current.applicationScope, eligibleParts: [], eligiblePartCount: 0 } }));
+  await edit("尺寸辨識／修正值", "126 mm");
+  const button = Array.from(host.querySelectorAll("button")).find(item =>
+    item.textContent === (linked ? "儲存並帶入料號工作" : "確認寫入 PDM"));
+  expect(button?.disabled).toBe(false);
+  await act(async () => button!.click());
+  const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith(linked ? "/handoff" : "/commit"));
+  const { decisions } = JSON.parse(String(call?.[1]?.body));
+  expect(decisions).toContainEqual(expect.objectContaining({ candidateId: "size", action: "correct", value: "126 mm" }));
+  expect(decisions.filter((entry: { candidateId: string }) => entry.candidateId === "material"))
+    .toEqual(linked ? [] : [{ candidateId: "material", action: "defer" }]);
+});
+
+it("keeps individual requirements read-only and allows a confirmed source to fill newly linked parts", async () => {
+  await mount();
+  await act(async () => ocr.input.onProjection({ ...session(2), status: "formalized",
+    workValues: [{ partId: "p1", partNumber: "A0054-P01", fieldKey: "material", formalValue: null, workValue: null, unknownBlank: true }],
+    handoffControl: { state: "ready", workMutationCount: 1, unchangedCount: 1, blockers: [] } }));
+  expect(input("A0054-P01 材質例外值").readOnly).toBe(true);
+  expect(host.querySelector("select[aria-label='新增材質例外料號']")).toBeNull();
+  expect(host.textContent).toContain("保留空白（無填寫紀錄）");
+  expect(host.textContent).toContain("儲存並帶入料號工作");
+});

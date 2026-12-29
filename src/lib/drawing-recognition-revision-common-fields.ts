@@ -5,7 +5,7 @@ import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-re
 const fieldNames = new Map([
   ["part_name", "partName"], ["drawing_name", "partName"], ["partName", "partName"],
   ["custom_specification", "customSpecification"], ["specification", "customSpecification"],
-  ["material", "materialLabel"], ["color", "colorLabel"],
+  ["material", "materialLabel"], ["color", "colorLabel"], ["variant_note", "variantNote"],
   ["surface_finish", "surfaceTreatment"], ["surface_treatment", "surfaceTreatment"]
 ]);
 

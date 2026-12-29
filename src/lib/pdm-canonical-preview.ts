@@ -1,4 +1,5 @@
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
+import { isEngineeringSourceRole } from "./drawing-recognition-contract";
 import { isPdfMediaCandidate, normalizeMediaType } from "@/lib/media-type";
 
 export type CanonicalPreviewState = "ready" | "pending" | "delayed" | "missing" | "failed" | "unavailable";
@@ -153,7 +154,7 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
 
 export function workspaceCurrentSourceAssetIds(files: readonly WorkspacePreviewFile[]) {
   return Array.from(new Set(files
-    .filter((file) => Boolean(file.current_revision_upload))
+    .filter((file) => Boolean(file.current_revision_upload) && isEngineeringSourceRole(file.role))
     .map((file) => file.source_file_asset_id)
     .filter((id): id is string => Boolean(id))));
 }

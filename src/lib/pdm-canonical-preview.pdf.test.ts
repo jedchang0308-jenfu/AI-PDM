@@ -78,6 +78,7 @@ describe("DEV122 B42 same revision PDF selection; pure source layer", () => {
       { ...cad, source_file_asset_id: "current-cad" },
       { ...pdf, source_file_asset_id: "current-pdf" },
       { ...pdf, id: "duplicate", source_file_asset_id: "current-pdf" },
+      { ...pdf, id: "inspection", role: "other", source_file_asset_id: "inspection-report" },
       { ...cad, id: "history", current_revision_upload: 0, source_file_asset_id: "history-cad" }
     ])).toEqual(["current-cad", "current-pdf"]);
   });

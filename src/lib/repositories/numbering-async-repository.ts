@@ -3,7 +3,9 @@ import { consensusStoredPartStructureType, type NumberingStructureType, type Sto
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { allocateMemberNumber, previewReleasedMemberNumbers } from "@/lib/numbering-member-allocation";
 import type { DraftNumberingDeleteBasis, DraftNumberingMemberTarget, DraftNumberingReuse } from "@/lib/draft-numbering-delete-policy";
-import { PartChangeWorkAsyncRepository } from "@/lib/repositories/part-change-work-async-repository";
+import { PartChangeWorkAsyncRepository, rowPayload } from "@/lib/repositories/part-change-work-async-repository";
+import { readRevisionCommonFields } from "@/lib/drawing-recognition-revision-common-fields";
+import { evaluatePrincipalWorkspacePermissionsInSnapshot } from "@/lib/jenfu-principal-permission-service";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
 import { assertPdmReviewScopeWritableAsync, lockPdmEntityScopeAsync } from "@/lib/pdm-review-lock";
 import { buildApprovalRuleSummary, withPredictedApprovalControls } from "@/lib/approval-rule-summary";
@@ -4177,6 +4179,7 @@ export class AsyncNumberingRepository {
         }
       }
 
+      let source: { drawing_id: string; revision_id: string } | null = null;
       if (input.sourceDrawingWorkId) {
         const works = new DrawingRevisionWorkAsyncRepository(client);
         const work = await works.readWork(client, companyId, input.sourceDrawingWorkId, true);
@@ -4190,6 +4193,7 @@ export class AsyncNumberingRepository {
         );
         if (!exactDrawing || input.linkRelationType !== "primary_manufacturing") throw new Error("DRAWING_PART_ROOT_MISMATCH");
         await works.assertWorkMutationBasis(client, work);
+        source = work;
       }
       const reasonRequired = await this.rootAppendReasonRequired(client, rootRow.id, rootRow.record_status);
       const reason = input.reason?.trim() ?? "";
@@ -4232,6 +4236,32 @@ export class AsyncNumberingRepository {
           actorId: input.createdBy ?? null
         });
         linkedDrawing = drawing;
+      }
+
+      // Prefill only the new draft, never a replacement or a reference link.
+      if (linkedDrawing && linkType === "primary_manufacturing" && partNumber.recordStatus === "Draft" && input.createdBy) {
+        source ??= await client.queryOne<{ drawing_id: string; revision_id: string }>(
+          `SELECT d.id AS drawing_id, s.revision_id FROM drawings d
+           JOIN canonical_workbench_states s ON s.company_id=d.company_id AND s.canonical_entity_id=d.id
+             AND s.entity_type='drawing' AND s.data_layer='drawing_production'
+           WHERE d.company_id=:companyId AND d.formal_drawing_number_id=:drawingNumberId`,
+          { companyId, drawingNumberId: linkedDrawing.id });
+        if (source?.revision_id) {
+          const common = await readRevisionCommonFields(client, companyId, source.drawing_id, source.revision_id);
+          if (Object.keys(common).length) {
+            if (this.verifiedPrincipal) {
+              const [permission] = await evaluatePrincipalWorkspacePermissionsInSnapshot(client, this.verifiedPrincipal,
+                [{ permissionKind: "action", permissionCode: "numbering.workspace.create", resourceGroup: "part" }]);
+              if (!permission?.allowed || permission.principalId !== this.verifiedPrincipal.session.principalId)
+                throw new Error("PLATFORM_PRINCIPAL_COMMAND_PERMISSION_DENIED");
+            }
+            const parts = new PartChangeWorkAsyncRepository(client);
+            const created = await parts.readPart(client, companyId, partNumber.id);
+            if (!created) throw new Error("PART_NUMBER_NOT_FOUND");
+            await parts.create(client, { companyId, partId: created.id, ownerUserId: input.createdBy,
+              expectedFormalRowVersion: 1, initialPayload: { ...rowPayload(created), ...common } });
+          }
+        }
       }
 
       await this.insertAudit(client, {

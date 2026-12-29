@@ -5,6 +5,7 @@ import { DRAWING_RECOGNITION_HANDOFF_MAX_PARTS, type HandoffEligiblePart } from 
 
 export type HandoffScopePart = HandoffEligiblePart & {
   clearedFields?: ClearedFields;
+  unknownBlankHistory?: boolean;
   recordStatus: string;
   formalRowVersion: number;
   formalPayload: Record<string, unknown>;
@@ -96,6 +97,7 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
       }
     }
     const parts = rows.map((row): HandoffScopePart => ({
+      unknownBlankHistory: ["Active", "Released"].includes(row.record_status) && !history.has(row.id),
       clearedFields: { ...history.get(row.id), ...parse(parse(row.work_payload)?.clearedFields) } as ClearedFields,
       id: row.id, partNumber: row.part_number, partName: row.part_name, partRootId: row.part_root_id, recordStatus: row.record_status,
       formalRowVersion: Number(row.formal_row_version ?? 1),
@@ -114,7 +116,8 @@ export class DrawingRecognitionPartWorkHandoffAsyncRepository {
       parts: parts.map((part) => ({ id: part.id, partNumber: part.partNumber, partRootId: part.partRootId, recordStatus: "current", formalRowVersion: part.formalRowVersion }))
     });
     const workScopeFingerprint = sha256Canonical(parts.map(part => ({
-      id: part.id, clearedFields: part.clearedFields, formalRowVersion: part.formalRowVersion, formalPayload: part.formalPayload,
+      id: part.id, clearedFields: part.clearedFields, unknownBlankHistory: part.unknownBlankHistory,
+      formalRowVersion: part.formalRowVersion, formalPayload: part.formalPayload,
       workId: part.workId, workRowVersion: part.workRowVersion, workPayload: part.workPayload, handling: part.workHandling
     })));
     return { session, parts, relationScopeFingerprint, workScopeFingerprint, relationId: session.drawing_id };
