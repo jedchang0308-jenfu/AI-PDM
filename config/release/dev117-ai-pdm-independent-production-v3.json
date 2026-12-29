@@ -622,7 +622,17 @@
         "order": 61,
         "path": "db/postgres/121_dev025_service_notice.sql",
         "sha256": "7bc1857b74e2b913ef8abaff57c1d635db291e47015e379ded13e6c8da531515"
-      }
+      },
+        {
+          "order": 62,
+          "path": "db/postgres/122_dev137_recognition_batches.sql",
+          "sha256": "75bd000a3f7f1432e31811157ea11bcded46e680c7e00a75c8d2005cbdd3274f"
+        },
+        {
+          "order": 63,
+          "path": "db/postgres/123_dev137_recognition_layout.sql",
+          "sha256": "490c209c90a55fd01605ff90610e859f69c7a787fce308817b68759867cbcfda"
+        }
     ]
   },
   "dataCutover": {

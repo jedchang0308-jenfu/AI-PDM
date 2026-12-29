@@ -374,7 +374,7 @@ function assertContentBundle(bundle, sourceRevision) {
   const core = { ...bundle }; delete core.manifestSha256
   if (!exactKeys(bundle, keys) || bundle.schemaVersion !== 'jenfu.dev012.migration-bundle.v1' || bundle.ownerApplicationId !== 'ai-pdm' || bundle.sourceRevision !== sourceRevision ||
       bundle.projectId !== PROJECT_ID || bundle.region !== 'asia-east1' || bundle.database !== 'jenfu_prod' || bundle.ledger !== 'ai_pdm_core.schema_migrations' || bundle.baselineCount !== 15 ||
-      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59, 60, 61].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
+      !H64.test(bundle.manifestSha256 ?? '') || sha256(canonicalize(core)) !== bundle.manifestSha256 || !Array.isArray(bundle.entries) || ![32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59, 60, 61, 63].includes(bundle.entries.length)) fail('ARCHIVE_BUNDLE_INVALID')
   const paths = new Set(), versions = new Set()
   for (const [index, entry] of bundle.entries.entries()) {
     if (!exactKeys(entry, ['order', 'version', 'name', 'path', 'sourceSha256', 'appliedSha256', 'sqlBase64']) || entry.order !== index + 1 ||
@@ -544,6 +544,8 @@ function assertContentBundle(bundle, sourceRevision) {
     ]
     if (bundle.entries.length >= 60) additions.push(['120', 'dev129_assembly_job_login', 'b026188289ab7b21b269fc37f64e2df392005b6c5f0c24a22f1a667887797978', '0b955ed05b43e8dd3e3bb012ddbeb4ea726c5dbcd1f8a56a820231fac350be34'])
     if (bundle.entries.length >= 61) additions.push(['121', 'dev025_service_notice', '7bc1857b74e2b913ef8abaff57c1d635db291e47015e379ded13e6c8da531515', 'c8511a9d7abea2f3092c02a4568ba9ab34da3769b51304f8201c5fd6bc2f5bf7'])
+    if (bundle.entries.length >= 63) additions.push(['122', 'dev137_recognition_batches', '75bd000a3f7f1432e31811157ea11bcded46e680c7e00a75c8d2005cbdd3274f', 'a32ec84ca8a769890153dfe16a2a76b5fc156cb34d597a654a92ec4f18f26fd9'])
+    if (bundle.entries.length >= 63) additions.push(['123', 'dev137_recognition_layout', '490c209c90a55fd01605ff90610e859f69c7a787fce308817b68759867cbcfda', '0e93019e89ba94c9732c18e38c361b36e1d696cd5d58385b10e21cdae0872186'])
     for (const [index, [version, name, sourceHash, appliedHash]] of additions.entries()) {
       const entry = bundle.entries[57 + index]
       if (entry.path !== `db/postgres/${version}_${name}.sql` || entry.version !== `ai-pdm-${version}` ||
