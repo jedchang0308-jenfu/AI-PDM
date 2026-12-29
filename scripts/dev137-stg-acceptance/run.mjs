@@ -98,6 +98,12 @@ if(seat==='05'&&competing){
 if(seat==='05'&&partPeer)await partPeer(context)
 if(seat==='01'){
  const {randomUUID}=await import('node:crypto')
+ const {checkLinkedParts,checkLinkedRecognition,checkRehandoff,checkClearedRehandoff,checkPartConcurrency}=await import('./linked-parts.mjs')
+ const linked=await checkLinkedParts(context,pdm)
+ const previous=await checkLinkedRecognition(context,pdm,linked)
+ const rehandoff=await checkRehandoff(context,pdm,linked,previous)
+ const cleared=await checkClearedRehandoff(context,pdm,linked,previous)
+ console.log('DEV137_LINKED_PARTS',JSON.stringify({rehandoff,cleared}))
  const created=await context.request.post(pdm+'/api/numbering/records',{headers:{origin:pdm,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG concurrent '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
  if(created.status()!==201)throw Error('DEV137_CREATE_FAILED')
  const {drawingWork:w}=await created.json(),concurrentLease=pdm+'/api/pdm/edit-sessions/drawing/'+w.workId,token=randomUUID()+randomUUID()
@@ -106,12 +112,6 @@ if(seat==='01'){
  if(!acquired.ok()||!a.owned)throw Error('DEV137_LEASE_FAILED')
  firstUpload=()=>uploadModel(context,w.workId,token,a.generation)
  try{
- const {checkLinkedParts,checkLinkedRecognition,checkRehandoff,checkClearedRehandoff,checkPartConcurrency}=await import('./linked-parts.mjs')
- const linked=await checkLinkedParts(context,pdm)
- const previous=await checkLinkedRecognition(context,pdm,linked)
- const rehandoff=await checkRehandoff(context,pdm,linked,previous)
- const cleared=await checkClearedRehandoff(context,pdm,linked,previous)
- console.log('DEV137_LINKED_PARTS',JSON.stringify({rehandoff,cleared}))
  competing=concurrentLease
  try{
   const parts=await checkPartConcurrency(context,pdm,previous,async callback=>{partPeer=callback;await task(pairs.find(([s])=>s==='05'))})
@@ -121,6 +121,8 @@ if(seat==='01'){
  const release=await context.request.delete(concurrentLease,{headers:{origin:pdm,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(a.generation)}})
  console.log('DEV137 LEASE_RELEASE',release.status());if(!release.ok())throw Error('DEV137_RELEASE_FAILED');competing=null
  }
+ const {checkExpiry}=await import('./expiry.mjs')
+ await checkExpiry(context,pdm,previous.partWorkId)
  const info=await (await context.request.get(pdm+'/api/pdm/drawing-revision-works/'+resourceId)).json()
 const expected='28d92e6a90544fbfda8b31e68228eb01121960887b30e38a73167875244c6984',filename='DEV137-BLOCK2.SLDPRT'
 const {readFile}=await import('node:fs/promises'),{createHash}=await import('node:crypto')
