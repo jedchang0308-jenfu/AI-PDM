@@ -32,7 +32,7 @@ const issuer = "https://securetoken.google.com/dev134-test";
 const trust = { enabled: false, domains: [], allowAal1PrivilegedPilot: false };
 let db: AsyncDatabaseClient, admin: pg.Client;
 function permissions(admin = false): PrincipalSessionPermissions {
-  return { version: 1, resolutionVersion: 2, sourceVersion: "native-source-v1", assignmentVersion: 1,
+  return { version: 1, resolutionVersion: 2, grantsExpireAt: null, sourceVersion: "native-source-v1", assignmentVersion: 1,
     assignmentVersionId: "version-one", catalogVersion: "native-catalog-v1", employeeName: "合成測試本人",
     scopes: [["global", null]], permissions: { "action:numbering.workspace.update": [[0, true, "rd", "test-assignment"]] },
     ...(admin ? { applicationAdministrator: [0, true, "application_system_admin", "native-test-app-admin"] as [number, boolean, string, string] } : {}) };
@@ -122,12 +122,12 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     const publicKey=keys.publicKey.export({format:"pem",type:"spki"}).toString();
     vi.stubEnv("JENFU_AI_LOCAL_WORKLOAD_PUBLIC_KEYS_JSON",JSON.stringify({platform:publicKey}));
     vi.stubEnv("PDM_AI_ENABLED","1");
-    const call=async(payload?:Record<string,unknown>,route="invoke-checked")=>{
+    const call=async(payload?:Record<string,unknown>,route="invoke-checked",sessionToken=actor.token)=>{
       const requestId=String(payload?.requestId??randomUUID()),method=payload?"POST":"GET",url=origin+"/api/ai/v1/"+(payload?route:"describe");
       const body=payload?JSON.stringify({contractVersion:"jenfu.ai-app.v1",requestId,...payload}):"";
       const proof=signLocalAiRequest({privateKey,subject:"platform",audience:origin,method,url,body});
       const req=new Request(url,{method,headers:{authorization:"JenfuLocal "+proof,"content-type":"application/json",
-        "x-request-id":requestId,"x-jenfu-ai-session":actor.token},body:payload?body:undefined});
+        "x-request-id":requestId,"x-jenfu-ai-session":sessionToken},body:payload?body:undefined});
       const response=await withAiNativeDatabase(db,()=>!payload?describeGet(req):route==="operations/readback"?readbackPost(req):checkedPost(req));
       return {status:response.status,body:await response.json()};
     };
@@ -161,6 +161,21 @@ suite("DEV-134 real PostgreSQL / synthetic native identities (not human acceptan
     expect((await admin.query("SELECT 1 FROM ai_pdm_core.ai_app_operations WHERE operation_id=$1",[operationId])).rowCount).toBe(0);
     native.dispatch.mockResolvedValueOnce({mimeType:"application/pdf",base64:"AQ=="});
     expect(await call(attachment)).toMatchObject({status:200,body:{data:{base64:"AQ=="}}});
+    const legacyPermissions=permissions();
+    delete legacyPermissions.grantsExpireAt;
+    const legacy=await session("legacy-reader",randomUUID(),false,legacyPermissions);
+    const end=Date.now()+1500;
+    const timed=await session("timed-reader",randomUUID(),false,{...permissions(),grantsExpireAt:new Date(end).toISOString()});
+    native.dispatch.mockResolvedValueOnce({mimeType:"application/pdf",base64:"AQ=="});
+    expect(await call(attachment,"invoke-checked",timed.token)).toMatchObject({status:200,body:{data:{base64:"AQ=="}}});
+    const callsBeforeExpiry=native.dispatch.mock.calls.length;
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,end-Date.now()+10)));
+    for(const token of [timed.token,legacy.token]){
+      const denied=await call(attachment,"invoke-checked",token);
+      expect(denied.status).toBe(401);
+      expect(JSON.stringify(denied.body)).not.toContain("AQ==");
+    }
+    expect(native.dispatch.mock.calls.length).toBe(callsBeforeExpiry);
     native.dispatch.mockImplementation(async(snapshot:AsyncDatabaseClient,_input,_verified,op,_raw,_requestId,id)=>{
       if(op.kind==="command")await snapshot.execute("INSERT INTO ai_pdm_core.dev134_effects VALUES(:id,'checked')",{id});
       return {id,applied:true};

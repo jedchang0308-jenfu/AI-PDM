@@ -14,7 +14,7 @@ vi.mock("./windows-service-owner-authorization", () => ({ requireWindowsServiceO
 const initiator: PrincipalJobInitiator = { kind:"verified_principal",principalId:"p",employeeId:"e",pdmUserId:"u",companyId:"c",
   identityIssuer:"issuer",identitySubject:"subject",profileVersion:1,accountLifecycleVersion:1,authEpoch:0,
   authenticatedAt:"2026-12-11T00:00:00Z",sessionIssuedAt:"2026-12-11T00:00:00Z",sessionIdHash:"a".repeat(64) };
-const permissions={version:1,resolutionVersion:2,scopes:[["global",null]],permissions:{
+const permissions={version:1,resolutionVersion:2, grantsExpireAt: null,scopes:[["global",null]],permissions:{
   "action:settings.secret.manage":[[0,true,"role","a"]],"action:pdm.drawing.view":[[0,true,"role","a"]]}};
 const owner={principalId:"p",companyId:"c",employeeId:"e",pdmUserId:"u",identityIssuer:"issuer",identitySubject:"subject"};
 const token=Buffer.alloc(32,17).toString("base64url");
@@ -82,6 +82,12 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
       {authority:JSON.stringify(initiator)});
   });
   afterAll(async()=>{await runtime?.close();await revoker?.close();await admin?.close();});
+  it("requires fresh authorization when the old snapshot has no grant boundary",async()=>{
+    const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
+    await check();
+    await admin.execute("UPDATE principal_session_records SET permission_snapshot=permission_snapshot-'grantsExpireAt'");
+    await expect(check()).rejects.toMatchObject({status:403});
+  });
   it("rejects an expired permission snapshot while the original login stays active",async()=>{
     const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
     await admin.execute("UPDATE principal_session_records SET permission_snapshot=permission_snapshot || jsonb_build_object('grantsExpireAt',clock_timestamp()+interval '1 minute')");

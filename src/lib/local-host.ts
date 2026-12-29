@@ -101,7 +101,7 @@ export async function loginLocalHost(request: Request, id: string) {
     if (!role.allowedScopeKinds.includes(person.scope_kind) ||
       person.scope_kind === "global" && person.scope_key !== null ||
       person.scope_kind !== "global" && !person.scope_key) throw new Error("LOCAL_HOST_SCOPE_INVALID");
-    const permissions: PrincipalSessionPermissions = { version: 1, resolutionVersion: 2,
+    const permissions: PrincipalSessionPermissions = { version: 1, resolutionVersion: 2, grantsExpireAt: null,
       sourceVersion: "ai-pdm-local:" + person.version, assignmentVersion: person.version,
       assignmentVersionId: "standalone-" + id, catalogVersion: catalog.catalogVersion,
       employeeName: null, scopes: [[person.scope_kind, person.scope_key]], permissions: {} };

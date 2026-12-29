@@ -20,7 +20,7 @@ export type PrincipalSessionPermissions = {
   version: 1;
   verifiedAiLoginSource?: "portal" | "projed";
   resolutionVersion: 2;
-  grantsExpireAt?: string;
+  grantsExpireAt?: string | null;
   sourceVersion: string;
   assignmentVersion: number;
   assignmentVersionId: string;
@@ -36,7 +36,8 @@ export type PrincipalSessionPermissions = {
 
 export function activeGrantsSql(alias: "session" | "s") {
   const snapshot = alias + ".permission_snapshot";
-  return "AND (NOT jsonb_exists(" + snapshot + ", 'grantsExpireAt') OR (" + snapshot +
+  // Only an explicit JSON null proves no time limit. Legacy snapshots need a new handoff.
+  return "AND (" + snapshot + "->'grantsExpireAt'='null'::jsonb OR (" + snapshot +
     "->>'grantsExpireAt')::timestamptz > clock_timestamp())";
 }
 
@@ -134,7 +135,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
     assignment.validUntil === null ? end : Math.min(end, Date.parse(assignment.validUntil)),
     nextBoundary == null ? Infinity : Date.parse(nextBoundary));
   const snapshot: PrincipalSessionPermissions = {
-    ...(grantEnd === Infinity ? {} : { grantsExpireAt: new Date(grantEnd).toISOString() }),
+    grantsExpireAt: grantEnd === Infinity ? null : new Date(grantEnd).toISOString(),
     version: 1, resolutionVersion: 2, sourceVersion, assignmentVersion: publication.assignmentVersion,
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
