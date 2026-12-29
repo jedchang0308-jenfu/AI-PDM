@@ -1,0 +1,157 @@
+import {verifyDev137Baseline} from './baseline/dev026-pdm137-staging.mjs'
+import { chromium } from 'playwright'
+import {mkdir,rmdir} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import {join} from 'node:path'
+import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
+if(process.stdin.isTTY)process.stdin.setRawMode(true)
+process.stdin.setEncoding('utf8')
+let pairs=await new Promise(resolve=>{let s='';process.stdin.on('data',function input(c){s+=c;if(/[\r\n]/.test(s)){process.stdin.off('data',input);process.stdin.pause();resolve(JSON.parse(s.trim()))}});console.log('READY137')})
+const root=join(homedir(),'.jenfu-dev026'),pdm='https://ai-pdm-stg-1055054506544.asia-east1.run.app',site='https://jenfu-platform-stg-1055054506544.asia-east1.run.app'
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+async function uploadModel(ctx,workId,token,generation){
+ const {randomUUID,createHash}=await import('node:crypto')
+ const {readFile}=await import('node:fs/promises')
+ const buffer=await readFile(new URL('./fixtures/DEV137-BLOCK2.SLDPRT',import.meta.url))
+ const base=pdm+'/api/pdm/drawing-revision-works/'+workId
+ const current=await ctx.request.get(base);if(!current.ok())throw Error('DEV137_READ_FAILED')
+ const {data,meta}=await current.json()
+ const result=await ctx.request.post(base+'/files',{headers:{origin:pdm,'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(generation),'idempotency-key':randomUUID()},multipart:{file:{name:'DEV137-CONCURRENT.SLDPRT',mimeType:'application/octet-stream',buffer}}})
+ if(!result.ok())throw Error('DEV137_UPLOAD_'+result.status())
+ const after=await (await ctx.request.get(base)).json()
+ const file=after.data.files.find(f=>f.file_name==='DEV137-CONCURRENT.SLDPRT'||f.display_name==='DEV137-CONCURRENT.SLDPRT')
+ if(!file)throw Error('DEV137_FILE_BINDING_MISSING')
+ return {workId,binding:file.id}
+}
+const logged=new Set();let competing=null,firstUpload=null
+await mkdir(root,{recursive:true})
+const browser=await chromium.launch({channel:'msedge',headless:true})
+try{
+async function task([seat,pair]){
+ const lock=join(root,'TEST-'+seat)
+ try{await mkdir(lock)}catch{console.log(seat,'BUSY');process.exitCode=1;return}
+ let allowed=false
+ const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false})
+ const hooks=portalSessionHooks({})
+ try{
+ await context.route('**/*',r=>[site,...(allowed?[pdm]:[]),'https://accounts.google.com','https://jenfu-platform-nonprod.firebaseapp.com','https://identitytoolkit.googleapis.com','https://securetoken.googleapis.com','https://www.gstatic.com','https://apis.google.com','https://www.google.com','https://www.googleapis.com'].includes(new URL(r.request().url()).origin)?r.continue():r.abort())
+ const page=await context.newPage()
+ await page.goto(site+'/login',{waitUntil:'domcontentloaded'})
+ await googleEmployeeLogin(async()=>pair)(page)
+ const r=await context.request.get(site+'/api/auth/me',{maxRedirects:0,headers:{'X-Jenfu-Session-Probe':'1'}})
+ if(r.status()!==200)throw Error('TEST_READ_DENIED')
+ const v=await r.json()
+ const u=v.user
+ if(!u?.employeeId||!u.principalId||u.administration?.role!==null||u.administration?.dataState!=='current'||logged.has(u.principalId))throw Error('TEST_BINDING_UNCONFIRMED')
+ const tag=v=>[7,29,47].map((n,i)=>[...v].reduce((a,c)=>(Math.imul(a,[131,167,251][i])+c.charCodeAt(0))>>>0,n).toString(16)).join('-')
+ if(tag(u.principalId)!==['616da645-ba3fef2b-9b9d48d','3a54f5d-2e07fcc7-4ab0a19d','673ce43f-402be111-8fb7b74f','f1dbee6a-294212bc-f562defa','4c56b5fe-7caa621c-6a813a76'][Number(seat)-1])throw Error('TEST_PRINCIPAL_MISMATCH')
+ logged.add(u.principalId)
+ allowed=true
+ const resourceId='cec92f9e-793c-49bb-9af2-88fedb037475'
+ const assignmentVersion=({ '05':54,'02':54,'03':54,'01':54 })[seat]
+ const launch=site+'/api/apps/ai-pdm/launch'
+ if(seat!=='04'){
+ const tab=await context.newPage()
+ await tab.goto(launch,{waitUntil:'domcontentloaded',timeout:90000})
+ await tab.waitForURL(pdm+'/**',{timeout:50000})
+ for(let i=0;i<12;i++){
+  const auth=await context.request.get(pdm+'/api/auth/me',{maxRedirects:0,timeout:45000})
+  console.log(seat,'PDM SSO',auth.status())
+  if(auth.ok())break
+  if(auth.status()===403)break
+  await new Promise(r=>setTimeout(r,2500))
+ }
+ await tab.close()
+ }
+ const result=await verifyDev137Baseline({seat,context,user:u,resourceId,assignmentVersion})
+ console.log(seat,'PDM PASS',JSON.stringify(result))
+ if(seat==='01'||seat==='05'){
+ const res=await context.request.get(pdm+'/api/settings/secrets',{maxRedirects:0})
+ console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
+ }
+
+if(seat==='05'&&competing){
+ const {randomUUID}=await import('node:crypto')
+ const peer=await context.request.post(competing,{headers:{origin:pdm,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
+ const {data:a}=await peer.json()
+ if(!peer.ok()||a.owned!==false||!a.editor)throw Error('DEV137_PEER_MUTEX_FAILED')
+ const made=await context.request.post(pdm+'/api/numbering/records',{headers:{origin:pdm,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG independent '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
+ if(made.status()!==201)throw Error('DEV137_INDEPENDENT_CREATE')
+ const {drawingWork:other}=await made.json(),otherLease=pdm+'/api/pdm/edit-sessions/drawing/'+other.workId,otherToken=randomUUID()+randomUUID()
+ const got=await context.request.post(otherLease,{headers:{origin:pdm,'x-pdm-edit-token':otherToken},data:{}})
+ const {data:owned}=await got.json()
+ if(!got.ok()||!owned.owned)throw Error('DEV137_INDEPENDENT_LOCK')
+ const both=await Promise.all([firstUpload(),uploadModel(context,other.workId,otherToken,owned.generation)])
+ if(both[0].workId===both[1].workId||both[0].binding===both[1].binding)throw Error('DEV137_BINDING_COLLISION')
+ console.log('DEV137 CONCURRENT_UPLOAD_DISTINCT_BINDINGS PASS')
+ const freed=await context.request.delete(otherLease,{headers:{origin:pdm,'x-pdm-edit-token':otherToken,'x-pdm-edit-generation':String(owned.generation)}})
+ if(!freed.ok())throw Error('DEV137_INDEPENDENT_RELEASE')
+ console.log('DEV137 TWO_ACTOR_MUTEX PASS')
+ }
+if(seat==='01'){
+ const {randomUUID}=await import('node:crypto')
+ const created=await context.request.post(pdm+'/api/numbering/records',{headers:{origin:pdm,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG concurrent '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
+ if(created.status()!==201)throw Error('DEV137_CREATE_FAILED')
+ const {drawingWork:w}=await created.json(),concurrentLease=pdm+'/api/pdm/edit-sessions/drawing/'+w.workId,token=randomUUID()+randomUUID()
+ const acquired=await context.request.post(concurrentLease,{headers:{origin:pdm,'x-pdm-edit-token':token},data:{}})
+ const {data:a}=await acquired.json()
+ if(!acquired.ok()||!a.owned)throw Error('DEV137_LEASE_FAILED')
+ firstUpload=()=>uploadModel(context,w.workId,token,a.generation)
+ try{competing=concurrentLease;await task(pairs.find(([s])=>s==='05'))}finally{
+ const release=await context.request.delete(concurrentLease,{headers:{origin:pdm,'x-pdm-edit-token':token,'x-pdm-edit-generation':String(a.generation)}})
+ console.log('DEV137 LEASE_RELEASE',release.status());if(!release.ok())throw Error('DEV137_RELEASE_FAILED');competing=null
+ }
+ const info=await (await context.request.get(pdm+'/api/pdm/drawing-revision-works/'+resourceId)).json()
+const expected='28d92e6a90544fbfda8b31e68228eb01121960887b30e38a73167875244c6984',filename='DEV137-BLOCK2.SLDPRT'
+const {readFile}=await import('node:fs/promises'),{createHash}=await import('node:crypto')
+const sha=x=>createHash('sha256').update(x).digest('hex')
+const bytes=await readFile(new URL('./fixtures/DEV137-BLOCK2.SLDPRT',import.meta.url))
+assert.equal(sha(bytes),expected)
+const origin=pdm,work={"workId":"cec92f9e-793c-49bb-9af2-88fedb037475","drawingId":"drawing-formal-de30572e-ddef-4ddf-b3e6-d70e0768e470","drawingNumber":"A0002-M01"},base='/api/pdm/drawing-revision-works/'+resourceId,lease='/api/pdm/edit-sessions/drawing/'+work.workId
+
+const findFile=a=>a.files.find(f=>f.file_name===filename||f.display_name===filename)
+
+const f=findFile(info.data)
+if(!f)throw Error('DEV137_FILE_MISSING')
+const {pdmFileReadHref}=await import('../../src/lib/pdm-file-read-contract.ts')
+const href=pdm+pdmFileReadHref({fileAssetId:f.source_file_asset_id,context:'drawing_revision_work',contextId:resourceId,bindingId:f.id})
+const source=await context.request.get(href)
+assert.equal(source.status(),200)
+assert.equal(sha(await source.body()),expected)
+const cold=false
+const preview=await context.request.get(href+'&preview=1',{maxRedirects:0})
+assert.equal(preview.status(),200)
+assert.equal(sha(await preview.body()),'3748187183ca1b147aa06f91b1c15faceb0001cf972eee7fd116d1b8244046ae')
+assert.equal((await (await context.request.get(pdm+lease)).json()).data.editor,null)
+console.log('PDM preview',cold?'fresh':'readback')
+const show=async()=>{
+ const q=await context.newPage()
+ await q.goto(origin+'/numbering/drawings/'+work.drawingId+'/workspace?workId='+work.workId,{waitUntil:'domcontentloaded'})
+ await q.getByRole('tab',{name:/3D/}).first().click()
+ await q.waitForFunction(name=>Array.from(document.images).some(i=>i.alt===name&&i.naturalWidth===640&&i.naturalHeight===480),filename,{timeout:20000})
+ console.log('PDM STG 3D UI PASS')
+ await q.close()
+}
+await show()
+}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE')}
+ finally{
+ let ok=await hooks.cleanup(context,allowed?[pdm]:[]).catch(()=>false)
+ if(!ok){const p=await context.request.get(site+'/api/auth/me',{maxRedirects:0,headers:{'X-Jenfu-Session-Probe':'1'}}).catch(()=>null);const m=await context.request.get(pdm+'/api/auth/me',{maxRedirects:0}).catch(()=>null);ok=p?.status()===401&&m?.status()===401}
+ await context.close()
+ if(ok)await rmdir(lock);else process.exitCode=1
+ console.log(seat,'LOGOUT',ok)
+ }
+}
+assert.deepEqual(pairs.map(([s])=>s),['01','05']);await task(pairs[0])
+}finally{await browser.close()}
+
+
+
+
+
+
+
