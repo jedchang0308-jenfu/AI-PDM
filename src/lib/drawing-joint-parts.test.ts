@@ -26,3 +26,16 @@ it("A24 summarizes final values only, including attachments and intentional blan
     {partName:"新名",colorLabel:null,materialLabel:"SUS304",attachmentAdditions:[{name:"圖.pdf"}]}))
     .toEqual(["P02　品名 舊名 → 新名","P02　顏色 黑色 → 空白","P02　新增 圖.pdf"]);
 });
+
+it("A24/A26 displays the provided drawing codes and never exposes unknown relation IDs",async()=>{
+  const {jointSummary}=await import("./drawing-joint-summary");
+  const basis={drawingNumberId:"internal-primary",relationType:"manufacturing_basis"};
+  const ref={drawingNumberId:"internal-reference",relationType:"reference"};
+  const payload={relationChange:{baseline:[basis],proposed:[basis,ref]}};
+  const codes=new Map([[basis.drawingNumberId,"A0002-M01"],[ref.drawingNumberId,"A0002-R99"]]);
+  expect(jointSummary("P01",{},{...payload},[],codes)).toEqual([
+    "P01　圖料關聯 A0002-M01 製造 → A0002-M01 製造、A0002-R99 參考"
+  ]);
+  codes.delete(ref.drawingNumberId);
+  expect(jointSummary("P01",{},payload,[],codes)[0]).toMatch(/圖號未提供 參考$/);
+});

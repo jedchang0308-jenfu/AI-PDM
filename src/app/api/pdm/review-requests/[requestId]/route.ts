@@ -113,11 +113,12 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
       }
     }
     const contractToken = await issueCanonicalWorkbenchContract(client, { companyId: actor.companyId, actorId: actor.id });
+    const drawingCodes=packageValue.schemaVersion==="pdm-review-package-v3" ? new Map(visibleMatrix.drawings.map(axis=>[axis.axisId,axis.code])) : undefined;
     const changes=packageValue.schemaVersion==="pdm-review-package-v3" ? visibleTargets.flatMap(target=>{
       const w=target.workspace;
       if(w.kind!=="part" || target.scope!=="submitted") return [];
       const member=packageValue.manufacturing.members.find(m=>m.partId===w.entityId);
-      return member?.masterStatus==="Draft" ? [w.identity.code+"　首次發行"] : jointSummary(w.identity.code,w.baselinePayload ?? {},w.payload);
+      return member?.masterStatus==="Draft" ? [w.identity.code+"　首次發行"] : jointSummary(w.identity.code,w.baselinePayload ?? {},w.payload,[],drawingCodes);
     }) : [];
     const targetSummaries = visibleTargets.map((target) => ({
       targetKey: target.targetKey,

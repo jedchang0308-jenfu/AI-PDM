@@ -29,12 +29,21 @@ export async function jointAccess(tx:AsyncDatabaseClient, actor:VerifiedPrincipa
   return {view:canView,update:canEdit,handoff:canEdit && allowsPartWorkHandoff(update)};
 }
 
+export async function rootDrawingCodes(tx:AsyncDatabaseClient,companyId:string,drawingId:string) {
+  const numbers=await tx.query<{id:string;drawing_number:string}>(
+    `SELECT n.id,n.drawing_number FROM drawings d
+      JOIN drawing_numbers n ON n.part_root_id=d.part_root_id AND n.company_id=d.company_id
+      WHERE d.company_id=:companyId AND d.id=:drawingId`,{companyId,drawingId});
+  return new Map(numbers.map(row=>[row.id,row.drawing_number]));
+}
+
 export async function jointRows(tx:AsyncDatabaseClient, actor:VerifiedPrincipalRequest, drawingId:string) {
   const access = await jointAccess(tx,actor);
   if (!access.view) return [];
   const companyId = actor.profile.companyId;
   const repo = new PartChangeWorkAsyncRepository(tx);
   const rows = [];
+  let codes:Map<string,string>|undefined;
   const members=await readDrawingReleaseParts(tx,companyId,drawingId);
   if(!members.length) return [];
   const usages=await tx.query<{part_id:string;number:string}>(`SELECT DISTINCT entry->>'partId' AS part_id,mother.part_number AS number
@@ -60,9 +69,10 @@ export async function jointRows(tx:AsyncDatabaseClient, actor:VerifiedPrincipalR
     const attachmentChanges=[...(draft?.additions ?? []).map(a=>"新增 "+a.name),...(draft?.removals ?? []).map(a=>"移除 "+a.name),
       ...(draft?.restorations ?? []).map(a=>"復原 "+a.name)];
     const relation=draft?.relationChange;
+    if(relation) codes ??= await rootDrawingCodes(tx,companyId,drawingId);
 
     rows.push({partId,number:member.number,attachmentChanges,
-      relations:relation ? describeLinks(relation.baseline)+" → "+describeLinks(relation.proposed) : "",
+      relations:relation ? describeLinks(relation.baseline,codes)+" → "+describeLinks(relation.proposed,codes) : "",
       usage:usages.filter(u=>u.part_id===partId).map(u=>u.number),formal:rowPayload(master),formalVersion:Number(state?.version),
       editable:access.update && !!state && (!state.id || (readable && state.handling==="owner")),
       workId:readable ? work.id : null, rowVersion:readable ? Number(work.row_version) : null,

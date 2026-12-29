@@ -10,7 +10,7 @@ function display(value:unknown) {
   if(value==="purchased") return "外購";
   return String(value ?? "") || "空白";
 }
-export function jointSummary(number:string, before:Fields, after:Fields, extra:string[]=[]) {
+export function jointSummary(number:string, before:Fields, after:Fields, extra:string[]=[], codes?:ReadonlyMap<string,string>) {
   const changes=Object.entries(labels).flatMap(([key,label])=>{
     const from=display(before[key]),to=display(after[key]);
     return from===to ? [] : [label+" "+from+" → "+to];
@@ -20,10 +20,10 @@ export function jointSummary(number:string, before:Fields, after:Fields, extra:s
     if(Array.isArray(files)) for(const file of files) changes.push(label+" "+file.name);
   }
   const links=after.relationChange as {baseline:Link[];proposed:Link[]}|undefined;
-  if(links) changes.push("圖料關聯 "+describeLinks(links.baseline)+" → "+describeLinks(links.proposed));
+  if(links) changes.push("圖料關聯 "+describeLinks(links.baseline,codes)+" → "+describeLinks(links.proposed,codes));
   return [...changes,...extra].filter(Boolean).map(line=>number+"　"+line);
 }
 type Link={drawingNumberId:string;relationType:string};
-export function describeLinks(links:Link[]) {
-  return links.map(l=>l.drawingNumberId+" "+(l.relationType==="reference"?"參考":"製造")).join("、") || "無";
+export function describeLinks(links:Link[],codes?:ReadonlyMap<string,string>) {
+  return links.map(l=>(codes?.get(l.drawingNumberId) ?? "圖號未提供")+" "+(l.relationType==="reference"?"參考":"製造")).join("、") || "無";
 }
