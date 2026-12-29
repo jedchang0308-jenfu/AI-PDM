@@ -158,6 +158,7 @@ await show()
  const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
  console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
  const {checkInterruptedBatch}=await import('./interrupted.mjs')
+ await checkInterruptedBatch(context,pdm,true)
  await checkInterruptedBatch(context,pdm)
  if(deferredFailure)throw deferredFailure
 }

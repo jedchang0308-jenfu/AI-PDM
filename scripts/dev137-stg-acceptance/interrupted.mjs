@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-export async function checkInterruptedBatch(context,origin){
+export async function checkInterruptedBatch(context,origin,short=false){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const request=context.request
  const created=await request.post(origin+'/api/numbering/records',{headers:{origin,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG recognition acceptance '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
@@ -22,7 +22,7 @@ export async function checkInterruptedBatch(context,origin){
  try{await pdf.setContent('<p>Material: SUS304</p><p>Color: BLACK</p>');bytes=await pdf.pdf()}finally{await pdf.close()}
  const [upload]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),page.locator('input[type=file][id^=drawing-workspace-upload]').first().setInputFiles({name:'DEV137-STG.pdf',mimeType:'application/pdf',buffer:bytes})])
  assert.ok(upload.ok());results.push('PDF_UPLOAD')
- await page.route('**/client-adapter-results',route=>route.abort())
+ await page.route('**/client-adapter-results',route=>route.abort(),{times:1})
  const [session]=await Promise.all([
   page.waitForResponse(r=>r.url().endsWith('/api/numbering/recognition-sessions')&&r.request().method()==='POST'),
   page.waitForRequest('**/client-adapter-results'),
@@ -36,6 +36,34 @@ export async function checkInterruptedBatch(context,origin){
   return (await r.json()).session
  }
  assert.equal((await status()).batchRunning,true,'DEV137_BATCH_RUNNING')
+ if(short){
+  const proof=upload.request().headers()
+  const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}
+  try{
+   const {data,meta}=await (await request.get(origin+base)).json()
+   const blocked=await request.post(origin+base+'/files',{headers:{...headers,'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},multipart:{file:{name:'DEV137-blocked.pdf',mimeType:'application/pdf',buffer:bytes}}})
+   assert.equal(blocked.status(),409,'DEV137_FILE_LOCK_'+blocked.status())
+   assert.equal((await blocked.json()).error.code,'WORKBENCH_ROW_VERSION_CONFLICT')
+   const after=(await (await request.get(origin+base)).json()).data
+   assert.equal(after.rowVersion,data.rowVersion)
+   assert.deepEqual(after.files.map(f=>f.id),data.files.map(f=>f.id))
+   console.log('DEV137_FILE_LOCK_PASS',w.workId)
+   const [retry]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/'+first.id+'/client-adapter-results')),
+    page.getByRole('button',{name:/^重試(此檔| PDF)$/}).first().click()
+   ])
+   assert.ok(retry.ok())
+   const done=await status()
+   assert.equal(done.batchRunning,false)
+   assert.equal(done.pdfOcrSources[0].status,'succeeded')
+   console.log('DEV137_SAME_BATCH_PASS',w.workId)
+  }finally{
+   await page.close()
+   assert.equal((await request.delete(origin+lease,{headers})).status(),200)
+   assert.equal((await (await request.get(origin+lease)).json()).data.editor,null)
+  }
+  return
+ }
  await page.route('**/edit-sessions/**',route=>route.abort())
  await page.close()
  const check=async()=> (await (await request.get(origin+lease)).json()).data
