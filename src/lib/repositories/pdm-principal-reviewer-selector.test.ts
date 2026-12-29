@@ -49,7 +49,11 @@ describe("principal reviewer selection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.catalog.mockResolvedValue({ roles: [] });
-    mocks.priority.mockResolvedValue(["rd_manager", "pdm_admin"]);
+    mocks.priority.mockImplementation(async (required: string[]) => {
+      const priority = ["rd_manager", "pdm_admin"];
+      if (required.some(role => !priority.includes(role))) throw new Error("ACCESS_CONTROL_ROLE_PRIORITY_INCOMPLETE");
+      return priority;
+    });
     mocks.entitlement.mockImplementation(async ([request]) => [{
       decisionCode: "allowed", role: { roleCode:
         request.actor.principalId === "principal-manager" ? "rd_manager" : "pdm_admin" }
