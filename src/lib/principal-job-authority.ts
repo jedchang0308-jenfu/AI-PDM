@@ -1,3 +1,4 @@
+import { activeGrantsSql } from "@/lib/principal-session-permission-snapshot";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { CENTRAL_LOGIN_SQL, hashJenfuPrincipalSessionId } from "@/lib/jenfu-principal-session-registry";
 import { resolvePrincipalSessionPermissions, type PrincipalSessionPermissions } from "@/lib/principal-session-permission-snapshot";
@@ -143,6 +144,7 @@ export async function requirePrincipalJobPermissions(client: AsyncDatabaseClient
         SELECT 1 FROM ai_pdm_core.local_host_test_people person WHERE person.id=:identitySubject AND person.active)` : CENTRAL_LOGIN_SQL}
       AND session.permission_snapshot->>'version'='1'
       AND session.permission_snapshot->>'resolutionVersion'='2'
+        ${activeGrantsSql("session")}
     ${options.lock === false ? "" : "FOR SHARE OF session"}
   `, { ...initiator });
   if (!row?.permission_snapshot) throw new PrincipalJobAuthorityError("PRINCIPAL_JOB_INITIATOR_REVOKED", 403);

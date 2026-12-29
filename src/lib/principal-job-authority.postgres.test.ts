@@ -82,6 +82,13 @@ describe.skipIf(!process.env.DEV121_JOBS_TEST_PG)("jobs with actual runtime-equi
       {authority:JSON.stringify(initiator)});
   });
   afterAll(async()=>{await runtime?.close();await revoker?.close();await admin?.close();});
+  it("rejects an expired permission snapshot while the original login stays active",async()=>{
+    const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
+    await admin.execute("UPDATE principal_session_records SET permission_snapshot=permission_snapshot || jsonb_build_object('grantsExpireAt',clock_timestamp()+interval '1 minute')");
+    await check();
+    await admin.execute("UPDATE principal_session_records SET permission_snapshot=permission_snapshot || jsonb_build_object('grantsExpireAt',clock_timestamp())");
+    await expect(check()).rejects.toMatchObject({status:403});
+  });
   it("requires the original server-selected login even with the same person and epoch",async()=>{
     const check=()=>runtime.transaction(tx=>requireCurrentPrincipalJobAuthority(tx,initiator,{linkedEntityType:"drawing_revision"}));
     await admin.execute(`UPDATE principal_session_records SET permission_snapshot=permission_snapshot || '{"verifiedAiLoginSource":"projed"}'::jsonb`);

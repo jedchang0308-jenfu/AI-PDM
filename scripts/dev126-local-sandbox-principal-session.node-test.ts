@@ -322,7 +322,7 @@ function harness(options: {
           Number(row.profile_version) === claims.profileVersion &&
           new Date(String(row.authenticated_at)).getTime() === claims.authenticatedAt * 1000 &&
           new Date(String(row.issued_at)).getTime() === claims.issuedAt * 1000 &&
-          new Date(String(row.expires_at)).getTime() === claims.expiresAt * 1000 &&
+          claims.expiresAt !== null && new Date(String(row.expires_at)).getTime() === claims.expiresAt * 1000 &&
           new Date(String(row.expires_at)).getTime() > nowMs && row.revoked_at === null &&
           row.assurance_level === claims.assuranceLevel && row.assurance_policy_hash === claims.assurancePolicyHash)
       },
@@ -379,6 +379,7 @@ function harness(options: {
         maxAgeSeconds: 60,
       }, KEY_RING, nowSeconds)
       const claims = verifyJenfuPrincipalSession(token, KEY_RING, { nowSeconds })
+      if (claims.expiresAt === null) throw new Error("Expected a bounded fixture");
       registeredRow = {
         principal_id: claims.principalId,
         principal_auth_epoch: claims.authEpoch,

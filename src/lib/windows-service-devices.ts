@@ -1,3 +1,4 @@
+import { activeGrantsSql } from "@/lib/principal-session-permission-snapshot";
 import { recordWindowsCapabilities, type WindowsCapabilityReport } from "@/lib/windows-service-capability-report";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -719,6 +720,7 @@ export class WindowsServiceDeviceRepository {
          AND a.account_status='active' AND a.system_role_enabled
          AND (a.session_invalid_before IS NULL OR s.issued_at>a.session_invalid_before)
          AND s.permission_snapshot->>'version'='1' AND s.permission_snapshot->>'resolutionVersion'='2'
+        ${activeGrantsSql("s")}
          ${standalone ? `AND EXISTS (SELECT FROM ai_pdm_core.local_host_test_people person
            WHERE person.id=:identitySubject AND person.active AND s.principal_auth_epoch=person.version)` : ""}
        FOR SHARE OF s

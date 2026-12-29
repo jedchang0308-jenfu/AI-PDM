@@ -20,6 +20,7 @@ export type PrincipalSessionPermissions = {
   version: 1;
   verifiedAiLoginSource?: "portal" | "projed";
   resolutionVersion: 2;
+  grantsExpireAt?: string;
   sourceVersion: string;
   assignmentVersion: number;
   assignmentVersionId: string;
@@ -32,6 +33,12 @@ export type PrincipalSessionPermissions = {
   scopes: Scope[];
   permissions: Record<string, Candidate[]>;
 };
+
+export function activeGrantsSql(alias: "session" | "s") {
+  const snapshot = alias + ".permission_snapshot";
+  return "AND (NOT jsonb_exists(" + snapshot + ", 'grantsExpireAt') OR (" + snapshot +
+    "->>'grantsExpireAt')::timestamptz > clock_timestamp())";
+}
 
 export function principalPermissionSnapshotsEnabled() {
   return process.env.PDM_SESSION_REVOCATION_ENABLED === "1" &&
@@ -48,7 +55,7 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
   if (catalogLocked?.locked !== true) throw new Error("PRINCIPAL_SESSION_CATALOG_UNAVAILABLE");
   const rolePriority = await new AsyncAccessControlRepository(client).getEnforcedRolePriority([]);
   const entitlement = new JenfuEntitlementRepository(client, catalog);
-  const { assignments, sourceVersion, evaluatedAt, platformGrantId } =
+  const { assignments, sourceVersion, evaluatedAt, platformGrantId, nextBoundary } =
     await entitlement.readAssignments(actor, true, provisionAuthority, sessionHash);
   const decisionAt = new Date(evaluatedAt ?? "");
   if (!sourceVersion || !Number.isFinite(decisionAt.getTime())) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
@@ -122,7 +129,12 @@ export async function createPrincipalSessionPermissions(client: AsyncDatabaseCli
   const administratorScope = administrator
     ? scopes.findIndex(([kind, key]) => kind === "global" && key === null) : -1;
   if (administrator && administratorScope < 0) throw new Error("PRINCIPAL_SESSION_AUTHORITY_INVALID");
+  // Expire the derived permissions, never the user's Platform login.
+  const grantEnd = preparedAssignments.reduce((end, { assignment }) =>
+    assignment.validUntil === null ? end : Math.min(end, Date.parse(assignment.validUntil)),
+    nextBoundary == null ? Infinity : Date.parse(nextBoundary));
   const snapshot: PrincipalSessionPermissions = {
+    ...(grantEnd === Infinity ? {} : { grantsExpireAt: new Date(grantEnd).toISOString() }),
     version: 1, resolutionVersion: 2, sourceVersion, assignmentVersion: publication.assignmentVersion,
     assignmentVersionId: publication.assignmentVersionId, catalogVersion: catalog.catalogVersion,
     employeeName: await readPrincipalChineseEmployeeName(client, actor.principalId, actor.employeeId),
