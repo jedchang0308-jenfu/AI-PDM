@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 vi.mock("@/components/drawing-detail-preview", () => ({ DrawingDetailPreview: () => <div data-testid="preview" /> }));
-vi.mock("@/components/drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: () => null }));
+vi.mock("@/components/drawing-recognition-workspace-panel", () => ({ DrawingRecognitionWorkspacePanel: ({ onRunningChange }: { onRunningChange: (running: boolean) => void }) => <><button onClick={() => onRunningChange(true)}>開始辨識</button><button onClick={() => onRunningChange(false)}>停止辨識</button></> }));
 vi.mock("@/components/file-dropzone", () => ({ FileDropzone: () => null }));
 
 import { CanonicalDrawingChangeWorkspace, type DrawingWorkspacePayload } from "./canonical-drawing-change-workspace";
@@ -124,6 +124,8 @@ it("shows unformalized recognition values only from the frozen submission", asyn
 
 async function render() {
   await act(async () => root.render(<CanonicalDrawingChangeWorkspace drawingId="drawing-one" workId="work-one" />));
+  const edit = [...container.querySelectorAll("button")].find(b => b.textContent === "編輯");
+  if (edit) await act(async () => edit.click());
 }
 async function editNote(value: string) {
   const field = container.querySelector("textarea")!;
@@ -177,13 +179,27 @@ describe("drawing workspace return", () => {
     expect(container.textContent?.includes("重新載入資料")).toBe(status === 503);
     expect(container.textContent).toContain("返回圖號清單");
   });
+  it("locks file actions only while recognition runs", async () => {
+    await render();
+    const remove = Array.from(container.querySelectorAll("button.dev079-file-remove"));
+    const folder = container.querySelector<HTMLButtonElement>('button[aria-label="選取資料夾"]');
+    expect(remove).toHaveLength(2);
+    expect(folder?.disabled).toBe(false);
+    await act(async () => button("開始辨識").click());
+    expect(folder?.disabled).toBe(true);
+    expect(remove.every(item => item.matches(":disabled"))).toBe(true);
+    expect(button("取消編輯").disabled).toBe(false);
+    await act(async () => button("停止辨識").click());
+    expect(folder?.disabled).toBe(false);
+    expect(remove.every(item => item.matches(":enabled"))).toBe(true);
+  });
   it("reconciles a changed note after another editor saved and keeps their other fields", async () => {
     await render();
     await editNote("我的備註");
     await act(async () => window.dispatchEvent(new Event("offline")));
     work = { ...work, rowVersion: 8, payload: { serverField: "新資料",
       changeImpact: { ...work.payload.changeImpact as object, note: "同事的備註", fitState: "suspected_impact" } } };
-    await act(async () => button("繼續編輯").click());
+    await act(async () => button("重新取得編輯權").click());
     expect(container.querySelector("textarea")?.disabled).toBe(true);
     expect(container.textContent).toContain("目前已儲存 · 同事的備註");
     await act(async () => button("我的輸入 · 我的備註").click());
@@ -309,8 +325,8 @@ describe("Drawing owner actions", () => {
   });
   it("saves in place, preserves preview and scroll, and submits with the saved row version", async () => {
     await render();
-    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["刪除", "儲存", "送審"]);
-    expect(button("儲存").disabled).toBe(true);
+    expect([...container.querySelectorAll("footer button")].map(item => item.textContent)).toEqual(["刪除", "儲存", "取消編輯", "送審"]);
+    expect(button("儲存").disabled).toBe(false);
     const panel = container.querySelector(".dev079-workspace-detail > .dev079-unified-task-content")!; panel.scrollTop = 240;
     const previewNode = container.querySelector('[data-testid="preview"]');
     await editNote("保留這筆修改");
@@ -322,8 +338,9 @@ describe("Drawing owner actions", () => {
     expect(container.querySelector("textarea")!.value).toBe("保留這筆修改");
     expect(container.querySelector('[data-testid="preview"]')).toBe(previewNode);
     expect(panel.scrollTop).toBe(240);
-    expect(button("儲存").disabled).toBe(true);
+    expect(container.querySelector("textarea")!.disabled).toBe(true);
     expect(navigation.push).not.toHaveBeenCalled();
+    await act(async () => button("編輯").click());
     await act(async () => button("送審").click());
     expect(calls("PATCH")).toHaveLength(1);
     expect(calls("POST")[0][1]?.headers).toMatchObject({ "if-match": '"5"' });
@@ -373,7 +390,7 @@ describe("Drawing owner actions", () => {
     expect(calls("PATCH")).toHaveLength(1);
     expect(container.querySelector("textarea")!.value).toBe("確實已儲存");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("工作內容已儲存");
-    expect(button("儲存").disabled).toBe(true);
+    expect(container.querySelector("textarea")!.disabled).toBe(true);
   });
   it("opens three unselected delete scopes without mutating and allows dismissal", async () => {
     await render(); await openDelete();
@@ -415,4 +432,39 @@ describe("Drawing owner actions", () => {
     expect(container.textContent).toContain("已有核准版本，不能永久刪除");
     expect(calls("DELETE")).toHaveLength(0);
   });
+});
+
+it("A13/A20/A25 acquires only the selected part, reads its current draft and saves one combined command",async()=>{
+  const fields={partName:"閥",materialLabel:"SUS304",colorLabel:"黑色",customSpecification:null,materialCode:null,
+    colorCode:null,itemKind:"manufactured" as const,isUniversal:false,surfaceTreatment:null,variantNote:null};
+  work.jointRows=["P01","P02"].map(number=>({partId:number,number,formal:fields,formalVersion:1,
+    fields,editable:true,workId:number+"-work",rowVersion:1,relations:"",usage:[],attachmentChanges:[],additions:0,removals:0}));
+  work.common={materialLabel:"SUS316",colorLabel:""};
+  const base=fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url,init)=>{
+    if(String(url).includes("/edit-sessions/part/"))return json({data:{owned:true,generation:7}});
+    if(String(url).endsWith("/part-change-works/P02-work"))return json({data:{workId:"P02-work",entityId:"P02",rowVersion:8,
+      payload:{...fields,materialLabel:"SUS316"}}});
+    return base(url,init);
+  });
+  await render();
+  expect(calls("POST")).toHaveLength(0);
+  const edit=[...container.querySelectorAll("button")].filter(b=>b.textContent==="編輯料號");
+  await act(async()=>edit[1].click());
+  expect(String(calls("POST")[0][0])).toMatch(/part\/P02-work$/);
+  expect(container.querySelector('[aria-label="P01品名"]')).toBeNull();
+  expect(container.textContent).not.toContain("採用圖面值");
+  const input=container.querySelector<HTMLInputElement>('[aria-label="P02品名"]')!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"閥體");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  expect(container.textContent).toContain("材質 SUS304 → SUS316");
+  await editNote("同案");
+  await act(async()=>button("儲存").click());
+  const patch=JSON.parse(String(calls("PATCH")[0][1]?.body));
+  expect(patch.changeImpact.note).toBe("同案");
+  expect(patch.jointEdits).toHaveLength(1);
+  expect(patch.jointEdits[0]).toMatchObject({partId:"P02",rowVersion:8,fields:{partName:"閥體",materialLabel:"SUS316"},
+    headers:{"x-pdm-edit-generation":"7"}});
 });

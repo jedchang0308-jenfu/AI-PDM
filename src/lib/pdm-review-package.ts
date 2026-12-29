@@ -134,7 +134,7 @@ async function drawingFiles(client: AsyncDatabaseClient, input: { companyId: str
   return rows.map((row, index) => mapFile(row, row.id, index));
 }
 
-async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
+export async function partAttachments(client: AsyncDatabaseClient, input: { companyId: string; partId: string; restorationWorkId?: string | null }) {
   const rows = await client.query<FileRow>(`SELECT asset.id, asset.id AS binding_id, asset.id AS source_file_asset_id,
       asset.file_name, asset.display_name, asset.document_category AS role, asset.mime_type, asset.file_size,
       asset.content_hash, 0 AS is_primary, 0 AS current_revision_upload
@@ -716,8 +716,9 @@ function formalReleaseScopeHash(envelope: ReviewPackageEnvelope, members: Formal
 /** Input comes from locked manufacturing links, Draft works and their current master baselines in the submit transaction. */
 export type FormalReleasePartInput =
   | { partId: string; masterStatus: "Released" | "Active" }
-  | { partId: string; masterStatus: "Draft"; workId: string; workRowVersion: number;
-      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"] };
+  | { partId: string; masterStatus: "Draft" | "Active" | "Released"; workId: string; workRowVersion: number;
+      lifecycle: ReviewPackageLifecycleBasis; payload: ReviewPackageWorkspaceSnapshot["payload"];
+      attachments?: ReviewPackageWorkspaceSnapshot["attachments"] };
 
 export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: FormalReleasePartInput[], bom?: import("./pdm-review-package-contract").JointBom, children: ReviewPackageWorkspaceSnapshot[] = []): FormalReleasePackage {
   if (envelope.schemaVersion !== PDM_REVIEW_PACKAGE_SCHEMA || envelope.requestKind !== "drawing_revision"
@@ -739,13 +740,15 @@ export function sealFormalDrawingReview(envelope: ReviewPackageEnvelope, parts: 
     const key = reviewPackageTargetKey("part", part.partId);
     const target = targets.get(key);
     if (!target) throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "送審料號缺少關聯快照", 409);
-    if (part.masterStatus !== "Draft") {
+    if (!("workId" in part)) {
       return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash: target.evidenceHash, firstRelease: null };
     }
-    const workspace = { ...target.workspace, payload: part.payload };
+    const workspace = { ...target.workspace, payload: part.payload, attachments: part.attachments ?? target.workspace.attachments };
     const workspaceHash = reviewPackageWorkspaceEvidenceHash(workspace);
+    const paths = Object.keys(workspace.payload).filter(key => key!=="clearedFields" &&
+      reviewPackageHash(workspace.payload[key]) !== reviewPackageHash(workspace.baselinePayload?.[key] ?? null)).sort();
     targets.set(key, { ...target, workspace, evidenceHash: workspaceHash, scope: "submitted",
-      markers: { ...target.markers, submitted: true, change: { kind: "lifecycle", paths: ["lifecycle"] } } });
+      markers: { ...target.markers, submitted: true, change: part.masterStatus==="Draft" ? { kind: "lifecycle", paths: ["lifecycle"] } : paths.length ? {kind:"field",paths} : null } });
     return { partId: part.partId, masterStatus: part.masterStatus, workspaceHash, firstRelease: {
       workId: part.workId, workRowVersion: part.workRowVersion, lifecycle: part.lifecycle,
       decisionHash: reviewDecisionBasisHash({ payload: part.payload, lifecycle: part.lifecycle, workRowVersion: part.workRowVersion })

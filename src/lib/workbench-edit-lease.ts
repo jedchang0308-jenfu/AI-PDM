@@ -1,3 +1,4 @@
+import { settleBatch } from "@/lib/drawing-recognition-batch";
 import { createHash, randomUUID } from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
@@ -58,6 +59,7 @@ export class WorkbenchEditLease {
    * Reacquiring an expired lease always advances its fence, including the same tab. */
   async acquire(scope: WorkbenchEditScope, actor: VerifiedPrincipalRequest, token: string) {
     const input = { ...context(this.tx, scope, actor), tokenHash: tokenHash(token), seconds: WORKBENCH_EDIT_LEASE_SECONDS };
+    if (scope.kind === "drawing") await settleBatch(this.tx, scope.companyId, scope.workId);
     if (scope.kind === "bom") {
       // A returned correction and a newer draft can coexist, but share one editor.
       const master = await this.tx.queryOne<{ id: string }>(`SELECT bom.id
@@ -117,7 +119,8 @@ export class WorkbenchEditLease {
     // An expired/stale tab can neither release nor renew its successor's lease.
     await this.tx.execute(`UPDATE ai_pdm_core.workbench_edit_leases SET expires_at=clock_timestamp(),updated_at=clock_timestamp()
       WHERE company_id=:companyId AND work_kind=:workKind AND work_id=:workId
-        AND holder_user_id=:userId AND session_hash=:sessionHash AND token_hash=:tokenHash AND generation=:generation`, input);
+        AND holder_user_id=:userId AND session_hash=:sessionHash AND token_hash=:tokenHash AND generation=:generation AND expires_at>clock_timestamp()`, input);
+    if (scope.kind === "drawing") await settleBatch(this.tx, scope.companyId, scope.workId);
     return this.read(scope, actor);
   }
 

@@ -1,3 +1,7 @@
+import { projectCustomField } from "@/lib/drawing-recognition-custom-fields";
+import { authorizeDynamicResourceCapabilityInSnapshot, canonicalCapabilityGroups } from "@/lib/principal-resource-capability";
+import { engineeringSource, engineeringSourceFingerprint, layoutComparison, type LayoutFile } from "@/lib/drawing-recognition-engineering-source";
+import { batchEnd, assertBatchLive, type Batch } from "@/lib/drawing-recognition-batch";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import {
@@ -48,7 +52,8 @@ import type { RecognitionLeaseBasis } from '@/lib/recognition-worker-lease';
 import { personalCompanyParserClaimFilter, readCompanyParserLeaseGeneration, readCompanyParserWorkStatus, type CompanyParserJobScope } from "@/lib/windows-service-company-dispatch";
 import type { CompanyParserWorkStatus } from "@/lib/windows-service-company-status";
 
-type SessionRow = {
+type SessionRow = Batch & {
+  batch_layout_history?: Array<{current:LayoutFile[]}>;
   company_dispatch?: boolean;
   id: string;
   company_id: string;
@@ -187,6 +192,9 @@ type FileSourceRow = {
 type ScopeRow = { drawing_id: string | null; drawing_revision_id: string | null; owner_id: string | null };
 
 export type RecognitionSessionProjection = ReturnType<typeof mapSession> & {
+  batchRunning?: boolean;
+  sourceStale?: boolean;
+  layoutReview?: ReturnType<typeof layoutComparison>;
   parserStatus?: CompanyParserWorkStatus | null;
   sources: Array<ReturnType<typeof mapSource>>;
   candidates: Array<ReturnType<typeof mapCandidate> & { observations: Array<ReturnType<typeof mapObservation>> }>;
@@ -240,7 +248,7 @@ function sourceSetFingerprintForRows(sources: FileSourceRow[]) {
 
 function isUnsetFormalValue(value: string | null | undefined) {
   const normalized = value?.trim();
-  return !normalized || normalized === "無";
+  return !normalized;
 }
 
 function mapSession(row: SessionRow) {
@@ -289,23 +297,57 @@ function mapSource(row: SourceRow) {
   };
 }
 
-function hasSharedNativeBrowserMixedSources(session: SessionRow, sources: SourceRow[]) {
-  if (!session.company_dispatch) return false;
+async function reservePersonalNativeWork(client: AsyncDatabaseClient, session: SessionRow) {
+  if (!session.batch_deadline || session.company_dispatch || !session.initiator_principal_id) return false;
+  const device = await client.queryOne<{ available: number }>(
+    `SELECT 1 AS available FROM windows_service_devices device
+     WHERE device.company_id=:companyId AND device.owner_principal_id=:principalId
+       AND NOT device.is_company_parser AND device.status='active' AND device.instance_id IS NOT NULL
+       AND device.last_seen_at > clock_timestamp()-interval '30 seconds'
+       AND NOT EXISTS (
+         SELECT 1 FROM worker_capability_heartbeats heartbeat
+         WHERE heartbeat.worker_id=(device.id || ':' || device.instance_id)
+           AND heartbeat.capability_code='solidworks_document_manager'
+           AND heartbeat.status='blocked' AND heartbeat.last_seen_at > clock_timestamp()-interval '30 seconds'
+       )
+       AND EXISTS (SELECT 1 FROM drawing_recognition_sources source
+         WHERE source.company_id=:companyId AND source.session_id=:sessionId
+           AND source.adapter_plan_json::jsonb @> :nativePlan::jsonb)
+     LIMIT 1`,
+    {companyId:session.company_id,principalId:session.initiator_principal_id,sessionId:session.id,
+      nativePlan:JSON.stringify([SOLIDWORKS_NATIVE_ADAPTER_CODE])}
+  );
+  if (!device) return false;
+  // A device heartbeat alone does not authorize CAD downloads. Keep the
+  // filename/PDF fallback when only the browser path is authorized.
+  try {
+    await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: true });
+    return true;
+  } catch (error) {
+    if (error instanceof DrawingRecognitionError && error.code === "RECOGNITION_INITIATOR_AUTHORITY_DENIED") return false;
+    throw error;
+  }
+}
+
+
+function hasConcurrentNativeAndPdfSources(session: SessionRow, sources: SourceRow[]) {
+  if (!session.company_dispatch && !session.batch_deadline) return false;
   const plans = sources.map(source => parseJsonValue<string[]>(source.adapter_plan_json, []));
   return plans.some(plan => plan.includes(SOLIDWORKS_NATIVE_ADAPTER_CODE))
     && plans.some(plan => plan.includes(BROWSER_PDF_OCR_ADAPTER_CODE));
 }
 
 function mapCandidate(row: CandidateRow) {
+  const note = projectCustomField(row);
   const semantics = canonicalizeRecognitionSemantics({ category: row.category, fieldKey: row.field_key, ownerType: row.proposed_owner_type, ownerId: row.proposed_owner_id });
   const currentFormalValue = canonicalizeRecognitionValue(semantics.fieldKey, row.current_formal_value);
   return {
     id: row.id,
     category: semantics.category,
-    fieldKey: semantics.fieldKey,
-    fieldLabel: canonicalRecognitionFieldLabel(semantics.fieldKey, row.field_label),
+    fieldKey: note?.fieldKey ?? semantics.fieldKey,
+    fieldLabel: note?.fieldLabel ?? canonicalRecognitionFieldLabel(semantics.fieldKey, row.field_label),
     rawValue: row.raw_value,
-    proposedValue: canonicalizeRecognitionValue(semantics.fieldKey, row.proposed_value),
+    proposedValue: note?.proposedValue ?? canonicalizeRecognitionValue(semantics.fieldKey, row.proposed_value),
     normalizedValue: canonicalizeRecognitionValue(semantics.fieldKey, row.normalized_value),
     proposedOwnerType: semantics.ownerType,
     proposedOwnerId: semantics.ownerId,
@@ -457,7 +499,7 @@ export class DrawingRecognitionAsyncRepository {
   }) {
     const sources = await this.listContextSources(input.companyId, input.sourceContextType, input.sourceContextId);
     return {
-      sourceSetFingerprint: sourceSetFingerprintForRows(sources),
+      sourceSetFingerprint: input.sourceContextType === "drawing_revision" ? engineeringSourceFingerprint(sources) : sourceSetFingerprintForRows(sources),
       sources: sources.map((source) => ({
         fileAssetId: source.file_asset_id,
         contentHash: source.content_hash,
@@ -564,13 +606,14 @@ export class DrawingRecognitionAsyncRepository {
     const conflict = await this.client.queryOne<{ count: number | string }>(
       `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
        WHERE session_id = :sessionId AND review_state = 'conflict'
-         AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+         AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
       { sessionId }
     );
     return Number(conflict?.count ?? 0);
   }
 
   async createSession(input: {
+    batch?: { workId: string; generation: number };
     companyId: string;
     actorId: string;
     initiatorPrincipalId?: string;
@@ -612,10 +655,11 @@ export class DrawingRecognitionAsyncRepository {
         throw new DrawingRecognitionError("RECOGNITION_SOURCE_HASH_REQUIRED", "來源檔案尚未具備內容指紋。", 422);
       }
       const ordered = [...sources].sort((left, right) => Number(left.sort_order) - Number(right.sort_order) || left.file_asset_id.localeCompare(right.file_asset_id));
-      const sourceSetFingerprint = sourceSetFingerprintForRows(ordered);
+      const sourceSetFingerprint = input.sourceContextType === "drawing_revision" ? engineeringSourceFingerprint(ordered) : sourceSetFingerprintForRows(ordered);
       const sourceLineageKey = `${input.sourceContextType}:${input.sourceContextId}`;
       const sessionPurpose = requestedPurpose;
       const evidenceOriginSessionId = input.evidenceOriginSessionId ?? null;
+      let inheritedLayouts: SessionRow["batch_layout_history"];
       if (sessionPurpose === "amendment") {
         if (!input.supersedesSessionId) throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_PARENT_REQUIRED", "編輯辨識需要指定原本的成功版本。", 400);
         if (!evidenceOriginSessionId) throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_ORIGIN_REQUIRED", "編輯辨識需要保留原辨識工作來源。", 400);
@@ -633,7 +677,8 @@ export class DrawingRecognitionAsyncRepository {
         );
         if (!origin) throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_ORIGIN_NOT_FOUND", "找不到原辨識工作，無法建立編輯版本。", 404);
         if (origin.source_lineage_key !== sourceLineageKey) throw new DrawingRecognitionError("RECOGNITION_AMENDMENT_SCOPE_INVALID", "編輯版本必須沿用原辨識工作來源範圍。", 409);
-        if (origin.source_set_fingerprint !== sourceSetFingerprint) throw new DrawingRecognitionError("RECOGNITION_SOURCE_SET_STALE", "原辨識來源檔案已變更，請先重新辨識後再編輯。", 409, true);
+        inheritedLayouts = parent.batch_layout_history;
+        if (parent.source_set_fingerprint !== sourceSetFingerprint) throw new DrawingRecognitionError("RECOGNITION_SOURCE_SET_STALE", "原辨識來源檔案已變更，請先重新辨識後再編輯。", 409, true);
         const openAmendment = await client.queryOne<{ id: string }>(
           `SELECT id FROM drawing_recognition_sessions
            WHERE company_id = :companyId AND session_purpose = 'amendment'
@@ -651,6 +696,7 @@ export class DrawingRecognitionAsyncRepository {
         }
       }
       const deduplicationKeyBase = sha256Canonical({
+        ...(input.batch ? { attempt: crypto.randomUUID() } : {}),
         companyId: input.companyId,
         sourceLineageKey,
         sourceSetFingerprint,
@@ -681,7 +727,16 @@ export class DrawingRecognitionAsyncRepository {
          ORDER BY created_at DESC, id DESC LIMIT 1`,
         { companyId: input.companyId, sourceLineageKey }
       );
-      if (latest?.status === "queued") {
+      if (input.batch) {
+        // Retain the last confirmed lineage. Superseded draft candidates remain
+        // immutable evidence but must no longer accept decisions or handoffs.
+        await client.execute(
+          `UPDATE drawing_recognition_sessions SET status='cancelled', cancelled_at=:timestamp,
+            error_code='superseded', error_summary='已由工程師重新辨識。', row_version=row_version+1, updated_at=:timestamp
+            WHERE company_id=:companyId AND source_lineage_key=:sourceLineageKey
+              AND status IN ('queued','extracting','review_ready','extraction_partial','ready_to_formalize')`,
+          { companyId: input.companyId, sourceLineageKey, timestamp });
+      } else if (latest?.status === "queued") {
         await client.execute(
           `UPDATE drawing_recognition_sessions SET status = 'cancelled', cancelled_at = :timestamp,
              error_code = 'source_set_superseded_before_claim', error_summary = '上傳檔案集合已更新，系統改用最新檔案重新辨識。',
@@ -716,6 +771,16 @@ export class DrawingRecognitionAsyncRepository {
           initiatorAuthority: input.verifiedInitiator ? JSON.stringify(principalJobInitiatorFromVerifiedRequest(input.verifiedInitiator)) : null, timestamp
         }
       );
+      if (inheritedLayouts?.length) {
+        await client.execute("UPDATE drawing_recognition_sessions SET batch_layout_history=CAST(:history AS jsonb) WHERE id=:id AND company_id=:companyId",
+          { id, companyId:input.companyId, history:JSON.stringify(inheritedLayouts) });
+      }
+      if (input.batch) {
+        await client.execute(
+          `UPDATE drawing_recognition_sessions SET batch_work_id=:workId, batch_generation=:generation,
+            batch_deadline=created_at + interval '10 minutes' WHERE id=:id AND company_id=:companyId`,
+          { id, companyId: input.companyId, ...input.batch });
+      }
       if (sessionPurpose !== "amendment") {
         for (let index = 0; index < ordered.length; index += 1) {
           const source = ordered[index];
@@ -820,11 +885,66 @@ export class DrawingRecognitionAsyncRepository {
     if (sources.some((source) => !source.content_hash)) {
       throw new DrawingRecognitionError("RECOGNITION_SOURCE_HASH_REQUIRED", "辨識來源尚未具備內容指紋，請重新整理檔案後再試。", 409, true);
     }
-    const currentFingerprint = sourceSetFingerprintForRows(sources);
+    const currentFingerprint = session.source_context_type === "drawing_revision" ? engineeringSourceFingerprint(sources) : sourceSetFingerprintForRows(sources);
+    // A pre-batch revision may carry the original binding fingerprint. Require
+    // an exact match of every current id, generation, hash and role in that case.
+    if (session.source_context_type === "drawing_revision" && !session.batch_deadline &&
+        session.source_set_fingerprint === sourceSetFingerprintForRows(sources)) return session.source_set_fingerprint;
     if (currentFingerprint !== session.source_set_fingerprint) {
       throw new DrawingRecognitionError("RECOGNITION_SOURCE_SET_STALE", "辨識來源檔案已變更，請重新辨識後再寫入。", 409, true);
     }
     return currentFingerprint;
+  }
+
+  private async layoutBasis(session: SessionRow, evidence: SourceRow[]) {
+    const active = await this.listContextSources(session.company_id, "drawing_revision", session.source_context_id);
+    const project = (row: SourceRow | FileSourceRow): LayoutFile => ({
+      fileAssetId: row.file_asset_id, sourceRole: row.source_role, storageGeneration: row.storage_generation,
+      contentHash: row.content_hash, fileName: row.file_name
+    });
+    const previous = session.batch_layout_history?.at(-1)?.current ?? evidence.map(project);
+    const current = active.map(project);
+    const fingerprint = engineeringSourceFingerprint(active);
+    const stale = fingerprint !== session.source_set_fingerprint;
+    return { previous, current, fingerprint, stale, review: stale ? layoutComparison(previous,current) : null };
+  }
+
+  /** The route locks the actual work and its lease before this session.
+   * Keep extraction evidence untouched. Record exactly which binding changed
+   * and which engineer confirmed that it did not change the answers. */
+  async adoptLayout(input: {verified:VerifiedPrincipalRequest; revisionId:string; sessionId:string;
+    expectedRowVersion:number; expectedFingerprint:string}) {
+    const {verified, revisionId, sessionId} = input;
+    const companyId = verified.profile.companyId;
+    const stale = () => new DrawingRecognitionError("RECOGNITION_LAYOUT_STALE", "圖檔或辨識結果已變更，請重新核對。", 409);
+    const session = await this.client.queryOne<SessionRow>(`SELECT * FROM drawing_recognition_sessions
+        WHERE company_id=:companyId AND drawing_revision_id=:revisionId AND source_context_type='drawing_revision'
+          AND source_context_id=:revisionId AND status <> 'cancelled'
+        ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`, {companyId,revisionId});
+    if (!session || session.id !== sessionId || Number(session.row_version) !== input.expectedRowVersion ||
+      !["review_ready","extraction_partial","ready_to_formalize","formalized"].includes(session.status)
+      || session.batch_deadline && !session.batch_end) throw stale();
+    await this.assertRecognitionWriteLifecycle(session);
+    await this.assertDrawingRevisionWorkBasis(this.client,{companyId,drawingRevisionId:revisionId,allowEvidence:false});
+    const evidence = await this.client.query<SourceRow>(`SELECT * FROM drawing_recognition_sources
+      WHERE company_id=:companyId AND session_id=:origin ORDER BY sort_order,id`,
+      { companyId,origin:session.evidence_origin_session_id ?? session.id });
+    const basis = await this.layoutBasis(session,evidence);
+    if (!basis.review || input.expectedFingerprint !== basis.review.fingerprint) throw stale();
+    const groups = basis.current.flatMap(file => canonicalCapabilityGroups("drawing_revision",file.sourceRole));
+    for (const action of ["view","download","edit"] as const) {
+      const denied = await authorizeDynamicResourceCapabilityInSnapshot(this.client,verified,groups,action);
+      if (denied) throw new DrawingRecognitionError("RECOGNITION_PERMISSION_DENIED","缺少工程來源權限。",denied.status);
+    }
+    const history = { previous:basis.previous,current:basis.current,
+      actorId:verified.profile.pdmUserId,principalId:verified.session.principalId,confirmedAt:now(),
+      priorFingerprint:session.source_set_fingerprint,currentFingerprint:basis.fingerprint };
+    await this.client.execute(`UPDATE drawing_recognition_sessions
+       SET batch_layout_history=batch_layout_history || CAST(:history AS jsonb), source_set_fingerprint=:fingerprint,
+           row_version=row_version+1, updated_at=clock_timestamp()
+       WHERE company_id=:companyId AND id=:sessionId`,
+       {companyId,sessionId,history:JSON.stringify([history]),fingerprint:basis.fingerprint});
+    return this.getProjection(sessionId,companyId);
   }
 
   async getProjection(sessionId: string, companyId: string): Promise<RecognitionSessionProjection> {
@@ -874,20 +994,33 @@ export class DrawingRecognitionAsyncRepository {
       observations: (byCandidate.get(candidate.id) ?? []).map(mapObservation)
     }));
     const effectiveConflictCount = mappedCandidates.filter((candidate) => candidate.reviewState === "conflict").length;
+    const layout = session.source_context_type === "drawing_revision" &&
+      (session.batch_deadline || session.session_purpose === "amendment")
+      ? await this.layoutBasis(session, sources) : null;
+    const end = await batchEnd(this.client, session);
+    const stopped = end === "cancelled" || session.status === "cancelled";
+    const timedOut = end === "timeout";
     const pdfOcrSources = projectPdfOcrSources(sources, adapterResults, mappedCandidates);
-    const sharedNativeWorkPending = hasSharedNativeBrowserMixedSources(session, sources)
+    if (timedOut || stopped) {
+      for (const source of pdfOcrSources) if (source.status === "pending") source.status = "timeout";
+    }
+    const sharedNativeWorkPending = hasConcurrentNativeAndPdfSources(session, sources)
       && ["queued", "extracting"].includes(session.status);
     return {
       ...mapSession(session),
-      sharedNativeWorkPending,
+      ...(session.batch_deadline ? { batchRunning: !end && !stopped } : {}),
+      ...(layout?.stale ? { sourceStale:true, layoutReview:layout.review } : {}),
+      ...(timedOut ? { status: candidates.length > 0 ? "extraction_partial" : "extraction_failed", errorSummary: "辨識逾時，僅保留已完成的結果。" } : {}),
+      ...(stopped ? { status: "cancelled", errorSummary: "辨識已停止。" } : {}),
+      sharedNativeWorkPending: sharedNativeWorkPending && !end,
       parserStatus: session.company_dispatch && ["queued", "extracting"].includes(session.status)
         && sources.some(source => /^(slddrw|sldasm|sldprt)$/i.test(source.file_ext.replace(/^\./, "")))
         ? await readCompanyParserWorkStatus(this.client, { companyId, reference: session.id, capability: "solidworks_document_manager" }) : null,
       conflictCount: effectiveConflictCount,
       sources: sources.map(mapSource),
-      candidates: mappedCandidates,
-      reviewGroups: projectReviewGroups(mappedCandidates, sources),
-      baseline: calculateBaseline(mappedCandidates),
+      candidates: stopped ? [] : mappedCandidates,
+      reviewGroups: stopped ? [] : projectReviewGroups(mappedCandidates, sources),
+      baseline: stopped ? [] : calculateBaseline(mappedCandidates),
       adapterHealth: projectNativeMetadataHealth({
         sessionStatus: session.status,
         sources: sources.map((source) => ({ id: source.id, fileName: source.file_name })),
@@ -1026,6 +1159,10 @@ export class DrawingRecognitionAsyncRepository {
       const session = await client.queryOne<SessionRow>(
         `SELECT * FROM drawing_recognition_sessions job
          WHERE company_id = :companyId AND attempt_count < :maxAttempts AND ${claimableState} ${targetFilter}
+           ${client.kind === "postgres" ? `AND (job.batch_deadline IS NULL OR (job.batch_end IS NULL
+             AND job.batch_deadline>clock_timestamp() AND EXISTS (SELECT 1 FROM workbench_edit_leases lease
+               WHERE lease.company_id=job.company_id AND lease.work_id=job.batch_work_id AND lease.work_kind='drawing'
+               AND lease.generation=job.batch_generation AND lease.expires_at>clock_timestamp())))` : ""}
            ${ownerFilter}
            ${browserMixedNativeFilter}
            AND (:allowNativeSources=0 OR EXISTS (
@@ -1053,6 +1190,7 @@ export class DrawingRecognitionAsyncRepository {
         if (!browserBaseline && !input.companyParser && session.initiator_principal_id !== input.ownerPrincipalId) return null;
         try {
           await requireRecognitionJobAuthority(client, session, { requireCurrentPolicy: !browserBaseline });
+          if (browserBaseline && await reservePersonalNativeWork(client, session)) return null;
           if (input.companyParser) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
         } catch (error) {
           if (!(error instanceof DrawingRecognitionError) || ![403, 404, 409].includes(error.status) ||
@@ -1148,6 +1286,7 @@ export class DrawingRecognitionAsyncRepository {
       if (!session || (client.kind === "postgres" && !await recognitionLeaseOwnerMatches(client, session, input, true))) {
         throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409);
       }
+      await assertBatchLive(client, session);
       // Renew only the same live lease. Source delivery and completion still
       // require the original login's permissions independently.
       if (client.kind === "postgres") {
@@ -1176,6 +1315,7 @@ export class DrawingRecognitionAsyncRepository {
         (this.client.kind === "postgres" && !await recognitionLeaseOwnerMatches(this.client, session, input, false))) {
       throw new DrawingRecognitionError("RECOGNITION_JOB_LOCK_INVALID", "辨識 worker lock 已失效。", 409, true);
     }
+    await assertBatchLive(this.client, session);
     if (await requireRecognitionJobAuthority(this.client, session,
       { requireCurrentPolicy: this.client.kind === "postgres", lock: false })) {
       await this.assertCurrentSourceSet(session);
@@ -1266,6 +1406,7 @@ export class DrawingRecognitionAsyncRepository {
         { sessionId: input.sessionId, companyId: input.leaseBasis.companyId }
       );
       const browserBaseline = input.workerId.startsWith("browser-baseline-");
+      if (session) await assertBatchLive(client, session);
       if (!session || session.status !== "extracting" || session.locked_by !== input.workerId ||
           (client.kind === "postgres" && !browserBaseline &&
             !await recognitionLeaseOwnerMatches(client, session, input, true))) {
@@ -1284,7 +1425,7 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT * FROM drawing_recognition_sources WHERE session_id = :sessionId AND company_id = :companyId",
         { sessionId: input.sessionId, companyId: session.company_id }
       );
-      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sources);
+      const sharedNativeSession = hasConcurrentNativeAndPdfSources(session, sources);
       const sourceById = new Map(sources.map((source) => [source.id, source]));
       let observationCount = 0;
       let warningCount = 0;
@@ -1426,7 +1567,7 @@ export class DrawingRecognitionAsyncRepository {
       const conflict = await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
          WHERE session_id = :sessionId AND review_state = 'conflict'
-           AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+           AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
         { sessionId: session.id }
       );
       const unclassified = await client.queryOne<{ count: number | string }>(
@@ -1465,7 +1606,15 @@ export class DrawingRecognitionAsyncRepository {
           timestamp, sessionId: session.id, companyId: session.company_id, completionReceipt
         }
       );
-      return new DrawingRecognitionAsyncRepository(client).getProjection(session.id, session.company_id);
+      const projection = await new DrawingRecognitionAsyncRepository(client).getProjection(session.id, session.company_id);
+      if (session.batch_deadline) {
+        await assertBatchLive(client, session);
+        if (projection.pendingClientAdapters.length === 0) {
+          await client.execute("UPDATE drawing_recognition_sessions SET batch_end='completed' WHERE id=:id AND batch_end IS NULL", { id: session.id });
+          projection.batchRunning = false;
+        }
+      }
+      return projection;
     });
   }
 
@@ -1495,6 +1644,7 @@ export class DrawingRecognitionAsyncRepository {
         { sessionId: input.sessionId, companyId: input.companyId }
       );
       if (!session) throw new DrawingRecognitionError("RECOGNITION_SESSION_NOT_FOUND", "找不到辨識工作。", 404);
+      await assertBatchLive(client, session);
       if (["formalized", "cancelled"].includes(session.status)) {
         throw new DrawingRecognitionError("RECOGNITION_SESSION_TERMINAL", "辨識工作已結束，不能再加入結果。", 409);
       }
@@ -1502,8 +1652,8 @@ export class DrawingRecognitionAsyncRepository {
         "SELECT * FROM drawing_recognition_sources WHERE session_id=:sessionId AND company_id=:companyId",
         { sessionId: session.id, companyId: session.company_id }
       );
-      const sharedNativeSession = hasSharedNativeBrowserMixedSources(session, sessionSources);
-      if (sharedNativeSession) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
+      const sharedNativeSession = hasConcurrentNativeAndPdfSources(session, sessionSources);
+      if (session.batch_deadline || sharedNativeSession) await new DrawingRecognitionAsyncRepository(client).assertCurrentSourceSet(session);
       if (["queued", "extracting"].includes(session.status) && !sharedNativeSession) {
         throw new DrawingRecognitionError("RECOGNITION_WORKER_BASELINE_PENDING", "基礎辨識仍在執行，請稍後再試。", 409, true);
       }
@@ -1709,6 +1859,7 @@ export class DrawingRecognitionAsyncRepository {
       if (insertedObservations !== observations.length) {
         throw new DrawingRecognitionError("RECOGNITION_CLIENT_RESULT_INVALID", "瀏覽器辨識結果包含空白或無效欄位。", 400);
       }
+      await assertBatchLive(client, session);
       if (sharedNativeSession && ["queued", "extracting"].includes(session.status)) {
         await client.execute(
           "UPDATE drawing_recognition_sessions SET row_version=row_version+1, updated_at=:timestamp WHERE id=:sessionId AND company_id=:companyId",
@@ -1719,7 +1870,7 @@ export class DrawingRecognitionAsyncRepository {
       const conflict = await client.queryOne<{ count: number | string }>(
         `SELECT COUNT(*) AS count FROM drawing_recognition_candidates
          WHERE session_id = :sessionId AND review_state = 'conflict'
-           AND TRIM(COALESCE(current_formal_value, '')) NOT IN ('', '無')`,
+           AND TRIM(COALESCE(current_formal_value, '')) <> ''`,
         { sessionId: session.id }
       );
       const unclassified = await client.queryOne<{ count: number | string }>(
@@ -1769,7 +1920,15 @@ export class DrawingRecognitionAsyncRepository {
           sessionId: session.id
         }
       );
-      return new DrawingRecognitionAsyncRepository(client).getProjection(session.id, session.company_id);
+      const projection = await new DrawingRecognitionAsyncRepository(client).getProjection(session.id, session.company_id);
+      if (session.batch_deadline) {
+        await assertBatchLive(client, session);
+        if (projection.pendingClientAdapters.length === 0) {
+          await client.execute("UPDATE drawing_recognition_sessions SET batch_end='completed' WHERE id=:id AND batch_end IS NULL", { id: session.id });
+          projection.batchRunning = false;
+        }
+      }
+      return projection;
     });
   }
 
@@ -1960,7 +2119,8 @@ export class DrawingRecognitionAsyncRepository {
       throw new DrawingRecognitionError("RECOGNITION_SESSION_NOT_FORMALIZABLE", "目前狀態不能計算正式寫入內容。", 409);
     }
     if (Number(session.row_version) !== input.expectedRowVersion) throw new DrawingRecognitionError("RECOGNITION_SESSION_STALE", "辨識內容已被更新，請重新載入。", 409);
-    await this.assertClientAdaptersFormalizable(session.id, session.company_id);
+    if (!session.batch_deadline) await this.assertClientAdaptersFormalizable(session.id, session.company_id);
+    else if (!session.batch_end || session.batch_end === "cancelled") throw new DrawingRecognitionError("RECOGNITION_BATCH_NOT_READY", "辨識尚未完成或已取消。", 409);
     const candidateOrder = input.lockTargets
       ? "proposed_owner_type, proposed_owner_id, field_key, id"
       : "sort_order, id";
@@ -2359,10 +2519,12 @@ export class DrawingRecognitionAsyncRepository {
         { id, companyId }
       );
     }
-    return this.client.query<FileSourceRow>(
+    const bound = await this.client.query<FileSourceRow>(
       select.replace("%SCOPED%", `SELECT file.source_file_asset_id AS file_asset_id, file.role AS source_role, file.sort_order
         FROM drawing_revision_files file JOIN drawing_revisions revision ON revision.id = file.drawing_revision_id
         WHERE file.drawing_revision_id = :id AND revision.company_id = :companyId AND file.company_id = revision.company_id AND file.removed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM canonical_workbench_states state
+          WHERE state.company_id=revision.company_id AND state.revision_id=:id AND state.entity_type='drawing' AND state.work_id IS NOT NULL)
         UNION
         SELECT source.source_file_asset_id AS file_asset_id, source.role AS source_role, binding.ordinal AS sort_order
         FROM canonical_workbench_states state
@@ -2373,6 +2535,7 @@ export class DrawingRecognitionAsyncRepository {
           AND source.drawing_revision_id = :id AND source.removed_at IS NULL`),
       { id, companyId }
     );
+    return bound.filter(engineeringSource);
   }
 
   private async readCurrentFormalValue(client: AsyncDatabaseClient, input: {

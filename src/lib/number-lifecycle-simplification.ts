@@ -703,28 +703,13 @@ export async function addNumberingCandidateRevisionFile(input: {
         payload: { workspaceId, candidateRevisionId, fileId, role, roleSource: detectedRole.source, isPrimary, fileLinkResult, hashReused, companyId: workspace.companyId }
       })
     });
-    let recognition: Awaited<ReturnType<typeof ensureDrawingRecognitionSessionForSourceContext>> = null;
-    try {
-      recognition = await ensureDrawingRecognitionSessionForSourceContext({
-        companyId: input.metadata.actor.organizationId,
-        actorId: input.metadata.actor.pdmUserId,
-        sourceContextType: "candidate_revision",
-        sourceContextId: candidateRevisionId
-      });
-    } catch (recognitionError) {
-      console.error("Candidate revision recognition enqueue failed.", {
-        correlationId: input.metadata.actor.correlationId,
-        candidateRevisionId,
-        recognitionError
-      });
-    }
     return {
       ...lifecycleResponse(execution.result),
       localDevelopmentEvidence,
       fileLinkResult,
       hashReused,
       contentChanged: !hashReused,
-      recognition,
+      recognition: null,
       receipt: lifecycleReceipt(commandName, idempotencyKey, execution.reusedFromCommandReceipt)
     };
   } catch (error) {
@@ -1155,7 +1140,6 @@ export async function retryNumberingCandidateBundleApply(input: {
 }
 import crypto from "node:crypto";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
-import { ensureDrawingRecognitionSessionForSourceContext } from "@/lib/drawing-recognition";
 import {
   buildStorageKey,
   createFileStorageService,

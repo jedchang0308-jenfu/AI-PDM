@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { PdfDocumentViewport } from "@/components/pdf-document-viewport";
 import { PdfPageViewport, type PdfPageFocusRegion } from "@/components/pdf-page-viewport";
@@ -40,7 +40,8 @@ class PreviewResponseError extends Error {
     readonly status: number,
     readonly code: string | null,
     readonly jobErrorCode: string | null,
-    readonly parserStatus: CompanyParserWorkStatus | null
+    readonly parserStatus: CompanyParserWorkStatus | null,
+    readonly running: boolean
   ) {
     super("preview-response");
   }
@@ -52,10 +53,11 @@ class PreviewRequestTimeoutError extends Error {
 
 function previewErrorFields(body: unknown) {
   if (!body || typeof body !== "object" || !("error" in body) || !body.error || typeof body.error !== "object") {
-    return { code: null, jobErrorCode: null, parserStatus: null };
+    return { code: null, jobErrorCode: null, parserStatus: null, running: false };
   }
   const error = body.error as Record<string, unknown>;
   return {
+    running: error.jobStatus === "running",
     parserStatus: isCompanyParserWorkStatus(error.parserStatus) ? error.parserStatus : null,
     code: typeof error.code === "string" ? error.code : null,
     jobErrorCode: typeof error.jobErrorCode === "string" ? error.jobErrorCode : null
@@ -105,11 +107,14 @@ export function CanonicalPreviewMedia({
   const [pdfBytes, setPdfBytes] = useState<ArrayBuffer | null>(null);
   const [resolvedMode, setResolvedMode] = useState<CanonicalPreviewMediaModel["mode"] | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "waiting" | "ready" | "failed">("loading");
+  const generationRequest = useRef<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   const [terminalReason, setTerminalReason] = useState("");
   const [parserNotice, setParserNotice] = useState<{ href: string; status: CompanyParserWorkStatus } | null>(null);
   const [loadedHref, setLoadedHref] = useState("");
   const [deniedHref, setDeniedHref] = useState("");
+  const [missingHref, setMissingHref] = useState("");
+  const [running, setRunning] = useState(false);
   const previewContext = usePdmPreviewImageCache();
   const pdfCache = previewContext?.pdfCache;
   const imageCache = media.mode === "image" ? previewContext?.cache : null;
@@ -137,6 +142,7 @@ export function CanonicalPreviewMedia({
     setResolvedMode(null);
     setTerminalReason("");
     setParserNotice(null);
+    setMissingHref("");
     setLoadedHref("");
 
     const readBlob = async (signal: AbortSignal) => {
@@ -146,9 +152,11 @@ export function CanonicalPreviewMedia({
       else signal.addEventListener("abort", abortRequest, { once: true });
       const requestDeadline = requiresFullPdf ? null : setTimeout(abortRequest, requestTimeoutMs);
       try {
+        const generate = generationRequest.current === media.href;
+        if (generate) generationRequest.current = null;
         const response = requiresFullPdf && media.contentHash && pdfCache
           ? await pdfCache.read(media.href, media.contentHash, requestController.signal)
-          : await fetch(media.href, { credentials: "same-origin", cache: "no-store", signal: requestController.signal });
+          : await fetch(media.href, { ...(generate && { headers: { "x-pdm-generate-preview": "1" } }), credentials: "same-origin", cache: "no-store", signal: requestController.signal });
         if (response.status === 503 && !(requiresFullPdf && media.contentHash && pdfCache) &&
             await reportPdmOutage(response, requestController.signal) === "identity") invalidatePdmPermissions("verify");
         if (signal.aborted) throw new DOMException("Preview read aborted", "AbortError");
@@ -162,7 +170,7 @@ export function CanonicalPreviewMedia({
           const body: unknown = await response.json().catch(() => null);
           const fields = previewErrorFields(body);
           throw new PreviewResponseError(canonicalPreviewResponseDisposition(response.status, state, body) === "pending", state,
-            response.status, fields.code, fields.jobErrorCode, fields.parserStatus);
+            response.status, fields.code, fields.jobErrorCode, fields.parserStatus, fields.running);
         }
         return response.blob();
       } catch (error) {
@@ -177,7 +185,7 @@ export function CanonicalPreviewMedia({
     const load = async () => {
       try {
         let blob: Blob;
-        if (imageCache) {
+        if (imageCache && generationRequest.current !== media.href) {
           const lease = imageCache.acquire(media.href, readBlob);
           releaseImage = lease.release;
           blob = await lease.promise;
@@ -211,6 +219,8 @@ export function CanonicalPreviewMedia({
       } catch (error) {
         if (cancelled) return;
         if (error instanceof PreviewResponseError) {
+          setRunning(error.running);
+          if (error.code === "PREVIEW_NOT_CREATED") setMissingHref(media.href);
           setParserNotice(error.pending && error.parserStatus ? { href: media.href, status: error.parserStatus } : null);
           if (error.pending && error.parserStatus) {
             setLoadState("waiting");
@@ -223,7 +233,7 @@ export function CanonicalPreviewMedia({
             retryTimer = setTimeout(() => { retryTimer = null; void load(); }, retryIntervalMs);
             return;
           }
-          setTerminalReason(error.pending ? "預覽服務處理逾時，可稍後重新讀取。" : terminalPreviewReason(error, media.mode === "document"));
+          setTerminalReason(error.code === "PREVIEW_NOT_CREATED" ? "尚未產生預覽。" : error.pending ? "預覽服務處理逾時，可稍後重新讀取。" : terminalPreviewReason(error, media.mode === "document"));
         } else if (error instanceof PreviewRequestTimeoutError) {
           setTerminalReason("預覽服務回應逾時，請稍後重新讀取。");
         } else {
@@ -308,8 +318,8 @@ export function CanonicalPreviewMedia({
   }
 
   return <span className={`drawing-preview-placeholder ${loadState === "failed" ? "unavailable" : "pending"}`} data-preview-state={loadState === "failed" ? "unavailable" : "pending"}>
-    <strong>{loadState === "failed" ? terminalReason || "預覽尚未就緒" : <LoadingIndicator>{compact ? "載入中…" : loadState === "waiting" ? "正在產生預覽" : "正在讀取來源檔"}</LoadingIndicator>}</strong>
-    {!compact && loadState !== "failed" ? <span>{loadState === "waiting" ? "預覽服務已接單，完成後會自動顯示。" : "正在確認來源、權限與既有預覽。"}</span> : null}
-    {loadState === "failed" && interactive && !compact ? <button className="secondary-button preview-generate-button" type="button" onClick={() => { deniedHrefs?.delete(media.href); setDeniedHref(""); setRetryToken((token) => token + 1); }}>重新讀取結果</button> : null}
+    <strong>{loadState === "failed" ? terminalReason || "預覽尚未就緒" : <LoadingIndicator>{compact ? "載入中…" : loadState === "waiting" ? running ? "正在解析" : "等待解析機" : "正在讀取來源檔"}</LoadingIndicator>}</strong>
+    {!compact && loadState !== "failed" ? <span>{loadState === "waiting" ? running ? "完成後會自動顯示。" : "工作已排入佇列，尚未領取。" : "正在確認來源、權限與既有預覽。"}</span> : null}
+    {loadState === "failed" && interactive && !compact ? <button className="secondary-button preview-generate-button" type="button" onClick={() => { if (missingHref === media.href) generationRequest.current = media.href; deniedHrefs?.delete(media.href); setDeniedHref(""); setRetryToken((token) => token + 1); }}>{missingHref === media.href ? "產生預覽" : "重新讀取結果"}</button> : null}
   </span>;
 }

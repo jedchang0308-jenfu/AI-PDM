@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const hooks = vi.hoisted(()=>({effects:[] as Array<()=>void|(()=>void)>,states:[] as unknown[]}));
-vi.mock("react",()=>({useState:(initial:unknown)=>[initial,(value:unknown)=>hooks.states.push(value)],useEffect:(effect:()=>void|(()=>void))=>hooks.effects.push(effect)}));
+vi.mock("react",()=>({useRef:(current:unknown)=>({current}),useState:(initial:unknown)=>[initial,(value:unknown)=>hooks.states.push(value)],useEffect:(effect:()=>void|(()=>void))=>hooks.effects.push(effect)}));
 vi.mock("@/components/pdf-page-viewport",()=>({PdfPageViewport:()=>null}));
 vi.mock("@/components/pdf-document-viewport", () => ({ PdfDocumentViewport: () => null }));
 vi.mock("@/components/pdm-preview-image-cache-context", () => ({ usePdmPreviewImageCache: () => null }));

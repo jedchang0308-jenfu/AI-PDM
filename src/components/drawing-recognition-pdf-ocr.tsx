@@ -127,6 +127,7 @@ function safePendingFailure(error: unknown) {
 
 export function useDrawingRecognitionBrowserOcr<T extends DrawingRecognitionBrowserOcrSession>(input: {
   session: T | null;
+  editHeaders?: () => Record<string, string>;
   onProjection: (session: T) => void;
   onError: (message: string) => void;
   onNotice?: (message: string) => void;
@@ -216,7 +217,7 @@ export function useDrawingRecognitionBrowserOcr<T extends DrawingRecognitionBrow
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const completionResponse = await fetch(`/api/numbering/recognition-sessions/${encodeURIComponent(session.id)}/client-adapter-results`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { ...callbacksRef.current.editHeaders?.(), "content-type": "application/json" },
             signal: controller.signal,
             body: JSON.stringify({
               expectedRowVersion: currentSession.rowVersion,

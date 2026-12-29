@@ -135,7 +135,7 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     if (['assign_owner','controlled_source'].includes(mode)) {
       if(mode==='controlled_source') assert.equal(await page.getByRole('button',{name:'上傳 PDF 以辨識圖框與文字',exact:true}).count(),0);
       await page.getByLabel('材質 SUS304適用料號',{exact:true}).selectOption(ids.part);
-      await page.getByLabel('A0002-P01 材質工作值衝突').waitFor();
+      await page.getByText(/A0002-P01 · 保留原值 SUS316/).waitFor();
       const owner = db.prepare("SELECT proposed_owner_id,review_state FROM drawing_recognition_candidates WHERE id='candidate-0'").get();
       assert.equal(owner.proposed_owner_id,null);
       assert.equal(owner.review_state,'proposed');
@@ -152,11 +152,9 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
       return {mode,rawValues:'SUS304 / TBD',eligiblePartCount:0};
     }
     if (mode === 'source_choice') await page.getByLabel('共用 材質辨識選值').selectOption('TBD');
-    const conflict = page.getByLabel('A0002-P01 材質工作值衝突');
+    const conflict = page.getByText(/A0002-P01 · 保留原值 SUS316/);
     await conflict.waitFor();
-    assert.equal(await save.isDisabled(), true, 'no unresolved work conflict can be submitted');
-    const choice = mode === 'keep_work' ? 'keep_work' : 'use_recognition';
-    await conflict.selectOption(choice);
+    assert.equal(await page.getByLabel('A0002-P01 材質工作值衝突').count(), 0);
     assert.equal(await save.isEnabled(), true);
     await conflict.scrollIntoViewIfNeeded();
     const dimensions = await page.evaluate(() => ({scroll:document.documentElement.scrollWidth,viewport:innerWidth}));
@@ -170,7 +168,7 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
     const stored = JSON.parse(db.prepare('SELECT proposed_payload FROM part_change_works WHERE id=?').get(workId).proposed_payload);
     assert.equal(stored.customSpecification, '保留規格');
     const override = requests[0].overrides.find(entry => entry.partId === ids.part && entry.fieldKey === 'material');
-    assert.equal(override.conflictResolution, choice);
+    assert.equal(override?.conflictResolution ?? null, null);
     if (['assign_owner','controlled_source'].includes(mode)) {
       assert.deepEqual(requests[0].ownerAssignments,[{candidateId:'candidate-0',partId:ids.part}]);
       assert.equal(db.prepare("SELECT proposed_owner_id FROM drawing_recognition_candidates WHERE id='candidate-0'").get().proposed_owner_id,null);
@@ -183,10 +181,10 @@ export async function checkRecognitionHandoff(page, origin, work, mode, screensh
       await page.getByRole('alert').filter({ hasText: '料號工作已更新' }).waitFor();
     } else {
       assert.equal(failure, undefined);
-      assert.equal(stored.materialLabel, mode === 'keep_work' ? 'SUS316' : mode === 'source_choice' ? 'TBD' : 'SUS304');
+      assert.equal(stored.materialLabel, 'SUS316');
       assert.equal(db.prepare('SELECT COUNT(*) count FROM drawing_recognition_formalization_events').get().count, 1);
     }
-    return { mode, persistedMaterial: stored.materialLabel, transmittedResolution: override.conflictResolution };
+    return { mode, persistedMaterial: stored.materialLabel, transmittedResolution: override?.conflictResolution ?? null };
   } finally {
     await page.unrouteAll({ behavior: 'wait' });
     await client.close();

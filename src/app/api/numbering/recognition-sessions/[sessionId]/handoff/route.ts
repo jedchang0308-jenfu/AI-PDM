@@ -46,6 +46,8 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       expectedRelationScopeFingerprint: relationFingerprint,
       expectedWorkScopeFingerprint: workFingerprint,
       draft,
+      decisions: body.decisions,
+      customFields: body.customFields,
       metadata: access.metadata
     });
     return NextResponse.json({ handoff: result }, { headers: { "cache-control": "private, no-store" } });

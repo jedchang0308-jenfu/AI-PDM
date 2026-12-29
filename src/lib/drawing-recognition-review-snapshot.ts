@@ -1,3 +1,4 @@
+import { engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
 import "server-only";
 
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -28,6 +29,7 @@ type SessionRow = {
   drawing_id: string | null;
   drawing_revision_id: string | null;
   source_set_fingerprint: string;
+  batch_layout_history?: Array<{currentFingerprint:string; priorFingerprint:string}>;
   session_purpose?: "recognition" | "rerun" | "amendment";
   evidence_origin_session_id?: string | null;
   status: string;
@@ -317,10 +319,17 @@ export async function readRecordedRecognition(client: AsyncDatabaseClient, compa
   const session = await client.queryOne<SessionRow>(`SELECT * FROM drawing_recognition_sessions
     WHERE company_id = :companyId AND id = :sessionId AND drawing_id = :drawingId AND drawing_revision_id = :revisionId
     AND source_context_type = 'drawing_revision' AND source_context_id = :revisionId AND updated_at <= :cutoff`, params);
-  if (!session || session.status !== stamp.status || session.session_purpose === "amendment") return null;
+  if (!session || session.status !== stamp.status || session.status === "cancelled") return null;
+  const evidenceId = session.evidence_origin_session_id ?? session.id;
   const sources = await client.query<SourceRow>(`SELECT * FROM drawing_recognition_sources
-    WHERE company_id = :companyId AND session_id = :sessionId ORDER BY sort_order, id`, params);
-  if (sources.length !== ids.size || sources.some(source => !ids.has(source.file_asset_id))) return null;
+    WHERE company_id = :companyId AND session_id = :sessionId ORDER BY sort_order, id`, {...params,sessionId:evidenceId});
+  const current = engineeringSourceFingerprint(workspace.files.map(file => ({source_role:file.role ?? "",content_hash:file.contentHash})));
+  const evidenceFingerprint = engineeringSourceFingerprint(sources);
+  const layout = session.batch_layout_history;
+  const adoptedLayout = layout?.[0]?.priorFingerprint === evidenceFingerprint && layout.at(-1)?.currentFingerprint === current;
+  if (current !== session.source_set_fingerprint || !adoptedLayout && evidenceFingerprint !== current) {
+    if (sources.length !== ids.size || sources.some(source => !ids.has(source.file_asset_id))) return null;
+  }
   const candidates = await client.query<CandidateRow & { updated_at: string }>(`SELECT * FROM drawing_recognition_candidates
     WHERE company_id = :companyId AND session_id = :sessionId ORDER BY category, sort_order, id`, params);
   if (!candidates.length || candidates.some(row => !(Date.parse(timestamp(row.updated_at)) <= Date.parse(params.cutoff)))) return null;
@@ -329,9 +338,9 @@ export async function readRecordedRecognition(client: AsyncDatabaseClient, compa
     JOIN drawing_recognition_observations observation ON observation.id = link.observation_id
     JOIN drawing_recognition_candidates candidate ON candidate.id = link.candidate_id
     WHERE observation.company_id = :companyId AND link.company_id = :companyId AND candidate.company_id = :companyId
-      AND candidate.session_id = :sessionId AND observation.session_id = :sessionId
+      AND candidate.session_id = :sessionId AND observation.session_id = :evidenceId
       AND link.created_at <= :cutoff AND observation.captured_at <= :cutoff
-    ORDER BY observation.captured_at, observation.id`, params);
+    ORDER BY observation.captured_at, observation.id`, {...params,evidenceId});
   const body = projectionFor(session, sources, candidates, observations, []);
   return { ...body, projectionHash: sha256Canonical(body) };
 }

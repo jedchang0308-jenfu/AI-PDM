@@ -39,6 +39,10 @@ describe("DEV122 B42 same revision PDF selection; pure source layer", () => {
     expect(selectCanonicalTwoDSource([{ ...first, isPrimary: true }, second, cadSource], "current")?.assetId).toBe("one");
     expect(selectCanonicalTwoDSource([{ ...first, isPrimary: true }, { ...second, isPrimary: true }, cadSource], "current")?.assetId).toBe("cad");
   });
+  it("never treats an inspection attachment as a drawing PDF", () => {
+    expect(selectWorkspacePreviewSource([cad, { ...pdf, role: "other" }], "two-d").file).toBe(cad);
+    expect(selectCanonicalTwoDSource([{ ...source("other", "pdf"), role: "other" }, source("cad", "slddrw")], "current")?.assetId).toBe("cad");
+  });
   it("never borrows a PDF from another revision", () => {
     expect(selectCanonicalTwoDSource([source("old-pdf", "pdf", "old"), source("cad", "slddrw")], "current")?.assetId).toBe("cad");
   });
@@ -74,6 +78,7 @@ describe("DEV122 B42 same revision PDF selection; pure source layer", () => {
       { ...cad, source_file_asset_id: "current-cad" },
       { ...pdf, source_file_asset_id: "current-pdf" },
       { ...pdf, id: "duplicate", source_file_asset_id: "current-pdf" },
+      { ...pdf, id: "inspection", role: "other", source_file_asset_id: "inspection-report" },
       { ...cad, id: "history", current_revision_upload: 0, source_file_asset_id: "history-cad" }
     ])).toEqual(["current-cad", "current-pdf"]);
   });

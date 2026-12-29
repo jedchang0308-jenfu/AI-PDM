@@ -522,7 +522,7 @@ describe("principal drawing revision work read", () => {
   it("seals PostgreSQL adapter timestamps as JSON strings before computing the review decision hash", async () => {
     const original = vi.mocked(client.query).getMockImplementation()!;
     vi.mocked(client.query).mockImplementation(async (sql, params) => {
-      if (sql.includes("SELECT id, status, warning_count")) return [{ id: "session-date", status: "complete", warning_count: 0, error_code: null, error_summary: null }] as never;
+      if (sql.includes("FROM drawing_recognition_sessions")) return [{ id: "session-date", status: "complete", warning_count: 0, error_code: null, error_summary: null }] as never;
       if (sql.includes("SELECT source_id, adapter_code")) return [{ source_id: "source-date", adapter_code: "cad.v1", status: "complete", diagnostics_json: [], completed_at: new Date("2026-12-08T00:00:00.000Z") }] as never;
       return original(sql, params);
     });
@@ -1013,7 +1013,7 @@ describe("principal drawing revision work read", () => {
     vi.mocked(client.queryOne).mockResolvedValueOnce({
       holder_user_id:"profile-one", session_hash:proofHash("drawing-session-test"), token_hash:proofHash(proof.token),
       active:true, generation:proof.generation
-    }).mockResolvedValueOnce({
+    }).mockResolvedValueOnce(null).mockResolvedValueOnce({
       file_binding_id: "binding-one", drawing_revision_id: "revision-one",
       source_file_asset_id: "asset-one", storage_key: "owned-file-key",
       linked_entity_type: "drawing_revision", linked_entity_id: "revision-one"

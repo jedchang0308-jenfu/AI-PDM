@@ -1,3 +1,4 @@
+import { requireRecognitionSessionEditor } from "@/lib/drawing-recognition-batch";
 import { NextResponse } from "next/server";
 import { saveDrawingRecognitionDecisions } from "@/lib/drawing-recognition";
 import { recognitionErrorResponse, recognitionJsonBody } from "@/lib/drawing-recognition-api";
@@ -43,12 +44,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ sessi
     const session = await withPrincipalDrawingRecognitionMutation({
       metadata: access.metadata, permissionCode: "numbering.recognition.review",
       companyId: access.company.companyId, actorId: access.actor.pdmUserId,
-      execute: (snapshot, decision, verified) => saveDrawingRecognitionDecisions({
+      execute: async (snapshot, decision, verified) => {
+        await requireRecognitionSessionEditor(snapshot, verified, sessionId, request, false);
+        return saveDrawingRecognitionDecisions({
         sessionId: requireSafeRecognitionId(sessionId, "RECOGNITION_SESSION_ID_INVALID"), companyId: access.company.companyId,
         actorId: access.actor.pdmUserId, principalId: verified.session.principalId,
         roles: decision.roleCode ? [decision.roleCode] : [],
         expectedRowVersion, decisions, client: snapshot
-      })
+        });
+      }
     });
     return NextResponse.json({ session }, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {

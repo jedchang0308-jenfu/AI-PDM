@@ -57,6 +57,22 @@ describe("direct recognition writes share the verified Principal write snapshot"
     mocks.evaluate.mockResolvedValue([{ allowed: true, principalId, permissionCode, roleCode: "rd" }]);
   });
 
+  it("uses bounded transaction retries for PDF results racing the edit heartbeat", async () => {
+    const runCode = "numbering.recognition.run";
+    const route = {
+      request: new Request("https://ai-pdm.test/api/numbering/recognition-sessions/recognition-one/client-adapter-results", { method: "POST" }),
+      routePath: "src/app/api/numbering/recognition-sessions/[sessionId]/client-adapter-results/route.ts",
+      method: "POST" as const, permissionCode: runCode
+    };
+    mocks.evaluate.mockResolvedValue([{ allowed: true, principalId, permissionCode: runCode, roleCode: "rd" }]);
+    await expect(withPrincipalDrawingRecognitionMutation({
+      metadata: { ...metadata, principalAuthorization: route }, permissionCode: runCode,
+      actorId, companyId, client: snapshot, execute: async () => "saved"
+    })).resolves.toBe("saved");
+    expect(mocks.verify).toHaveBeenCalledWith(expect.anything(), expect.any(Function),
+      { readOnly: false, isolationLevel: "serializable" });
+  });
+
   it("passes the same transaction and current published decision to the business write", async () => {
     const { execute, result } = run();
     await expect(result).resolves.toBe("written");

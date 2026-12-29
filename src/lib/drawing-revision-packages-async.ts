@@ -1,5 +1,4 @@
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
-import { ensureDrawingRecognitionSessionForSourceContext } from "@/lib/drawing-recognition";
 import {
   AsyncDrawingRevisionPackageRepository,
   DrawingRevisionPackageError
@@ -11,20 +10,6 @@ export { DrawingRevisionPackageError };
 export async function ensureDrawingRevisionPackageForSubmissionAsync(input: { submissionId: string; actorId: string }) {
   const repository = new AsyncDrawingRevisionPackageRepository(getAsyncDatabaseClient());
   const packageRecord = await repository.ensurePackageForSubmission(input);
-  try {
-    await ensureDrawingRecognitionSessionForSourceContext({
-      companyId: packageRecord.company_id,
-      actorId: input.actorId,
-      sourceContextType: "revision_package",
-      sourceContextId: packageRecord.id
-    });
-  } catch (recognitionError) {
-    console.error("Drawing revision package recognition enqueue failed.", {
-      submissionId: input.submissionId,
-      packageId: packageRecord.id,
-      recognitionError
-    });
-  }
   return packageRecord;
 }
 

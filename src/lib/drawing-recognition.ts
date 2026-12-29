@@ -1,3 +1,5 @@
+import { saveRecognitionCustomFields } from "@/lib/drawing-recognition-custom-fields";
+import { requireRecognitionSessionEditor } from "@/lib/drawing-recognition-batch";
 import crypto from "node:crypto";
 import { getAsyncDatabaseClient, type AsyncDatabaseClient } from "@/lib/db-async-provider";
 import {
@@ -8,7 +10,7 @@ import {
   type DrawingRecognitionDecisionInput,
   type DrawingRecognitionSourceContextType
 } from "@/lib/drawing-recognition-contract";
-import { sha256Canonical } from "@/lib/drawing-recognition-hash";
+import { recognitionAmendmentCandidateId, sha256Canonical } from "@/lib/drawing-recognition-hash";
 import type { RecognitionLeaseBasis } from "@/lib/recognition-worker-lease";
 import { isDrawingRecognitionV1Enabled } from "@/lib/number-state-flow-feature";
 import { createPdmCommand, type PdmCommandMetadata } from "@/lib/platform-command";
@@ -91,6 +93,7 @@ function recognitionCommandCanReviewNonOwned(
 }
 
 export async function createDrawingRecognitionSession(input: {
+  batch?: {workId: string; generation: number};
   companyId: string;
   actorId: string;
   initiatorPrincipalId?: string;
@@ -106,6 +109,7 @@ export async function createDrawingRecognitionSession(input: {
   if (!isDrawingRecognitionV1Enabled()) throw new DrawingRecognitionError("RECOGNITION_FEATURE_DISABLED", "圖面辨識功能尚未啟用。", 404);
   const repository = new DrawingRecognitionAsyncRepository(input.client ?? getAsyncDatabaseClient());
   return repository.createSession({
+    batch: input.batch,
     companyId: input.companyId,
     actorId: input.actorId,
     initiatorPrincipalId: input.initiatorPrincipalId,
@@ -128,7 +132,7 @@ export async function prepareDrawingRecognitionBrowserBaseline(input: {
   const sessionId = requireSafeRecognitionId(input.sessionId, "RECOGNITION_SESSION_ID_INVALID");
   const companyId = requireSafeRecognitionId(input.companyId, "RECOGNITION_COMPANY_ID_INVALID");
   const current = await repository.getProjection(sessionId, companyId);
-  if (current.sharedNativeWorkPending) return current;
+  if (current.sharedNativeWorkPending && !current.batchRunning) return current;
   if (current.status !== "queued" || current.pendingClientAdapters.length === 0) return current;
 
   const workerId = `browser-baseline-${crypto.randomUUID()}`;
@@ -142,9 +146,8 @@ export async function prepareDrawingRecognitionBrowserBaseline(input: {
   });
   if (!job) return repository.getProjection(sessionId, companyId);
 
-  // Personal mixed-source baseline behavior remains unchanged. Company-dispatched
-  // mixed work is excluded before claim and its PDF adapter result is appended
-  // without taking over the native worker's lease.
+  // The claim query reserves mixed batches for company or online personal workers.
+  // Without a worker the browser still provides filenames and PDF results.
   const results = job.sources.flatMap((source) => [
     buildFilenameAdapterResult(source),
     ...(source.adapterPlan.includes(SOLIDWORKS_NATIVE_ADAPTER_CODE)
@@ -158,22 +161,6 @@ export async function prepareDrawingRecognitionBrowserBaseline(input: {
       attemptCount: job.attemptCount, lockedAt: job.lockedAt },
     results
   });
-}
-
-export async function ensureDrawingRecognitionSessionForSourceContext(input: {
-  companyId: string;
-  actorId: string;
-  initiatorPrincipalId?: string;
-  verifiedInitiator?: VerifiedPrincipalRequest;
-  sourceContextType: DrawingRecognitionSourceContextType;
-  sourceContextId: string;
-  sourceAssetIds?: string[];
-  drawingId?: string | null;
-  drawingRevisionId?: string | null;
-  client?: AsyncDatabaseClient;
-}) {
-  if (!isDrawingRecognitionV1Enabled()) return null;
-  return createDrawingRecognitionSession(input);
 }
 
 export async function getDrawingRecognitionProjection(input: {
@@ -368,6 +355,7 @@ export async function createDrawingRecognitionAmendment(input: {
     principalAuthorization: input.metadata.principalAuthorization,
     inVerifiedSnapshot: input.metadata.inVerifiedSnapshot,
     execute: async (transaction, primaryDecision, verified) => {
+      if (verified) await requireRecognitionSessionEditor(transaction, verified, input.sessionId, input.metadata.principalAuthorization?.request);
       const transactionalRepository = new DrawingRecognitionAsyncRepository(transaction);
       const current = await transactionalRepository.assertSessionScope({
         sessionId: requireSafeRecognitionId(input.sessionId, "RECOGNITION_SESSION_ID_INVALID"),
@@ -388,7 +376,7 @@ export async function createDrawingRecognitionAmendment(input: {
         verifiedInitiator: verified ?? undefined,
         sourceContextType: projection.sourceContextType,
         sourceContextId: projection.sourceContextId,
-        sourceAssetIds: projection.sources.map((source) => source.fileAssetId),
+        sourceAssetIds: projection.sourceContextType === "drawing_revision" ? undefined : projection.sources.map((source) => source.fileAssetId),
         drawingId: projection.drawingId,
         drawingRevisionId: projection.drawingRevisionId,
         supersedesSessionId: current.id,
@@ -396,7 +384,9 @@ export async function createDrawingRecognitionAmendment(input: {
         ...(input.destination === "part_work" ? {partWorkOnly:true} : {}),
         evidenceOriginSessionId: current.evidence_origin_session_id ?? current.id
       });
-      return { session: successor, parentSessionId: current.id };
+      return { session: successor, parentSessionId: current.id,
+        candidateIds: Object.fromEntries(projection.candidates.map(candidate =>
+          [candidate.id, recognitionAmendmentCandidateId(input.companyId, successor.id, candidate.id)])) };
     },
     event: (result) => ({
       aggregateType: "drawing_recognition_session",
@@ -410,6 +400,7 @@ export async function createDrawingRecognitionAmendment(input: {
 }
 
 export async function commitDrawingRecognition(input: {
+  customFields?: unknown;
   sessionId: string;
   companyId: string;
   actorId: string;
@@ -436,7 +427,7 @@ export async function commitDrawingRecognition(input: {
       sessionId: input.sessionId,
       expectedRowVersion: input.expectedRowVersion,
       decisions: input.decisions,
-      draftHash: sha256Canonical(input.decisions),
+      draftHash: sha256Canonical(input.customFields === undefined ? input.decisions : [input.decisions,input.customFields]),
       decisionCount: input.decisions.length,
       reason: null
     }
@@ -448,12 +439,14 @@ export async function commitDrawingRecognition(input: {
     principalRequest: input.metadata.principalRequest,
     principalAuthorization: input.metadata.principalAuthorization,
     execute: async (transaction, primaryDecision, verified) => {
+      if (verified) await requireRecognitionSessionEditor(transaction, verified, input.sessionId, input.metadata.principalAuthorization?.request);
       const transactionalRepository = new DrawingRecognitionAsyncRepository(transaction);
       await transactionalRepository.assertSessionScope({
         sessionId: input.sessionId, companyId: input.companyId, actorId: input.actorId,
         principalId: verified?.session.principalId,
         privileged: recognitionCommandCanReviewNonOwned(transaction, primaryDecision?.allowed, input.roles)
       });
+      await saveRecognitionCustomFields(transaction, input.companyId, input.sessionId, input.customFields);
       return transactionalRepository.commit({
         sessionId: input.sessionId,
         companyId: input.companyId,
@@ -508,6 +501,7 @@ export async function cancelDrawingRecognitionAmendment(input: {
     principalRequest: input.metadata.principalRequest,
     principalAuthorization: input.metadata.principalAuthorization,
     execute: async (transaction, primaryDecision, verified) => {
+      if (verified) await requireRecognitionSessionEditor(transaction, verified, input.sessionId, input.metadata.principalAuthorization?.request);
       const transactionalRepository = new DrawingRecognitionAsyncRepository(transaction);
       await transactionalRepository.assertSessionScope({
         sessionId: input.sessionId, companyId: input.companyId, actorId: input.actorId,
@@ -559,6 +553,7 @@ export async function rerunDrawingRecognition(input: {
     actorId: input.actorId, principalId: input.initiatorPrincipalId,
     privileged: recognitionCompanyScope(input.client, input.initiatorPrincipalId, input.roles) });
   const previous = await repository.getProjection(input.sessionId, input.companyId);
+  if (previous.sourceContextType === "drawing_revision") throw new DrawingRecognitionError("RECOGNITION_EDITOR_REQUIRED", "請從圖面工作區重新開始辨識。", 409);
   if (["queued", "extracting"].includes(previous.status)) {
     // A session created before the browser baseline release can remain queued
     // while its only unfinished work is the principal-bound PDF adapter. Reuse
@@ -642,6 +637,7 @@ export async function formalizeDrawingRecognition(input: {
     principalRequest: input.metadata.principalRequest,
     principalAuthorization: input.metadata.principalAuthorization,
     execute: async (transaction, primaryDecision, verified) => {
+      if (verified) await requireRecognitionSessionEditor(transaction, verified, input.sessionId, input.metadata.principalAuthorization?.request);
       const transactionalRepository = new DrawingRecognitionAsyncRepository(transaction);
       if (verified) {
         await transactionalRepository.assertSessionScope({

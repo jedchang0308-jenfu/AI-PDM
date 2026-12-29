@@ -14,6 +14,7 @@ export type DrawingChangeImpact = {
   outcome: DrawingFffState | null;
   reasonCategory: string | null;
   note: string | null;
+  replacements?: NonNullable<DrawingChangeImpact["replacement"]>[];
   replacement: {
     sourcePartNumberId: string;
     reservedPartNumber: string;
@@ -35,7 +36,7 @@ const states = new Set<DrawingFffState>(["no_impact", "suspected_impact", "confi
 const replacementKeys = new Set(["sourcePartNumberId", "reservedPartNumber", "itemType", "detectedPartNumber", "correctedPartNumber", "attachmentSnapshot"]);
 // `outcome` is a server-derived read-model field.  Accept it on a round trip
 // but always derive the authoritative value again from the three F/F/F states.
-const impactKeys = new Set(["schemaVersion", "affectedPartNumberIds", "affectedPartFingerprint", "formState", "fitState", "functionState", "outcome", "reasonCategory", "note", "replacement"]);
+const impactKeys = new Set(["schemaVersion", "affectedPartNumberIds", "affectedPartFingerprint", "formState", "fitState", "functionState", "outcome", "reasonCategory", "note", "replacement", "replacements"]);
 
 function hash(value: unknown) {
   return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -67,7 +68,17 @@ export function normalizeDrawingChangeImpact(value: unknown, defaults: { affecte
   const functionState = nullableState(raw.functionState);
   const affectedPartNumberIds = [...new Set((Array.isArray(raw.affectedPartNumberIds) ? raw.affectedPartNumberIds : defaults.affectedPartNumberIds ?? []).map(text).filter(Boolean))].sort();
   const outcome = formState && fitState && functionState ? fffOutcome([formState, fitState, functionState]) : null;
-  const replacementRaw = raw.replacement;
+  if (raw.replacements !== undefined && (!Array.isArray(raw.replacements) || raw.replacements.length > 200))
+    fail("WORKBENCH_BAD_REQUEST","換號清單無效");
+  const replacements = Array.isArray(raw.replacements) ? raw.replacements.map(item=>{
+    const row=normalizeDrawingChangeImpact({replacement:item}).replacement;
+    if(!row?.sourcePartNumberId) fail("WORKBENCH_BAD_REQUEST","請指定換號來源");
+    return row;
+  }) : [];
+  const numbers=replacements.map(row=>row.reservedPartNumber).filter(Boolean);
+  if(new Set(replacements.map(row=>row.sourcePartNumberId)).size!==replacements.length || new Set(numbers).size!==numbers.length)
+    fail("WORKBENCH_BAD_REQUEST","換號來源及新號不得重複");
+  const replacementRaw = Array.isArray(raw.replacements) ? replacements[0] : raw.replacement;
   let replacement: DrawingChangeImpact["replacement"] = null;
   if (replacementRaw !== null && replacementRaw !== undefined) {
     if (!replacementRaw || typeof replacementRaw !== "object" || Array.isArray(replacementRaw)) fail("WORKBENCH_BAD_REQUEST", "替代料號資料格式無效");
@@ -86,7 +97,7 @@ export function normalizeDrawingChangeImpact(value: unknown, defaults: { affecte
     formState, fitState, functionState, outcome,
     reasonCategory: text(raw.reasonCategory) && text(raw.reasonCategory) !== "not_specified" ? text(raw.reasonCategory) : null,
     note: text(raw.note) || null,
-    replacement
+    ...(replacements.length ? {replacements} : {}), replacement
   };
 }
 
@@ -97,10 +108,12 @@ export function completeDrawingChangeImpact(value: DrawingChangeImpact): Drawing
   const reasonRequired = value.outcome !== "no_impact";
   if (reasonRequired && !value.reasonCategory) fail("DRAWING_FFF_INCOMPLETE", "條件相容或不相容時必須選擇原因分類");
   if (value.outcome === "confirmed_impact") {
-    if (!value.replacement?.sourcePartNumberId || !value.replacement.reservedPartNumber) fail("DRAWING_FFF_INCOMPLETE", "不相容時必須指定完整替代料號");
-    if (!value.affectedPartNumberIds.includes(value.replacement.sourcePartNumberId)) fail("DRAWING_CHANGE_IMPACT_SNAPSHOT_STALE", "替代料號來源已不在目前判定範圍", 409);
-    for (const candidate of [value.replacement.detectedPartNumber, value.replacement.correctedPartNumber]) {
-      if (candidate && candidate.toUpperCase() !== value.replacement.reservedPartNumber) fail("DRAWING_FFF_INCOMPLETE", "辨識或修正料號必須與保留的替代料號一致");
+    for (const row of value.replacements ?? [value.replacement]) {
+    if (!row?.sourcePartNumberId || !row.reservedPartNumber) fail("DRAWING_FFF_INCOMPLETE", "不相容時必須指定完整替代料號");
+    if (!value.affectedPartNumberIds.includes(row.sourcePartNumberId)) fail("DRAWING_CHANGE_IMPACT_SNAPSHOT_STALE", "替代料號來源已不在目前判定範圍", 409);
+    for (const candidate of [row.detectedPartNumber, row.correctedPartNumber]) {
+      if (candidate && candidate.toUpperCase() !== row.reservedPartNumber) fail("DRAWING_FFF_INCOMPLETE", "辨識或修正料號必須與保留的替代料號一致");
+    }
     }
   } else if (value.replacement) {
     fail("DRAWING_FFF_INCOMPLETE", "只有不相容判定可以指定替代料號");

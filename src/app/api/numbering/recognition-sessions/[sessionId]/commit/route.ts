@@ -47,6 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ sessio
       roles: recognitionRoles(access),
       expectedRowVersion,
       decisions: parseDecisions(body.decisions),
+      customFields: body.customFields,
       metadata: access.metadata
     });
     return NextResponse.json({ result }, { headers: { "cache-control": "private, no-store" } });

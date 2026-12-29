@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], effects: [] as Array<() => void | (() => void)>, index: 0, updates: 0 }));
 vi.mock("react", () => ({
+  useRef: (current: unknown) => ({ current }),
   useState: (initial: unknown) => {
     const index = hooks.index++;
     if (!(index in hooks.values)) hooks.values[index] = initial;

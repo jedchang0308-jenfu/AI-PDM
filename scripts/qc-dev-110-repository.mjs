@@ -13,10 +13,11 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
+import { PartChangeWorkAsyncRepository } from "../src/lib/repositories/part-change-work-async-repository.ts";
 import { createAsyncDatabaseClient } from "../src/lib/db-async-provider.ts";
 import { DrawingRecognitionPartWorkHandoffAsyncRepository } from "../src/lib/repositories/drawing-recognition-part-work-handoff-async-repository.ts";
 import { DrawingRecognitionAsyncRepository } from "../src/lib/repositories/drawing-recognition-async-repository.ts";
-import { handoffDrawingRecognitionToPartWorks } from "../src/lib/drawing-recognition-part-work-handoff.ts";
+import { getDrawingRecognitionPartWorkHandoffProjection, handoffDrawingRecognitionToPartWorks } from "../src/lib/drawing-recognition-part-work-handoff.ts";
 import { createPlatformActorContext } from "../src/lib/platform-command.ts";
 import { sha256Canonical } from "../src/lib/drawing-recognition-hash.ts";
 import { readDrawingRecognitionReviewProjections } from "../src/lib/drawing-recognition-review-snapshot.ts";
@@ -219,26 +220,28 @@ async function main() {
   await withFixture("conflicts", async ({ database, client, parts }) => {
     insertWork(database, parts[0], "dev110-r08-work", { payloadPatch: { materialLabel: "SUS201" } });
     const session = "dev110-r08-keep"; insertSession(database, session); insertCandidate(database, session, "dev110-r08-keep-material", { value: "SUS304" });
-    await assert.rejects(() => runHandoff(client, session), (error) => error?.code === "RECOGNITION_HANDOFF_WORK_CONFLICT");
-    check("R08", database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count === 0, "unresolved conflict is fail-closed with zero writes");
-    const keep = await runHandoff(client, session, { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "keep_work" }] }, { idempotencyKey: "key-dev110-r08-keep" });
+    const preview = await getDrawingRecognitionPartWorkHandoffProjection({client, companyId: ids.company, sessionId: session});
+    check("R08", preview.handoffControl.workMutationCount === 2 && preview.handoffControl.state === "ready"
+      && database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count === 0,
+      "preview preserves the occupied field and allows other empty fields with zero writes");
+    const keep = await runHandoff(client, session);
     const keptPayload = JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id=?").get("dev110-r08-work").proposed_payload);
-    check("R09", keep.workMutationCount === 2 && keptPayload.materialLabel === "SUS201", `keep-work conflict resolution preserves the user draft (${JSON.stringify({ keep, keptPayload })})`);
+    check("R09", keep.workMutationCount === 2 && keptPayload.materialLabel === "SUS201", `automatic preservation matches the preview (${JSON.stringify({ keep, keptPayload })})`);
     const useSession = "dev110-r08-use"; insertSession(database, useSession); insertCandidate(database, useSession, "dev110-r08-use-material", { value: "SUS304" });
     const used = await runHandoff(client, useSession, { commonValues: [], overrides: [{ partId: parts[0], fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "use_recognition" }] }, { idempotencyKey: "key-dev110-r08-use" });
     const usedPayload = JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id=?").get("dev110-r08-work").proposed_payload);
-    check("R10", used.workMutationCount === 1 && usedPayload.materialLabel === "SUS304", "use-recognition conflict resolution is explicit and deterministic");
+    check("R10", used.workMutationCount === 0 && usedPayload.materialLabel === "SUS201", "legacy use_recognition cannot bypass work protection");
   });
 
   await withFixture("handling", async ({ database, client, parts }) => {
     const modes = ["review_owner", "system", "blocked"];
     for (const [index, handling] of modes.entries()) {
-      const partId = parts[index]; const workId = `dev110-r11-${handling}`; insertWork(database, partId, workId, { payloadPatch: { materialLabel: "SUS201" }, handling });
+      const partId = parts[index]; const workId = `dev110-r11-${handling}`; insertWork(database, partId, workId, { payloadPatch: { materialLabel: null }, handling });
       const session = `dev110-r11-${handling}`; insertSession(database, session); insertCandidate(database, session, `candidate-${session}`, { value: "SUS304" });
       await assert.rejects(() => runHandoff(client, session), (error) => Boolean(error?.code));
     }
     const otherPart = parts[3];
-    insertWork(database, otherPart, "dev110-r11-other", { payloadPatch: { materialLabel: "SUS201" }, ownerId: ids.reviewer });
+    insertWork(database, otherPart, "dev110-r11-other", { payloadPatch: { materialLabel: null }, ownerId: ids.reviewer });
     const otherSession = "dev110-r11-other"; insertSession(database, otherSession);
     await assert.rejects(() => runHandoff(client, otherSession, { commonValues: [], overrides: [{ partId: otherPart, fieldKey: "material", intent: "value", value: "SUS304", conflictResolution: "use_recognition" }] }, { access: { canCreate: true, canUpdate: true, canEditNonOwned: false } }), (error) => error?.code === "RECOGNITION_HANDOFF_PERMISSION_DENIED");
     check("R11", database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events").get().count === 0, "review-owner/system/blocked/other-owner handling remains write-protected");
@@ -305,6 +308,36 @@ async function main() {
       && database.prepare("SELECT COUNT(*) count FROM part_variant_attributes").get().count === 0, "idempotent replay/payload mismatch guard and amendment successor lineage preserve formal masters");
   });
 
+  await withFixture("dev137-clear", async ({ database, client, parts }) => {
+    const repo = new PartChangeWorkAsyncRepository(client);
+    const companyId = ids.company, workId = "dev137-clear-work";
+    const original = insertWork(database, parts[0], workId, { payloadPatch: { colorLabel: "blue", materialLabel: "SUS316" } });
+    const save = (payload, expectedRowVersion) => client.transaction(tx =>
+      repo.update(tx, { companyId, workId, expectedRowVersion, payload }));
+    const cleared = await save({ ...original, colorLabel: null }, 1);
+    await save({ ...cleared.payload, partName: "renamed" }, 2);
+    const transfer = async (sessionId, count) => {
+      insertSession(database, sessionId);
+      insertCandidate(database, sessionId, sessionId + "-color", { fieldKey: "color", value: "black" });
+      insertCandidate(database, sessionId, sessionId + "-material", { value: "SUS304" });
+      insertCandidate(database, sessionId, sessionId + "-note", { fieldKey: "variant_note", value: "note" });
+      const preview = await getDrawingRecognitionPartWorkHandoffProjection({ client, companyId, sessionId });
+      assert.equal(preview.workValues.find(item => item.fieldKey === "color").manuallyCleared, true);
+      assert.equal(preview.handoffControl.workMutationCount, count);
+      const result = await runHandoff(client, sessionId);
+      assert.equal(result.workMutationCount, count);
+    };
+    await transfer("dev137-before", 1);
+    const work = await repo.readWork(client, companyId, workId);
+    const values = JSON.parse(work.proposed_payload);
+    assert.equal(values.variantNote, "note");
+    assert.equal(values.colorLabel, null);
+    assert.equal(values.materialLabel, "SUS316");
+    await client.transaction(tx => repo.formalize(tx, { companyId, work, reviewCycleId: "dev137-clear-cycle", expectedWorkRowVersion: 4 }));
+    await transfer("dev137-after", 0);
+    assert.equal(database.prepare("SELECT COUNT(*) count FROM part_change_works").get().count, 0);
+  }, 1);
+
   await withFixture("restore-formal-baseline", async ({ database, client, parts }) => {
     database.prepare("INSERT INTO part_variant_attributes(part_number_id,material_label) VALUES (?, 'SUS304')").run(parts[0]);
     insertWork(database, parts[0], "dev132-restore-work", { payloadPatch: { materialLabel: "SUS316" } });
@@ -314,12 +347,12 @@ async function main() {
     const result = await runHandoff(client, session, draft);
     const readMaterial = () => JSON.parse(database.prepare("SELECT proposed_payload FROM part_change_works WHERE id='dev132-restore-work'").get().proposed_payload).materialLabel;
     const link = database.prepare("SELECT before_value,after_value FROM drawing_recognition_formalization_links WHERE event_id=? AND target_id=?").get(result.eventId, parts[0]);
-    check("R17", readMaterial() === "SUS304" && result.targets.find(target => target.partId === parts[0]).result === "updated"
-      && link.before_value === "SUS316" && link.after_value === "SUS304", "restoring the formal value changes divergent work and records the actual 316-to-304 transition");
+    check("R17", readMaterial() === "SUS316" && result.targets.find(target => target.partId === parts[0]).result === "already_in_work"
+      && !link, "reapplying the formal value preserves divergent work without recording a fictitious change");
     insertSession(database, "dev132-already-304"); insertCandidate(database, "dev132-already-304", "dev132-already-304-candidate");
     const replay = await runHandoff(client, "dev132-already-304", draft);
     const noChanges = JSON.parse(database.prepare("SELECT applied_changes_json FROM drawing_recognition_formalization_events WHERE id=?").get(replay.eventId).applied_changes_json);
-    check("R18", replay.workMutationCount === 0 && noChanges.length === 0 && readMaterial() === "SUS304", "matching work has zero actual changes");
+    check("R18", replay.workMutationCount === 0 && noChanges.length === 0 && readMaterial() === "SUS316", "repeated suggestions have zero actual changes");
     await assert.rejects(() => runHandoff(client, session, draft, { idempotencyKey: "dev132-closed-session-new-request" }), error => error.code === "RECOGNITION_HANDOFF_NOT_READY");
     check("R26", database.prepare("SELECT COUNT(*) count FROM drawing_recognition_formalization_events WHERE session_id=?").get(session).count === 1,
       "a new request against an already formalized session requires an amendment; completed request retries still use the original receipt");

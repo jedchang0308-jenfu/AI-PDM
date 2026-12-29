@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { WorkbenchEditLease } from '../../src/lib/workbench-edit-lease.ts';
 import assert from 'node:assert/strict';
 import { createPlatformActorContext } from '../../src/lib/platform-command.ts';
 import { getDrawingRecognitionPartWorkHandoffProjection, handoffDrawingRecognitionToPartWorks } from '../../src/lib/drawing-recognition-part-work-handoff.ts';
@@ -39,6 +41,10 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
       permissions:Object.fromEntries(['numbering.recognition.review','numbering.recognition.formalize','numbering.workspace.create','numbering.workspace.update'].map(code=>['action:'+code,[[0,true,'rd','dev132-fixture']]]))}};
   const actor = createPlatformActorContext({pdmUserId:actorId,organizationId:companyId,authorizationActor:{
     principalId:'qc-principal',employeeId:'qc-employee',identityIssuer:'fixture-issuer',identitySubject:'fixture-subject',localPrincipalId:actorId,companyId,sessionSchemaVersion:2}});
+  const drawingRepo = new DrawingRevisionWorkAsyncRepository(database);
+  const releasedId = identity.revision_id;
+  const editToken = randomUUID();
+  const editHeaders = {};
   async function session(id, unowned = false) {
     const basis = await new DrawingRecognitionAsyncRepository(database).readCurrentSourceBasis({companyId,sourceContextType:'drawing_revision',sourceContextId:identity.revision_id});
     await database.execute(`INSERT INTO drawing_recognition_sessions(id,company_id,source_context_type,source_context_id,source_lineage_key,
@@ -47,7 +53,7 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
       {id,companyId,revisionId:identity.revision_id,lineage:'drawing_revision:'+identity.revision_id,drawingId:identity.drawing_id,fingerprint:basis.sourceSetFingerprint,actorId});
     await database.execute(`INSERT INTO drawing_recognition_sources(id,session_id,company_id,file_asset_id,content_hash,file_name,file_ext,mime_type,
       file_size,source_role,sort_order,adapter_plan_json)
-      VALUES (:sourceId,:id,:companyId,'dev132-handoff-source',:hash,'A0054-M01.SLDDRW','SLDDRW','application/octet-stream',0,'drawing_2d',0,'[]')`,{sourceId:id+'-source',id,companyId,hash:'a'.repeat(64)});
+      VALUES (:sourceId,:id,:companyId,:assetId,:hash,'A0054-M01.SLDDRW','SLDDRW','application/octet-stream',0,'drawing_2d',0,'[]')`,{sourceId:id+'-source',id,companyId,assetId:identity.revision_id===releasedId?'dev132-handoff-source':'dev137-work-source',hash:'a'.repeat(64)});
     await database.execute(`INSERT INTO drawing_recognition_candidates(id,session_id,company_id,category,field_key,field_label,proposed_value,
       normalized_value,proposed_owner_type,proposed_owner_id,applicability_scope,variant_status,confidence_band,review_state,group_key)
       VALUES (:candidateId,:id,:companyId,'part_attribute','material','材質','SUS304','SUS304','part_number',:candidateOwner,'per_part','changed','high',:reviewState,:id)`,
@@ -55,24 +61,53 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
     return getDrawingRecognitionPartWorkHandoffProjection({sessionId:id,companyId,client:database});
   }
   async function apply(id, projection, faultInjector, ownerAssignments) {
-    const request = new Request('https://ai-pdm.test/api/numbering/recognition-sessions/'+id+'/handoff', {method:'POST',headers:{cookie:'pdm_session='+token}});
+    const request = new Request('https://ai-pdm.test/api/numbering/recognition-sessions/'+id+'/handoff', {method:'POST',headers:{cookie:'pdm_session='+token,...editHeaders}});
     return handoffDrawingRecognitionToPartWorks({sessionId:id,companyId,actorId,expectedRowVersion:1,
       expectedSourceSetFingerprint:(await new DrawingRecognitionAsyncRepository(database).getProjection(id,companyId)).sourceSetFingerprint,
       expectedRelationScopeFingerprint:projection.applicationScope.relationScopeFingerprint,
       expectedWorkScopeFingerprint:projection.applicationScope.workScopeFingerprint,
-      draft:{commonValues:[],overrides:[{partId,fieldKey:'material',intent:'value',value:'SUS304',conflictResolution:'use_recognition'}],ownerAssignments},
+      customFields:id==='dev132-pg-restore'?[{label:'tolerance',value:'0.01'}]:undefined,
+      draft:{commonValues:[{fieldKey:'material',intent:'value',value:'SUS304'}],overrides:[
+        {partId,fieldKey:['dev132-pg-draft','dev132-pg-rollback'].includes(id) ? 'surface_finish' : 'color',intent:'value',value:'black'},
+        {partId,fieldKey:'material',intent:'value',value:'SUS304',conflictResolution:'use_recognition'}],ownerAssignments},
       metadata:{actor,idempotencyKey:id,principalRequest:{token},principalAuthorization:{request,
         routePath:'src/app/api/numbering/recognition-sessions/[sessionId]/handoff/route.ts',method:'POST',permissionCode:'numbering.recognition.formalize'},
         inVerifiedSnapshot:(_input,fn)=>database.transaction(tx=>fn(tx,verified),{isolationLevel:'serializable'})},client:database,faultInjector});
   }
+  const readOnly = await session('dev137-released');
+  await assert.rejects(()=>apply('dev137-released',readOnly),error=>error.code==='WORKBENCH_EDIT_LOCK_REQUIRED');
+  const next = await database.transaction(async tx=>{
+    const state = await tx.queryOne(`SELECT id FROM canonical_workbench_states WHERE company_id=:companyId AND entity_type='drawing'
+      AND revision_id=:releasedId AND handling='none' AND work_id IS NULL`, {companyId,releasedId});
+    const source = await drawingRepo.readSourceState(tx,companyId,state.id,true);
+    const candidate = (await drawingRepo.listCandidates(tx,source)).find(item=>item.enabled);
+    const work = await drawingRepo.create(tx,{companyId,sourceRowId:state.id,ownerUserId:actorId,expectedRowVersion:source.row_version,
+      target:candidate.target,selectionMode:'recommended',requestedMinor:null});
+    const lease = await new WorkbenchEditLease(tx).acquire({companyId,kind:'drawing',workId:work.workId},verified,editToken);
+    assert.equal(lease.owned,true);
+    editHeaders['x-pdm-edit-token']=editToken;
+    editHeaders['x-pdm-edit-generation']=String(lease.generation);
+    return work;
+  },{isolationLevel:'serializable'});
+  identity.revision_id=next.revisionId;
+  const source = {companyId,revisionId:next.revisionId,workId:next.workId,hash:'a'.repeat(64)};
+  await database.execute(`INSERT INTO file_assets(id,file_name,file_ext,mime_type,file_size,content_hash,linked_entity_type,linked_entity_id)
+    VALUES ('dev137-work-source','A0054-M01.SLDDRW','SLDDRW','application/octet-stream',0,:hash,'drawing_revision',:revisionId)`,source);
+  await database.execute(`INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,role_source,is_primary)
+    VALUES ('dev132-handoff-binding',:companyId,:revisionId,'dev137-work-source','drawing_2d','system',1)`,source);
+  await database.execute(`INSERT INTO drawing_revision_work_files(work_id,file_binding_id,ordinal,content_hash)
+    VALUES (:workId,'dev132-handoff-binding',0,:hash)`,source);
   const restore = await session('dev132-pg-restore');
   const result = await apply('dev132-pg-restore',restore);
   assert.equal((await database.queryOne('SELECT actor_principal_id FROM drawing_recognition_formalization_events WHERE id=:id',{id:result.eventId})).actor_principal_id,verified.session.principalId);
-  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS304');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS316');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.colorLabel,'black');
+  const reopened = await getDrawingRecognitionPartWorkHandoffProjection({sessionId:'dev132-pg-restore',companyId,client:database});
+  assert.equal(reopened.commonFields.find(field=>field.fieldKey==='material').value,'SUS304');
+  assert.equal((await database.queryOne("SELECT proposed_value FROM drawing_recognition_candidates WHERE session_id='dev132-pg-restore' AND field_label='tolerance'")).proposed_value,'0.01');
   const unlinked = await numbering.createNumberingRecord({companyId,createdBy:actorId,coreName:'RD original evidence without Part',
     itemKind:'manufactured',drawingPurposeCode:'M',drawingOnly:true});
   const drawing = unlinked.drawingWork;
-  const drawingRepo = new DrawingRevisionWorkAsyncRepository(database);
   const dw = await drawingRepo.readWork(database,companyId,drawing.workId);
   const sourceBasis = await new DrawingRecognitionAsyncRepository(database).readCurrentSourceBasis({companyId,sourceContextType:'drawing_revision',sourceContextId:dw.revision_id});
   await database.execute(`INSERT INTO drawing_recognition_sessions(id,company_id,source_context_type,source_context_id,source_lineage_key,
@@ -95,8 +130,8 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   assert.equal(sourceSnapshot.session.status,'review_ready');
   assert.equal(sourceEnvelope.matrix.parts.length,0);
   assert.equal(result.targets.find(target=>target.partId===partId).result,'updated');
-  assert.deepEqual(await database.queryOne(`SELECT before_value,after_value FROM drawing_recognition_formalization_links
-    WHERE event_id=:id AND target_id=:partId`,{id:result.eventId,partId}),{before_value:'SUS316',after_value:'SUS304'});
+  assert.deepEqual(await database.query(`SELECT before_value,after_value FROM drawing_recognition_formalization_links
+    WHERE event_id=:id AND target_id=:partId`,{id:result.eventId,partId}),[]);
   const noOp = await session('dev132-pg-noop');
   assert.equal((await apply('dev132-pg-noop',noOp)).workMutationCount,0);
   const drift = await session('dev132-pg-drift');
@@ -106,12 +141,12 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS430');
   const rollback = await session('dev132-pg-rollback');
   work = await getWork();
-  await assert.rejects(()=>apply('dev132-pg-rollback',rollback,point=>{if(point==='before_session')throw new Error('DEV132_PG_ROLLBACK');}),/DEV132_PG_ROLLBACK/);
+  await assert.rejects(()=>apply('dev132-pg-rollback',rollback,point=>{if(point==='after_target_mutation')throw new Error('DEV132_PG_ROLLBACK');}),/DEV132_PG_ROLLBACK/);
   assert.deepEqual(await getWork(),work);
   assert.equal(Number((await database.queryOne("SELECT COUNT(*) count FROM drawing_recognition_formalization_events WHERE session_id='dev132-pg-rollback'")).count),0);
   const lateId = 'dev132-pg-controlled-late';
   const late = await session(lateId,true);
-  assert.equal((await database.queryOne('SELECT lifecycle_state FROM drawing_revisions WHERE id=:id',{id:identity.revision_id})).lifecycle_state,'released');
+  assert.equal((await database.queryOne('SELECT lifecycle_state FROM drawing_revisions WHERE id=:id',{id:releasedId})).lifecycle_state,'released');
   const beforeCandidate = await database.queryOne('SELECT * FROM drawing_recognition_candidates WHERE id=:id',{id:lateId+'-candidate'});
   const ownerAssignments = [{candidateId:lateId+'-candidate',partId}];
   const preview = await getDrawingRecognitionPartWorkHandoffProjection({sessionId:lateId,companyId,client:database,
@@ -119,9 +154,10 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   assert.equal(preview.ownerConflicts.length,0);
   assert.equal((await getWork()).row_version,work.row_version);
   await apply(lateId,late,undefined,ownerAssignments);
-  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS304');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS430');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.colorLabel,null,'a cleared work field stays blank');
   assert.deepEqual(await database.queryOne('SELECT * FROM drawing_recognition_candidates WHERE id=:id',{id:lateId+'-candidate'}),beforeCandidate);
-  assert.equal((await database.queryOne('SELECT lifecycle_state FROM drawing_revisions WHERE id=:id',{id:identity.revision_id})).lifecycle_state,'released');
+  assert.equal((await database.queryOne('SELECT lifecycle_state FROM drawing_revisions WHERE id=:id',{id:releasedId})).lifecycle_state,'released');
   const readLateSnapshot = async () => [...(await readDrawingRecognitionReviewProjections(database,{companyId,
     targets:[{drawingId:identity.drawing_id,revisionId:identity.revision_id}],selection:'formalized'})).values()].find(value=>value.session.id===lateId);
   const lateSnapshot = await readLateSnapshot();
@@ -145,20 +181,22 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
       {drawingNumberId:identity.number_id,partId,actorId});
   },{isolationLevel:'serializable'});
   const lateSession = await database.queryOne('SELECT row_version FROM drawing_recognition_sessions WHERE id=:id',{id:lateId});
-  const amendmentRequest = new Request('https://ai-pdm.test/api/numbering/recognition-sessions/'+lateId+'/amendments', {method:'POST',headers:{cookie:'pdm_session='+token}});
+  const amendmentRequest = new Request('https://ai-pdm.test/api/numbering/recognition-sessions/'+lateId+'/amendments', {method:'POST',headers:{cookie:'pdm_session='+token,...editHeaders}});
   const amendmentInput = {sessionId:lateId,companyId,actorId,roles:['rd'],expectedRowVersion:Number(lateSession.row_version),destination:'part_work',client:database,
     metadata:{actor,idempotencyKey:lateId+'-amendment',principalRequest:{token},principalAuthorization:{request:amendmentRequest,
       routePath:'src/app/api/numbering/recognition-sessions/[sessionId]/amendments/route.ts',method:'POST',permissionCode:'numbering.recognition.review'},
       inVerifiedSnapshot:(_input,fn)=>database.transaction(tx=>fn(tx,verified),{isolationLevel:'serializable'})}};
-  await assert.rejects(()=>createDrawingRecognitionAmendment({...amendmentInput,destination:undefined}),error=>error.code==='RECOGNITION_SESSION_NOT_REVIEWABLE');
+  const withoutProof = new Request(amendmentRequest.url,{method:'POST',headers:{cookie:'pdm_session='+token}});
+  await assert.rejects(()=>createDrawingRecognitionAmendment({...amendmentInput,metadata:{...amendmentInput.metadata,
+    principalAuthorization:{...amendmentInput.metadata.principalAuthorization,request:withoutProof}}}),error=>error.code==='WORKBENCH_EDIT_LOCK_REQUIRED');
   const amendment = await createDrawingRecognitionAmendment(amendmentInput);
   assert.equal(amendment.session.evidenceOriginSessionId,lateId);
   assert.equal(amendment.session.status,'ready_to_formalize');
   assert.equal((await createDrawingRecognitionAmendment(amendmentInput)).session.id,amendment.session.id,'same receipt reuses the private successor');
   const amendmentProjection = await new DrawingRecognitionAsyncRepository(database).getProjection(amendment.session.id,companyId);
   assert.equal(amendmentProjection.candidates[0].proposedOwnerId,null);
-  await assert.rejects(()=>new DrawingRecognitionAsyncRepository(database).saveDecisions({sessionId:amendment.session.id,companyId,actorId,
-    actorPrincipalId:verified.session.principalId,expectedRowVersion:1,decisions:[{candidateId:amendmentProjection.candidates[0].id,action:'accept'}]}),error=>error.code==='RECOGNITION_SESSION_NOT_REVIEWABLE');
+  const effective = await getDrawingRecognitionPartWorkHandoffProjection({sessionId:amendment.session.id,companyId,client:database});
+  assert.equal(effective.applicationScope.eligiblePartCount,late.applicationScope.eligiblePartCount);
   await new DrawingRecognitionAsyncRepository(database).cancelAmendment({sessionId:amendment.session.id,companyId,actorId,expectedRowVersion:1});
   assert.deepEqual(await database.queryOne('SELECT * FROM drawing_recognition_candidates WHERE id=:id',{id:lateId+'-candidate'}),beforeCandidate);
   work = await getWork();
@@ -168,5 +206,6 @@ export async function checkRecognitionHandoffPostgres(database, owner, published
   const draft = await session('dev132-pg-draft');
   assert.ok(draft.applicationScope.eligibleParts.some(part=>part.id===partId));
   assert.equal((await apply('dev132-pg-draft',draft)).targets.find(target=>target.partId===partId).result,'updated');
-  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS304');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.materialLabel,'SUS430');
+  assert.equal(splitPartWorkPayload((await getWork()).proposed_payload).fields.surfaceTreatment,'black');
 }

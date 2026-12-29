@@ -1,3 +1,4 @@
+import { jointSummary } from "@/lib/drawing-joint-summary";
 import { readPrincipalReviewTarget } from "@/lib/pdm-principal-review-target";
 import { compareReviewTarget } from "@/lib/pdm-review-package";
 import { canAccessWorkReviewAssignment } from "@/lib/pdm-work-review";
@@ -112,6 +113,13 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
       }
     }
     const contractToken = await issueCanonicalWorkbenchContract(client, { companyId: actor.companyId, actorId: actor.id });
+    const drawingCodes=packageValue.schemaVersion==="pdm-review-package-v3" ? new Map(visibleMatrix.drawings.map(axis=>[axis.axisId,axis.code])) : undefined;
+    const changes=packageValue.schemaVersion==="pdm-review-package-v3" ? visibleTargets.flatMap(target=>{
+      const w=target.workspace;
+      if(w.kind!=="part" || target.scope!=="submitted") return [];
+      const member=packageValue.manufacturing.members.find(m=>m.partId===w.entityId);
+      return member?.masterStatus==="Draft" ? [w.identity.code+"　首次發行"] : jointSummary(w.identity.code,w.baselinePayload ?? {},w.payload,[],drawingCodes);
+    }) : [];
     const targetSummaries = visibleTargets.map((target) => ({
       targetKey: target.targetKey,
       ...splitReviewPackageTargetKey(target.targetKey),
@@ -200,6 +208,8 @@ async function readWorkReview(client: AsyncDatabaseClient, requestId: string,
       packageHash: packageValue.packageHash,
       submittedAt: packageValue.submittedAt,
       lifecycle: packageValue.decisionBasis.version === 2 ? packageValue.decisionBasis.lifecycle : null,
+      ...(packageValue.schemaVersion==="pdm-review-package-v3" && Array.isArray(packageValue.decisionBasis.payload.jointSummary)
+        ? {changes:packageValue.decisionBasis.payload.jointSummary} : changes.length ? {changes}:{}),
       targets: targetSummaries,
       actions: reviewBasisState === "stale"
         ? [{ key: "return_for_correction", label: "退回修改" }]

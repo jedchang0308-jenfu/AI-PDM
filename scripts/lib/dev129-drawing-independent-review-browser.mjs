@@ -45,12 +45,12 @@ export async function verifyDrawingReview({browser, page, origin, fixture, expec
     const workspace = "/numbering/drawings/" + fixture.drawingId + "/workspace?" + new URLSearchParams({workId:fixture.workId,returnTo:"/numbering/drawings"});
     await page.goto(origin + workspace);
     const send = page.getByRole("button",{name:/^送審(?:圖面及.*)?$/});
-    const resume = page.getByRole("button",{name:"繼續編輯",exact:true});
+    const resume = page.getByRole("button",{name:/^(編輯|重新取得編輯權)$/});
     await check(send.or(resume).first()).toBeVisible();
     if (await resume.isVisible()) await resume.click();
     if (expectedKind === "formal") await check(page.getByText("正式版必要檔案已齊備",{exact:true})).toBeAttached();
     await check(send).toBeEnabled();
-    const response = page.waitForResponse(r=>new URL(r.url()).pathname===drawPath+"/submit" && r.request().method()==="POST");
+    const response = page.waitForResponse(r=>new URL(r.url()).pathname===drawPath+"/submit" && !new URL(r.url()).search && r.request().method()==="POST");
     await send.click();
     const sent = await response.catch(async err=>{
       console.log("Drawing submit notices",await page.getByRole("alert").allTextContents(),await page.getByRole("status").allTextContents());

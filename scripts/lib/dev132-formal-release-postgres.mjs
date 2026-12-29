@@ -68,7 +68,7 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   await database.execute(`INSERT INTO drawing_revision_files(id,company_id,drawing_revision_id,source_file_asset_id,role,role_source,is_primary)
     VALUES ('dev132-handoff-source-binding',:companyId,:revisionId,'dev132-handoff-source','drawing_2d','system',1)`,{companyId,revisionId:workBefore.revision_id})
   const verified = { profile: { companyId, pdmUserId: userId },
-    session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal', sessionId: 'dev132-matrix' },
+    session: { contractVersion: 'jenfu.ai-pdm-session.v2', appId: 'ai-pdm', principalId: 'qc-principal', sessionId: 'dev132-matrix', profileVersion:1 },
     permissions: { scopes: [['global',null]], permissions: { 'action:numbering.workspace.update:1': [[0,true,'editor','fixture']] } } }
   const editScope = { companyId, workId: workBefore.id, kind: 'drawing' }
   const drawingProof = await database.transaction(tx => new WorkbenchEditLease(tx).forTerminalCommand(editScope, verified, null, true))
@@ -200,6 +200,9 @@ export async function checkFormalRelease(database, allocation, bundleInput, owne
   const { after_tree: usage } = await database.queryOne('SELECT after_tree FROM relation_approved_change_snapshots WHERE id=:id',{id:review.reviewCycleId})
   assert.equal(usage.revisionId,formal.revisionId)
   assert.deepEqual(usage.parts.map(item=>item.partId),envelope.manufacturing.members.map(item=>item.partId))
+  const {checkJointRevision} = await import('./dev137-joint-postgres.mjs')
+  await checkJointRevision(database,{drawings,reviews,companyId,userId,actor,drawingId,rootId:rd.root.id})
+  console.log('PASS DEV-137 joint save, two replacements, cancellation, return, rollback and approval')
   await database.execute("UPDATE drawing_part_links SET link_type='reference' WHERE part_number_id=:id", { id:secondId })
   const [savedUsage] = await readPartApprovedDrawingUsage(database, companyId, secondId)
   assert.equal(savedUsage.drawingNumber, rd.drawingNumber.drawingNumber)

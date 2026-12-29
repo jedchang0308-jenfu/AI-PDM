@@ -35,6 +35,7 @@ type MatrixColumn = {
   valueSource: "formal" | "work";
   payload: PartMatrixPayload;
   formalPayload: PartMatrixPayload;
+  replacementNumbers?:string;
   attachmentCount: number;
   confirmedAttributes: Array<{ key: string; label: string; value: string | null; applicabilityState: string }>;
 };
@@ -668,6 +669,7 @@ export function PartNumberMatrixWorkspace({ partId, workId, returnTo, initialTab
       <div className="part-number-matrix-scroll">
         <table className="part-number-matrix" data-matrix-scroll-owner="true">
           <thead><tr><th scope="col" className="part-number-matrix-row-header">資料欄位</th>{columns.map((column) => <th scope="col" key={column.partId} className={`part-number-matrix-column-header${column.partId === data.sourcePartId ? " is-source" : ""}`}><span>{column.partNumber}</span>
+            {column.replacementNumbers && <small>替代料號 {column.replacementNumbers}</small>}
             {column.workId && column.canEdit && sessions[column.workId] && sessions[column.workId].phase !== "editing" && (
               sessions[column.workId].phase === "lost" || sessions[column.workId].phase === "viewing" && !sessions[column.workId].editor
                 ? <button type="button" onClick={() => void resumeColumn(column)}>編輯</button>

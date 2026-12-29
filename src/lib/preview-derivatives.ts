@@ -232,7 +232,7 @@ export async function decorateMasterAttachmentsWithPreviewState(
 
 export type AutomaticPreviewPreparationResult = {
   sourceFileAssetId: string;
-  disposition: "ready" | "active" | "queued" | "failed";
+  disposition: "pdf" | "ready" | "active" | "queued" | "failed";
   jobId: string | null;
 };
 
@@ -248,21 +248,23 @@ export async function readLatestPreviewJobForSourceAsync(client: AsyncDatabaseCl
     ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1`, input);
   if (!job) return null;
   const mapped = mapPreviewJob(job);
-  if (!job.company_dispatch || !["queued", "running"].includes(job.status)) return mapped;
+  if (!job.company_dispatch || job.status !== "queued") return mapped;
   const capability = job.source_extension.toLowerCase().replace(/^\./, "") === "slddrw" ? "solidworks_2d_preview_png" : "solidworks_3d_preview_png";
   return { ...mapped, parserStatus: await readCompanyParserWorkStatus(client, { companyId: input.companyId, reference: job.id, capability }) };
 }
 
 export function canonicalPreviewJobResponse(job: (MasterAttachmentPreviewJob & { parserStatus?: CompanyParserWorkStatus | null }) | null): {
   status: number; headers: Record<string, string>;
-  body: { error: { code: string; message: string; retryable: boolean; jobErrorCode?: string; parserStatus?: CompanyParserWorkStatus } };
+  body: { error: { code: string; message: string; retryable: boolean; jobErrorCode?: string; jobStatus?: "queued" | "running"; parserStatus?: CompanyParserWorkStatus } };
 } {
   const headers: Record<string, string> = { "cache-control": "private, no-store" };
   if (job?.status === "queued" || job?.status === "running") {
     return { status: 202, headers: { ...headers, "retry-after": "2", "x-pdm-preview-state": "pending" },
-      body: { error: { code: "PREVIEW_NOT_READY", message: "預覽正在準備；可先下載原檔。", retryable: true,
+      body: { error: { code: "PREVIEW_NOT_READY", jobStatus: job.status, message: job.status === "queued" ? "等待解析機" : "正在解析", retryable: true,
         ...(job.parserStatus && { parserStatus: job.parserStatus }) } } };
   }
+  if (!job) return { status: 409, headers: { ...headers, "x-pdm-preview-state": "missing" },
+    body: { error: { code: "PREVIEW_NOT_CREATED", message: "尚未產生預覽。", retryable: false } } };
   const unsupported = job?.status === "skipped";
   const code = unsupported ? "PREVIEW_UNSUPPORTED" : job?.status === "cancelled"
     ? "PREVIEW_CANCELLED" : job?.status === "succeeded" ? "PREVIEW_OUTPUT_MISSING" : "PREVIEW_FAILED";
@@ -277,6 +279,57 @@ export function canonicalPreviewJobResponse(job: (MasterAttachmentPreviewJob & {
  * supply company-scoped asset ids that were resolved through their own read or
  * mutation authority. A preview failure never changes the controlled source.
  */
+async function hasCurrentDrawingPdf(client: AsyncDatabaseClient, source: PreviewSourceRow) {
+  if (normalizeExtension(source.file_ext) !== "slddrw") return false;
+  const binding = source.linked_entity_type === "drawing_revision"
+    ? "drawing_revision_files" : source.linked_entity_type === "numbering_candidate_revision"
+      ? "numbering_candidate_revision_files" : null;
+  if (!binding) return false;
+  const revisionColumn = binding === "drawing_revision_files" ? "drawing_revision_id" : "candidate_revision_id";
+  return Boolean(await client.queryOne(
+    `SELECT pdf.id FROM ${binding} binding JOIN file_assets pdf ON pdf.id=binding.source_file_asset_id
+      WHERE binding.company_id=:companyId AND binding.${revisionColumn}=:revisionId
+        AND binding.removed_at IS NULL AND binding.role IN ('pdf','drawing_2d','drawing','primary_drawing')
+        AND pdf.deleted_at IS NULL AND pdf.file_size>0 AND COALESCE(pdf.content_hash,'')<>''
+        AND (LOWER(TRIM(pdf.mime_type)) LIKE 'application/pdf;%' OR LOWER(TRIM(pdf.mime_type))='application/pdf'
+          OR (LOWER(COALESCE(pdf.mime_type,'')) IN ('','application/octet-stream') AND LOWER(REPLACE(pdf.file_ext,'.',''))='pdf'))
+      LIMIT 1`, { companyId: source.company_id, revisionId: source.linked_entity_id }));
+}
+
+// Give the new binding its own opaque derivative id. The immutable object is
+// shared, never the previous file's access URL, job identity or display name.
+async function reuseCompletedNativePreview(client: AsyncDatabaseClient, source: PreviewSourceRow) {
+  if (!source.content_hash || !/^[a-f0-9]{64}$/i.test(source.content_hash) || source.hash_algorithm !== "SHA-256") return false;
+  const extension = normalizeExtension(source.file_ext);
+  const matched = await client.queryOne<{ id: string }>(
+    `INSERT INTO file_derivatives (
+      id, company_id, source_file_asset_id, source_content_hash, derivative_kind,
+      storage_provider, storage_key, original_path, file_name, mime_type, file_size, content_hash,
+      hash_algorithm, width, height, page_count, generator_profile, generator_version,
+      preview_job_id, status, created_at, created_by_worker, metadata_json)
+    SELECT :id, d.company_id, :asset, d.source_content_hash, d.derivative_kind,
+      d.storage_provider, d.storage_key, d.original_path, 'preview.png', d.mime_type, d.file_size, d.content_hash,
+      d.hash_algorithm, d.width, d.height, d.page_count, d.generator_profile, d.generator_version,
+      NULL, 'ready', CURRENT_TIMESTAMP, NULL, '{}'
+    FROM file_derivatives d
+    JOIN file_assets fa ON fa.id=d.source_file_asset_id AND fa.deleted_at IS NULL
+    JOIN preview_jobs job ON job.id=d.preview_job_id AND job.company_id=d.company_id
+      AND job.source_file_asset_id=fa.id AND job.source_content_hash=d.source_content_hash
+    WHERE d.company_id=:companyId AND d.source_content_hash=:hash AND fa.content_hash=:hash
+      AND fa.hash_algorithm='SHA-256' AND fa.id<>:asset AND LOWER(REPLACE(fa.file_ext,'.',''))=:extension
+      AND ${previewSourceCompanyPredicate("d.company_id")}
+      AND job.status='succeeded' AND job.requested_kind='native_thumbnail_png'
+      AND job.generator_profile=:profile AND d.generator_profile<>'fake_preview_worker'
+      AND COALESCE(d.generator_version,'')<>'fake-local-pipeline'
+      AND d.status='ready' AND d.mime_type='image/png' AND d.file_size>0
+      AND d.derivative_kind IN ('thumbnail_png',:kind)
+    ORDER BY d.created_at DESC, d.id LIMIT 1 RETURNING id`, {
+      id: crypto.randomUUID(), asset: source.id, companyId: source.company_id, hash: source.content_hash,
+      extension, kind: extension === "slddrw" ? "sheet_png" : "model_preview_png", profile: realPreviewGeneratorProfile
+    });
+  return Boolean(matched);
+}
+
 export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
   client: AsyncDatabaseClient,
   input: { companyId: string; sourceFileAssetIds: string[]; actorUserId: string; principalInitiator?: PrincipalJobInitiator; requireQueued?: boolean; runFakeWorker?: boolean }
@@ -339,6 +392,7 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
     ) ?? null;
     const hasCurrentDerivative = Boolean(sourceHash) && (state?.derivatives ?? []).some(
       (derivative) => derivative.status === "ready" && derivative.sourceContentHash === sourceHash
+        && derivative.mimeType === "image/png" && ["thumbnail_png", normalizeExtension(source.file_ext) === "slddrw" ? "sheet_png" : "model_preview_png"].includes(derivative.derivativeKind)
     );
     if (hasCurrentDerivative) {
       results.push({ sourceFileAssetId: source.id, disposition: "ready", jobId: currentJob?.id ?? null });
@@ -358,6 +412,14 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
     }
 
     try {
+      if (await hasCurrentDrawingPdf(client, source)) {
+        results.push({ sourceFileAssetId: source.id, disposition: "pdf", jobId: null });
+        continue;
+      }
+      if (await reuseCompletedNativePreview(client, source)) {
+        results.push({ sourceFileAssetId: source.id, disposition: "ready", jobId: null });
+        continue;
+      }
       const prepared = await enqueuePreviewJobForSourceAsync(client, {
         source,
         actorUserId: input.actorUserId,

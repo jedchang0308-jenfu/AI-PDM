@@ -64,6 +64,46 @@ beforeEach(() => {
 });
 afterEach(() => { database.close(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
+describe("DEV-137 automatic preview routing", () => {
+  const prepare = (asset = "asset-one") => ensureAutomaticPreviewJobsForSourceAssetsAsync(client, {
+    companyId: "company-one", sourceFileAssetIds: [asset], actorUserId: "profile-one",
+    principalInitiator: initiator, requireQueued: true
+  });
+  beforeEach(() => { database.exec("ALTER TABLE file_assets ADD COLUMN document_category TEXT"); });
+  it.each([["pdf","slddrw","pdf"], ["other","slddrw","queued"], ["pdf","sldprt","queued"]])(
+    "routes %s plus %s to %s", async (role, extension, disposition) => {
+      database.prepare("UPDATE file_assets SET file_ext=?").run(extension);
+      database.exec(`INSERT INTO file_assets (id, linked_entity_type, linked_entity_id, file_ext, mime_type, file_size, content_hash)
+        VALUES ('pdf','drawing_revision','revision-one','pdf','application/pdf',100,'pdf-hash')`);
+      database.prepare("INSERT INTO drawing_revision_files VALUES ('b','company-one','revision-one','pdf',NULL,?,2)").run(role);
+      expect(await prepare()).toMatchObject([{ disposition }]);
+      expect(database.prepare("SELECT * FROM preview_jobs").all()).toHaveLength(disposition === "queued" ? 1 : 0);
+    });
+  it.each(["queued", "ready", "wrong-kind", "stale"])("same bytes, first result %s", async variant => {
+    await enqueue();
+    if (variant !== "queued") {
+      const current = (await claim())!;
+      await completePreviewJobAsync(client, { jobId: current.jobId, workerId: "worker-one", leaseBasis: current.leaseBasis,
+        status: "succeeded", sourceContentHash: hash, derivatives: [output] });
+      if (variant === "wrong-kind") database.exec("UPDATE file_derivatives SET derivative_kind='model_preview_png'");
+      if (variant === "stale") database.exec("UPDATE file_derivatives SET status='stale'");
+    }
+    database.exec(`INSERT INTO file_assets SELECT 'asset-two', linked_entity_type,linked_entity_id,deleted_at,
+      storage_provider,'source/two',original_path,'another.slddrw',file_ext,mime_type,file_size,content_hash,hash_algorithm,NULL FROM file_assets;
+      INSERT INTO drawing_revision_files VALUES ('binding-two','company-one','revision-one','asset-two',NULL,'drawing_2d',2)`);
+    const reuse = variant === "ready";
+    expect(await prepare("asset-two")).toMatchObject([{ disposition: reuse ? "ready" : "queued" }]);
+    expect(database.prepare("SELECT * FROM preview_jobs").all()).toHaveLength(reuse ? 1 : 2);
+    if (reuse) {
+      const rows = database.prepare("SELECT * FROM file_derivatives ORDER BY source_file_asset_id").all() as FileRow[];
+      expect(rows).toHaveLength(2);
+      expect(rows[1].id).not.toBe(rows[0].id);
+      expect(rows[1]).toMatchObject({ source_file_asset_id: "asset-two", preview_job_id: null, storage_key: rows[0].storage_key });
+    }
+  });
+});
+type FileRow = { id: string; storage_key: string };
+
 describe("preview lease v2 parser", () => {
   it("round-trips the canonical header and rejects noncanonical/oversize encodings", () => {
     const encoded = Buffer.from(JSON.stringify({ leaseProtocolVersion: 2, leaseBasis: basis })).toString("base64url");

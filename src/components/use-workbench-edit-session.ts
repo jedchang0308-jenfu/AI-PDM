@@ -13,8 +13,11 @@ export function useWorkbenchEditSession(kind: WorkbenchEditKind, workId: string 
     const session = new WorkbenchEditClient(kind, workId); client.current = session;
     const unsubscribe = session.subscribe(setState);
     void session.poll().then(ok => { if (ok && requestEdit && session.snapshot().status?.editable) void session.acquire(); });
-    const timer = window.setInterval(() => { void session.poll(); }, WORKBENCH_EDIT_HEARTBEAT_MS);
-    const check = () => { if (document.visibilityState !== "hidden") void session.poll(); };
+    const heartbeat = () => {
+      if (kind !== "drawing" || session.snapshot().phase === "editing") void session.poll();
+    };
+    const timer = window.setInterval(heartbeat, WORKBENCH_EDIT_HEARTBEAT_MS);
+    const check = () => { if (document.visibilityState !== "hidden") heartbeat(); };
     const offline = () => session.lose();
     // A document navigation can discard React before its unmount cleanup runs.
     const leavingPage = () => { void session.release(); };

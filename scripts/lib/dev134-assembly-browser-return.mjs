@@ -41,6 +41,7 @@ export async function verifyAssemblyReturn({page, origin, fixture}) {
   assert.equal(drawing.revisionId, fixture.revisionId);
   assert.equal(drawing.entityId, fixture.drawingId);
   assert.equal(drawing.workId, fixture.workId);
+  await page.getByRole("button",{name:"編輯",exact:true}).first().click();
   const note = page.getByRole("textbox", {name: fixture.drawingField || "材質帶入值", exact: true});
   await verify(note).toBeEditable();
   const initialInput = await note.inputValue();

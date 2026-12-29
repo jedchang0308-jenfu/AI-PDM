@@ -12,6 +12,12 @@ it("preserves native extension priority and rejects a PDF-like MIME prefix", () 
 const file = (fileName: string, role: string, id = fileName) => ({ id, fileName, role, isPrimary: true, fileSize: 12, contentHash: "a".repeat(64) });
 
 describe("DEV-130 drawing revision file readiness", () => {
+  it("does not count an inspection report as a missing or duplicate engineering PDF", () => {
+    const files = [file("A.SLDDRW", "drawing_2d"), file("A.SLDPRT", "cad_3d"), file("A.DWG", "dwg_dxf"),
+      file("inspection.PDF", "other")];
+    expect(evaluateDrawingRevisionFileReadiness(files, "formal").blockers.map(entry => entry.code)).toEqual(["FORMAL_PDF_REQUIRED"]);
+    expect(evaluateDrawingRevisionFileReadiness([...files, file("A.PDF", "pdf")], "formal").ready).toBe(true);
+  });
   it("allows research with only current SolidWorks 2D and 3D", () => {
     const result = evaluateDrawingRevisionFileReadiness([file("A.SLDDRW", "drawing_2d"), file("A.SLDPRT", "cad_3d")], "research");
     expect(result.ready).toBe(true);

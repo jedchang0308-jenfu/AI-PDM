@@ -4,11 +4,12 @@ import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-gua
 import { createPlatformActorContext, type PdmCommandMetadata } from "@/lib/platform-command";
 
 const mocks = vi.hoisted(() => ({
-  execute: vi.fn(), assertSessionScope: vi.fn(), calculateImpact: vi.fn(),
+  requireEditor: vi.fn(), execute: vi.fn(), assertSessionScope: vi.fn(), calculateImpact: vi.fn(),
   applyFormalization: vi.fn(), requirePostRelease: vi.fn(),
   assertRecognitionWriteLifecycle: vi.fn(), assertPartWorkAmendmentLifecycle: vi.fn(), getProjection: vi.fn(), createSession: vi.fn(),
   commit: vi.fn(), saveDecisions: vi.fn()
 }));
+vi.mock("@/lib/drawing-recognition-batch", () => ({ requireRecognitionSessionEditor: mocks.requireEditor }));
 vi.mock("@/lib/platform-command-service", () => ({ executePdmCommandWithOutbox: mocks.execute }));
 vi.mock("@/lib/repositories/drawing-recognition-async-repository", () => ({
   DrawingRecognitionAsyncRepository: class {
@@ -141,7 +142,7 @@ describe("recognition commands retain the verified Principal context", () => {
     });
     mocks.getProjection.mockResolvedValue({
       sourceContextType: "drawing_number", sourceContextId: "drawing-one",
-      sources: [{ fileAssetId: "file-one" }], drawingId: "drawing-one", drawingRevisionId: null
+      candidates: [], sources: [{ fileAssetId: "file-one" }], drawingId: "drawing-one", drawingRevisionId: null
     });
     mocks.createSession.mockResolvedValue({ id: "successor-one" });
     mocks.execute.mockImplementationOnce(async (input) => ({
@@ -160,10 +161,11 @@ describe("recognition commands retain the verified Principal context", () => {
 
   it("creates a Part-work-only successor without rewriting controlled source candidates", async () => {
     mocks.assertSessionScope.mockResolvedValue({id:sessionId,status:"formalized",row_version:1,evidence_origin_session_id:null});
-    mocks.getProjection.mockResolvedValue({sourceContextType:"drawing_revision",sourceContextId:"revision",sources:[],drawingId:"drawing",drawingRevisionId:"revision"});
+    mocks.getProjection.mockResolvedValue({sourceContextType:"drawing_revision",sourceContextId:"revision",candidates:[],sources:[],drawingId:"drawing",drawingRevisionId:"revision"});
     mocks.createSession.mockResolvedValue({id:"successor"});
     mocks.execute.mockImplementationOnce(async input=>({result:await input.execute(snapshot,{allowed:true,roleCode:"rd"},verified),reusedFromCommandReceipt:false}));
     await createDrawingRecognitionAmendment({sessionId,companyId,actorId:pdmUserId,roles:["rd"],expectedRowVersion:1,destination:"part_work",metadata,client:snapshot});
+    expect(mocks.requireEditor).toHaveBeenCalledWith(snapshot,verified,sessionId,metadata.principalAuthorization?.request);
     expect(mocks.createSession).toHaveBeenCalledWith(expect.objectContaining({partWorkOnly:true,sessionPurpose:"amendment",supersedesSessionId:sessionId}));
     expect(mocks.saveDecisions).not.toHaveBeenCalled();
   });

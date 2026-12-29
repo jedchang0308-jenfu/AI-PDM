@@ -1,3 +1,7 @@
+<a id="dev-137"></a>
+
+- **DEV-137 · 本機隔離驗收 33/33**　[圖面預覽、智慧辨識、工作區編輯與圖料資料歸屬](specs/DEV-137-drawing-workspace-simplification.md)。七章規格已納入[技術長複審的五項修正](specs/DEV-137-drawing-workspace-simplification.md#cto-adoption)。[核心原則](specs/DEV-137-drawing-workspace-simplification.md#principles) · [圖面預覽](specs/DEV-137-drawing-workspace-simplification.md#preview) · [智慧辨識](specs/DEV-137-drawing-workspace-simplification.md#recognition) · [工作區編輯](specs/DEV-137-drawing-workspace-simplification.md#workspace) · [圖面進版與料號](specs/DEV-137-drawing-workspace-simplification.md#revision) · [審核與發行](specs/DEV-137-drawing-workspace-simplification.md#release) · [驗收條件](specs/DEV-137-drawing-workspace-simplification.md#checks)。[附錄保留第 1–77 題決策](specs/DEV-137-drawing-workspace-simplification.md#decisions)。[PR #744](https://github.com/jedchang0308-jenfu/AI-PDM/pull/744) · [33 個情境驗收紀錄](specs/DEV-137-drawing-workspace-simplification.md#local-acceptance)。未發布。
+
 <a id="acceptance-dev-136"></a>
 
 - **[DEV-136　圖料及附件存取](specs/DEV-136-product-data-acceptance.md#autonomy-p0)**　驗跨實例同檔、中央撤銷及在途附件拒絕。 · [Git 歷史索引](https://github.com/jedchang0308-jenfu/AI-PDM/blob/37e4cdc3d90ee44baafc11b129717b25679ce7e4/.ai-doc/dev_task.md)

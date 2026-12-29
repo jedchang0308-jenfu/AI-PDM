@@ -3,7 +3,7 @@ import path from "node:path";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { canonicalJsonStringify } from "@/lib/canonical-json";
 import { PUBLICATION_EVIDENCE_RULE_VERSION } from "@/lib/publication-evidence";
-import { enqueuePreviewJobForSourceAsync, requestedPreviewKindForSource } from "@/lib/preview-derivatives";
+import { ensureAutomaticPreviewJobsForSourceAssetsAsync } from "@/lib/preview-derivatives";
 import type { PrincipalJobInitiator } from "@/lib/principal-job-authority";
 import {
   buildRevisionPolicySnapshot,
@@ -703,28 +703,11 @@ export class AsyncNumberLifecycleSimplificationRepository {
     try {
       const extension = input.storage.fileExt.trim().toLowerCase().replace(/^\./u, "");
       if (["sldprt", "sldasm", "slddrw"].includes(extension) && input.principalInitiator) {
-        await enqueuePreviewJobForSourceAsync(this.client, {
-          source: {
-            id: input.storage.assetId,
-            company_id: input.companyId,
-            storage_provider: storageProvider,
-            storage_key: input.storage.storageKey,
-            original_path: input.storage.originalPath,
-            file_name: input.storage.fileName,
-            file_ext: input.storage.fileExt,
-            mime_type: input.storage.mimeType,
-            file_size: input.storage.fileSize,
-            content_hash: input.storage.contentHash,
-            hash_algorithm: "SHA-256",
-            linked_entity_type: "numbering_candidate_revision",
-            linked_entity_id: input.candidateRevisionId,
-            document_category: input.storage.role,
-            capability_role: input.storage.role
-          },
+        await ensureAutomaticPreviewJobsForSourceAssetsAsync(this.client, {
+          companyId: input.companyId,
+          sourceFileAssetIds: [input.storage.assetId],
           actorUserId: input.actorId,
           principalInitiator: input.principalInitiator,
-          requestedKind: requestedPreviewKindForSource(extension),
-          generatorProfile: process.env.PDM_LOCAL_FAKE_PREVIEW_WORKER === "1" ? "fake_preview_worker" : undefined,
           runFakeWorker: process.env.PDM_LOCAL_FAKE_PREVIEW_WORKER === "1"
         });
       }

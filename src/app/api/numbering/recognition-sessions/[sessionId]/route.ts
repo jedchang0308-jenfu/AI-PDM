@@ -33,7 +33,7 @@ export async function GET(request: Request, context: { params: Promise<{ session
     })) as RecognitionReviewCandidateDecision[];
     const reviewFields = projectDrawingRecognitionReviewFields(session.reviewGroups as RecognitionReviewScope[], reviewCandidates, { partOwnerTargets: session.partOwnerTargets });
     const { partOwnerTargets: _partOwnerTargets, ...sessionProjection } = session;
-    const handoff = ["queued", "extracting"].includes(session.status)
+    const handoff = session.batchRunning || session.sourceStale || ["queued", "extracting", "cancelled"].includes(session.status)
       ? { handoffControl: { state: "locked", workMutationCount: 0, unchangedCount: 0, blockers: ["辨識處理中"] } }
       : await getDrawingRecognitionPartWorkHandoffProjection({ sessionId: session.id, companyId: access.company.companyId });
     const handoffSummary = "applicationScope" in handoff ? {

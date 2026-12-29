@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { requireRecognitionJobAuthority } from "./principal-recognition-capability";
+import { DrawingRecognitionError } from "./drawing-recognition-contract";
 import { createAsyncDatabaseClient } from "./db-async-provider";
 import { BROWSER_PDF_OCR_ADAPTER_CODE, SOLIDWORKS_NATIVE_ADAPTER_CODE } from "./drawing-recognition-adapters";
 import { DrawingRecognitionAsyncRepository } from "./repositories/drawing-recognition-async-repository";
@@ -22,7 +25,13 @@ const prototype = DrawingRecognitionAsyncRepository.prototype as any;
 describe.skipIf(!hasEphemeralPostgres)("mixed native and browser PDF recognition on isolated PostgreSQL", () => {
 beforeAll(async () => {
   if (!client) throw new Error("ephemeral PG required");
-  await client.execute(`CREATE SCHEMA ai_pdm_core;
+  await client.execute(`CREATE ROLE jenfu_ai_pdm_migrator;
+    CREATE SCHEMA ai_pdm_core AUTHORIZATION jenfu_ai_pdm_migrator;
+    CREATE TABLE file_assets(id text,original_path text,storage_provider text,storage_key text);
+    CREATE TABLE windows_service_devices(id text,company_id text,owner_principal_id text,status text,is_company_parser boolean,instance_id text,last_seen_at timestamptz);
+    CREATE TABLE worker_capability_heartbeats(worker_id text,capability_code text,status text,last_seen_at timestamptz);
+    CREATE TABLE workbench_edit_leases(company_id text,work_id text,work_kind text,generation bigint,expires_at timestamptz);
+    SET ROLE jenfu_ai_pdm_migrator;
     CREATE TABLE drawing_recognition_sessions (
       id text PRIMARY KEY, company_id text NOT NULL, source_context_type text, source_context_id text, source_lineage_key text,
       drawing_id text, drawing_revision_id text, source_set_fingerprint text, deduplication_key text, session_purpose text,
@@ -43,7 +52,10 @@ beforeAll(async () => {
     );
     CREATE TABLE drawing_recognition_observations (id text PRIMARY KEY, session_id text, company_id text);
     CREATE TABLE drawing_recognition_candidates (id text, session_id text, company_id text, review_state text, current_formal_value text, category text);
+    RESET ROLE;
   `);
+  for (const name of ["122_dev137_recognition_batches.sql","123_dev137_recognition_layout.sql"])
+    await client.execute(await readFile("db/postgres/"+name,"utf8"));
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => client?.close());
@@ -52,7 +64,7 @@ beforeEach(() => {
   vi.spyOn(prototype, "assertCurrentSourceSet" as never).mockResolvedValue(undefined as never);
   vi.spyOn(prototype, "assertDrawingRevisionWorkBasis" as never).mockResolvedValue(undefined as never);
   vi.spyOn(prototype, "listPartOwnerTargets" as never).mockResolvedValue([] as never);
-  vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue({ id: "projection" } as never);
+  vi.spyOn(DrawingRecognitionAsyncRepository.prototype, "getProjection").mockResolvedValue({ id: "projection", pendingClientAdapters: [] } as never);
 });
 
 async function seedSession(id: string) {
@@ -100,6 +112,55 @@ async function appendPdf(id: string, expectedRowVersion: number) {
       adapterVersion: "browser-1", status: "partial", observations: [], diagnostics: ["controlled-fixture"] }
   });
 }
+
+it.each(["expired", "successor"])("rejects both late sources for a %s batch", async id=>{
+  if(!client) throw new Error("ephemeral PG required");
+  const fingerprint=await seedSession(id);
+  await client.execute(`INSERT INTO workbench_edit_leases VALUES ('test-company',:id,'drawing',2,clock_timestamp()+interval '1 minute')`,{id});
+  await client.execute(`UPDATE drawing_recognition_sessions SET batch_generation=:generation,batch_work_id=:id,
+    batch_deadline=clock_timestamp()+make_interval(secs=>:seconds) WHERE id=:id`,
+    {id,generation:id==="expired"?2:1,seconds:id==="expired"?-1:60});
+  await expect(appendPdf(id,1)).rejects.toMatchObject({code:"RECOGNITION_BATCH_ENDED"});
+  await expect(completeNative(id,fingerprint)).rejects.toMatchObject({code:"RECOGNITION_BATCH_ENDED"});
+  expect(await client.queryOne("SELECT row_version FROM drawing_recognition_sessions WHERE id=:id",{id})).toEqual({row_version:1});
+});
+it("keeps a personal mixed batch for its online owner and preserves its native lease across PDF completion", async () => {
+  if (!client) throw new Error("ephemeral PG required");
+  const id = "personal-batch";
+  const fingerprint = await seedSession(id);
+  await client.execute("INSERT INTO workbench_edit_leases VALUES ('test-company',:id,'drawing',2,clock_timestamp()+interval '1 minute')",{id});
+  await client.execute(`UPDATE drawing_recognition_sessions SET company_dispatch=false,company_dispatch_lease_generation=NULL,
+    batch_generation=2,batch_work_id=:id,batch_deadline=clock_timestamp()+interval '1 minute',
+    status='queued',attempt_count=0,locked_by=NULL,locked_at=NULL,heartbeat_at=NULL WHERE id=:id`, {id});
+  await client.execute("INSERT INTO windows_service_devices VALUES ('device','test-company',:owner,'active',false,'instance',clock_timestamp())",{owner:nativeOwner});
+  const repo = new DrawingRecognitionAsyncRepository(client);
+  const baseline = () => repo.claimJob({workerId:"browser-baseline-personal",companyId:"test-company",
+    targetSessionId:id,targetCompanyId:"test-company",allowNativeSources:false,maxAttempts:2});
+  expect(await baseline()).toBeNull();
+  await client.execute("UPDATE drawing_recognition_sessions SET status='extracting',attempt_count=1,locked_by='native-worker',locked_at=:at,heartbeat_at=:at WHERE id=:id",{at:lockedAt,id});
+  await appendPdf(id,1);
+  expect(await client.queryOne("SELECT status,locked_by,batch_end FROM drawing_recognition_sessions WHERE id=:id",{id}))
+    .toEqual({status:"extracting",locked_by:"native-worker",batch_end:null});
+  await completeNative(id,fingerprint);
+  expect(await client.queryOne("SELECT batch_end FROM drawing_recognition_sessions WHERE id=:id",{id})).toEqual({batch_end:"completed"});
+});
+
+it.each(["other-owner","offline","blocked","revoked","no-download"])("keeps the PDF fallback for a %s personal device", async reason => {
+  if (!client) throw new Error("ephemeral PG required");
+  const id = "fallback-" + reason;
+  await seedSession(id);
+  await client.execute("INSERT INTO workbench_edit_leases VALUES ('test-company',:id,'drawing',2,clock_timestamp()+interval '1 minute')",{id});
+  await client.execute(`UPDATE drawing_recognition_sessions SET company_dispatch=false,company_dispatch_lease_generation=NULL,
+    batch_generation=2,batch_work_id=:id,batch_deadline=clock_timestamp()+interval '1 minute',
+    status='queued',attempt_count=0,locked_by=NULL,locked_at=NULL,heartbeat_at=NULL,initiator_principal_id=:id WHERE id=:id`,{id});
+  await client.execute(`INSERT INTO windows_service_devices VALUES (:id,'test-company',:owner,:status,false,'instance',
+    clock_timestamp()-make_interval(secs=>:age))`,{id,owner:reason==="other-owner"?"unrelated":id,status:reason==="revoked"?"revoked":"active",age:reason==="offline"?60:0});
+  if(reason==="blocked") await client.execute(`INSERT INTO worker_capability_heartbeats VALUES (:worker,'solidworks_document_manager','blocked',clock_timestamp())`,{worker:id+":instance"});
+  if (reason==="no-download") vi.mocked(requireRecognitionJobAuthority).mockResolvedValueOnce(false).mockRejectedValueOnce(new DrawingRecognitionError("RECOGNITION_INITIATOR_AUTHORITY_DENIED","denied",403));
+  const job = await new DrawingRecognitionAsyncRepository(client).claimJob({workerId:"browser-baseline-fallback",companyId:"test-company",
+    targetSessionId:id,targetCompanyId:"test-company",allowNativeSources:false,maxAttempts:2});
+  expect(job?.sessionId).toBe(id);
+});
 
 it("atomically excludes mixed sessions from browser-baseline claims", async () => {
   if (!client) throw new Error("ephemeral PG required");

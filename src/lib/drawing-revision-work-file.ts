@@ -1,3 +1,4 @@
+import { assertRecognitionFilesUnlocked } from "@/lib/drawing-recognition-batch";
 import crypto from "node:crypto";
 
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -275,6 +276,7 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
       }
       if (verified) await new WorkbenchEditLease(tx).assert({ companyId: input.actor.companyId, kind: "drawing",
         workId: input.workId }, verified, input.context.proof);
+      await assertRecognitionFilesUnlocked(tx, input.actor.companyId, input.workId);
       await repository.assertWorkMutationBasis(tx, locked);
       if(role==="cad_3d") {
         await input.validatePackageAuthority?.(tx);

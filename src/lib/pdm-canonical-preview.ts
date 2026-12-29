@@ -1,4 +1,5 @@
 import { pdmFileReadHref } from "@/lib/pdm-file-read-contract";
+import { isEngineeringSourceRole } from "./drawing-recognition-contract";
 import { isPdfMediaCandidate, normalizeMediaType } from "@/lib/media-type";
 
 export type CanonicalPreviewState = "ready" | "pending" | "delayed" | "missing" | "failed" | "unavailable";
@@ -95,7 +96,7 @@ export function selectCanonicalTwoDSource(
 ) {
   const candidates = rows.filter((row) => row.revisionId === revisionId
     && (TWO_D_ROLES.includes(row.role as (typeof TWO_D_ROLES)[number]) || TWO_D_EXTENSIONS.has(row.fileExt)));
-  const pdfs = candidates.filter(isCanonicalPdfSource);
+  const pdfs = candidates.filter(row => isCanonicalPdfSource(row) && (row.role === "pdf" || TWO_D_ROLES.some(role => role === row.role)));
   const primaryPdfs = pdfs.filter((row) => Boolean(row.isPrimary));
   const preferredPdf = pdfs.length === 1 ? pdfs[0] : primaryPdfs.length === 1 ? primaryPdfs[0] : null;
   if (preferredPdf) return preferredPdf;
@@ -137,7 +138,7 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
 ) {
   const matchesKind = (file: T) => kind === "three-d"
     ? file.role === "cad_3d"
-    : file.role !== "cad_3d" && (file.role === "drawing_2d" || file.role === "pdf" || isWorkspacePdf(file));
+    : file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file));
   const candidates = files.filter(matchesKind);
   const current = candidates.filter((file) => Boolean(file.current_revision_upload));
   const pdfs = kind === "two-d" ? current.filter(isWorkspacePdf) : [];
@@ -153,7 +154,7 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
 
 export function workspaceCurrentSourceAssetIds(files: readonly WorkspacePreviewFile[]) {
   return Array.from(new Set(files
-    .filter((file) => Boolean(file.current_revision_upload))
+    .filter((file) => Boolean(file.current_revision_upload) && isEngineeringSourceRole(file.role))
     .map((file) => file.source_file_asset_id)
     .filter((id): id is string => Boolean(id))));
 }

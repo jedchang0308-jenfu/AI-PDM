@@ -192,8 +192,8 @@ export function evaluateDrawingRevisionFileReadiness(
   targetKind: DrawingRevisionTargetKind
 ): DrawingRevisionFileReadiness {
   const required = evaluateRequiredDrawingFiles(files);
-  const pdfs = files.filter((file) => extensionOfFileName(file.fileName, file.fileExt) === "pdf");
-  const dwgs = files.filter((file) => extensionOfFileName(file.fileName, file.fileExt) === "dwg");
+  const pdfs = files.filter((file) => file.role !== "other" && extensionOfFileName(file.fileName, file.fileExt) === "pdf");
+  const dwgs = files.filter((file) => file.role !== "other" && extensionOfFileName(file.fileName, file.fileExt) === "dwg");
   const validPdfs = pdfs.filter((file) => file.readable !== false && Number(file.fileSize ?? 0) > 0 && Boolean(file.contentHash));
   const blockers: DrawingRevisionFileReadiness["blockers"] = [...required.blockers];
   const warnings: DrawingRevisionFileReadiness["warnings"] = [];

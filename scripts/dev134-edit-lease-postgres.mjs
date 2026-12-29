@@ -44,9 +44,13 @@ try {
     INSERT INTO ai_pdm_core.companies VALUES ('company'),('other-company');
     INSERT INTO ai_pdm_core.users VALUES ('alice','company','甲工程師'),('bob','company','乙工程師');
     GRANT USAGE ON SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
+    CREATE TABLE ai_pdm_core.drawing_recognition_sessions(id text PRIMARY KEY,company_id text NOT NULL,drawing_revision_id text);
+    GRANT SELECT,UPDATE ON ai_pdm_core.drawing_recognition_sessions TO jenfu_ai_pdm_runtime;
     GRANT SELECT ON ai_pdm_core.users TO jenfu_ai_pdm_runtime; RESET ROLE;`);
   const migrationPath = resolve('db/postgres/118_dev134_workbench_edit_leases.sql');
   const migration = readFileSync(migrationPath, 'utf8'); await admin.query(migration);
+  for (const name of ['122_dev137_recognition_batches.sql','123_dev137_recognition_layout.sql'])
+    await admin.query(readFileSync(resolve('db/postgres',name),'utf8'));
   const { createAsyncDatabaseClient } = await import('../src/lib/db-async-provider.ts');
   const { WorkbenchEditLease } = await import('../src/lib/workbench-edit-lease.ts');
   client = createAsyncDatabaseClient({ kind: 'postgres', connectionString, searchPath: 'ai_pdm_core,pg_catalog', maxConnections: 4,

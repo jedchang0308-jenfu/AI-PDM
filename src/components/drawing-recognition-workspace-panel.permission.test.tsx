@@ -39,6 +39,20 @@ async function load(fetcher: ReturnType<typeof vi.fn>, input = props) {
   await vi.waitFor(() => expect(text(render(input))).not.toContain("正在讀取辨識結果"));
   return text(render(input));
 }
+function start(node: React.ReactNode): boolean {
+  if (Array.isArray(node)) return node.some(start);
+  if (!React.isValidElement<{children?: React.ReactNode; onClick?: () => void}>(node)) return false;
+  if (node.type === "button" && text(node) === "開始辨識") { node.props.onClick!(); return true; }
+  return start(node.props.children);
+}
+async function manualRun(fetcher: ReturnType<typeof vi.fn>) {
+  const initial = await load(fetcher);
+  expect(initial).toContain("開始辨識");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(start(render())).toBe(true);
+  await vi.waitFor(() => expect(text(render())).not.toContain("正在讀取辨識結果"));
+  return text(render());
+}
 beforeEach(() => {hooks.slots=[];hooks.cursor=0;hooks.effects=[];cleanups=[];});
 afterEach(() => {for(const cleanup of cleanups)cleanup();vi.unstubAllGlobals();});
 describe("B43 original panel request-stage contract, captured hooks (not mounted/native evidence)", () => {
@@ -50,9 +64,10 @@ describe("B43 original panel request-stage contract, captured hooks (not mounted
   });
   it("reports run/create denial separately after a successful review read", async () => {
     const fetcher=vi.fn().mockResolvedValueOnce(reply(200,{session:null,feature:{enabled:true}}))
+      .mockResolvedValueOnce(reply(200,{session:null}))
       .mockResolvedValueOnce(reply(403,{error:"permission_not_granted"}));
-    const html=await load(fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(2);expect(fetcher.mock.calls[1][1].method).toBe("POST");
+    const html=await manualRun(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(3);expect(fetcher.mock.calls[2][1].method).toBe("POST");
     expect(html).toContain("目前無法啟動智慧辨識");
     expect(html).not.toContain("目前無辨識核對權限");
   });
@@ -64,16 +79,16 @@ describe("B43 original panel request-stage contract, captured hooks (not mounted
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it.each(["RECOGNITION_REQUEST_PROOF_INVALID","RECOGNITION_VERIFIED_ACTOR_MISMATCH","platform_actor_company_mismatch"])("does not mislabel %s as missing review permission",async code=>{
-    const fetcher=vi.fn().mockResolvedValueOnce(reply(200,{session:null}))
+    const fetcher=vi.fn().mockResolvedValueOnce(reply(200,{session:null})).mockResolvedValueOnce(reply(200,{session:null}))
       .mockResolvedValueOnce(reply(403,{error:{code,message:"DO_NOT_ECHO_IDENTITY"}}));
-    const html=await load(fetcher);
+    const html=await manualRun(fetcher);
     expect(html).toContain("辨識驗證未通過");
     expect(html).not.toMatch(/目前無辨識核對權限|DO_NOT_ECHO_IDENTITY/u);
   });
   it("does not infer a missing grant from an unknown run denial",async()=>{
-    const fetcher=vi.fn().mockResolvedValueOnce(reply(200,{session:null}))
+    const fetcher=vi.fn().mockResolvedValueOnce(reply(200,{session:null})).mockResolvedValueOnce(reply(200,{session:null}))
       .mockResolvedValueOnce(reply(403,{error:"UNTRUSTED_REASON"}));
-    const html=await load(fetcher);
+    const html=await manualRun(fetcher);
     expect(html).toContain("目前無法啟動智慧辨識");
     expect(html).not.toMatch(/請管理員確認此工作區|無辨識核對權限|UNTRUSTED_REASON/u);
   });
