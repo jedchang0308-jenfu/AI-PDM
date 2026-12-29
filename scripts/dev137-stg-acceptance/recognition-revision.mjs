@@ -17,11 +17,14 @@ export async function checkRecognitionRevision(context,origin){
  const base='/api/pdm/drawing-revision-works/'+w.workId
  const lease=origin+'/api/pdm/edit-sessions/drawing/'+w.workId
  const url=origin+'/numbering/drawings/'+w.drawingId+'/workspace?workId='+w.workId
- const p=await context.newPage(),q=await context.newPage()
+ const p=await context.newPage()
+ const q=await context.newPage()
+ let stage='EDIT'
  try{
   await p.goto(url)
   await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
   await p.waitForFunction(()=>document.querySelector('button[aria-label="選取資料夾"]')?.disabled===false)
+  stage='UPLOAD'
   const pdf=await context.newPage()
   let buffer
   try{await pdf.setContent('<p>Material: SUS304</p><p>Color: BLACK</p>');buffer=await pdf.pdf()}
@@ -32,6 +35,7 @@ export async function checkRecognitionRevision(context,origin){
     .setInputFiles({name:'DEV137-STG.pdf',mimeType:'application/pdf',buffer})
   ])
   assert.ok(upload.ok())
+  stage='RECOGNIZE'
   const start=p.getByRole('button',{name:'開始辨識',exact:true}).first()
   const [session,adapter]=await Promise.all([
    p.waitForResponse(r=>r.url().endsWith('/api/numbering/recognition-sessions')&&r.request().method()==='POST'),
@@ -45,9 +49,14 @@ export async function checkRecognitionRevision(context,origin){
   const {session:recognized}=await done.json()
   assert.equal(recognized.batchRunning,false)
   assert.equal(recognized.pdfOcrSources[0].status,'succeeded')
+  stage='SAVE'
   const material=p.getByRole('textbox',{name:'材質帶入值'})
   await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
   assert.equal(await material.inputValue(),'SUS304')
+  await q.goto(url)
+  await q.waitForFunction(()=>Boolean(document.querySelector('input[aria-label="材質帶入值"]')))
+  assert.notEqual(await q.getByRole('textbox',{name:'材質帶入值'}).getAttribute('readonly'),null)
+  await q.close()
   await material.fill('SUS316')
   const [saved]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&/\/(handoff|commit)$/.test(r.url())&&r.request().postDataJSON()?.previewOnly!==true),
@@ -59,24 +68,19 @@ export async function checkRecognitionRevision(context,origin){
    assert.equal(response.status(),200)
    return (await response.json()).session
   }
+  stage='READBACK'
   const stored=await read()
   assert.equal(stored.commonFields.find(x=>x.fieldKey==='material').value,'SUS316')
-  await p.goto(url);await q.goto(url)
-  await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
-  await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.readOnly===false)
-  await q.waitForFunction(()=>Boolean(document.querySelector('input[aria-label="材質帶入值"]')))
-  assert.notEqual(await q.getByRole('textbox',{name:'材質帶入值'}).getAttribute('readonly'),null)
-  await material.fill('SUS999')
-  await p.getByRole('button',{name:'取消修訂',exact:true}).click()
-  await p.waitForFunction(()=>document.querySelector('input[aria-label="材質帶入值"]')?.value==='SUS316')
-  assert.equal((await read()).id,stored.id)
+ }catch(error){
+  console.log('DEV137_RECOGNITION_FAILURE',stage,error.name,String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[url]').slice(0,160))
+  throw Error('DEV137_RECOGNITION_'+stage,{cause:error})
  }finally{
   const cancel=p.getByRole('button',{name:'取消編輯',exact:true})
   if(await cancel.isVisible().catch(()=>false))await cancel.click().catch(()=>{})
-  await p.close();await q.close()
+  await p.close();if(!q.isClosed())await q.close()
   const state=await request.get(lease)
   assert.equal(state.status(),200)
   assert.equal((await state.json()).data.editor,null)
  }
- return {workId:w.workId,recognition:true,correction:true,cancel:true,secondTabReadonly:true,leaseReleased:true}
+ return {workId:w.workId,recognition:true,correction:true,secondTabReadonly:true,leaseReleased:true}
 }

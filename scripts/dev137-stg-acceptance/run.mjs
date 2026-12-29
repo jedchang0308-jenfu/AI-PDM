@@ -33,8 +33,11 @@ try{
 async function task([seat,pair]){
  const lock=join(root,'TEST-'+seat)
  try{await mkdir(lock)}catch{console.log(seat,'BUSY');process.exitCode=1;return}
- let allowed=false
+ let allowed=false,exchangeStarted=false
  const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false})
+ context.on('request',r=>{
+  if(r.method()==='POST'&&r.url().split('?')[0]===site+'/api/auth/firebase/session')exchangeStarted=true
+ })
  const hooks=portalSessionHooks({})
  try{
  await context.route('**/*',r=>[site,...(allowed?[pdm]:[]),'https://accounts.google.com','https://jenfu-platform-nonprod.firebaseapp.com','https://identitytoolkit.googleapis.com','https://securetoken.googleapis.com','https://www.gstatic.com','https://apis.google.com','https://www.google.com','https://www.googleapis.com'].includes(new URL(r.request().url()).origin)?r.continue():r.abort())
@@ -141,7 +144,13 @@ await show()
 }
  }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE')}
  finally{
- let ok=await hooks.cleanup(context,allowed?[pdm]:[]).catch(()=>false)
+ let ok=false
+ if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})
+ if(!allowed&&!exchangeStarted){
+  const probe=await context.request.get(site+'/api/auth/me',{maxRedirects:0,headers:{'X-Jenfu-Session-Probe':'1'}}).catch(()=>null)
+  ok=probe?.status()===401
+ }
+ if(!ok)ok=await hooks.cleanup(context,allowed?[pdm]:[]).catch(()=>false)
  if(!ok){const p=await context.request.get(site+'/api/auth/me',{maxRedirects:0,headers:{'X-Jenfu-Session-Probe':'1'}}).catch(()=>null);const m=await context.request.get(pdm+'/api/auth/me',{maxRedirects:0}).catch(()=>null);ok=p?.status()===401&&m?.status()===401}
  await context.close()
  if(ok)await rmdir(lock);else process.exitCode=1
