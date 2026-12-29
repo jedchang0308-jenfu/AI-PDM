@@ -275,6 +275,10 @@
 
 ### 7.3 RD 接手入口
 
+依 [Platform 測試帳號指派與回收規則](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/main/ai-doc/specs/jenfu-system-architecture-rules.md#fixed-test-accounts)，從 Platform 執行 `node scripts/dev026-pdm137-local.mjs "<AI-PDM 工作樹絕對路徑>"`。本站除錯可用 `node --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs scripts/qc-draft-numbering-delete-repository-postgres.mjs --dev137`。使用鎖檔套件、PostgreSQL 18、無視窗 Edge 與新建的隔離庫，不需要日常資料庫、Google 密碼或正式圖檔。
+
+五席合成對照分別驗研發操作、圖面審核權限、跨部門讀取且不得建號、登入有效但範圍外拒絕，以及第二位工程師搶鎖失敗後撤權。瀏覽器實際上傳、手動啟動 PDF 辨識並讀回材質。合成模型只驗 3D 自動排隊、未領件時顯示等待。回收比對指派、舊登入、重登、編輯鑰匙與臨時服務。這批證據不含真實 CAD 出圖、真人聯合登入、人工 FFF 判定或全部 33 情境。
+
 先用 A01、A02 重現原始預覽情境，分別核對聯合登入與個人單站的解析機。再驗證辨識與鑰匙的結束順序，最後沿圖面、料號與審核紀錄讀回整案結果。量測混合來源辨識時間後才決定整批期限。畫面提示不能取代伺服器的權限、來源與版本檢查。
 
 | 工作 | 既有入口及本次調整 |

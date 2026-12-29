@@ -24,7 +24,8 @@ process.env.PDM_REPOSITORY_DIR = path.join(taskRoot, 'files')
 const log = path.join(taskRoot, 'postgres.log')
 const bin = path.resolve(process.env.PDM_POSTGRES_BIN?.trim() || 'C:\\Program Files\\PostgreSQL\\18\\bin')
 const checks = []
-const apiSandboxId = process.env.DEV132_API_ACCEPTANCE === '1' ? 'dev132-'+randomBytes(8).toString('hex') : null
+const pilot = process.argv.includes('--dev137')
+const apiSandboxId = pilot || process.env.DEV132_API_ACCEPTANCE === '1' ? 'dev132-'+randomBytes(8).toString('hex') : null
 const { Client } = pg
 let port
 let started = false
@@ -629,7 +630,11 @@ try {
   assert.deepEqual(approvedImpact.affectedPartNumberIds, [earlyAllocation.partNumber.id])
   mark('DEV-132 new research policy keeps Draft visible and requests FFF after release; historical policy still requires FFF')
 
-  for (const name of ['109_dev129_assembly_packages.sql','112_dev129_bom_source_comparison.sql','119_dev129_independent_bom.sql'])
+  if (pilot) {
+    await admin.query('CREATE ROLE jenfu_platform_runtime NOLOGIN; CREATE ROLE jenfu_orgmaster_runtime NOLOGIN; CREATE ROLE jenfu_r1_verifier NOLOGIN')
+  }
+  for (const name of [...(pilot ? ['089_dev125_windows_service_devices.sql'] : []),'109_dev129_assembly_packages.sql',
+    ...(pilot ? ['111_dev131_shared_windows_cad_parser.sql'] : []),'112_dev129_bom_source_comparison.sql','119_dev129_independent_bom.sql'])
     await admin.query(fs.readFileSync(path.join(pgDir,name),'utf8'))
   const { checkFormalRelease } = await import('./lib/dev132-formal-release-postgres.mjs')
   const published = await checkFormalRelease(database, allocationRepository, bundleInput, owner)
@@ -642,8 +647,9 @@ try {
   mark('DEV-132 native recognition protects divergent work and saved clears, rejects drift, rolls back late failure and freezes source-only RD evidence')
   if (apiSandboxId) {
     const { checkDev132ApiAcceptance } = await import('./lib/dev132-api-acceptance.mjs')
-    await checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released})
-    mark('DEV-132 signed local Principal session exercises actual Next API routes and isolated business readback')
+    await checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId:apiSandboxId,root,freePort,released,pilot})
+    mark(pilot ? 'DEV-137 isolated role assignment, Edge and revocation' :
+      'DEV-132 signed local Principal session exercises actual Next API routes and isolated business readback')
   }
 
   process.stdout.write(`${JSON.stringify({ status: 'PASS', checks })}\n`)
