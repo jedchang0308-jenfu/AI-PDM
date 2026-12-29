@@ -294,6 +294,13 @@ function proxyContainer(template, profile) {
 }
 
 function environmentEntries(container) { return container?.env ?? [] }
+function stagingAiBindings(origin, broker, mode) {
+  return {
+    PDM_AI_ENABLED: mode === 'on' ? '1' : '0',
+    PDM_AI_ENVIRONMENT: 'staging', PORTAL_AI_ENVIRONMENT: 'staging',
+    PDM_AI_ORIGIN: origin, PDM_AI_PLATFORM_ORIGIN: broker,
+  }
+}
 function environmentMap(container) {
   return Object.fromEntries(environmentEntries(container).filter((item) => Object.hasOwn(item, 'value')).map((item) => [item.name, String(item.value)]))
 }
@@ -743,6 +750,7 @@ export function buildRevisionPlan({ profile, sourceFreeze, platformService, targ
   pinSecretReferences(app, baseline.secretRefs)
   const derived = {
     ...profile.environment.fixed,
+    ...stagingAiBindings(target.origin, platform.origin, mode),
     ...profile.runtime.requiredDatabaseEnvironment,
     PDM_BUILD_COMMIT: sourceFreeze.sourceRevision,
     DEV013_L3_SOURCE_REVISION: sourceFreeze.sourceRevision,
@@ -799,7 +807,7 @@ export function assertRevisionPlan(plan, profile) {
   const labelsMatch = Object.entries(profile.target.requiredLabels).every(([key, value]) => plan.mutation.labels?.[key] === value)
   const expectedStage = plan.handoffMode === 'off' ? profile.rollout.initialStage : profile.rollout.enabledStage
   if (plan.stage !== expectedStage || plan.callback !== `${targetOrigin}${profile.target.callbackPath}` || plan.mutation.projectId !== profile.target.projectId || plan.mutation.region !== profile.target.region || plan.mutation.serviceName !== profile.target.serviceName || plan.mutation.etag !== plan.before?.etag || !H64.test(plan.before?.stateSha256 ?? '') || !labelsMatch || plan.mutation.template?.revision !== expectedRevision(profile, plan.sourceRevision, plan.handoffMode) || plannedApp.image !== plan.artifactDigest || plan.runtimeServiceAccount?.email !== profile.target.runtimeServiceAccount || !UNIQUE_ID.test(plan.runtimeServiceAccount?.uniqueId ?? '') || plan.mutation.secretReferencesPinned !== true || canonicalize(secretRefs(plannedApp, profile)) !== canonicalize(assertExactSecretReferences(plan.before?.preservedBoundary?.secretRefs, profile))) fail('DEV013_AIPDM_REVISION_PLAN_INVALID')
-  const expectedEnv = { ...expectedJenfuIdentityEnvironment(profile), PDM_BUILD_COMMIT: plan.sourceRevision, DEV013_L3_SOURCE_REVISION: plan.sourceRevision, DEV013_L3_SOURCE_TREE: plan.sourceTree, DEV013_L3_SOURCE_IDENTITY_SHA256: plan.sourceIdentitySha256, DEV013_L3_CONTRACT_SHA256: profile.authorities.handoffContractSha256, PDM_JENFU_PLATFORM_AUTH_MODE: 'on', PDM_JENFU_SSO_HANDOFF_MODE: plan.handoffMode, PDM_JENFU_SSO_BROKER_ORIGIN: brokerOrigin, PDM_PUBLIC_BASE_URL: targetOrigin, PDM_SESSION_ISSUER: targetOrigin }
+  const expectedEnv = { ...stagingAiBindings(targetOrigin, brokerOrigin, plan.handoffMode), ...expectedJenfuIdentityEnvironment(profile), PDM_BUILD_COMMIT: plan.sourceRevision, DEV013_L3_SOURCE_REVISION: plan.sourceRevision, DEV013_L3_SOURCE_TREE: plan.sourceTree, DEV013_L3_SOURCE_IDENTITY_SHA256: plan.sourceIdentitySha256, DEV013_L3_CONTRACT_SHA256: profile.authorities.handoffContractSha256, PDM_JENFU_PLATFORM_AUTH_MODE: 'on', PDM_JENFU_SSO_HANDOFF_MODE: plan.handoffMode, PDM_JENFU_SSO_BROKER_ORIGIN: brokerOrigin, PDM_PUBLIC_BASE_URL: targetOrigin, PDM_SESSION_ISSUER: targetOrigin }
   if (Object.entries(expectedEnv).some(([name, value]) => env[name] !== value)) fail('DEV013_AIPDM_REVISION_PLAN_INVALID')
   return plan
 }
@@ -828,6 +836,7 @@ export function hardJoinRevision({ profile, plan, platformService, targetService
     PDM_JENFU_SSO_HANDOFF_MODE: plan.handoffMode,
     PDM_JENFU_SSO_BROKER_ORIGIN: plan.platformBrokerOrigin,
     PDM_PUBLIC_BASE_URL: plan.target.canonicalOrigin,
+    ...stagingAiBindings(plan.target.canonicalOrigin, plan.platformBrokerOrigin, plan.handoffMode),
     PDM_SESSION_ISSUER: plan.target.canonicalOrigin,
   }
   if (Object.entries(expectedEnv).some(([name, value]) => env[name] !== value) || `${env.PDM_PUBLIC_BASE_URL}${profile.target.callbackPath}` !== plan.callback) fail('DEV013_AIPDM_PROVIDER_HARD_JOIN_INVALID', 'environment')
@@ -1000,6 +1009,7 @@ export function hardJoinActivation({ profile, activationPlan, platformService, t
     DEV013_L3_SOURCE_IDENTITY_SHA256: activationPlan.sourceIdentitySha256,
     PDM_JENFU_PLATFORM_AUTH_MODE: 'on',
     PDM_JENFU_SSO_HANDOFF_MODE: 'on',
+    ...stagingAiBindings(target.origin, activationPlan.brokerOrigin, 'on'),
     PDM_JENFU_SSO_BROKER_ORIGIN: activationPlan.brokerOrigin,
     PDM_PUBLIC_BASE_URL: target.origin,
     PDM_SESSION_ISSUER: target.origin,

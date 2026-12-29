@@ -111,7 +111,7 @@ try {
       lifecycle_version bigint NOT NULL, profile_version bigint NOT NULL,
       authenticated_at timestamptz NOT NULL, issued_at timestamptz NOT NULL,
       expires_at timestamptz NOT NULL, revoked_at timestamptz, assurance_level text NOT NULL,
-      permission_snapshot jsonb DEFAULT '{"version":1,"resolutionVersion":2,"scopes":[],"permissions":{}}',
+      permission_snapshot jsonb DEFAULT '{"version":1,"resolutionVersion":2,"grantsExpireAt":null,"scopes":[],"permissions":{}}',
       PRIMARY KEY(principal_id,session_id_hash)
     );
     -- Match applied migration 001: blocked_until is TEXT, unlike the other timestamps.
@@ -143,9 +143,12 @@ try {
     CREATE TABLE ai_pdm_core.settings_secret_activation_intents(probe_job_id text,company_id text,state text);
     GRANT SELECT ON ai_pdm_core.settings_secret_activation_intents TO jenfu_ai_pdm_runtime;
     CREATE TABLE ai_pdm_core.drawing_recognition_sources(session_id text, company_id text, file_ext text);
+    CREATE TABLE ai_pdm_core.drawing_assembly_packages (id text PRIMARY KEY, company_id text NOT NULL,
+      selection_version integer, active_at timestamptz, superseded_at timestamptz);
     CREATE TABLE ai_pdm_core.drawing_assembly_analysis (id text PRIMARY KEY, company_id text NOT NULL,
+      package_id text, selection_version integer,
       status text, lease_expires_at timestamptz, initiator_principal_id text);
-    GRANT SELECT ON ai_pdm_core.drawing_recognition_sources, ai_pdm_core.drawing_assembly_analysis TO jenfu_ai_pdm_runtime;
+    GRANT SELECT ON ai_pdm_core.drawing_recognition_sources, ai_pdm_core.drawing_assembly_analysis, ai_pdm_core.drawing_assembly_packages TO jenfu_ai_pdm_runtime;
     CREATE TABLE ai_pdm_core.worker_capability_heartbeats (
       worker_id text NOT NULL, capability_code text NOT NULL, status text NOT NULL,
       reader_version text, last_seen_at timestamptz NOT NULL,

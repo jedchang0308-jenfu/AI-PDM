@@ -78,6 +78,15 @@ beforeEach(() => {
   mocks.sharedAdmin.mockResolvedValue(false);
 });
 
+it("bounds the snapshot by the earliest active grant without changing the login", async () => {
+  const client = { kind: "postgres", queryOne: vi.fn().mockResolvedValue({ locked: true }) } as unknown as AsyncDatabaseClient;
+  const prepared = mocks.preparePermissions.getMockImplementation()!();
+  prepared.preparedAssignments[0].assignment.validUntil = "2026-11-26T04:00:00Z";
+  prepared.preparedAssignments[1].assignment.validUntil = "2026-11-25T11:59:00+08:00";
+  const { snapshot } = await createPrincipalSessionPermissions(client, actor, "human_personal", undefined, "session-hash");
+  expect(snapshot.grantsExpireAt).toBe("2026-11-25T03:59:00.000Z");
+});
+
 it("retains same-scope candidates and resolves the effective capability as a role union", async () => {
   const client = {
     kind: "postgres", queryOne: vi.fn().mockResolvedValue({ locked: true })

@@ -1,3 +1,4 @@
+import { activeGrantsSql } from "@/lib/principal-session-permission-snapshot";
 import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import type { JenfuPrincipalSessionClaims } from "@/lib/jenfu-principal-session";
@@ -102,6 +103,7 @@ export class JenfuPrincipalSessionRegistry {
         )` : CENTRAL_LOGIN_SQL}
         AND session.permission_snapshot->>'version'='1'
         AND session.permission_snapshot->>'resolutionVersion'='2'
+        ${activeGrantsSql("session")}
       ${lock ? "FOR SHARE OF session" : ""}
     `, {
       principalId: claims.principalId, sessionIdHash: hashJenfuPrincipalSessionId(claims.sessionId),
