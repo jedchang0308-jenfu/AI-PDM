@@ -104,6 +104,18 @@ export async function checkInterruptedBatch(context,origin,mode='expiry',peer=nu
    assert.equal(done.batchRunning,false)
    assert.equal(done.pdfOcrSources[0].status,'succeeded')
    console.log('DEV137_SAME_BATCH_PASS',w.workId)
+   {
+  const {data,meta}=await (await request.get(origin+base)).json()
+  const duplicate=await request.post(origin+base+'/files',{headers:{...headers,'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},multipart:{file:{name:'DEV137-same.pdf',mimeType:'application/pdf',buffer:bytes}}})
+  console.log('DEV137_IDENTICAL_UPLOAD',duplicate.status(),w.workId)
+  assert.equal(duplicate.status(),200)
+  const after=await status()
+  assert.ok(!after.sourceStale)
+  assert.equal(after.sourceSetFingerprint,done.sourceSetFingerprint)
+  assert.equal(after.pdfOcrSources[0].status,'succeeded')
+  assert.ok(after.candidates.some(c=>c.proposedValue==='SUS304'))
+  console.log('DEV137_IDENTICAL_PASS',w.workId)
+   }
   }finally{
    await page.close()
    assert.equal((await request.delete(origin+lease,{headers})).status(),200)

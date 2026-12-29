@@ -81,7 +81,7 @@ if(process.argv.includes('--pending-review')){
  if(seat==='02'){
   const id='ffd09f24-2d6d-4b51-a6c6-a4e2119ba317'
   const review=await context.request.get(pdm+'/api/pdm/review-requests/'+id)
-  assert.equal(review.status(),200,'DEV137_REVIEW_READ_'+review.status())
+  if(review.status()!==200)throw Error('DEV137_REVIEW_READ_'+review.status())
   assert.equal((await review.json()).data.requestId,id)
   console.log('DEV137_REVIEW_READ_PASS')
   return
