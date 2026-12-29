@@ -3,7 +3,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {pdmFileReadHref} from '../../src/lib/pdm-file-read-contract.ts'
 
-export async function check(context,origin){
+export async function check(context,origin,pdfFirst=false){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const cad=await readFile(new URL('../../output/qa/dev-074-pdm-complete-lifecycle-ui/DEV074-RERUN11-20260815T202354+0800/input/D-0007-MA1.SLDDRW',import.meta.url))
  assert.equal(createHash('sha256').update(cad).digest('hex'),'4e39ce88825ae14948353b79455daa2bc35c8b97f1c5706810f1ad926c301d09')
@@ -11,7 +11,7 @@ export async function check(context,origin){
  const created=await api.post(origin+'/api/numbering/records',{headers:{origin,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG CAD first '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
  assert.equal(created.status(),201)
  const {drawingWork:w}=await created.json()
- console.log('DEV137_CAD_FIRST',w.workId)
+ console.log(pdfFirst?'DEV137_PDF_FIRST':'DEV137_CAD_FIRST',w.workId)
  const base=origin+'/api/pdm/drawing-revision-works/'+w.workId
  const lease=origin+'/api/pdm/edit-sessions/drawing/'+w.workId
  const files=async()=>{const r=await api.get(base);assert.equal(r.status(),200);return (await r.json()).data.files}
@@ -32,10 +32,40 @@ export async function check(context,origin){
   const input=p.locator('input[type=file][id^=drawing-workspace-upload]').first()
   const uploaded=()=>p.waitForResponse(r=>r.url()===base+'/files'&&r.request().method()==='POST')
   await ready()
+  if(pdfFirst){
+   const [saved]=await Promise.all([uploaded(),input.setInputFiles({name:'DEV137.pdf',mimeType:'application/pdf',buffer:bytes})])
+   assert.ok(saved.ok())
+   await ready()
+   await p.locator('canvas[aria-label*="DEV137.pdf"]').first().waitFor({state:'visible'})
+   const [initial]=await files()
+   assert.ok((await (await api.get(href(initial))).body()).equals(bytes))
+  }
   const [upload]=await Promise.all([uploaded(),input.setInputFiles({name:'DEV137.SLDDRW',mimeType:'application/octet-stream',buffer:cad})])
   assert.ok(upload.ok())
   await ready()
-  const [drawing]=await files()
+  const current=await files()
+  assert.equal(current.length,pdfFirst?2:1)
+  const drawing=current.find(f=>/\.slddrw$/i.test(f.file_name||f.display_name))
+  assert.ok(drawing)
+  if(pdfFirst){
+   const path=href(drawing)+'&preview=1'
+   for(let i=0;i<2;i++){
+    const missing=await api.get(path)
+    console.log('DEV137_PDF_FIRST_READ',missing.status())
+    assert.equal(missing.status(),409)
+    assert.equal((await missing.json()).error.code,'PREVIEW_NOT_CREATED')
+   }
+   const requested=await p.evaluate(async url=>{
+    const r=await fetch(url,{headers:{'x-pdm-generate-preview':'1'},cache:'no-store'})
+    return [r.status,(await r.json()).error?.jobStatus]
+   },path)
+   console.log('DEV137_MANUAL_REQUEST',requested[0])
+   assert.deepEqual(requested,[202,'queued'])
+   assert.equal((await api.get(path)).status(),202)
+   await p.locator('canvas[aria-label*="DEV137.pdf"]').first().waitFor({state:'visible'})
+   console.log('DEV137_PDF_FIRST_MANUAL_PASS',w.workId)
+   return
+  }
   const preview=await api.get(href(drawing)+'&preview=1')
   console.log('DEV137_CAD_PREVIEW',preview.status())
   assert.equal(preview.status(),202)

@@ -8,7 +8,7 @@ const seatsByMode=new Map([
  ['--approve-research',['02']],['--return-research',['02']],
  ['--raw-note',['05']],['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
  ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
- ['--part-handoff',['01','05']],['--cad-first',['01']],['--integrated',['01','05']]
+ ['--part-handoff',['01','05']],['--pdf-first',['05']],['--cad-first',['01']],['--integrated',['01','05']]
 ])
 const mode=process.argv[2]??'--integrated'
 if(process.argv.length>3||!seatsByMode.has(mode))throw Error('DEV137_MODE_INVALID')
@@ -160,9 +160,9 @@ if(mode==='--pending-review'){
  console.log('DEV137_SUBMITTED_LOCK_PASS')
  return
 }
-if(mode==='--cad-first'){
+if(mode==='--cad-first'||mode==='--pdf-first'){
  const {check}=await import('./cad-first.mjs')
- await check(context,pdm)
+ await check(context,pdm,mode==='--pdf-first')
  return
 }
 if(seat==='05'&&competing){
