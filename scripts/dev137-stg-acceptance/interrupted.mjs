@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-export async function checkInterruptedBatch(context,origin,short=false){
+export async function checkInterruptedBatch(context,origin,mode='expiry'){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const request=context.request
  const created=await request.post(origin+'/api/numbering/records',{headers:{origin,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG recognition acceptance '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
@@ -36,7 +36,36 @@ export async function checkInterruptedBatch(context,origin,short=false){
   return (await r.json()).session
  }
  assert.equal((await status()).batchRunning,true,'DEV137_BATCH_RUNNING')
- if(short){
+ if(mode==='timeout'){
+  const proof=upload.request().headers()
+  const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}
+  const start=performance.now()
+  try{
+   const checkOwner=async()=>{
+    const response=await request.get(origin+lease,{headers})
+    assert.equal(response.status(),200,'DEV137_TIMEOUT_RENEW')
+    assert.equal((await response.json()).data.owned,true)
+   }
+   for(let i=0;i<=10;i++){
+    await checkOwner()
+    if(i===0||i===5||i===10)console.log('DEV137_TIMEOUT_RENEWED',i,w.workId)
+    if(i<10)await new Promise(resolve=>setTimeout(resolve,Math.max(0,(i+1)*58000-(performance.now()-start))))
+   }
+   assert.equal((await status()).batchRunning,true,'DEV137_EARLY_END')
+   await new Promise(resolve=>setTimeout(resolve,Math.max(0,605000-(performance.now()-start))))
+   const end=await status()
+   assert.equal(end.batchRunning,false)
+   assert.match(end.errorSummary,/逾時/)
+   assert.equal(end.pdfOcrSources[0].status,'timeout')
+   await checkOwner()
+   console.log('DEV137_TIMEOUT_PASS',w.workId)
+  }finally{
+   assert.equal((await request.delete(origin+lease,{headers})).status(),200)
+   assert.equal((await (await request.get(origin+lease)).json()).data.editor,null)
+  }
+  return
+ }
+ if(mode==='retry'){
   const proof=upload.request().headers()
   const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}
   try{
