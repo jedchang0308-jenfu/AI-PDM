@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { resolveCloudSqlRuntimeConfig } from '../src/lib/cloud-sql-contract.ts'
 import { parsePdmCompanyRequest } from '../src/lib/company-context.ts'
-import { isValidSmokeCommandAuthority } from '../src/lib/platform-command-context.ts'
-import { readProductionSmokeRuntimeIsolation } from '../src/lib/production-smoke-runtime.ts'
+import { assertProductionSmokeRuntimeIsolation, readProductionSmokeRuntimeIsolation } from '../src/lib/production-smoke-runtime.ts'
 import { AsyncUserRepository } from '../src/lib/repositories/user-async-repository.ts'
 import { assertNormalEntryContract, assertOperationId } from './dev010-n1c-normal-entry.mjs'
 
@@ -96,20 +95,24 @@ test('N1C-RUNTIME-06 staging smoke code preserves the production-smoke identity 
   assert.equal(access[0].companyCode, 'STAGING-SMOKE')
   assert.equal(access[0].companyKind, 'production_smoke')
 
-  assert.equal(isValidSmokeCommandAuthority(
-    { id: 'user-staging-smoke', role: 'Engineer', company_id: 'company-staging-smoke' },
-    {
-      companyId: 'company-staging-smoke',
-      companyCode: 'STAGING-SMOKE',
-      companyKind: 'production_smoke',
-      isDefault: true,
-      membershipCount: 1,
-      platformPrincipalId: 'principal-staging-smoke',
-      principalMappingStatus: 'active',
-      platformOrganizationId: 'organization-staging-smoke',
-      organizationMappingStatus: 'active',
-    },
-  ), true)
+  const repository = new AsyncUserRepository({
+    ...client,
+    queryOne: async () => ({ ...rows[0], membership_count: 1,
+      platform_principal_id: 'principal-staging-smoke', principal_mapping_status: 'active',
+      platform_organization_id: 'organization-staging-smoke', organization_mapping_status: 'active' }),
+  })
+  const authority = await repository.getUserCompanyAuthority('user-staging-smoke', 'company-staging-smoke')
+  assert.deepEqual(authority, {
+    companyId: 'company-staging-smoke', companyCode: 'STAGING-SMOKE', companyKind: 'production_smoke',
+    isDefault: true, membershipCount: 1,
+    platformPrincipalId: 'principal-staging-smoke', principalMappingStatus: 'active',
+    platformOrganizationId: 'organization-staging-smoke', organizationMappingStatus: 'active',
+  })
+  assert.equal(assertProductionSmokeRuntimeIsolation(authority, exact).isolated, true)
+  for (const change of [{companyId:'company-jenfu'}, {companyCode:'JENFU'}, {companyKind:'business'}]) {
+    assert.throws(() => assertProductionSmokeRuntimeIsolation({...authority,...change}, exact), /ISOLATION_REQUIRED/)
+  }
+  assert.throws(() => assertProductionSmokeRuntimeIsolation(authority, {...exact, PDM_SMOKE_GCS_WRITER:'enabled'}), /ISOLATION_REQUIRED/)
 })
 
 test('N1C-RUNTIME-07 invalid staging identity pairs remain fail closed', async () => {
