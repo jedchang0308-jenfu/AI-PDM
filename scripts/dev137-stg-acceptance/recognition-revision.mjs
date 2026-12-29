@@ -58,6 +58,18 @@ export async function checkRecognitionRevision(context,origin){
   assert.notEqual(await q.getByRole('textbox',{name:'材質帶入值'}).getAttribute('readonly'),null)
   await q.close()
   await material.fill('SUS316')
+  stage='CUSTOM'
+  const values=['待定','TBD','無','不適用']
+  const add=p.getByRole('button',{name:/新增空白欄位/})
+  for(const [i,value] of values.entries()){
+   await add.click()
+   await p.getByLabel('自訂欄位 '+(i+1)+' 名稱').fill('DEV137-'+i)
+   await p.getByLabel('自訂欄位 '+(i+1)+' 內容').fill(value)
+  }
+  await add.click()
+  await p.getByLabel('自訂欄位 5 名稱').fill('DEV137-discard')
+  await p.getByRole('button',{name:'移除欄位'}).last().click()
+  stage='SAVE'
   const [saved]=await Promise.all([
    p.waitForResponse(r=>r.request().method()==='POST'&&/\/(handoff|commit)$/.test(r.url())&&r.request().postDataJSON()?.previewOnly!==true),
    p.getByRole('button',{name:/^(儲存並帶入料號工作|確認寫入 PDM|更新寫入 PDM)$/}).first().click()
@@ -71,6 +83,12 @@ export async function checkRecognitionRevision(context,origin){
   stage='READBACK'
   const stored=await read()
   assert.equal(stored.commonFields.find(x=>x.fieldKey==='material').value,'SUS316')
+  const notes=stored.candidates.filter(c=>c.fieldKey?.startsWith('manual-note-')&&c.reviewState!=='ignored')
+  assert.equal(notes.length,values.length)
+  for(const [i,value] of values.entries()){
+   assert.equal(notes.find(c=>c.fieldLabel==='DEV137-'+i)?.proposedValue,value)
+  }
+  console.log('DEV137_CUSTOM_FIELDS_PASS',w.workId)
  }catch(error){
   console.log('DEV137_RECOGNITION_FAILURE',stage,error.name,String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g,'[url]').slice(0,160))
   throw Error('DEV137_RECOGNITION_'+stage,{cause:error})
