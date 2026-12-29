@@ -136,6 +136,8 @@ const show=async()=>{
  await q.close()
 }
 await show()
+ const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
+ console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
 }
  }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE')}
  finally{
