@@ -1,12 +1,12 @@
 {
   "contractVersion": "jenfu.ai-app.v1",
   "appKey": "ai_pdm",
-  "descriptorVersion": "ai-pdm.native.2026-12-19.v1",
+  "descriptorVersion": "ai-pdm.native.2026-12-29.v1",
   "owner": "AIPDM/DEV-134",
   "crossReference": "JENFU/DEV-023",
   "denominator": {
-    "routes": 304,
-    "methods": 349
+    "routes": 325,
+    "methods": 375
   },
   "operations": [
     {
@@ -1063,7 +1063,7 @@
         "evidence": [
           {
             "file": "src/app/api/approvals/inbox/route.ts",
-            "line": 49,
+            "line": 50,
             "symbol": "GET",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -1081,6 +1081,7 @@
         "numbering.drawings.view",
         "numbering.publish",
         "numbering.search",
+        "numbering.workspace.view",
         "pdm.model.review",
         "transfer.package.view",
         "transfer.package_review"
@@ -1564,6 +1565,39 @@
       "policies": []
     },
     {
+      "name": "native.auth.agent_status.get",
+      "file": "src/app/api/auth/agent-status/route.ts",
+      "path": "/api/auth/agent-status",
+      "method": "GET",
+      "resourceType": "auth",
+      "kind": "query",
+      "status": "pending",
+      "reason": "native service or authentication lifecycle; not a business capability",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/auth/agent-status/route.ts",
+            "line": 16,
+            "symbol": "GET",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [],
+      "policies": []
+    },
+    {
       "name": "native.auth.employee_login_intents.post",
       "file": "src/app/api/auth/employee-login-intents/route.ts",
       "path": "/api/auth/employee-login-intents",
@@ -1575,9 +1609,7 @@
       "queryFields": [],
       "headers": [
         "content-length",
-        "content-type",
-        "user-agent",
-        "x-real-ip"
+        "content-type"
       ],
       "nativeSupport": {
         "state": "unconfirmed",
@@ -1925,9 +1957,7 @@
       "status": "pending",
       "reason": "native service or authentication lifecycle; not a business capability",
       "queryFields": [],
-      "headers": [
-        "x-pdm-shell"
-      ],
+      "headers": [],
       "nativeSupport": {
         "state": "principal",
         "reason": "native verified Principal request guard",
@@ -4817,7 +4847,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -4891,7 +4921,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -4966,7 +4996,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -5717,7 +5747,7 @@
           },
           {
             "file": "src/lib/pdm-principal-canonical-workbench-read.ts",
-            "line": 77,
+            "line": 71,
             "symbol": "principalCanonicalWorkbenchResponse",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -5809,7 +5839,7 @@
           },
           {
             "file": "src/lib/pdm-principal-canonical-workbench-read.ts",
-            "line": 77,
+            "line": 71,
             "symbol": "principalCanonicalWorkbenchResponse",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -7224,7 +7254,7 @@
           },
           {
             "file": "src/lib/jenfu-principal-permission-service.ts",
-            "line": 40,
+            "line": 41,
             "symbol": "evaluatePrincipalWorkspacePermissions",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -7266,6 +7296,53 @@
         },
         "x-native-read-context": []
       }
+    },
+    {
+      "name": "native.numbering.receipt.post",
+      "file": "src/app/api/numbering/receipt/route.ts",
+      "path": "/api/numbering/receipt",
+      "method": "POST",
+      "resourceType": "numbering",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/numbering/receipt/route.ts",
+            "line": 17,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update"
+      ],
+      "policies": []
     },
     {
       "name": "native.numbering.recognition_sessions.by_session_id.amendments.post",
@@ -7501,7 +7578,7 @@
         "evidence": [
           {
             "file": "src/app/api/numbering/recognition-sessions/[sessionId]/client-adapter-results/route.ts",
-            "line": 59,
+            "line": 60,
             "symbol": "POST",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -7674,6 +7751,7 @@
         ]
       },
       "bodyFields": [
+        "customFields",
         "decisions",
         "expectedRowVersion",
         "expected_row_version"
@@ -7724,6 +7802,17 @@
                   "null"
                 ],
                 "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "customFields": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
               }
             },
             "required": [
@@ -7765,7 +7854,7 @@
         "evidence": [
           {
             "file": "src/app/api/numbering/recognition-sessions/[sessionId]/decisions/route.ts",
-            "line": 37,
+            "line": 38,
             "symbol": "PATCH",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -8021,6 +8110,8 @@
       "bodyFields": [
         "commonValues",
         "common_values",
+        "customFields",
+        "decisions",
         "expectedRelationScopeFingerprint",
         "expectedRowVersion",
         "expectedSourceSetFingerprint",
@@ -8133,6 +8224,28 @@
               },
               "previewOnly": {
                 "type": "boolean"
+              },
+              "decisions": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "customFields": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
               }
             },
             "required": [
@@ -8631,7 +8744,7 @@
         "evidence": [
           {
             "file": "src/app/api/numbering/recognition-sessions/route.ts",
-            "line": 40,
+            "line": 43,
             "symbol": "POST",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -8655,11 +8768,16 @@
         ]
       },
       "bodyFields": [
+        "confirmLayoutOnly",
+        "expectedFingerprint",
+        "expectedRowVersion",
+        "sessionId",
         "sourceAssetIds",
         "sourceContextId",
         "sourceContextType",
         "source_context_id",
-        "source_context_type"
+        "source_context_type",
+        "stopSessionId"
       ],
       "formFields": [],
       "projectionPermissions": [
@@ -8720,6 +8838,37 @@
               "source_context_id": {
                 "type": "string",
                 "minLength": 1
+              },
+              "stopSessionId": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "confirmLayoutOnly": {
+                "type": "boolean"
+              },
+              "sessionId": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "expectedRowVersion": {
+                "type": "number"
+              },
+              "expectedFingerprint": {
+                "type": "string"
               }
             },
             "allOf": [
@@ -11139,7 +11288,7 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/attachments/[attachmentId]/restore/route.ts",
-            "line": 10,
+            "line": 11,
             "symbol": "POST",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -11233,7 +11382,7 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/attachments/[attachmentId]/route.ts",
-            "line": 14,
+            "line": 15,
             "symbol": "POST",
             "call": "requireNumberingActionAsync"
           },
@@ -11275,7 +11424,7 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/attachments/[attachmentId]/route.ts",
-            "line": 35,
+            "line": 36,
             "symbol": "DELETE",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -11370,7 +11519,7 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/attachments/route.ts",
-            "line": 19,
+            "line": 21,
             "symbol": "GET",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -11404,6 +11553,7 @@
       "projectionPermissions": [
         "numbering.attachments.manage",
         "numbering.search",
+        "numbering.workspace.update",
         "numbering.workspace.view"
       ],
       "policies": [],
@@ -11459,7 +11609,7 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/attachments/route.ts",
-            "line": 44,
+            "line": 47,
             "symbol": "POST",
             "call": "requireNumberingPlatformCommandAsync"
           },
@@ -11493,6 +11643,7 @@
       "projectionPermissions": [
         "numbering.attachments.manage",
         "numbering.search",
+        "numbering.workspace.update",
         "numbering.workspace.view"
       ],
       "policies": [
@@ -11571,13 +11722,13 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/preview-image/reset/route.ts",
-            "line": 12,
+            "line": 13,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -11680,13 +11831,13 @@
         "evidence": [
           {
             "file": "src/app/api/parts/[partNumber]/preview-image/route.ts",
-            "line": 13,
+            "line": 14,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12273,7 +12424,7 @@
           },
           {
             "file": "src/lib/pdm-principal-canonical-workbench-read.ts",
-            "line": 77,
+            "line": 71,
             "symbol": "principalCanonicalWorkbenchResponse",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -12365,7 +12516,7 @@
           },
           {
             "file": "src/lib/pdm-principal-canonical-workbench-read.ts",
-            "line": 77,
+            "line": 71,
             "symbol": "principalCanonicalWorkbenchResponse",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -12515,7 +12666,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 136,
+            "line": 162,
             "symbol": "DrawingAssemblyPackageService.list",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12575,6 +12726,1071 @@
       }
     },
     {
+      "name": "native.pdm.boms.by_bom_id.history.get",
+      "file": "src/app/api/pdm/boms/[bomId]/history/route.ts",
+      "path": "/api/pdm/boms/[bomId]/history",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/history/route.ts",
+            "line": 4,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.reviews.by_review_id.decision.post",
+      "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/decision/route.ts",
+      "path": "/api/pdm/boms/[bomId]/reviews/[reviewId]/decision",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/decision/route.ts",
+            "line": 6,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "attempt",
+        "operation",
+        "reason"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "approval.request.decide"
+      ],
+      "policies": [
+        {
+          "permissionCode": "approval.request.decide",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.reviews.by_review_id.get",
+      "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/route.ts",
+      "path": "/api/pdm/boms/[bomId]/reviews/[reviewId]",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/route.ts",
+            "line": 6,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.reviews.by_review_id.withdraw.post",
+      "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/withdraw/route.ts",
+      "path": "/api/pdm/boms/[bomId]/reviews/[reviewId]/withdraw",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/reviews/[reviewId]/withdraw/route.ts",
+            "line": 6,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "attempt",
+        "reason"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.candidate.review.submit"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.candidate.review.submit",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.revisions.by_revision_id.revise.post",
+      "file": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/revise/route.ts",
+      "path": "/api/pdm/boms/[bomId]/revisions/[revisionId]/revise",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/revise/route.ts",
+            "line": 4,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.revisions.by_revision_id.submit.post",
+      "file": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/submit/route.ts",
+      "path": "/api/pdm/boms/[bomId]/revisions/[revisionId]/submit",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/revisions/[revisionId]/submit/route.ts",
+            "line": 5,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.candidate.review.submit"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.candidate.review.submit",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.get",
+      "file": "src/app/api/pdm/boms/[bomId]/route.ts",
+      "path": "/api/pdm/boms/[bomId]",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/route.ts",
+            "line": 6,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.works.by_work_id.by_action.post",
+      "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/[action]/route.ts",
+      "path": "/api/pdm/boms/[bomId]/works/[workId]/[action]",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/[action]/route.ts",
+            "line": 5,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.works.by_work_id.cad.get",
+      "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+      "path": "/api/pdm/boms/[bomId]/works/[workId]/cad",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+            "line": 9,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "operation",
+        "resolutions",
+        "selectedKeys",
+        "source",
+        "sourceKey",
+        "sourceToken"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.works.by_work_id.cad.post",
+      "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+      "path": "/api/pdm/boms/[bomId]/works/[workId]/cad",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/cad/route.ts",
+            "line": 16,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "operation",
+        "resolutions",
+        "selectedKeys",
+        "source",
+        "sourceKey",
+        "sourceToken"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.works.by_work_id.patch",
+      "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/route.ts",
+      "path": "/api/pdm/boms/[bomId]/works/[workId]",
+      "method": "PATCH",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/route.ts",
+            "line": 4,
+            "symbol": "PATCH",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.by_bom_id.works.by_work_id.submit.post",
+      "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/submit/route.ts",
+      "path": "/api/pdm/boms/[bomId]/works/[workId]/submit",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/[bomId]/works/[workId]/submit/route.ts",
+            "line": 6,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "purpose"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.candidate.review.submit"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.candidate.review.submit",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.assembly_entry.get",
+      "file": "src/app/api/pdm/boms/assembly-entry/route.ts",
+      "path": "/api/pdm/boms/assembly-entry",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/assembly-entry/route.ts",
+            "line": 6,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.cad_sources.get",
+      "file": "src/app/api/pdm/boms/cad-sources/route.ts",
+      "path": "/api/pdm/boms/cad-sources",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/cad-sources/route.ts",
+            "line": 6,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.legacy_sources.by_source_id.by_source_version.adopt.post",
+      "file": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/adopt/route.ts",
+      "path": "/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/adopt",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/adopt/route.ts",
+            "line": 6,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "configuration",
+        "motherPartId",
+        "sourceToken"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.create"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.create",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.legacy_sources.by_source_id.by_source_version.get",
+      "file": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/route.ts",
+      "path": "/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [
+        "configuration"
+      ],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/legacy-sources/[sourceId]/[sourceVersion]/route.ts",
+            "line": 5,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.legacy_sources.get",
+      "file": "src/app/api/pdm/boms/legacy-sources/route.ts",
+      "path": "/api/pdm/boms/legacy-sources",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/legacy-sources/route.ts",
+            "line": 6,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.get",
+      "file": "src/app/api/pdm/boms/route.ts",
+      "path": "/api/pdm/boms",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/route.ts",
+            "line": 7,
+            "symbol": "GET",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "motherPartId",
+        "source"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.create",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.boms.post",
+      "file": "src/app/api/pdm/boms/route.ts",
+      "path": "/api/pdm/boms",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/boms/route.ts",
+            "line": 15,
+            "symbol": "POST",
+            "call": "withBomRoute"
+          },
+          {
+            "file": "src/lib/independent-bom/route.ts",
+            "line": 13,
+            "symbol": "withBomRoute",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [
+        "motherPartId",
+        "source"
+      ],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.create",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.create",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
       "name": "native.pdm.drawing_rd_branches.by_branch_id.void_requests.post",
       "file": "src/app/api/pdm/drawing-rd-branches/[branchId]/void-requests/route.ts",
       "path": "/api/pdm/drawing-rd-branches/[branchId]/void-requests",
@@ -12599,7 +13815,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12707,13 +13923,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 412,
+            "line": 525,
             "symbol": "DrawingAssemblyPackageService.preview",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12787,13 +14003,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 456,
+            "line": 584,
             "symbol": "DrawingAssemblyPackageService.bom",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12879,19 +14095,19 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 336,
+            "line": 414,
             "symbol": "DrawingAssemblyPackageService.content",
             "call": "DrawingAssemblyPackageService.reserve"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 323,
+            "line": 401,
             "symbol": "DrawingAssemblyPackageService.reserve",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -12975,13 +14191,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 407,
+            "line": 520,
             "symbol": "DrawingAssemblyPackageService.download",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13056,19 +14272,19 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 355,
+            "line": 436,
             "symbol": "DrawingAssemblyPackageService.finalize",
             "call": "DrawingAssemblyPackageService.reserve"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 323,
+            "line": 401,
             "symbol": "DrawingAssemblyPackageService.reserve",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13147,13 +14363,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 214,
+            "line": 263,
             "symbol": "DrawingAssemblyPackageService.referenceCandidates",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13227,13 +14443,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 230,
+            "line": 282,
             "symbol": "DrawingAssemblyPackageService.adoptReference",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13325,13 +14541,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 398,
+            "line": 484,
             "symbol": "DrawingAssemblyPackageService.cancel",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13410,13 +14626,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 194,
+            "line": 230,
             "symbol": "DrawingAssemblyPackageService.get",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13490,13 +14706,13 @@
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 294,
+            "line": 362,
             "symbol": "DrawingAssemblyPackageService.start",
             "call": "DrawingAssemblyPackageService.scope"
           },
           {
             "file": "src/lib/drawing-assembly-package.ts",
-            "line": 183,
+            "line": 214,
             "symbol": "DrawingAssemblyPackageService.scope",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13578,7 +14794,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13679,7 +14895,7 @@
           },
           {
             "file": "src/lib/drawing-revision-work.ts",
-            "line": 553,
+            "line": 630,
             "symbol": "DrawingRevisionWorkService.removeFilePrincipal",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13780,13 +14996,13 @@
           },
           {
             "file": "src/lib/drawing-revision-work.ts",
-            "line": 516,
+            "line": 593,
             "symbol": "DrawingRevisionWorkService.uploadFilePrincipal",
             "call": "uploadDrawingRevisionWorkFilePrincipal"
           },
           {
             "file": "src/lib/drawing-revision-work-file.ts",
-            "line": 61,
+            "line": 66,
             "symbol": "uploadDrawingRevisionWorkFilePrincipal",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13902,7 +15118,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -13982,7 +15198,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14070,7 +15286,9 @@
       "resourceType": "pdm",
       "kind": "command",
       "status": "available",
-      "queryFields": [],
+      "queryFields": [
+        "batch"
+      ],
       "headers": [
         "if-match",
         "x-pdm-workbench-contract"
@@ -14081,13 +15299,13 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/drawing-revision-works/[workId]/submit/route.ts",
-            "line": 10,
+            "line": 13,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14098,7 +15316,9 @@
           }
         ]
       },
-      "bodyFields": [],
+      "bodyFields": [
+        "error"
+      ],
       "formFields": [],
       "projectionPermissions": [
         "numbering.candidate.review.submit"
@@ -14121,12 +15341,28 @@
           "query": {
             "type": "object",
             "additionalProperties": true,
-            "properties": {}
+            "properties": {
+              "batch": {
+                "type": "string"
+              }
+            }
           },
           "body": {
             "type": "object",
             "additionalProperties": true,
-            "properties": {}
+            "properties": {
+              "error": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              }
+            }
           },
           "headers": {
             "type": "object",
@@ -14187,7 +15423,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14276,7 +15512,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14401,6 +15637,226 @@
       }
     },
     {
+      "name": "native.pdm.edit_sessions.by_kind.by_work_id.get",
+      "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "path": "/api/pdm/edit-sessions/[kind]/[workId]",
+      "method": "GET",
+      "resourceType": "pdm",
+      "kind": "query",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 43,
+            "symbol": "GET",
+            "call": "handle"
+          },
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 20,
+            "symbol": "handle",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.view",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.edit_sessions.by_kind.by_work_id.post",
+      "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "path": "/api/pdm/edit-sessions/[kind]/[workId]",
+      "method": "POST",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 44,
+            "symbol": "POST",
+            "call": "handle"
+          },
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 20,
+            "symbol": "handle",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.edit_sessions.by_kind.by_work_id.patch",
+      "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "path": "/api/pdm/edit-sessions/[kind]/[workId]",
+      "method": "PATCH",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 45,
+            "symbol": "PATCH",
+            "call": "handle"
+          },
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 20,
+            "symbol": "handle",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
+      "name": "native.pdm.edit_sessions.by_kind.by_work_id.delete",
+      "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+      "path": "/api/pdm/edit-sessions/[kind]/[workId]",
+      "method": "DELETE",
+      "resourceType": "pdm",
+      "kind": "command",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "principal",
+        "reason": "native verified Principal request guard",
+        "evidence": [
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 46,
+            "symbol": "DELETE",
+            "call": "handle"
+          },
+          {
+            "file": "src/app/api/pdm/edit-sessions/[kind]/[workId]/route.ts",
+            "line": 20,
+            "symbol": "handle",
+            "call": "withPrincipalDev087Route"
+          },
+          {
+            "file": "src/lib/pdm-principal-dev087-route.ts",
+            "line": 48,
+            "symbol": "withPrincipalDev087Route",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
+          }
+        ]
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [
+        "numbering.workspace.update",
+        "numbering.workspace.view"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.workspace.update",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
+    },
+    {
       "name": "native.pdm.file_assets.by_file_asset_id.get",
       "file": "src/app/api/pdm/file-assets/[fileAssetId]/route.ts",
       "path": "/api/pdm/file-assets/[fileAssetId]",
@@ -14425,13 +15881,13 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/file-assets/[fileAssetId]/route.ts",
-            "line": 631,
+            "line": 637,
             "symbol": "GET",
             "call": "principalFileRead"
           },
           {
             "file": "src/app/api/pdm/file-assets/[fileAssetId]/route.ts",
-            "line": 486,
+            "line": 491,
             "symbol": "principalFileRead",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14583,7 +16039,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14684,7 +16140,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14764,7 +16220,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -14965,7 +16421,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15066,7 +16522,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15254,7 +16710,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/parts/[partId]/matrix-workspace/route.ts",
-            "line": 22,
+            "line": 23,
             "symbol": "GET",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -15335,9 +16791,7 @@
       "resourceType": "pdm",
       "kind": "query",
       "status": "available",
-      "queryFields": [
-        "surface"
-      ],
+      "queryFields": [],
       "headers": [
         "if-match",
         "x-pdm-workbench-contract"
@@ -15348,7 +16802,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/relations/[rootId]/matrix/route.ts",
-            "line": 23,
+            "line": 25,
             "symbol": "GET",
             "call": "withPrincipalNumberingCompanyRead"
           },
@@ -15373,7 +16827,9 @@
       },
       "bodyFields": [
         "changes",
-        "selection"
+        "partEditors",
+        "selection",
+        "sourcePartWorkId"
       ],
       "formFields": [],
       "projectionPermissions": [
@@ -15398,11 +16854,7 @@
           "query": {
             "type": "object",
             "additionalProperties": true,
-            "properties": {
-              "surface": {
-                "type": "string"
-              }
-            }
+            "properties": {}
           },
           "body": {
             "type": "object",
@@ -15431,9 +16883,7 @@
       "resourceType": "pdm",
       "kind": "command",
       "status": "available",
-      "queryFields": [
-        "surface"
-      ],
+      "queryFields": [],
       "headers": [
         "if-match",
         "x-pdm-workbench-contract"
@@ -15444,13 +16894,13 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/relations/[rootId]/matrix/route.ts",
-            "line": 52,
+            "line": 57,
             "symbol": "PATCH",
             "call": "withPrincipalDev087Route"
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15463,7 +16913,9 @@
       },
       "bodyFields": [
         "changes",
-        "selection"
+        "partEditors",
+        "selection",
+        "sourcePartWorkId"
       ],
       "formFields": [],
       "projectionPermissions": [
@@ -15539,6 +16991,28 @@
                   "null"
                 ],
                 "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "sourcePartWorkId": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
+              },
+              "partEditors": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ],
+                "description": "Preserve this field from the native read DTO; its native parser performs final validation."
               }
             }
           },
@@ -15601,7 +17075,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15675,7 +17149,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15750,7 +17224,7 @@
           },
           {
             "file": "src/lib/drawing-assembly-route.ts",
-            "line": 47,
+            "line": 72,
             "symbol": "handleAssemblyFrozenRoute",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15918,7 +17392,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/review-requests/[requestId]/route.ts",
-            "line": 34,
+            "line": 36,
             "symbol": "GET",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15999,7 +17473,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -16075,7 +17549,7 @@
           },
           {
             "file": "src/lib/pdm-principal-dev087-route.ts",
-            "line": 46,
+            "line": 48,
             "symbol": "withPrincipalDev087Route",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -16897,6 +18371,27 @@
         },
         "x-native-read-context": []
       }
+    },
+    {
+      "name": "native.service_status.get",
+      "file": "src/app/api/service-status/route.ts",
+      "path": "/api/service-status",
+      "method": "GET",
+      "resourceType": "service_status",
+      "kind": "query",
+      "status": "pending",
+      "reason": "native Principal method integration requires verification",
+      "queryFields": [],
+      "headers": [],
+      "nativeSupport": {
+        "state": "unconfirmed",
+        "reason": "native Principal method integration requires verification",
+        "evidence": []
+      },
+      "bodyFields": [],
+      "formFields": [],
+      "projectionPermissions": [],
+      "policies": []
     },
     {
       "name": "native.settings_secret_probe_jobs.by_job_id.complete.post",

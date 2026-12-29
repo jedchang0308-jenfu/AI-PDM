@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -57,7 +58,19 @@ test('feature metadata stays outside business tools; exports reuse native attach
     assert.match(op(name).reason, /non-business/u)
   }
   for (const name of ['handoff.export.get', 'technical_transfer.by_id.export.get']) assert.equal(op(name).kind, 'attachment')
-  assert.deepEqual(catalog.denominator, { routes: 304, methods: 349 })
+})
+
+test('catalog and loaders match native routes without promoting unverified business operations', () => {
+  execFileSync(process.execPath, ['scripts/dev134-build-ai-native-catalog.mjs', '--check'], { cwd: root })
+  for (const entry of catalog.operations.filter(row => row.status === 'available')) {
+    const fields = [...entry.headers, ...Object.keys(entry.inputContract.properties.headers?.properties ?? {})]
+    assert.ok(!fields.some(name => /^(?:sec-|x-pdm-(?:cancel-source|submit-source|inspect|generate-preview)|x-drawing-check)/iu.test(name)), entry.name)
+  }
+  for (const prefix of ['native.pdm.boms.', 'native.pdm.edit_sessions.', 'native.numbering.receipt.']) {
+    const group = catalog.operations.filter(entry => entry.name.startsWith(prefix))
+    assert.ok(group.length, prefix)
+    for (const entry of group) assert.equal(entry.status, 'pending', entry.name)
+  }
 })
 
 test('assembly BOM reads retain native pagination while internal and login routes stay excluded', () => {
