@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-export async function checkInterruptedBatch(context,origin,mode='expiry'){
+export async function checkInterruptedBatch(context,origin,mode='expiry',peer=null){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const request=context.request
  const created=await request.post(origin+'/api/numbering/records',{headers:{origin,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG recognition acceptance '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
@@ -13,8 +13,8 @@ export async function checkInterruptedBatch(context,origin,mode='expiry'){
  await page.goto(origin+'/numbering/drawings/'+w.drawingId+'/workspace?workId='+w.workId)
  await page.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
  await page.waitForFunction(()=>document.querySelector('button[aria-label="選取資料夾"]')?.disabled===false)
- const peer=await request.post(origin+lease,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
- assert.equal(peer.status(),200);assert.equal((await peer.json()).data.owned,false)
+ const competing=await request.post(origin+lease,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
+ assert.equal(competing.status(),200);assert.equal((await competing.json()).data.owned,false)
  const stale=await request.patch(origin+lease,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID(),'x-pdm-edit-generation':'1'},data:{}})
  assert.equal(stale.status(),409);results.push('EXCLUSIVE_AND_STALE_REJECTED')
  const pdf=await context.newPage()
@@ -69,6 +69,24 @@ export async function checkInterruptedBatch(context,origin,mode='expiry'){
   const proof=upload.request().headers()
   const headers={origin,'x-pdm-edit-token':proof['x-pdm-edit-token'],'x-pdm-edit-generation':proof['x-pdm-edit-generation']}
   try{
+   if(peer){
+    const sessions=origin+'/api/numbering/recognition-sessions'
+    const progress=await peer.request.get(sessions+'/'+first.id)
+    assert.equal(progress.status(),200,'DEV137_PEER_PROGRESS_'+progress.status())
+    const snapshot=(await progress.json()).session
+    assert.equal(snapshot.batchRunning,true)
+    const input=session.request().postDataJSON()
+    assert.equal(input.sourceContextType,'drawing_revision')
+    for(const data of [{...input,stopSessionId:first.id},input]){
+     const denied=await peer.request.post(sessions,{headers:{origin,'idempotency-key':randomUUID()},data})
+     assert.equal(denied.status(),409,'DEV137_PEER_COMMAND_'+denied.status())
+     assert.equal((await denied.json()).error.code,'WORKBENCH_EDIT_LOCK_REQUIRED')
+    }
+    const unchanged=await status()
+    assert.equal(unchanged.batchRunning,true)
+    assert.equal(unchanged.rowVersion,snapshot.rowVersion)
+    console.log('DEV137_PEER_PROGRESS_PROTECTED',w.workId)
+   }
    const {data,meta}=await (await request.get(origin+base)).json()
    const blocked=await request.post(origin+base+'/files',{headers:{...headers,'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},multipart:{file:{name:'DEV137-blocked.pdf',mimeType:'application/pdf',buffer:bytes}}})
    assert.equal(blocked.status(),409,'DEV137_FILE_LOCK_'+blocked.status())

@@ -114,7 +114,11 @@ if(seat==='01'){
  try{
  competing=concurrentLease
  try{
-  const parts=await checkPartConcurrency(context,pdm,previous,async callback=>{partPeer=callback;await task(pairs.find(([s])=>s==='05'))})
+  const parts=await checkPartConcurrency(context,pdm,previous,async callback=>{partPeer=async peer=>{
+   const {checkInterruptedBatch}=await import('./interrupted.mjs')
+   await checkInterruptedBatch(context,pdm,'retry',peer)
+   await callback(peer)
+  };await task(pairs.find(([s])=>s==='05'))})
   console.log('DEV137_PART_CONCURRENCY',JSON.stringify(parts))
  }catch(e){deferredFailure=e;console.log('DEV137_PART_CONCURRENCY_INCOMPLETE')}
  }finally{
@@ -158,7 +162,7 @@ await show()
  const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
  console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
  const {checkInterruptedBatch}=await import('./interrupted.mjs')
- await checkInterruptedBatch(context,pdm,'retry')
+
  await checkInterruptedBatch(context,pdm)
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
