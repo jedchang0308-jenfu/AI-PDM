@@ -19,8 +19,6 @@ export async function checkRecognitionRevision(context,origin,{drawingOnly=false
  const url=origin+'/numbering/drawings/'+w.drawingId+'/workspace?workId='+w.workId
  const p=await context.newPage()
  const q=await context.newPage()
- if(checkExit&&!drawingOnly)await p.route(url=>url.pathname==='/parts'||url.pathname.startsWith('/parts/'),
-  route=>route.request().isNavigationRequest()?route.abort():route.continue())
  let stage='EDIT'
  let prompts=0
  if(checkExit)p.on('dialog',async d=>{
@@ -113,7 +111,12 @@ export async function checkRecognitionRevision(context,origin,{drawingOnly=false
     await cancel.waitFor({state:'hidden'})
     assert.equal((await (await request.get(lease)).json()).data.editor,null)
    }
-   if(!drawingOnly)await p.getByText('已儲存並帶入料號工作',{exact:true}).waitFor()
+   if(!drawingOnly){
+    await p.waitForURL(u=>u.origin===origin&&u.pathname.startsWith('/parts'),{waitUntil:'domcontentloaded'})
+    assert.equal(prompts,0,'UNEXPECTED_NAVIGATION_PROMPT')
+    await p.goto(url)
+    await material.waitFor()
+   }
    stage='AFTER_SAVE'
    if(await cancel.isVisible())await leave()
    assert.equal(prompts,0,'UNEXPECTED_SAVED_PROMPT')

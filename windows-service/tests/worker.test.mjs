@@ -75,7 +75,17 @@ async function exercise(mode, context) {
       syncBuiltinESMExports();
       if (mode === 'native-timeout') context.mock.timers.enable({ apis: ['setTimeout'] });
     }
-    const { runWindowsWorker } = await import(pathToFileURL(path.join(stagedService, 'worker.mjs')).href);
+    const { runWindowsWorker, filenameResult } = await import(pathToFileURL(path.join(stagedService, 'worker.mjs')).href);
+    if (mode === 'truncated-filename') {
+      for (const fileExt of ['sldprt', '.SLDASM', 'slddrw', 'pdf']) {
+        const source = { id: 'sample', fileExt, fileName: 'sample.' + fileExt, fileSize: 511 };
+        const result = filenameResult(source);
+        assert.equal(result.status, fileExt === 'pdf' ? 'succeeded' : 'failed');
+        if (fileExt !== 'pdf') assert.deepEqual(result.observations, []);
+        assert.equal(filenameResult({ ...source, fileSize: 512 }).status, 'succeeded');
+      }
+      return;
+    }
     const { canonicalDigest } = await import(pathToFileURL(path.join(stagedService, 'metadata-mapper.mjs')).href);
     globalThis.fetch = async (address, init) => {
       const url = new URL(address);
@@ -319,4 +329,8 @@ test('completion readback from another worker is rejected and retries keep the s
   assert.equal(completions.length, 3);
   assert.deepEqual(completions.map(call => call.body), Array(3).fill(completions[0].body));
   assert.equal(calls.filter(call => call.path === '/api/windows-service/jobs/preview/job-one').length, 3);
+});
+
+test('truncated native CAD cannot produce successful filename evidence', async context => {
+  await exercise('truncated-filename', context);
 });

@@ -5,7 +5,8 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
 const seatsByMode=new Map([
- ['--file-access',['05','03','04']],['--pending-review',['02','01']],
+ ['--approve-research',['02']],['--return-research',['02']],
+ ['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
  ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
  ['--part-handoff',['01','05']],['--cad-first',['01']],['--integrated',['01','05']]
 ])
@@ -85,6 +86,27 @@ async function task([seat,pair]){
  console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
  }
 
+if(mode==='--approve-research'||mode==='--return-research'){
+ await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
+ return
+}
+if(mode==='--preview-queue'){
+ await (await import('./preview-queue.mjs')).checkPreviews(context,pdm)
+ return
+}
+if(mode==='--source-change'){
+ console.log('DEV137_SOURCE_PASS',JSON.stringify(await (await import('./source-change.mjs')).checkRecognition(context,pdm)))
+ return
+}
+if(mode==='--batch-failure'){
+ const {checkBatchFailure}=await import('./batch-failure.mjs')
+ for(const mixed of [false,true]){
+  try{await checkBatchFailure(context,pdm,mixed)}
+  catch(e){console.log('DEV137_BATCH_INCOMPLETE',mixed,e.name,e.message.match(/^DEV137_[A-Z0-9_]+/)?.[0],String(e.stack).match(/(?:personal-worker|batch-failure).mjs:[0-9]+/)?.[0]);deferredFailure=e}
+ }
+ if(deferredFailure)throw deferredFailure
+ return
+}
 if(mode==='--stop-rerun'){
  await (await import('./interrupted.mjs')).checkInterruptedBatch(context,pdm,'stop')
  return
@@ -229,7 +251,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:linked-parts|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})

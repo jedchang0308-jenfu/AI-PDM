@@ -194,7 +194,7 @@ async function completeWithReadback(credentials, workerId, kind, jobId, endpoint
   }
 }
 
-async function processPreview(credentials, workerId, job, isStopping, probe, sleep) {
+export async function processPreview(credentials, workerId, job, isStopping, probe, sleep) {
   if (!job) return false;
   const pulse = () => api(credentials, workerId, `/api/preview-jobs/${encodeURIComponent(job.jobId)}/heartbeat`, {
     method: "POST", body: { workerId, leaseProtocolVersion: 2, leaseBasis: job.leaseBasis } });
@@ -246,7 +246,13 @@ async function processPreview(credentials, workerId, job, isStopping, probe, sle
   return true;
 }
 
-function filenameResult(source) {
+export function filenameResult(source) {
+  // Match buildFilenameAdapterResult: a truncated native document cannot
+  // supply even a trustworthy identity from its filename.
+  if (nativeExtensions.has(String(source.fileExt ?? "").toLowerCase().replace(/^\./u, "")) && source.fileSize < 512) {
+    return { sourceId: source.id, adapterCode: "filename.v1", adapterVersion: "1.0.0",
+      status: "failed", diagnostics: ["native_document_truncated"], observations: [] };
+  }
   const stem = String(source.fileName).replace(/\.[^.]+$/u, "");
   return { sourceId: source.id, adapterCode: "filename.v1", adapterVersion: "1.0.0", status: "succeeded",
     observations: [{ rawText: source.fileName, rawValue: stem, normalizedValue: stem, locationKind: "filename",
@@ -254,7 +260,7 @@ function filenameResult(source) {
       applicabilityScope: source.sourceRole }] };
 }
 
-async function processRecognition(credentials, workerId, job, isStopping, probe, sleep) {
+export async function processRecognition(credentials, workerId, job, isStopping, probe, sleep) {
   if (!job) return false;
   const pulse = () => api(credentials, workerId, `/api/recognition-jobs/${encodeURIComponent(job.sessionId)}/heartbeat`, {
     method: "POST", body: { workerId, leaseProtocolVersion: 1, leaseBasis: job.leaseBasis } });
