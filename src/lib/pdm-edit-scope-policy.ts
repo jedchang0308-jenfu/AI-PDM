@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export type PdmEditScopeActor = {
   role?: string | null;
   roles?: readonly string[] | null;
@@ -23,8 +25,26 @@ export function hasPdmNonOwnerEditScope(actor: PdmEditScopeActor) {
 }
 
 /** The role must come from the decision for this operation on this resource. */
-export function allowsPartWorkHandoff(decision?: { allowed: boolean; roleCode?: string | null }) {
-  return Boolean(decision?.allowed && hasPdmNonOwnerEditScope({ role: decision.roleCode }));
+export function allowsPartWorkHandoff(decision?: {
+  allowed: boolean; roleCode?: string | null; principalId?: string; permissionCode?: string;
+}) {
+  if (!decision?.allowed) return false;
+  if (hasPdmNonOwnerEditScope({ role: decision.roleCode })) return true;
+  const env = process.env;
+  if (env.K_SERVICE !== "ai-pdm-stg" || env.PDM_DEPLOYMENT_ENV !== "staging" ||
+      env.GOOGLE_CLOUD_PROJECT !== "jenfu-platform-nonprod" || env.PDM_CLOUD_SQL_DATABASE !== "jenfu_stg" ||
+      decision.permissionCode !== "numbering.workspace.update" || !decision.principalId ||
+      !decision.roleCode || !/^custom_[0-9a-f]{32}$/.test(decision.roleCode)) return false;
+  // Pin each staging grant to both the authenticated principal and the immutable role.
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  const binding = hash(JSON.stringify([decision.principalId, decision.roleCode]));
+  const grants = env.PDM_STG_PART_HANDOFF_BINDINGS?.split(",");
+  if (!grants) {
+    console.info(JSON.stringify({ event: "stg_part_handoff_unconfigured",
+      actorHash: hash(decision.principalId), roleHash: hash(decision.roleCode), binding }));
+    return false;
+  }
+  return grants.includes(binding);
 }
 
 export function canEditPdmOwnedResource(input: {

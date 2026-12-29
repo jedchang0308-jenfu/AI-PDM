@@ -14,7 +14,7 @@ import { executePdmCommandWithOutbox } from "@/lib/platform-command-service";
 import { createPdmCommand, type PdmCommandMetadata } from "@/lib/platform-command";
 import { evaluatePrincipalWorkspacePermissionsInSnapshot, type PrincipalWorkspaceDecision } from "@/lib/jenfu-principal-permission-service";
 import type { VerifiedPrincipalRequest } from "@/lib/jenfu-principal-request-guard";
-import { hasPdmNonOwnerEditScope } from "@/lib/pdm-edit-scope-policy";
+import { allowsPartWorkHandoff, hasPdmNonOwnerEditScope } from "@/lib/pdm-edit-scope-policy";
 import { splitPartWorkPayload } from "@/lib/part-work-attachment-changes";
 import { handoffDecision } from "@/lib/drawing-recognition-work-conflict";
 import { CanonicalWorkbenchError } from "@/lib/pdm-canonical-workbench-contract";
@@ -132,10 +132,16 @@ async function requirePrincipalHandoffAccess(input: {
     decision.permissionCode !== permissions[index])) {
     throw error("RECOGNITION_HANDOFF_PERMISSION_DENIED", "目前帳號沒有建立或修改料號工作資料的權限。", 403);
   }
-  return { canCreate: true, canUpdate: true,
-    canEditNonOwned: hasPdmNonOwnerEditScope({ roles: [
+  const existingScope = hasPdmNonOwnerEditScope({ roles: [
       input.primaryDecision.roleCode, ...decisions.map((decision) => decision.roleCode)
-    ].filter((role): role is string => Boolean(role)) }) };
+      ].filter((role): role is string => Boolean(role)) });
+  if (!existingScope && process.env.K_SERVICE === "ai-pdm-stg" && process.env.PDM_STG_PART_HANDOFF_BINDINGS) {
+    const [update] = await evaluatePrincipalWorkspacePermissionsInSnapshot(input.tx, input.verified,
+      [{ permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "part" }]);
+    return { canCreate: true, canUpdate: true, canEditNonOwned:
+      update?.principalId === input.verified.session.principalId && allowsPartWorkHandoff(update) };
+  }
+  return { canCreate: true, canUpdate: true, canEditNonOwned: existingScope };
 }
 
 function ensureFieldPlan(map: Map<string, PlannedField>, entry: PlannedField) {
