@@ -116,8 +116,10 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
     LIMIT 65
   `, { companyId: input.companyId });
   if (rows.length > 64) throw new Error("PRINCIPAL_REVIEWER_CANDIDATE_LIMIT");
-  const rolePriority = await new AsyncAccessControlRepository(tx)
-    .getEnforcedRolePriority([...reviewerRoles]);
+  // Published catalog roles are appended below. Validate the stored priority
+  // itself before requiring coverage of roles introduced by that catalog.
+  const accessControl = new AsyncAccessControlRepository(tx);
+  const rolePriority = await accessControl.getEnforcedRolePriority([]);
   const catalog = await requirePublishedPrincipalCatalog(tx);
   const dynamic = catalog.catalogVersion?.startsWith("ai-pdm.role-policy.") === true;
   const effectivePriority = [...rolePriority];
@@ -125,6 +127,7 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
     if (!effectivePriority.includes(role.roleCode)) effectivePriority.push(role.roleCode);
   }
   if (!effectivePriority.includes("application_system_admin")) effectivePriority.push("application_system_admin");
+  if (!dynamic) accessControl.requireRolePriorityCoverage(["rd_manager", "pdm_admin"], effectivePriority);
   const entitlement = new JenfuEntitlementRepository(tx, catalog);
   const groups = new Map<string, ReviewerCandidate[]>();
   for (const row of rows) {
@@ -183,7 +186,7 @@ export async function selectPrincipalReviewerIdentityInSnapshot(
       // A principal without published authority cannot review; it must not
       // disqualify a different principal whose authority is proved.
     }
-    if (!role || (!dynamic && !reviewerRoles.has(role)) || first.pdm_user_id === input.ownerUserId) continue;
+    if (!role || !effectivePriority.includes(role) || (!dynamic && !reviewerRoles.has(role)) || first.pdm_user_id === input.ownerUserId) continue;
     eligible.push({ profileId: first.pdm_user_id, principalId,
       rank: effectivePriority.indexOf(role) });
   }

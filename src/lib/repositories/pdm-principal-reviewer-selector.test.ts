@@ -8,7 +8,13 @@ vi.mock("@/lib/jenfu-principal-role-catalog", () => ({
   requirePublishedPrincipalCatalog: mocks.catalog
 }));
 vi.mock("@/lib/repositories/access-control-async-repository", () => ({
-  AsyncAccessControlRepository: class { getEnforcedRolePriority = mocks.priority; }
+  AsyncAccessControlRepository: class {
+    getEnforcedRolePriority = mocks.priority;
+    requireRolePriorityCoverage(required: string[], priority: string[]) {
+      if (required.some(role => !priority.includes(role))) throw new Error("ACCESS_CONTROL_ROLE_PRIORITY_INCOMPLETE");
+      return priority;
+    }
+  }
 }));
 vi.mock("@/lib/repositories/jenfu-entitlement-repository", () => ({
   JenfuEntitlementRepository: class {
@@ -76,7 +82,7 @@ describe("principal reviewer selection", () => {
     ]);
     await expect(selectPrincipalReviewerInSnapshot(snapshot, input))
       .resolves.toBe("profile-manager");
-    expect(mocks.priority).toHaveBeenCalledWith(["rd_manager", "pdm_admin", "application_system_admin"]);
+    expect(mocks.priority).toHaveBeenCalledWith([]);
     expect(mocks.catalog).toHaveBeenCalledWith(snapshot);
     expect(snapshot.query).toHaveBeenCalledWith(expect.stringContaining(
       "JOIN orgmaster_contract.v_active_principal_accounts_v1 typed"),
