@@ -141,6 +141,12 @@ const show=async()=>{
 await show()
  const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
  console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
+ const {checkLinkedParts,checkLinkedRecognition,checkRehandoff,checkClearedRehandoff}=await import('./linked-parts.mjs')
+ const linked=await checkLinkedParts(context,pdm)
+ const previous=await checkLinkedRecognition(context,pdm,linked)
+ const rehandoff=await checkRehandoff(context,pdm,linked,previous)
+ const cleared=await checkClearedRehandoff(context,pdm,linked,previous)
+ console.log('DEV137_LINKED_PARTS',JSON.stringify({rehandoff,cleared}))
 }
  }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE')}
  finally{
