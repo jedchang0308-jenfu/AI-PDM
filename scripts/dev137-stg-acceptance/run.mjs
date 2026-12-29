@@ -77,6 +77,31 @@ async function task([seat,pair]){
  console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
  }
 
+if(process.argv.includes('--pending-review')){
+ if(seat==='02'){
+  const id='ffd09f24-2d6d-4b51-a6c6-a4e2119ba317'
+  const review=await context.request.get(pdm+'/api/pdm/review-requests/'+id)
+  assert.equal(review.status(),200,'DEV137_REVIEW_READ_'+review.status())
+  assert.equal((await review.json()).data.requestId,id)
+  console.log('DEV137_REVIEW_READ_PASS')
+  return
+ }
+ const work='3f65fc9e-dc08-40c2-a31c-609999324321'
+ const lease=pdm+'/api/pdm/edit-sessions/drawing/'+work
+ const r=await context.request.get(lease)
+ assert.equal(r.status(),200)
+ const {data}=await r.json()
+ console.log('DEV137_SUBMITTED_EDITABLE',data.editable)
+ assert.equal(data.editable,false)
+ const headers={origin:pdm,'x-pdm-edit-token':randomUUID()}
+ const denied=await context.request.post(lease,{headers,data:{}})
+ const body=await denied.json()
+ if(body.data?.owned)await context.request.delete(lease,{headers:{...headers,'x-pdm-edit-generation':String(body.data.generation)}})
+ assert.equal(denied.status(),409)
+ assert.equal(body.error.code,'WORKBENCH_ROW_VERSION_CONFLICT')
+ console.log('DEV137_SUBMITTED_LOCK_PASS')
+ return
+}
 if(seat==='05'&&competing){
  const {randomUUID}=await import('node:crypto')
  const peer=await context.request.post(competing,{headers:{origin:pdm,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
@@ -182,7 +207,10 @@ await show()
  console.log(seat,'LOGOUT',ok)
  }
 }
-assert.deepEqual(pairs.map(([s])=>s),['01','05']);await task(pairs[0])
+if(process.argv.includes('--pending-review')){
+ assert.deepEqual(pairs.map(([s])=>s),['02','01'])
+ for(const pair of pairs)await task(pair)
+}else{assert.deepEqual(pairs.map(([s])=>s),['01','05']);await task(pairs[0])}
 }finally{await browser.close()}
 
 
