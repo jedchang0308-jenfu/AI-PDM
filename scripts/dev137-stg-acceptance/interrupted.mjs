@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+export async function checkInterruptedBatch(context,origin){
+ assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const request=context.request
+ const created=await request.post(origin+'/api/numbering/records',{headers:{origin,'idempotency-key':randomUUID()},data:{coreName:'DEV137 STG recognition acceptance '+randomUUID(),itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'}})
+ assert.equal(created.status(),201)
+ const {drawingWork:w}=await created.json()
+ const base='/api/pdm/drawing-revision-works/'+w.workId,lease='/api/pdm/edit-sessions/drawing/'+w.workId
+ const page=await context.newPage();page.setDefaultTimeout(18000);page.on('dialog',d=>d.accept())
+ const results=[]
+ try{
+ await page.goto(origin+'/numbering/drawings/'+w.drawingId+'/workspace?workId='+w.workId)
+ await page.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
+ await page.waitForFunction(()=>document.querySelector('button[aria-label="選取資料夾"]')?.disabled===false)
+ const peer=await request.post(origin+lease,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID()},data:{}})
+ assert.equal(peer.status(),200);assert.equal((await peer.json()).data.owned,false)
+ const stale=await request.patch(origin+lease,{headers:{origin,'x-pdm-edit-token':randomUUID()+randomUUID(),'x-pdm-edit-generation':'1'},data:{}})
+ assert.equal(stale.status(),409);results.push('EXCLUSIVE_AND_STALE_REJECTED')
+ const pdf=await context.newPage()
+ let bytes
+ try{await pdf.setContent('<p>Material: SUS304</p><p>Color: BLACK</p>');bytes=await pdf.pdf()}finally{await pdf.close()}
+ const [upload]=await Promise.all([page.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),page.locator('input[type=file][id^=drawing-workspace-upload]').first().setInputFiles({name:'DEV137-STG.pdf',mimeType:'application/pdf',buffer:bytes})])
+ assert.ok(upload.ok());results.push('PDF_UPLOAD')
+ await page.route('**/client-adapter-results',route=>route.abort())
+ const [session]=await Promise.all([
+  page.waitForResponse(r=>r.url().endsWith('/api/numbering/recognition-sessions')&&r.request().method()==='POST'),
+  page.waitForRequest('**/client-adapter-results'),
+  page.getByRole('button',{name:'開始辨識',exact:true}).first().click()
+ ])
+ assert.ok(session.ok())
+ const {session:first}=await session.json()
+ const status=async()=>{
+  const r=await request.get(origin+'/api/numbering/recognition-sessions/'+first.id)
+  assert.equal(r.status(),200)
+  return (await r.json()).session
+ }
+ assert.equal((await status()).batchRunning,true,'DEV137_BATCH_RUNNING')
+ await page.route('**/edit-sessions/**',route=>route.abort())
+ await page.close()
+ const check=async()=> (await (await request.get(origin+lease)).json()).data
+ assert.ok((await check()).editor,'DEV137_LOST_CONNECTION')
+ console.log('DEV137_INTERRUPTED_WAIT',w.workId)
+ await new Promise(resolve=>setTimeout(resolve,93000))
+ assert.equal((await check()).editor,null)
+ const headers={origin,'x-pdm-edit-token':randomUUID()}
+ const take=await request.post(origin+lease,{headers,data:{}})
+ assert.equal(take.status(),200)
+ const {data:proof}=await take.json()
+ assert.equal(proof.owned,true)
+ headers['x-pdm-edit-generation']=String(proof.generation)
+ try{
+  const stopped=await status()
+  assert.equal(stopped.batchRunning,false)
+  assert.equal(stopped.status,'cancelled','DEV137_CANCELLED_ON_EXPIRY')
+  const {data,meta}=await (await request.get(origin+base)).json()
+  const replacement=await context.newPage()
+  let updated
+  try{await replacement.setContent('<p>Material: SUS316</p>');updated=await replacement.pdf()}finally{await replacement.close()}
+  const add=await request.post(origin+base+'/files',{headers:{...headers,'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},multipart:{file:{name:'DEV137-recovery.pdf',mimeType:'application/pdf',buffer:updated}}})
+  assert.equal(add.status(),200,'DEV137_RECOVERY_UPLOAD_'+add.status())
+  const after=await request.get(origin+base)
+  assert.ok((await after.json()).data.files.some(f=>f.file_name==='DEV137-recovery.pdf'||f.display_name==='DEV137-recovery.pdf'))
+ }finally{
+  assert.equal((await request.delete(origin+lease,{headers})).status(),200)
+  assert.equal((await check()).editor,null)
+ }
+ console.log('DEV137_INTERRUPTED_PASS',w.workId)
+ }finally{await page.close()}
+}

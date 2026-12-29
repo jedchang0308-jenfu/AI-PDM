@@ -157,6 +157,8 @@ const show=async()=>{
 await show()
  const {checkRecognitionRevision}=await import('./recognition-revision.mjs')
  console.log('DEV137_RECOGNITION_REVISION',JSON.stringify(await checkRecognitionRevision(context,pdm)))
+ const {checkInterruptedBatch}=await import('./interrupted.mjs')
+ await checkInterruptedBatch(context,pdm)
  if(deferredFailure)throw deferredFailure
 }
  }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:linked-parts|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
