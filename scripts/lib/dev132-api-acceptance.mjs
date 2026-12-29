@@ -13,7 +13,7 @@ import { isDrawingRecognitionV1Enabled } from '../../src/lib/number-state-flow-f
 
 // Real loopback Next routes and signed, target-bound local Principal admission.
 // Only the disposable PostgreSQL runner can supply this fresh marked database.
-export async function checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId,root,freePort,released}) {
+export async function checkDev132ApiAcceptance({browserReviewId,admin,database,connectionString,taskRoot,sandboxId,root,freePort,released,pilot=false}) {
   const sql=name=>fs.readFileSync(path.join(root,'db/postgres',name),'utf8');
   const {rows:[targetGuard]}=await admin.query(`SELECT current_database() AS name,
     shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database') AS marker`);
@@ -42,6 +42,8 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
   await admin.query('RESET ROLE');
   await fixture.upgrade();
   await admin.query(sql('091_dev126_local_principal_sandbox.sql'));
+  const accounts=pilot ? await import('./dev137-accounts.mjs') : null;
+  if (pilot) await accounts.installSchema(admin,sql,sandboxId);
   await admin.query(sql('113_dev121_principal_login_state.sql'));
   // The native registry now records exact issuer/subject/account type at login.
   await admin.query(sql('115_dev121_job_original_login.sql'));
@@ -86,12 +88,16 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
     [sandboxId,generation,fixtureVersion,fixtureHash,target.nativeSessionContractVersion,sandboxRoot,dataDirectory,repositoryDirectory,targetFingerprint]);
   await admin.query(`COMMENT ON DATABASE "${target.databaseName}" IS 'jenfu.local-principal-bootstrap.v1:${sandboxId}:${generation}'`);
   await admin.query(`INSERT INTO ai_pdm_core.companies(id,company_code,display_name) VALUES ('company-jenfu','JENFU','DEV132 isolated company') ON CONFLICT DO NOTHING`);
-  const install=spawnSync(process.execPath,['scripts/install-local-test-admin.mjs','--install'],{cwd:root,windowsHide:true,encoding:'utf8',timeout:30000,
-    env:{...process.env,NODE_ENV:'development',JENFU_LOCAL_SANDBOX_ROOT:sandboxRoot,PDM_LOCAL_TEST_ADMIN_INSTALL_URL:connectionString}});
-  const installCode=(install.stderr??'').match(/\b(?:LOCAL_TEST_ADMIN|JENFU_LOCAL_SANDBOX)_[A-Z0-9_]+\b/u)?.[0]??'INSTALLER_PROCESS_FAILURE';
-  assert.equal(install.status,0,'fixed local test administrator installation failed: '+installCode);
+  if (pilot) {
+    await accounts.prepare(admin,sql);
+  } else {
+    const install=spawnSync(process.execPath,['scripts/install-local-test-admin.mjs','--install'],{cwd:root,windowsHide:true,encoding:'utf8',timeout:30000,
+      env:{...process.env,NODE_ENV:'development',JENFU_LOCAL_SANDBOX_ROOT:sandboxRoot,PDM_LOCAL_TEST_ADMIN_INSTALL_URL:connectionString}});
+    const installCode=(install.stderr??'').match(/\b(?:LOCAL_TEST_ADMIN|JENFU_LOCAL_SANDBOX)_[A-Z0-9_]+\b/u)?.[0]??'INSTALLER_PROCESS_FAILURE';
+    assert.equal(install.status,0,'fixed local test administrator installation failed: '+installCode);
+  }
   await admin.query(`GRANT USAGE ON SCHEMA ai_pdm_core,ai_pdm_contract TO jenfu_ai_pdm_runtime;
-    GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;
+    ${pilot ? accounts.businessGrants : 'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;'}
     GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA ai_pdm_core TO jenfu_ai_pdm_runtime;`);
   // Reproduce the initial business grants, then restore the exact later
   // security/catalog/local-target ACLs. Test runtime cannot edit its authority.
@@ -123,6 +129,7 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
     'JENFU_FIREBASE_PROJECT_ID','JENFU_IDENTITY_ISSUER','JENFU_IDENTITY_AUDIENCE','PDM_FIREBASE_PROJECT_ID','PDM_FIREBASE_API_KEY',
     'PDM_FIREBASE_AUTH_DOMAIN','PDM_FIREBASE_APP_ID','PDM_JENFU_SSO_BROKER_ORIGIN','PDM_JENFU_SSO_HANDOFF_MODE']) environment[key]='';
   delete environment.JENFU_LOCAL_SANDBOX_MODE;
+  if (pilot) accounts.configure(environment,origin);
   const child=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(appPort)],
     {cwd:root,windowsHide:true,env:environment,stdio:['ignore',output,output]});
   fs.closeSync(output);
@@ -143,6 +150,10 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
       await new Promise(resolve=>setTimeout(resolve,250));
     }
     await request('/api/numbering/records',{coreName:'DENIED',itemKind:'manufactured',drawingOnly:true,drawingRequested:true,drawingPurposeCode:'M'},401);
+    if (pilot) {
+      browser=await chromium.launch({headless:true,channel:'msedge'});
+      return await accounts.run({admin,database,origin,browser,sandboxId});
+    }
     const login=await request('/api/auth/local-test-admin',{});
     cookie=login.response.headers.get('set-cookie')?.split(';')[0]??'';
     assert.ok(cookie,'real signed local Principal cookie required');
