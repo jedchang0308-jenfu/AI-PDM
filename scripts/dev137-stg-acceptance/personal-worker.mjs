@@ -8,8 +8,9 @@ import {setTimeout as delay} from 'node:timers/promises'
 // Personal device only. Never poll the shared company queue or change its configuration.
 export async function processFixture(ctx,origin,sessionId){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const start=typeof sessionId==='function'?sessionId:null
  const preview=sessionId==='preview'
- assert.ok(preview||sessionId.startsWith('recognition-'))
+ assert.ok(start||preview||sessionId.startsWith('recognition-'))
  const id=randomUUID(),instanceId=randomUUID(),workerId=id+':'+instanceId
  const code=randomBytes(32).toString('base64url'),token=randomBytes(32).toString('base64url')
  const hash=v=>createHash('sha256').update(v).digest('hex')
@@ -45,6 +46,7 @@ export async function processFixture(ctx,origin,sessionId){
   const own=await device('windows-service/self',undefined,true,false)
   await device('windows-service/start',{instanceId,expectedRowVersion:own.rowVersion,serviceVersion,protocolVersion:1},true,false)
   await device('windows-service/report',{busy:false,supportsAssembly:false})
+  if(start)sessionId=await start()
   if(preview){
    const truncated=hash(Buffer.from('DEV137 deliberately truncated CAD test fixture'))
    const sample='695ecccd9f4a6425faef1196b319579a8a5011de26d655baa0509a4f61bfc3e2'

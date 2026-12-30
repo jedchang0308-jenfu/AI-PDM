@@ -99,3 +99,21 @@ describe("canonical 2D preview projection", () => {
     expect(deterministic).toMatchObject({ state: "failed", mediaHref: null });
   });
 });
+
+it("keeps superseded releases distinct from retired research revisions", async () => {
+  const database = new Database(":memory:");
+  try {
+    database.exec(`
+      CREATE TABLE drawing_rd_branches(company_id TEXT,drawing_id TEXT,latest_approved_revision_id TEXT);
+      CREATE TABLE drawing_revisions(company_id TEXT,drawing_id TEXT,id TEXT,revision TEXT,lifecycle_state TEXT,
+        released_at TEXT,controlled_at TEXT,updated_at TEXT);
+      INSERT INTO drawing_revisions VALUES
+        ('co','d','old','4','superseded','2026-01-01',NULL,NULL),
+        ('co','d','rd','4.1','superseded',NULL,'2026-01-02',NULL),
+        ('co','d','current','5','released','2026-01-03',NULL,NULL);
+    `);
+    const service = new PdmCanonicalWorkbenchService(createAsyncDatabaseClient({ kind: "sqlite", database }));
+    const rows = await service["drawingHistory"]("co","d");
+    expect(rows.map(row => [row.revision,row.layerLabel])).toEqual([["5","正式版"],["4.1","研發版"],["4","正式版"]]);
+  } finally { database.close(); }
+});

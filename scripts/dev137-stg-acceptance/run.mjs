@@ -30,7 +30,7 @@ const seatsByMode=new Map([
  ['--return-research',['02']],
  ['--raw-note',['05']],
  ['--preview-queue',['05']],
- ['--source-change',['05']],
+ ['--material-conflict',['05']],['--history',['05']],['--source-change',['05']],
  ['--batch-failure',['05']],
  ['--file-access',['05','03','04']],
  ['--pending-review',['02','01']],
@@ -147,6 +147,8 @@ if(mode==='--preview-queue'){
  await (await import('./preview-queue.mjs')).checkPreviews(context,pdm)
  return
 }
+if(mode==='--history'){await (await import('./history.mjs')).history(context,pdm);return}
+if(mode==='--material-conflict'){await (await import('./material-conflict.mjs')).checkMaterialConflict(context,pdm);return}
 if(mode==='--source-change'){
  console.log('DEV137_SOURCE_PASS',JSON.stringify(await (await import('./source-change.mjs')).checkRecognition(context,pdm)))
  return
@@ -304,7 +306,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:boms|attachments|transfer|joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:material-conflict|history|boms|attachments|transfer|joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})
