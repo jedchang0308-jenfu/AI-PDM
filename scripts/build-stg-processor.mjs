@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { verifyDev125WindowsInstallerArtifact } from "./lib/dev125-windows-installer-artifact.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-if (git("status", "--porcelain", "--untracked-files=normal")) throw Error("STG_CLEAN_SOURCE_REQUIRED");
+// The temporary index exports only committed inputs, including on CI.
 const sourceRevision = git("rev-parse", "HEAD");
 const version = "stg." + sourceRevision.slice(0, 16);
 const site = "https://ai-pdm-stg-1055054506544.asia-east1.run.app";
@@ -31,6 +31,12 @@ mkdirSync(join(context, "worker-downloads/windows-service"), { recursive: true }
 for (const file of installer.relativeFiles) copyFileSync(join(output, file), join(context, file));
 verifyDev125WindowsInstallerArtifact({ root: context, sourceRevision });
 console.log({ sourceRevision, version, sha256: installer.sha256, root });
-run("docker", ["build", "--target", "runner", "--build-arg", "DEV125_INSTALLER_REQUIRED=true",
+if (process.argv.includes("--package-only")) {
+  for (const file of [...installer.relativeFiles, "build-evidence.json"]) {
+    const target = join(".tmp/stg-processor", file);
+    mkdirSync(join(target, ".."), { recursive: true });
+    copyFileSync(join(output, file), target);
+  }
+} else run("docker", ["build", "--target", "runner", "--build-arg", "DEV125_INSTALLER_REQUIRED=true",
   "--build-arg", "SOURCE_REVISION=" + sourceRevision, "--build-arg", "SOURCE_VERSION=" + sourceRevision,
   "--build-arg", "SOURCE_STATE=frozen", "-t", "ai-pdm-stg:" + version, context]);

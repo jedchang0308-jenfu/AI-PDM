@@ -168,6 +168,29 @@ jobs:
           $env:DEV125_INSTALLER_ROOT = ".tmp/dev125-windows-installer"
           node --conditions=react-server --experimental-transform-types --experimental-loader ./scripts/qc-ts-path-loader.mjs --input-type=module -e "const m=await import('./src/lib/windows-service-installer.ts'); const r=await m.readWindowsServiceInstaller(process.env.DEV125_INSTALLER_ROOT); if(r.manifest.sourceRevision!==process.env.GITHUB_SHA) process.exit(3); console.log(JSON.stringify({status:'PASS',sha256:r.manifest.sha256,size:r.manifest.size}))"
 
+      - name: Verify STG processor for installer changes
+        id: stg_processor
+        if: steps.slice.outputs.worker == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $changed = git diff-tree --no-commit-id --name-only -r HEAD^1 HEAD -- windows-service scripts/build-stg-processor.mjs scripts/build-dev125-windows-installer.ps1
+          if ($LASTEXITCODE -ne 0) { throw "STG_SOURCE_DIFF_FAILED" }
+          if ($changed) {
+            node scripts/build-stg-processor.mjs --package-only
+            if ($LASTEXITCODE -ne 0) { throw "STG_PROCESSOR_BUILD_FAILED" }
+            "built=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Upload isolated STG processor
+        if: steps.stg_processor.outputs.built == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stg-processor-${{ github.sha }}
+          path: .tmp/stg-processor/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload DEV-125 Windows installer evidence
         if: steps.slice.outputs.worker == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
