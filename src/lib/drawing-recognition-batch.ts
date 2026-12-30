@@ -27,11 +27,24 @@ export async function assertBatchLive(tx: AsyncDatabaseClient, batch: Batch) {
   if (await batchEnd(tx, batch)) throw new DrawingRecognitionError("RECOGNITION_BATCH_ENDED", "辨識工作已結束。", 409);
 }
 
-export async function settleBatch(tx: AsyncDatabaseClient, companyId: string, workId: string, stopId?: string) {
+export async function settleBatch(tx: AsyncDatabaseClient, companyId: string, workId: string, stopId?: string, editorRevisionId?: string) {
   if (tx.kind !== "postgres") return false;
   const batch = await tx.queryOne<Batch>(`SELECT * FROM drawing_recognition_sessions
     WHERE company_id=:companyId AND batch_work_id=:workId AND batch_deadline IS NOT NULL AND batch_end IS NULL
     FOR UPDATE`, { companyId, workId });
+  // Pre-DEV-137 runs have no batch work id. Only an explicit stop from the
+  // verified revision editor may retire one. Lease maintenance must not do so.
+  if (!batch && stopId && editorRevisionId) {
+    await tx.execute(`UPDATE drawing_recognition_sessions
+      SET status='cancelled', cancelled_at=clock_timestamp(), error_code='cancelled',
+          error_summary='辨識已停止。', locked_at=NULL, locked_by=NULL, heartbeat_at=NULL,
+          row_version=row_version+1, updated_at=clock_timestamp()
+      WHERE company_id=:companyId AND id=:stopId AND source_context_type='drawing_revision'
+        AND source_context_id=:editorRevisionId AND batch_deadline IS NULL AND batch_work_id IS NULL
+        AND batch_end IS NULL AND status IN ('queued','extracting') AND session_purpose <> 'amendment'`,
+      { companyId, stopId, editorRevisionId });
+    return false;
+  }
   if (!batch || (stopId && stopId !== batch.id)) return false;
   const end = await batchEnd(tx, batch) ?? (stopId ? "cancelled" : null);
   if (!end) return true;

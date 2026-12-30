@@ -29,6 +29,20 @@ describe("DEV-137 manual recognition", () => {
     expect(recognitionEnd(12, 11, 10, true)).toBe("cancelled");
     expect(recognitionEnd(9, 10, 11, false)).toBe("cancelled");
   });
+  it("only allows an explicit stop of a legacy extraction on the editor's own revision", async () => {
+    const execute = vi.fn();
+    const tx = { kind:"postgres", queryOne:vi.fn().mockResolvedValue(null), execute } as unknown as AsyncDatabaseClient;
+    await settleBatch(tx,"c","w");
+    await settleBatch(tx,"c","w","old");
+    expect(execute).not.toHaveBeenCalled();
+    await settleBatch(tx,"c","w","old","rev");
+    const [sql, params] = execute.mock.calls[0];
+    expect(params).toEqual({companyId:"c", stopId:"old", editorRevisionId:"rev"});
+    expect(sql).toContain("company_id=:companyId AND id=:stopId");
+    expect(sql).toContain("source_context_id=:editorRevisionId AND batch_deadline IS NULL");
+    expect(sql).toContain("status IN ('queued','extracting')");
+    expect(sql).toContain("session_purpose <> 'amendment'");
+  });
   it("keeps completion immutable and stops only the current batch", async () => {
     const batch = { id: "active", company_id:"c", batch_work_id:"w", batch_generation: 1, batch_deadline:new Date(100) };
     const tx = { kind:"postgres", queryOne:vi.fn().mockResolvedValueOnce(batch).mockResolvedValueOnce(batch)
