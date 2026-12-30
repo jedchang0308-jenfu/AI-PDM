@@ -39,7 +39,7 @@ const capabilityLabels: Record<string, string> = {
 const companyCheckMessage: Record<NonNullable<Device["companyCheck"]>, string> = {
   pending: "預檢執行中，完成後會自動更新。",
   expired: "預檢逾時。請確認圖檔處理器版本及連線，再執行一次。",
-  ready: "本次 3D／2D PNG、原生屬性及組立實檔檢查均通過。",
+  ready: "處理功能檢查通過。",
   missing_component: "缺少解析元件。請在主機重新安裝目前版本後再執行預檢。",
   key_unavailable: "無法取得 Document Manager 金鑰。請在系統設定確認已啟用有效金鑰。",
   native_probe_failed: "Document Manager 無法啟動。請檢查相容元件與授權，並到事件檢視器確認有無執行封鎖。"
@@ -256,7 +256,7 @@ export function WindowsServiceSettings() {
         <div>
           <h1>圖檔處理器</h1>
           {!pairing && <p>產生 SOLIDWORKS 預覽圖、讀取圖檔屬性，並分析組立結構與零件清單。</p>}
-          {!pairing && state === "ready" && <>
+          {!pairing && !pairingInvalid && state === "ready" && <>
             {shared && <p>公司已啟用共用處理。您可以直接上傳圖檔，無須另外安裝。</p>}
             <details key={String(shared)} open={!shared && !devices.some(device => device.status === "active")}>
               <summary>{shared && !canManageAll ? "設定個人電腦" : "新增或更新處理電腦"}</summary>
@@ -312,8 +312,13 @@ export function WindowsServiceSettings() {
                 device.connection === "online" ? "在線" : device.connection === "revoked" ? "已解除連結" : "離線"}</p>
               <p>最後連線 {formatTime(device.lastSeenAt)}</p>
               {device.connection === "online" ? <p role="status">{device.companyCheck === "ready" && !device.companyCheckCanEnable
-                ? "原生檢查曾通過，但目前金鑰與驗收收據不一致或已停用；請確認金鑰後重新檢查處理功能。"
+                ? "授權已變更或停用，請確認金鑰後重新檢查處理功能。"
                 : device.companyCheck ? companyCheckMessage[device.companyCheck] : "請先檢查此主機的解析元件與授權。"}</p> : null}
+              {device.connection === "online" && device.companyCheckEvidence && <ul>
+                {device.companyCheckEvidence.capabilities.map(item => <li key={item.code}>
+                  {capabilityLabels[item.code] ?? "其他項目"} · {item.status === "ready" ? "檢查通過" : "未通過"}
+                </li>)}
+              </ul>}
               {device.connection === "online" && device.companyCheckEvidence ? <details><summary>技術資訊</summary><div className="windows-service-company-check-evidence" aria-label="公司共用電腦能力驗證證據">
                 <p>本次驗證：{formatTime(device.companyCheckEvidence.checkedAt)} · 服務版本 {device.companyCheckEvidence.serviceVersion} · 金鑰版本 {device.companyCheckEvidence.keyVersion ?? "環境金鑰"}</p>
                 <ul>
@@ -350,12 +355,12 @@ export function WindowsServiceSettings() {
 
       {!pairing && state !== "forbidden" && state !== "signin" ? <section className="panel windows-service-device-panel">
         <div className="panel-header">
-          <div><h2>{canManageAll ? "已連結電腦" : "我的電腦"}</h2><p>離線時工作會保留，電腦重新上線後自動接續。</p></div>
+          <div><h2>{canManageAll ? "已連結電腦" : "我的電腦"}</h2>{devices.some(device => device.connection === "offline") && <p>電腦重新上線後會接續處理。</p>}</div>
           <button className="secondary-button" type="button" disabled={busy || state === "loading"} onClick={() => void loadDevices()}><RefreshCw size={16} aria-hidden="true" />重新整理</button>
         </div>
         <div className="table-wrap">
           <table className="windows-service-table">
-            <thead><tr><th>電腦</th><th>版本</th><th>連線</th><th>詳細資訊</th><th><span className="sr-only">操作</span></th></tr></thead>
+            {devices.length > 0 && <thead><tr><th>電腦</th><th>版本</th><th>連線</th><th>詳細資訊</th><th><span className="sr-only">操作</span></th></tr></thead>}
             <tbody>
               {state === "loading" ? <tr><td colSpan={5}><LoadingIndicator>正在讀取...</LoadingIndicator></td></tr> : null}
               {state === "error" ? <tr><td colSpan={5}>目前無法讀取清單。</td></tr> : null}
@@ -364,7 +369,7 @@ export function WindowsServiceSettings() {
                 <td><strong>{device.name}</strong></td>
                 <td>{device.serviceVersion}</td>
                 <td><span className={`windows-service-status is-${device.connection}`}>{device.connection === "online" ? "在線" : device.connection === "offline" ? "離線" : "已解除"}</span></td>
-                <td><details><summary>可處理項目</summary><div className="windows-service-capabilities">{device.capabilities.length ? device.capabilities.map((capability) => <span className={`is-${capability.status}`} key={capability.code}>{capabilityLabels[capability.code] ?? capability.code}</span>) : <span className="is-blocked">尚未就緒</span>}</div>最後連線 {formatTime(device.lastSeenAt)}</details></td>
+                <td><details><summary>可處理項目</summary><div className="windows-service-capabilities">{device.capabilities.length ? device.capabilities.map((capability) => <span className={`is-${capability.status}`} key={capability.code}>{capabilityLabels[capability.code] ?? "其他項目"} · {capability.status === "ready" ? "可用" : capability.status === "blocked" ? "不可用" : "受限"}</span>) : <span className="is-blocked">尚未就緒</span>}</div>最後連線 {formatTime(device.lastSeenAt)}</details></td>
                 <td>{canManageAll && device.status === "active" && !device.isCompanyParser && !hasActiveCompanyParser ? (
                   <button className="secondary-button" type="button" disabled={busy} onClick={() => void configureCompanyParser(device, "promote")}>設為公司共用電腦</button>
                 ) : null}

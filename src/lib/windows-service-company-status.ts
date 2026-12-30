@@ -7,7 +7,7 @@ export type CompanyParserWorkStatus = {
 
 export const companyParserMessages = {
   offline: "公司共用電腦已離線，恢復連線後會自動處理。",
-  capability_unavailable: "公司共用電腦已連線，這項解析能力暫停。請聯絡管理員檢查圖檔處理器。",
+  capability_unavailable: "公司共用電腦已連線，目前無法處理這項工作。請聯絡管理員檢查圖檔處理器。",
   paused: "公司已暫停共用處理。請聯絡管理員確認此工作的處理方式。"
 } satisfies Record<CompanyParserWorkStatus["state"], string>;
 

@@ -13723,7 +13723,11 @@ select.dropdown-select:focus-visible,
 
 .windows-service-page { display: grid; gap: 16px; min-width: 0; }
 .windows-service-heading { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; }
-.windows-service-heading .primary-button { flex: 0 0 auto; text-decoration: none; }
+.windows-service-page summary { cursor: pointer; padding-block: 8px; line-height: 1.5; }
+.windows-service-heading > div { min-width: 0; width: 100%; }
+.windows-service-heading details p { margin: 4px 0 12px; line-height: 1.6; }
+.windows-service-heading details details { font-size: 14px; color: var(--muted); }
+.windows-service-heading .primary-button { margin-bottom: 8px; flex: 0 0 auto; text-decoration: none; }
 .windows-service-message { border-radius: 6px; padding: 10px 12px; font-size: 13px; }
 .windows-service-message.is-success { color: var(--success); background: #e8f7ef; }
 .windows-service-message.is-error { color: var(--danger); background: #feecec; }
