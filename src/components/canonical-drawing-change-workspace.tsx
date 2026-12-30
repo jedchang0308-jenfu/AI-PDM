@@ -600,7 +600,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     derivative?: string; message: string; pending: boolean }>();
   const generationLock = useRef(false);
   async function regenerate(file: FileRow, href: string) {
-    if (!data || !file.source_file_asset_id || generationLock.current) return;
+    if (!data?.workId || !file.source_file_asset_id || generationLock.current) return;
     generationLock.current = true;
     const base = { binding: file.id, href };
     let jobId: string | undefined;
@@ -633,7 +633,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + 180000;
     function show(message: string, pending = false, derivative?: string) {
-      if (!controller.signal.aborted) setGeneration(g => g?.jobId === activeJob ? { ...g, pending, message, derivative } : g);
+      if (!controller.signal.aborted) setGeneration(g => g && g.jobId === activeJob ? { ...g, pending, message, derivative } : g);
     }
     async function poll() {
       try {
