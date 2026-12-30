@@ -94,6 +94,9 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/*": [
       "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      // PDF.js uses createRequire at runtime for DOMMatrix, invisible to file tracing.
+      "./node_modules/@napi-rs/canvas/**/*",
+      "./node_modules/@napi-rs/canvas-*/**/*",
       "./node_modules/gcp-metadata/**/*",
       "./node_modules/gaxios/**/*",
       "./node_modules/google-logging-utils/**/*",

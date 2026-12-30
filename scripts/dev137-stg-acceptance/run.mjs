@@ -5,7 +5,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
 const seatsByMode=new Map([
- ['--approve-research',['02']],['--return-research',['02']],
+ ['--baseline-release',['05']],['--first-release',['05']],['--approve-research',['02']],['--return-research',['02']],
  ['--raw-note',['05']],['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
  ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
  ['--part-handoff',['01','05']],['--pdf-first',['05']],['--cad-first',['01']],['--integrated',['01','05']]
@@ -86,6 +86,8 @@ async function task([seat,pair]){
  console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
  }
 
+if(mode==='--baseline-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,'baseline');return}
+if(mode==='--first-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true);return}
 if(mode==='--approve-research'||mode==='--return-research'){
  await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
  return
@@ -255,7 +257,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})
