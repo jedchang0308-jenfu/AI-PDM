@@ -276,9 +276,11 @@ function projectionFor(
     ? {...candidate,proposedOwnerType:"part_number",proposedOwnerId:assignments.get(candidate.id)!.partId} : candidate);
   const frozenIds = new Set(owners.map(entry=>entry.partId));
   const frozenOwners: RecognitionPartOwnerTarget[] = owners.map(entry=>({id:entry.partId,partNumber:entry.partNumber,recordStatus:entry.recordStatus,source:"context"}));
-  const fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions), decisions, {
-    confirmedCommonFields: common, partOwnerTargets:[...partOwnerTargets.filter(entry=>!frozenIds.has(entry.id)),...frozenOwners]
-  });
+  const fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions), decisions,
+    !owners.length && !common.size ? { partOwnerTargets } : {
+      confirmedCommonFields: common,
+      partOwnerTargets: [...partOwnerTargets.filter(entry => !frozenIds.has(entry.id)), ...frozenOwners]
+    });
   return {
     schemaVersion: DRAWING_RECOGNITION_REVIEW_PROJECTION_SCHEMA,
     session: {
