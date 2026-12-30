@@ -36,7 +36,7 @@ const commonGitDir = execFileSync('git', ['rev-parse', '--path-format=absolute',
 const platformRoot = fs.existsSync(directPlatformRoot) ? directPlatformRoot : path.resolve(path.dirname(commonGitDir), '../Jenfu-Platform')
 const profile = json('config/release/dev013-ai-pdm-managed-staging.json')
 const platformManifest = JSON.parse(fs.readFileSync(path.join(platformRoot, 'config/dev-013/l3-managed-staging.json'), 'utf8'))
-const contractLock = json('contracts/jenfu-sso-handoff/v1/contract-lock.json')
+const contractLock = json(profile.authorities.handoffContractLockPath)
 const sourceRevision = 'a'.repeat(40)
 const sourceTree = 'b'.repeat(40)
 const artifactDigest = `${profile.artifact.uri}@sha256:${'c'.repeat(64)}`

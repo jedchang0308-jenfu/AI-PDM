@@ -60,8 +60,8 @@ jobs:
           PDM_SLICE_HEAD_SHA: ${{ github.sha }}
         run: node scripts/plan-production-slice.mjs --github-output "$GITHUB_OUTPUT"
 
-      - name: Verify slice routing contract
-        run: node --test scripts/production-slice-plan.test.mjs
+      - name: Verify slice routing and staging handoff contracts
+        run: node --test scripts/production-slice-plan.test.mjs scripts/dev013-staging-handoff.test.mjs
 
       - name: Build isolated runtime candidate
         if: steps.slice.outputs.full == 'true'
