@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { decideStagingObsolescence, stagingObsoleteDecisionId } from "@/lib/part-obsolete-decision";
 import { requireAuthAsync, requirePdmRouteAuthorizationAsync } from "@/lib/auth-async";
 import {
   decideApprovalPlatformRequestAsync,
@@ -60,6 +61,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ req
     }
   }
 
+  const obsoleteId = stagingObsoleteDecisionId(decodedRequestId, body);
+  if (obsoleteId) return decideStagingObsolescence(request, obsoleteId, body);
   const authenticated = await requireAuthAsync(request);
   if (authenticated.response) return authenticated.response;
   const company = await resolveNumberingCompanyContextAsync(
