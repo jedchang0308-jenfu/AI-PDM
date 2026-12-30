@@ -588,6 +588,22 @@ async function principalFileRead(request: Request, token: string, input: {
     const source = await readSource();
     if (source instanceof Response) return source;
     if (!source) return jsonError("PDM_FILE_NOT_FOUND", "找不到這筆審核檔案。", 404);
+    const jobId = request.headers.get("x-pdm-preview-job");
+    if (workFile && input.wantsPreview && jobId) {
+      if (!/^[a-f0-9-]{36}$/i.test(jobId)) return jsonError("PDM_FILE_NOT_FOUND", "找不到工作", 404);
+      const progress = await getAsyncDatabaseClient().queryOne<{ status: string; derivative_id: string | null }>(
+        `SELECT j.status, j.attempt_count, j.created_at, j.completed_at, d.id AS derivative_id
+           FROM preview_jobs j LEFT JOIN file_derivatives d ON d.preview_job_id=j.id
+            AND d.company_id=j.company_id AND d.source_file_asset_id=j.source_file_asset_id
+            AND d.source_content_hash=j.source_content_hash AND d.status='ready'
+            AND d.mime_type='image/png' AND d.derivative_kind IN ('model_preview_png','thumbnail_png')
+          WHERE j.company_id=:companyId AND j.id=:jobId AND j.source_file_asset_id=:assetId
+            AND j.source_content_hash=:hash AND j.generator_profile <> 'fake_preview_worker'
+          ORDER BY CASE WHEN d.derivative_kind='model_preview_png' THEN 0 ELSE 1 END LIMIT 1`,
+        { companyId: source.source.company_id, jobId, assetId: source.source.id, hash: source.source.content_hash });
+      if (!progress) return jsonError("PDM_FILE_NOT_FOUND", "找不到工作", 404);
+      return Response.json(progress, { headers: { "cache-control": "private, no-store" } });
+    }
     // Storage and preview I/O occur after the short authorization transaction.
     return serveFileSource(getAsyncDatabaseClient(), source.source, {
       actorId: source.actorId, initiatorPrincipalId: source.initiatorPrincipalId,

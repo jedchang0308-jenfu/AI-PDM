@@ -79,6 +79,24 @@ describe("DEV-137 automatic preview routing", () => {
       expect(await prepare()).toMatchObject([{ disposition }]);
       expect(database.prepare("SELECT * FROM preview_jobs").all()).toHaveLength(disposition === "queued" ? 1 : 0);
     });
+  it("queues a distinct model generation once while preserving the ready PNG", async () => {
+    database.exec("UPDATE file_assets SET file_ext='sldprt'");
+    const [original] = await prepare();
+    const current = (await claimPreviewJobAsync(client, { leaseProtocolVersion: 2, workerId: "worker-one",
+      companyId: "company-one", supportedKinds: ["native_thumbnail_png"], supportedExtensions: ["sldprt"] }))!;
+    await completePreviewJobAsync(client, { jobId: current.jobId, workerId: "worker-one", leaseBasis: current.leaseBasis,
+      status: "succeeded", sourceContentHash: hash, derivatives: [output] });
+    vi.advanceTimersByTime(1000);
+    const rebuild = () => ensureAutomaticPreviewJobsForSourceAssetsAsync(client, { companyId: "company-one",
+      sourceFileAssetIds: ["asset-one"], actorUserId: "profile-one", principalInitiator: initiator,
+      requireQueued: true, regenerateModel: true });
+    const [next] = await rebuild();
+    expect(next.disposition).toBe("queued");
+    expect(next.jobId).not.toBe(original.jobId);
+    expect(await rebuild()).toMatchObject([{ disposition: "active", jobId: next.jobId }]);
+    expect(await prepare()).toMatchObject([{ disposition: "ready" }]);
+    expect(database.prepare("SELECT id FROM preview_jobs").all()).toHaveLength(2);
+  });
   it.each(["queued", "ready", "wrong-kind", "stale"])("same bytes, first result %s", async variant => {
     await enqueue();
     if (variant !== "queued") {

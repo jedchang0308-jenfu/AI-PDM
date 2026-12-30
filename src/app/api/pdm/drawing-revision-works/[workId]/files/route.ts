@@ -17,6 +17,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ wor
       { status: 503, headers: { "cache-control": "no-store" } });
     const { workId } = await params;
     const form = await request.formData();
+    if (form.get("action") === "regenerate-model-preview" && !form.has("file")) {
+      return dev087Success(await new DrawingRevisionWorkService().regenerateModelPreviewPrincipal(
+        workId, String(form.get("binding") ?? ""), String(form.get("asset") ?? ""),
+        token, request, dev087CommandContext(request)));
+    }
+    if (form.has("action")) return Response.json({ code: "invalid_file_action" }, { status: 400 });
     return dev087Success(await new DrawingRevisionWorkService().uploadFilePrincipal(workId, {
       file: form.get("file"), displayName: form.get("display_name"),
       description: form.get("description"), purpose: form.get("purpose")

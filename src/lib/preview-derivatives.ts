@@ -332,7 +332,7 @@ async function reuseCompletedNativePreview(client: AsyncDatabaseClient, source: 
 
 export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
   client: AsyncDatabaseClient,
-  input: { companyId: string; sourceFileAssetIds: string[]; actorUserId: string; principalInitiator?: PrincipalJobInitiator; requireQueued?: boolean; runFakeWorker?: boolean }
+  input: { companyId: string; sourceFileAssetIds: string[]; actorUserId: string; principalInitiator?: PrincipalJobInitiator; requireQueued?: boolean; regenerateModel?: boolean; runFakeWorker?: boolean }
 ): Promise<AutomaticPreviewPreparationResult[]> {
   assertRealPreviewWorker(input.runFakeWorker);
   if (!input.principalInitiator || input.principalInitiator.pdmUserId !== input.actorUserId ||
@@ -394,7 +394,12 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
       (derivative) => derivative.status === "ready" && derivative.sourceContentHash === sourceHash
         && derivative.mimeType === "image/png" && ["thumbnail_png", normalizeExtension(source.file_ext) === "slddrw" ? "sheet_png" : "model_preview_png"].includes(derivative.derivativeKind)
     );
-    if (hasCurrentDerivative) {
+    const rebuild = input.regenerateModel === true;
+    if (rebuild && (!hasCurrentDerivative || !["sldprt", "sldasm"].includes(normalizeExtension(source.file_ext)))) {
+      results.push({ sourceFileAssetId: source.id, disposition: "failed", jobId: null });
+      continue;
+    }
+    if (hasCurrentDerivative && !rebuild) {
       results.push({ sourceFileAssetId: source.id, disposition: "ready", jobId: currentJob?.id ?? null });
       continue;
     }
@@ -404,7 +409,7 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
       continue;
     }
 
-    if (currentJob) {
+    if (currentJob && !rebuild) {
       // Detail/GET recovery cannot resurrect a terminal job. Explicit worker
       // regeneration is a separate command with its existing authority.
       results.push({ sourceFileAssetId: source.id, disposition: "failed", jobId: currentJob.id });
@@ -416,7 +421,7 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
         results.push({ sourceFileAssetId: source.id, disposition: "pdf", jobId: null });
         continue;
       }
-      if (await reuseCompletedNativePreview(client, source)) {
+      if (!rebuild && await reuseCompletedNativePreview(client, source)) {
         results.push({ sourceFileAssetId: source.id, disposition: "ready", jobId: null });
         continue;
       }
@@ -426,7 +431,7 @@ export async function ensureAutomaticPreviewJobsForSourceAssetsAsync(
         principalInitiator: input.principalInitiator,
         requestedKind,
         generatorProfile,
-        forceRegenerate: false
+        newGeneration: rebuild
       });
       results.push({ sourceFileAssetId: source.id, disposition: "queued", jobId: prepared.jobId });
     } catch (error) {
@@ -482,6 +487,7 @@ export async function enqueuePreviewJobForSourceAsync(
     generatorProfile?: string;
     runFakeWorker?: boolean;
     forceRegenerate?: boolean;
+    newGeneration?: boolean;
   }
 ) {
   assertRealPreviewWorker(input.runFakeWorker, input.generatorProfile);
@@ -516,6 +522,7 @@ export async function enqueuePreviewJobForSourceAsync(
     errorSummary,
     actorUserId: input.actorUserId,
     principalInitiator,
+    newGeneration: input.newGeneration,
     forceRegenerate: input.forceRegenerate === true,
     now
   });
@@ -1141,11 +1148,13 @@ async function upsertPreviewJob(
     errorSummary: string | null;
     actorUserId: string;
     principalInitiator: PrincipalJobInitiator;
+    newGeneration?: boolean;
     forceRegenerate: boolean;
     now: string;
   }
 ) {
-  const idempotencyKey = buildPreviewJobIdempotencyKey(input);
+  // Explicit rebuilds have a separate command receipt and must run insert-time dispatch.
+  const idempotencyKey = buildPreviewJobIdempotencyKey(input) + (input.newGeneration ? ":" + input.id : "");
   // Keep the database timestamp as text for the CAS token. PostgreSQL can
   // retain microseconds that a JavaScript Date truncates, which would make an
   // otherwise valid availability recovery update affect zero rows forever.
