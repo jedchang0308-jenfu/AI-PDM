@@ -383,7 +383,7 @@ export class DrawingRevisionWorkService {
         COALESCE(NULLIF(TRIM(root.core_name), ''), drawing.purpose_description) AS name
         FROM drawings drawing LEFT JOIN part_roots root ON root.id=drawing.part_root_id AND root.company_id=drawing.company_id
         WHERE drawing.id = :drawingId AND drawing.company_id = :companyId`, { drawingId: work.drawing_id, companyId: actor.companyId }),
-      this.client.query<DrawingWorkReadinessFileRow & { display_name: string; drawing_revision_id: string; current_revision_upload: number }>(`SELECT binding.file_binding_id AS id, file.source_file_asset_id, file.display_name, file.role,
+      this.client.query<DrawingWorkReadinessFileRow & { display_name: string; drawing_revision_id: string; current_revision_upload: number }>(`SELECT binding.file_binding_id AS id, file.source_file_asset_id, file.display_name, file.description, file.role,
           file.drawing_revision_id, file.is_primary, asset.file_name, asset.file_ext, asset.mime_type, asset.file_size,
           asset.content_hash,
           CASE WHEN file.drawing_revision_id = :revisionId THEN 1 ELSE 0 END AS current_revision_upload
@@ -583,12 +583,12 @@ export class DrawingRevisionWorkService {
     });
   }
 
-  async uploadFile(workId: string, input: { file: unknown; displayName?: unknown; description?: unknown }, actor: DrawingRevisionActor, context: CommandContext) {
+  async uploadFile(workId: string, input: { file: unknown; displayName?: unknown; description?: unknown; purpose?: unknown }, actor: DrawingRevisionActor, context: CommandContext) {
     return uploadDrawingRevisionWorkFile({ client: this.client, workId, ...input, actor, context });
   }
 
   async uploadFilePrincipal(workId: string,
-    input: { file: unknown; displayName?: unknown; description?: unknown },
+    input: { file: unknown; displayName?: unknown; description?: unknown; purpose?: unknown },
     token: string, request: Request, context: CommandContext) {
     return uploadDrawingRevisionWorkFilePrincipal({
       client: this.client, token, request, workId, ...input, context

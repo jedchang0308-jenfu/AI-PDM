@@ -50,6 +50,7 @@ type FileRow = {
   file_size?: number;
   content_hash?: string | null;
   is_primary?: boolean | number;
+  description?: string | null;
   current_revision_upload?: boolean | number;
 };
 export type DrawingWorkspacePayload = {
@@ -159,6 +160,7 @@ function apiCode(body: unknown) {
 export function fileRoleLabel(file: Pick<FileRow, "role" | "mime_type">) {
   if (file.role === "cad_3d") return "3D 模型";
   if (file.role === "drawing_2d") return "2D 圖面";
+  if (file.role === "other") return "一般附件";
   if (file.role === "pdf" || normalizeMediaType(file.mime_type) === "application/pdf") return "PDF 圖面";
   return "其他檔案";
 }
@@ -581,9 +583,9 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     setData(latest.data);
     setContractToken(latest.meta.contractToken);
   }
-  async function beginUnifiedUpload(): Promise<void | false> {
+  async function beginUnifiedUpload(attachment = false): Promise<void | false> {
     if (busy || recognitionRunning || commandPending.current || !data?.workId || !canMutateContent) throw new Error("目前無法上傳。");
-    if (recognitionDirty && !window.confirm("工程來源改變時，尚未確認的辨識修改會捨棄。要繼續上傳嗎？")) return false;
+    if (!attachment && recognitionDirty && !window.confirm("工程來源改變時，尚未確認的辨識修改會捨棄。要繼續上傳嗎？")) return false;
     commandPending.current = true; setBusy(true); setError(""); setReloadAvailable(false); setSaveNotice("");
     try {
       await refreshUploadWorkspace();
@@ -600,7 +602,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     const fileName = file.display_name || file.file_name || "這個檔案";
     const warning = recognitionDirty && isEngineeringSourceRole(file.role)
       ? "尚未確認的辨識修改會捨棄。" : "";
-    if (!window.confirm(`確定移除「${fileName}」？${warning}移除後需重新上傳才能送審。`)) return;
+    if (!window.confirm(file.role === "other" ? `確定移除附件「${fileName}」？` : `確定移除「${fileName}」？${warning}移除後需重新上傳才能送審。`)) return;
     setBusy(true); setError(""); setReloadAvailable(false);
     try {
       const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/files/${encodeURIComponent(file.id)}`, { method: "DELETE", headers: headers(data.rowVersion) });
@@ -1089,6 +1091,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
             return <li key={file.id}>
               <div className={isAssembly ? "dev079-assembly-file-row" : undefined}>
                 <strong title={fileName}>{fileName}</strong>
+                {file.role === "other" && <small>附件 · {file.description || "PDF"}</small>}
                 {isAssembly && workspaceView !== "assembly" && <button type="button" className="secondary-button"
                   onClick={() => selectAssembly("files")}>組立圖關聯</button>}
               </div>

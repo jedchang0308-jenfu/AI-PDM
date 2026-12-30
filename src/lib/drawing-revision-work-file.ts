@@ -61,7 +61,7 @@ async function requirePrincipalFileUpdate(client: AsyncDatabaseClient,
 /** Check before staging bytes; the write snapshot repeats every security check. */
 export async function uploadDrawingRevisionWorkFilePrincipal(input: {
   client: AsyncDatabaseClient; token: string; request: Request; workId: string; file: unknown;
-  displayName?: unknown; description?: unknown; context: CommandContext;
+  displayName?: unknown; description?: unknown; purpose?: unknown; context: CommandContext;
 }) {
   const actor = await withVerifiedJenfuPrincipalRequest(
     { ...(await principalRequestInput(input.token, input.request)), database: input.client },
@@ -110,7 +110,7 @@ type DrawingFileUploadInput = {
   workId: string;
   file: unknown;
   displayName?: unknown;
-  description?: unknown;
+  description?: unknown; purpose?: unknown;
   actor: DrawingFileActor;
   /** Server-generated exact package basis; never accepted from a browser file request. */
   packageBinding?: AssemblyPrimaryBinding;
@@ -152,7 +152,11 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
   }
 
   const fileName = optionalText(input.file.name, "drawing-file", 255);
-  const role = canonicalRole(fileName);
+  const inferred = canonicalRole(fileName);
+  if (input.purpose != null && (input.purpose !== "attachment" || inferred !== "pdf" || input.packageBinding)) {
+    throw new CanonicalWorkbenchError("DRAWING_REVISION_FILE_ROLE_INVALID", "一般附件限 PDF。", 422);
+  }
+  const role = input.purpose === "attachment" ? "other" : inferred;
   if (!role) {
     throw new CanonicalWorkbenchError(
       "DRAWING_REVISION_FILE_ROLE_INVALID",
@@ -162,7 +166,7 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
   }
 
   const displayName = optionalText(input.displayName, fileName, 300);
-  const description = optionalText(input.description, "圖面進版受控原始檔", 2_000);
+  const description = optionalText(input.description, role === "other" ? "一般附件" : "圖面進版受控原始檔", 2_000);
   const bytes = Buffer.from(await input.file.arrayBuffer());
   const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
   let mimeType = input.file.type.trim() || "application/octet-stream";
@@ -283,12 +287,33 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
         await assertAssemblyPrimaryUpload(tx,{companyId:input.actor.companyId,workId:input.workId,contentHash,packageBinding:input.packageBinding});
       }
 
+      const advanceVersion = async () => {
+        await input.checkpoint?.("before_row_version");
+        await tx.execute(
+          `UPDATE drawing_revision_works
+           SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
+           WHERE id = :workId AND company_id = :companyId AND row_version = :expectedRowVersion`,
+          {
+            workId: input.workId,
+            companyId: input.actor.companyId,
+            expectedRowVersion: input.context.expectedRowVersion
+          }
+        );
+        await tx.execute(
+          `UPDATE canonical_workbench_states
+           SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
+           WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner'`,
+          { companyId: input.actor.companyId, workId: input.workId }
+        );
+        await input.checkpoint?.("before_readback");
+        await repository.assertWorkFileSnapshot(tx, locked);
+      };
       const exact = await tx.queryOne<{
         id: string;
         source_file_asset_id: string;
-        display_name: string;
+        display_name: string; description: string | null;
       }>(
-        `SELECT file.id, file.source_file_asset_id, file.display_name
+        `SELECT file.id, file.source_file_asset_id, file.display_name, file.description
          FROM drawing_revision_work_files binding
          JOIN drawing_revision_files file ON file.id = binding.file_binding_id
          JOIN file_assets asset ON asset.id = file.source_file_asset_id
@@ -314,6 +339,15 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
       // one of its files has identical bytes. The work row version fences the
       // preflight count against intervening file mutations.
       if (exact && (!replacesCurrentRole || Number(currentReplacementCount?.count ?? 0) <= 1)) {
+        if (role === "other" && typeof input.description === "string" && description !== exact.description) {
+          await tx.execute(
+            "UPDATE drawing_revision_files SET description = :description, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND company_id = :companyId AND drawing_revision_id = :revisionId AND role = 'other' AND removed_at IS NULL",
+            { id: exact.id, companyId: input.actor.companyId, revisionId: locked.revision_id, description }
+          );
+          await advanceVersion();
+          return { workId: input.workId, rowVersion: input.context.expectedRowVersion + 1, reused: true,
+            file: { id: exact.id, sourceFileAssetId: exact.source_file_asset_id, role, displayName: exact.display_name } };
+        }
         await recordAssemblyPrimaryBinding(tx,input.packageBinding,{id:exact.id,sourceFileAssetId:exact.source_file_asset_id});
         if (isNativeSolidWorksPreviewSource(fileExt) && principalInitiator) {
           await ensureAutomaticPreviewJobsForSourceAssetsAsync(tx, {
@@ -425,7 +459,7 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
            role_source, display_name, description, sort_order, is_primary, created_by
          ) VALUES (
            :id, :companyId, :revisionId, :fileAssetId, :role,
-           'extension', :displayName, :description, :sortOrder, :isPrimary, :actorId
+           :roleSource, :displayName, :description, :sortOrder, :isPrimary, :actorId
          )`,
         {
           id: fileBindingId,
@@ -435,7 +469,7 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
           role,
           displayName,
           description,
-          sortOrder: ordinal,
+          roleSource: role === "other" ? "user" : "extension", sortOrder: ordinal,
           isPrimary: isPrimary ? 1 : 0,
           actorId: input.actor.id
         }
@@ -460,25 +494,7 @@ async function executeDrawingRevisionWorkFileUpload(input: DrawingFileUploadInpu
         await reconcileSldasmAssemblyEvidence(tx, { companyId: input.actor.companyId, workId: input.workId, actorId: input.actor.id });
         await input.checkpoint?.("after_relation_reconcile");
       }
-      await input.checkpoint?.("before_row_version");
-      await tx.execute(
-        `UPDATE drawing_revision_works
-         SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
-         WHERE id = :workId AND company_id = :companyId AND row_version = :expectedRowVersion`,
-        {
-          workId: input.workId,
-          companyId: input.actor.companyId,
-          expectedRowVersion: input.context.expectedRowVersion
-        }
-      );
-      await tx.execute(
-        `UPDATE canonical_workbench_states
-         SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP
-         WHERE company_id = :companyId AND work_id = :workId AND handling = 'owner'`,
-        { companyId: input.actor.companyId, workId: input.workId }
-      );
-      await input.checkpoint?.("before_readback");
-      await repository.assertWorkFileSnapshot(tx, locked);
+      await advanceVersion();
       return {
         workId: input.workId,
         rowVersion: input.context.expectedRowVersion + 1,

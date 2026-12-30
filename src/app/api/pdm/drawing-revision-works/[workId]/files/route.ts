@@ -19,7 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ wor
     const form = await request.formData();
     return dev087Success(await new DrawingRevisionWorkService().uploadFilePrincipal(workId, {
       file: form.get("file"), displayName: form.get("display_name"),
-      description: form.get("description")
+      description: form.get("description"), purpose: form.get("purpose")
     }, token, request, dev087CommandContext(request)));
   } catch (error) {
     return error instanceof JenfuPrincipalRequestError

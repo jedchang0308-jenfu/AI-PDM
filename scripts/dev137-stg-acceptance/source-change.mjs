@@ -57,6 +57,29 @@ export async function checkRecognition(context,origin){
  await page.getByRole('button',{name:/新增空白欄位/}).click()
  await page.getByLabel('自訂欄位 1 內容').fill('UNSAVED')
  await page.getByText('請先儲存智慧辨識欄位修改',{exact:true}).waitFor()
+ const report=await context.newPage()
+ let buffer
+ try{await report.setContent('<p>Inspection only. Material: AL6061</p>');buffer=await report.pdf()}finally{await report.close()}
+ const file={name:'DEV137-INSPECTION.pdf',mimeType:'application/pdf',buffer}
+ const snapshot=async()=>{const res=await request.get(origin+base);assert.ok(res.ok());return res.json()}
+ const beforeReport=await snapshot()
+ const [added]=await Promise.all([
+  page.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),
+  page.getByLabel('一般 PDF 附件',{exact:true}).setInputFiles(file)
+ ])
+ assert.ok(added.ok())
+ await page.getByText(file.name,{exact:true}).first().waitFor()
+ assert.equal(await page.getByLabel('自訂欄位 1 內容').inputValue(),'UNSAVED')
+ assert.equal(warned,false)
+ const {data}=await snapshot()
+ const binding=data.files.find(f=>f.role==='other'&&f.display_name===file.name)
+ assert.ok(binding)
+ assert.deepEqual(data.files.filter(f=>f.role==='pdf'),beforeReport.data.files.filter(f=>f.role==='pdf'))
+ const same=(await (await request.get(origin+'/api/numbering/recognition-sessions/'+initial.id)).json()).session
+ assert.ok(!same.sourceStale&&same.sourceSetFingerprint===retained.sourceSetFingerprint)
+ assert.deepEqual(same.candidates,retained.candidates)
+ assert.equal(starts,1)
+ console.log('DEV137_REPORT_IGNORED',w.workId)
  await replace('<p>Material: SUS316</p><p>Color: WHITE</p>')
  assert.ok(warned)
  assert.equal(starts,1)
@@ -71,6 +94,20 @@ export async function checkRecognition(context,origin){
  const {session:updatedSession}=await fresh.json()
  assert.notEqual(updatedSession.sourceSetFingerprint,done.sourceSetFingerprint)
  assert.ok(updatedSession.candidates.some(c=>String(c.proposedValue).includes('SUS316')))
+ const {data:latest,meta}=await snapshot()
+ const headers=added.request().headers()
+ const update=await request.post(origin+base+'/files',{headers:{origin,'x-pdm-edit-token':headers['x-pdm-edit-token'],
+  'x-pdm-edit-generation':headers['x-pdm-edit-generation'],'if-match':String(latest.rowVersion),
+  'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},
+  multipart:{file,purpose:'attachment',description:'DEV137 檢驗報告 第二次說明'}})
+ assert.equal(update.status(),200)
+ const after=(await snapshot()).data
+ assert.equal(after.files.length,latest.files.length)
+ assert.equal(after.files.find(f=>f.id===binding.id)?.description,'DEV137 檢驗報告 第二次說明')
+ const afterDescription=(await (await request.get(origin+'/api/numbering/recognition-sessions/'+n.id)).json()).session
+ assert.ok(!afterDescription.sourceStale&&afterDescription.sourceSetFingerprint===updatedSession.sourceSetFingerprint)
+ assert.deepEqual(afterDescription.candidates,updatedSession.candidates)
+ console.log('DEV137_REPORT_DESCRIPTION_PASS',w.workId)
  results.push('ENGINEERING_SOURCE_CHANGE_NEW_FINGERPRINT')
  }finally{
  const cancel=page.getByRole('button',{name:'取消編輯',exact:true})
