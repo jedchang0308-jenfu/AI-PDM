@@ -2,11 +2,11 @@
   "contractVersion": "jenfu.platform-entitlement.v1",
   "applicationId": "ai-pdm",
   "source": "AIPDM/DEV-121#principal-only-route-policy; DEV-005 v1 preserved",
-  "sourceSha256": "462f04f74c96e2dc4a7edf5403b76538175e9bc20b9a0c5282c7696db3e216a9",
+  "sourceSha256": "8f54cc0a37e106b652b038506400a016a17d1b4e90bd8d67f7a5bd6e6d932251",
   "denominator": {
-    "uniqueFiles": 188,
-    "uniqueMethods": 219,
-    "policyEntries": 229
+    "uniqueFiles": 189,
+    "uniqueMethods": 220,
+    "policyEntries": 230
   },
   "entries": [
     {
@@ -2298,6 +2298,16 @@
       "authorizationTarget": "numbering.workspace.create",
       "scopeResolver": "workspace",
       "preservedGuards": "DEV-129 assembly/legacy entry: native part and drawing/model read scopes; exact company/source/configuration; reads never create; explicit adoption binds immutable source token, mother and unique source-version mapping; preserve raw text and manual changes; conflict never overwrites independent BOM; drawing work lifecycle grants no BOM authority"
+    },
+    {
+      "path": "src/app/api/lifecycle/obsolete-requests/route.ts",
+      "method": "POST",
+      "discriminator": null,
+      "authorizationMode": "permission",
+      "permissionCode": "numbering.candidate.review.submit",
+      "authorizationTarget": "numbering.candidate.review.submit",
+      "scopeResolver": "workspace",
+      "preservedGuards": "STG only: assigned submitter + temporary custom role grant for one part impact + company + active work + independent approval"
     }
   ]
 }

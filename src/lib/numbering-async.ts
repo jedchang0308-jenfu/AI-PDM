@@ -11,6 +11,7 @@ import {
   createPdmCommand,
   type PdmCommandMetadata
 } from "@/lib/platform-command";
+import { allowsStagingPartObsoleteRequest } from "@/lib/part-obsolete-scope";
 import { executePdmCommandWithOutbox } from "@/lib/platform-command-service";
 import { AsyncNumberingRepository } from "@/lib/repositories/numbering-async-repository";
 import type { NumberingRootBundleRecord } from "@/lib/repositories/numbering-async-repository";
@@ -301,7 +302,13 @@ export async function requestNumberingObsoleteApprovalAsync(input: RequestNumber
       reason: input.reason.trim(),
       companyId: input.companyId ?? null
     },
-    execute: (transactionClient, _decision, verified) => new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).requestNumberingObsoleteApproval(input),
+    execute: (transactionClient, decision, verified) => {
+      if (verified && (input.entityType !== "part_number" ||
+        !allowsStagingPartObsoleteRequest(decision, input.impactFingerprint ?? undefined))) {
+        throw new Error("LIFE_OBSOLETE_PERMISSION_DENIED");
+      }
+      return new AsyncNumberingRepository(transactionClient, undefined, undefined, undefined, verified).requestNumberingObsoleteApproval(input);
+    },
     event: (result) => ({
       aggregateType: input.entityType,
       aggregateId: result.entity.entityId,

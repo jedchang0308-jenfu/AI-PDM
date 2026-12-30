@@ -5,6 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { createFixtureDatabase, ids as dev087Ids } from "./qc-dev-087-fixtures.mjs";
 import { sha256Canonical } from "../src/lib/drawing-recognition-hash.ts";
+import { engineeringSourceFingerprint } from "../src/lib/drawing-recognition-engineering-source.ts";
 
 const root = process.cwd();
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ai-pdm-dev101-package-"));
@@ -36,6 +37,7 @@ function seedDeterministicSourceFixture() {
       part: dev087Ids.part,
       createdAt,
       contentHash,
+      sourceFingerprint: engineeringSourceFingerprint([{ source_role: "drawing_2d", content_hash: contentHash }]),
       sourceSize: sourceBytes.byteLength,
       snapshotPayload,
       snapshotHash
@@ -68,12 +70,17 @@ function seedDeterministicSourceFixture() {
       'text/plain', @sourceSize, @contentHash, 'drawing_revision', @revision, 'other',
       'DEV-101 fixture', @owner
     )`).run(common);
+    database.prepare(`INSERT INTO drawing_revision_files
+      (id, company_id, drawing_revision_id, source_file_asset_id, role, role_source, display_name, is_primary, created_by)
+      VALUES ('file-dev101-package', @company, @revision, 'asset-dev101-package', 'drawing_2d', 'user', 'DEV-101 fixture', 1, @owner)`).run(common);
+    database.prepare(`INSERT INTO drawing_revision_work_files (work_id, file_binding_id, ordinal, content_hash)
+      VALUES ('work-dev101-package','file-dev101-package',0,@contentHash)`).run(common);
     database.prepare(`INSERT INTO drawing_recognition_sessions (
       id, company_id, source_context_type, source_context_id, source_lineage_key, drawing_id,
       drawing_revision_id, source_set_fingerprint, deduplication_key, status, created_by, formalized_at, created_at, updated_at
     ) VALUES (
       'session-dev101-package', @company, 'drawing_revision', @revision,
-      'drawing_revision:' || @revision, @drawing, @revision, 'fixture:' || @contentHash,
+      'drawing_revision:' || @revision, @drawing, @revision, @sourceFingerprint,
       'session-dev101-package', 'formalized', @owner, @createdAt, @createdAt, @createdAt
     )`).run(common);
     database.prepare(`INSERT INTO drawing_recognition_sources (

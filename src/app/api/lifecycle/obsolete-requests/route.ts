@@ -68,7 +68,13 @@ export async function POST(request: Request) {
   }
 
   const actionCode = obsoleteActionCode(entityType);
-  const access = await requireNumberingPlatformCommandAsync(request, { action: actionCode, body });
+  // Only the part branch can request the bounded staging grant. Other entity
+  // types must still resolve their own action, with no fallback permission.
+  const scoped = entityType === "part_number" && process.env.K_SERVICE === "ai-pdm-stg"
+    && Boolean(process.env.PDM_STG_PART_OBSOLETE_REQUEST);
+  const access = await requireNumberingPlatformCommandAsync(request, {
+    action: actionCode, body, permissionCode: scoped ? "numbering.candidate.review.submit" : actionCode
+  });
   if (access.response) return access.response;
 
   try {
