@@ -318,7 +318,7 @@ export function CanonicalPreviewMedia({
   }
 
   return <span className={`drawing-preview-placeholder ${loadState === "failed" ? "unavailable" : "pending"}`} data-preview-state={loadState === "failed" ? "unavailable" : "pending"}>
-    <strong>{loadState === "failed" ? terminalReason || "預覽尚未就緒" : <LoadingIndicator>{compact ? "載入中…" : loadState === "waiting" ? running ? "正在解析" : "等待解析機" : "正在讀取來源檔"}</LoadingIndicator>}</strong>
+    <strong>{loadState === "failed" ? terminalReason || "預覽尚未就緒" : <LoadingIndicator>{compact ? "載入中…" : loadState === "waiting" ? running ? "正在產生預覽圖…" : "等待處理" : "正在讀取來源檔"}</LoadingIndicator>}</strong>
     {!compact && loadState !== "failed" ? <span>{loadState === "waiting" ? running ? "完成後會自動顯示。" : "工作已排入佇列，尚未領取。" : "正在確認來源、權限與既有預覽。"}</span> : null}
     {loadState === "failed" && interactive && !compact ? <button className="secondary-button preview-generate-button" type="button" onClick={() => { if (missingHref === media.href) generationRequest.current = media.href; deniedHrefs?.delete(media.href); setDeniedHref(""); setRetryToken((token) => token + 1); }}>{missingHref === media.href ? "產生預覽" : "重新讀取結果"}</button> : null}
   </span>;

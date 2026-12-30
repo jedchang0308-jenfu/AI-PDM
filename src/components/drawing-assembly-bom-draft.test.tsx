@@ -77,12 +77,12 @@ describe("assembly reparse",()=>{
       {code:"assembly_reference_missing",reference:"A0029.SLDPRT"}]}}});
     await mount(false,true,"files");
     expect(container.textContent).toContain("缺檔 · A0029.SLDPRT");
-    expect(container.textContent).toContain("Windows 解析服務");
+    expect(container.textContent).toContain("圖檔處理器");
     expect(container.querySelector("[data-bom-key]")).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
   });
   const pkg={packageId:"pack",active:true,status:"blocked",selectionVersion:2,deliveryConfigurations:["預設"],
-    diagnostic:"工作原登入或來源已失效，請重新登入後重新解析本版內容。"};
+    diagnostic:"工作原登入或來源已失效，請重新登入後重新分析組立結構本版內容。"};
   async function panel(){
     container=document.createElement("div");document.body.append(container);root=createRoot(container);
     await act(async()=>root!.render(<DrawingAssemblyPackagePanel base="/packs" editable/>));
@@ -93,7 +93,7 @@ describe("assembly reparse",()=>{
     await panel();
     expect(container.textContent).toContain("此版未保存完整圖檔結構");
     expect(container.textContent).not.toContain("重新登入");
-    expect([...container.querySelectorAll("button")].filter(b=>/重新解析|取得 3D 預覽/.test(b.textContent!))).toHaveLength(1);
+    expect([...container.querySelectorAll("button")].filter(b=>/重新分析組立結構|取得 3D 預覽/.test(b.textContent!))).toHaveLength(1);
   });
   it("reads back a conflict without replaying a double click or accepting stale input",async()=>{
     let read!: (value:unknown)=>void;

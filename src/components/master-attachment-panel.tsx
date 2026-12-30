@@ -1473,7 +1473,7 @@ function attachmentPreviewPlaceholder(attachment: MasterAttachment, slot: Drawin
     return {
       tone: delayed ? "delayed" : "pending",
       icon: delayed ? "delayed" : "loading",
-      title: delayed ? "等待預覽服務" : "產生中",
+      title: delayed ? "等待處理" : "產生中",
       text: delayed ? "系統會自動接續" : "完成後自動更新",
       action: null
     };

@@ -31,7 +31,7 @@ it("places one reparse action beside the failure reason even when a draft is sho
   const element = await mount(true, true, false);
   const status = element.querySelector('[role="status"]')!;
   expect(status.textContent).toContain("無法開啟包內的 CAD 檔案");
-  expect(status.parentElement?.querySelector("button")?.textContent).toBe("重新解析");
+  expect(status.parentElement?.querySelector("button")?.textContent).toBe("重新分析組立結構");
   expect(element.querySelectorAll("button")).toHaveLength(1);
 });
 

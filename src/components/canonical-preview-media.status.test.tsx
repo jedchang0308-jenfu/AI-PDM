@@ -52,10 +52,10 @@ it("manually starts an old preview once and distinguishes waiting for a claim fr
   expect(read).toHaveBeenCalledOnce();
   expect(host.querySelector("button")?.textContent).toBe("產生預覽");
   await act(async () => host.querySelector("button")!.click());
-  expect(host.textContent).toContain("等待解析機");
+  expect(host.textContent).toContain("等待處理");
   expect(host.textContent).not.toContain("已接單");
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
-  expect(host.textContent).toContain("正在解析");
+  expect(host.textContent).toContain("正在產生預覽圖…");
   expect(read.mock.calls.map(([, init]) => init.headers?.["x-pdm-generate-preview"])).toEqual([undefined, "1", undefined]);
 });
 
@@ -85,7 +85,7 @@ it("shows the safe shared-parser diagnostic and reads the same preview after rec
     .mockResolvedValueOnce(new Response(new Blob(["png"], { type: "image/png" })));
   vi.stubGlobal("fetch", read);
   await act(async () => root.render(<CanonicalPreviewMedia media={{ href: "/protected-native", mode: "image", title: "3D" }} />));
-  expect(host.textContent).toContain("共用解析機已離線");
+  expect(host.textContent).toContain("公司共用電腦已離線");
   expect(host.textContent).toContain("job-7");
   expect(host.textContent).not.toContain("完成後會自動顯示");
   await act(async () => vi.advanceTimersByTimeAsync(15_000));

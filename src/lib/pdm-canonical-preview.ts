@@ -67,8 +67,8 @@ export function previewJobWaitingState(status: string, lastHeartbeatAt: string |
   const delayed = !Number.isFinite(at) || Date.now() - at > PREVIEW_HEARTBEAT_STALE_AFTER_MS;
   return {
     delayed,
-    stateTitle: delayed ? status === "queued" ? "預覽工作尚未被接手" : "預覽處理已中斷" : status === "queued" ? "等待預覽服務" : "預覽產生中",
-    stateText: delayed ? "請至 Windows 解析服務確認電腦連線與可處理項目，或下載原檔。" : status === "queued" ? "工作已排入佇列。" : "預覽服務正在處理。"
+    stateTitle: delayed ? status === "queued" ? "預覽圖尚未產生" : "預覽處理已中斷" : status === "queued" ? "等待處理" : "預覽產生中",
+    stateText: delayed ? "請至 圖檔處理器確認電腦連線與可處理項目，或下載原檔。" : status === "queued" ? "圖檔已排入處理順序。" : "預覽服務正在處理。"
   };
 }
 

@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   return windowsServiceUserReadRoute(request, routePath, async (client, company, verified, canManageAll) => {
     const repository = new WindowsServiceDeviceRepository(client);
     const devices = await repository.list(company.companyId, canManageAll ? undefined : verified.session.principalId);
-    const dispatch = canManageAll ? await repository.getCompanyDispatch(company.companyId) : null;
+    const dispatch = await repository.getCompanyDispatch(company.companyId);
     const activeKey = canManageAll && devices.some(device => device.isCompanyParser)
       ? await getActiveSolidWorksDocumentManagerKeyIdentity(client) : null;
     return Response.json({ devices: devices.map((device) => ({
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
           device.companyCheckEvidence.keyVersion === activeKey.version &&
           device.companyCheckEvidence.keyFingerprint === activeKey.fingerprint),
         companyDispatchEnabled: dispatch?.enabled === true && dispatch.device_id === device.id } : {})
-    })), canManageAll }, { headers });
+    })), canManageAll, sharedEnabled: dispatch?.enabled === true }, { headers });
   });
 }
 

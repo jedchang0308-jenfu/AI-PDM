@@ -136,7 +136,7 @@ export async function assemblyPackageSummary(client: AsyncDatabaseClient, pkg: A
       { companyId: pkg.company_id, principalId: analysis?.initiator_principal_id ?? pkg.initiator_principal_id }) : null;
   return { packageId: pkg.id, fileName: pkg.file_name, byteSize: Number(pkg.byte_size), nextOffset: Number(pkg.next_offset),
     transferBusy: pkg.status === "uploading" && Boolean(pkg.upload_lease_token && Date.parse(String(pkg.upload_lease_expires_at)) > Date.now()),
-    queueNotice: personalWorker && !personalWorker.online ? "解析機尚未連線到此環境，工作仍在排隊。請到 Windows 解析服務確認連線。" : null,
+    queueNotice: personalWorker && !personalWorker.online ? "處理電腦尚未連線到此環境，工作仍在排隊。請到 圖檔處理器確認連線。" : null,
     parserStatus: pkg.status === "accepted" && !pkg.superseded_at && analysis?.company_dispatch && ["queued", "running"].includes(analysis.status)
       ? await readCompanyParserWorkStatus(client, { companyId: pkg.company_id, reference: analysis.id, capability: "solidworks_document_manager" }) : null,
     status: pkg.status === "accepted" ? analysis?.status ?? "queued" : pkg.status,

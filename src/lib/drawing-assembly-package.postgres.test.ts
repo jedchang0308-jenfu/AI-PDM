@@ -1085,7 +1085,7 @@ describe.skipIf(!process.env.DEV129_TEST_PG)("DEV-129 native PostgreSQL package 
           await page.goto(files.href);
           const [reparse]=await Promise.all([
             page.waitForResponse(response=>response.request().method()==="PATCH" && new URL(response.url()).pathname===base),
-            page.getByRole("button",{name:"重新解析",exact:true}).click()
+            page.getByRole("button",{name:"重新分析組立結構",exact:true}).click()
           ]);
           expect(reparse.status()).toBe(200);
           await completeFileTreeReparse();

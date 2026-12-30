@@ -16,7 +16,14 @@ SetCompressorDictSize 32
   !error "PRODUCT_VERSION is required"
 !endif
 
-Name "AI-PDM Windows Parsing Service"
+!ifdef TEST_BUILD
+  !define APP_TITLE "AI-PDM 圖檔處理器（測試版）"
+  !define SITE "stg"
+!else
+  !define APP_TITLE "AI-PDM 圖檔處理器"
+  !define SITE "prod"
+!endif
+Name "${APP_TITLE}"
 OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\AI-PDM Windows Service"
 BrandingText "Jenfu AI-PDM"
@@ -27,6 +34,9 @@ AllowSkipFiles off
 !define MUI_ABORTWARNING
 !define MUI_ICON "${NSISDIR}\Contrib\Graphics\Icons\orange-install.ico"
 !define MUI_UNICON "${NSISDIR}\Contrib\Graphics\Icons\orange-uninstall.ico"
+!define MUI_WELCOMEPAGE_TITLE "安裝 ${APP_TITLE}"
+!define MUI_WELCOMEPAGE_TEXT "這台電腦將在背景產生 SOLIDWORKS 預覽圖、讀取圖檔屬性及分析組立結構與零件清單。"
+!define MUI_FINISHPAGE_TEXT "請在設定視窗確認連結狀態。首次使用請依提示登入並連結這台電腦。更新時會保留有效的連結。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -49,19 +59,19 @@ Function ${Prefix}RemoveExistingService
   Pop $ServiceResult
   ${If} $ServiceResult == 0
     IfFileExists "$INSTDIR\AipdmWindowsParsing.exe" wrapper_present
-      MessageBox MB_ICONSTOP|MB_OK "舊解析服務仍存在，但找不到服務程式。安裝已停止並保留現有檔案。"
+      MessageBox MB_ICONSTOP|MB_OK "舊圖檔處理器仍存在，但找不到服務程式。安裝已停止並保留現有檔案。"
       Abort
     wrapper_present:
     nsExec::ExecToLog '"$INSTDIR\AipdmWindowsParsing.exe" stopwait --no-elevate'
     Pop $ServiceResult
     ${If} $ServiceResult != 0
-      MessageBox MB_ICONSTOP|MB_OK "無法等待舊解析服務停止（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
+      MessageBox MB_ICONSTOP|MB_OK "無法等待舊圖檔處理器停止（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
       Abort
     ${EndIf}
     nsExec::ExecToLog '"$INSTDIR\AipdmWindowsParsing.exe" uninstall --no-elevate'
     Pop $ServiceResult
     ${If} $ServiceResult != 0
-      MessageBox MB_ICONSTOP|MB_OK "舊解析服務移除失敗（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
+      MessageBox MB_ICONSTOP|MB_OK "舊圖檔處理器移除失敗（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
       Abort
     ${EndIf}
   ${EndIf}
@@ -78,7 +88,7 @@ Function ${Prefix}RemoveExistingService
       ${EndIf}
     ${EndIf}
   ${If} $ServiceResult != 1060
-    MessageBox MB_ICONSTOP|MB_OK "無法確認舊解析服務已移除（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
+    MessageBox MB_ICONSTOP|MB_OK "無法確認舊圖檔處理器已移除（代碼 $ServiceResult）。已停止操作並保留現有檔案。"
     Abort
   ${EndIf}
 
@@ -97,7 +107,7 @@ Function ${Prefix}RemoveExistingService
     IntOp $WrapperOpenAttempts $WrapperOpenAttempts + 1
     ${If} $WrapperOpenAttempts >= 40
       DetailPrint "DEV125_WRAPPER_NOT_WRITABLE: Win32=$WrapperOpenError"
-      MessageBox MB_ICONSTOP|MB_OK "舊解析程式尚無法覆寫（Windows 代碼 $WrapperOpenError）。已停止操作並保留現有檔案，請回報此代碼。"
+      MessageBox MB_ICONSTOP|MB_OK "舊圖檔處理器尚無法覆寫（Windows 代碼 $WrapperOpenError）。已停止操作並保留現有檔案，請回報此代碼。"
       Abort
     ${EndIf}
     Sleep 250
@@ -111,6 +121,22 @@ FunctionEnd
 
 Function .onInit
   SetRegView 64
+  SetShellVarContext all
+  ReadRegStr $1 HKLM "Software\Jenfu\AI-PDM Windows Service" "Environment"
+  ${If} $1 == ""
+    ; Installers predating this marker belong to production.
+    IfFileExists "$INSTDIR\product.json" legacy
+    IfFileExists "$INSTDIR\AipdmWindowsParsing.exe" legacy
+    IfFileExists "$APPDATA\AI-PDM Windows Service\credential.bin" legacy clean
+    legacy:
+    StrCpy $1 "prod"
+    clean:
+  ${EndIf}
+  ${If} $1 != ""
+  ${AndIf} $1 != "${SITE}"
+    MessageBox MB_ICONSTOP|MB_OK "這台電腦已有其他環境的圖檔處理器。請使用獨立的測試電腦。" /SD IDOK
+    Abort
+  ${EndIf}
   ReadRegStr $0 HKCR "SwDocumentMgr.SwDMClassFactory\CLSID" ""
   ${If} $0 == ""
     MessageBox MB_ICONSTOP|MB_OK "找不到相容的 SOLIDWORKS Document Manager x64 COM。請先安裝公司合法授權的 Document Manager，再重新執行安裝。"
@@ -118,16 +144,17 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section "AI-PDM Windows Parsing Service" SEC_MAIN
+Section "${APP_TITLE}" SEC_MAIN
   SetShellVarContext all
   SetRegView 64
   Call RemoveExistingService
 
+  WriteRegStr HKLM "Software\Jenfu\AI-PDM Windows Service" "Environment" "${SITE}"
   SetOutPath "$INSTDIR"
   ClearErrors
   File /r "${STAGE}\*"
   IfErrors 0 payload_ready
-    MessageBox MB_ICONSTOP|MB_OK "解析程式檔案未完整寫入，安裝已停止。請勿將此版本視為安裝完成。"
+    MessageBox MB_ICONSTOP|MB_OK "圖檔處理器檔案未完整寫入，安裝已停止。請勿將此版本視為安裝完成。"
     Abort
   payload_ready:
   nsExec::ExecToLog '"$INSTDIR\AipdmDocumentManagerProbe.exe" verify'
@@ -173,7 +200,7 @@ Section "AI-PDM Windows Parsing Service" SEC_MAIN
   ${EndIf}
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "DisplayName" "AI-PDM Windows Parsing Service"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "DisplayName" "${APP_TITLE}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "Publisher" "Jenfu Machinery"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "InstallLocation" "$INSTDIR"
@@ -182,13 +209,15 @@ Section "AI-PDM Windows Parsing Service" SEC_MAIN
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "QuietUninstallString" '$\"$INSTDIR\Uninstall.exe$\" /S'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service" "NoRepair" 1
+  Delete "$SMPROGRAMS\AI-PDM\解析服務設定.lnk"
+  Delete "$SMPROGRAMS\AI-PDM\解除安裝.lnk"
   CreateDirectory "$SMPROGRAMS\AI-PDM"
-  CreateShortCut "$SMPROGRAMS\AI-PDM\解析服務設定.lnk" "$INSTDIR\AipdmWindowsConfigurator.exe"
-  CreateShortCut "$SMPROGRAMS\AI-PDM\解除安裝.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortCut "$SMPROGRAMS\AI-PDM\圖檔處理器設定.lnk" "$INSTDIR\AipdmWindowsConfigurator.exe"
+  CreateShortCut "$SMPROGRAMS\AI-PDM\解除安裝圖檔處理器.lnk" "$INSTDIR\Uninstall.exe"
   nsExec::ExecToLog '"$INSTDIR\AipdmWindowsParsing.exe" start --no-elevate'
   Pop $ServiceResult
   ${If} $ServiceResult != 0
-    MessageBox MB_ICONSTOP|MB_OK "解析服務啟動失敗（代碼 $ServiceResult）。安裝尚未完成，請回報此代碼。"
+    MessageBox MB_ICONSTOP|MB_OK "圖檔處理器啟動失敗（代碼 $ServiceResult）。安裝尚未完成，請回報此代碼。"
     Abort
   ${EndIf}
   IfSilent pairing_done 0
@@ -201,8 +230,8 @@ Section "Uninstall"
   SetRegView 64
   Call un.RemoveExistingService
 
-  Delete "$SMPROGRAMS\AI-PDM\解析服務設定.lnk"
-  Delete "$SMPROGRAMS\AI-PDM\解除安裝.lnk"
+  Delete "$SMPROGRAMS\AI-PDM\圖檔處理器設定.lnk"
+  Delete "$SMPROGRAMS\AI-PDM\解除安裝圖檔處理器.lnk"
   RMDir "$SMPROGRAMS\AI-PDM"
   RMDir /r "$APPDATA\AI-PDM Windows Service"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI-PDM Windows Parsing Service"

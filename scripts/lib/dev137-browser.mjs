@@ -98,7 +98,7 @@ export async function exercise({origin,database,contexts,revoke,login}) {
       WHERE w.work_id=:id AND j.source_extension='sldprt'`,{id:work.workId});
     assert.deepEqual(jobs.map(j=>[j.status,Number(j.attempt_count)]),[['queued',0]]);
     await page.getByRole('tab',{name:/3D/}).first().click();
-    await page.getByText('等待解析機',{exact:true}).first().waitFor({timeout:20000});
+    await page.getByText('等待處理',{exact:true}).first().waitFor({timeout:20000});
     assert.equal(await page.getByText(/已接單|正在解析/).count(),0);
     console.log('DEV137 automatic 3D queue verified before claim');
   } finally {

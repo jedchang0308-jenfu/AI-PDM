@@ -67,7 +67,7 @@ internal sealed class ConfiguratorForm : Form
 
     internal ConfiguratorForm()
     {
-        Text = "AI-PDM 解析服務連結";
+        Text = "AI-PDM 圖檔處理器";
         ClientSize = new Size(560, 210);
         MinimumSize = new Size(576, 249);
         Font = new Font("Microsoft JhengHei UI", 10F);
@@ -87,7 +87,7 @@ internal sealed class ConfiguratorForm : Form
         title.SetBounds(28, 28, 500, 28);
         Controls.Add(title);
         Label help = new Label();
-        help.Text = "既有連結有效時會直接保留；否則瀏覽器將自動開啟，請使用公司 Google 帳號按一次「連結這台電腦」。";
+        help.Text = "首次使用請在瀏覽器以公司 Google 帳號登入，按「確認連結」。更新後會保留有效的連結。";
         help.SetBounds(28, 64, 500, 48);
         Controls.Add(help);
         retry.Text = "重新檢查／連結";
@@ -157,7 +157,7 @@ internal sealed class ConfiguratorForm : Form
                 }
                 await WriteResponseAsync(stream, 200, "連結完成", "這台電腦已連結 AI-PDM，可以關閉此頁。");
             }
-            SetStatus("連結完成。背景服務會自動接續等待中的解析工作。", false);
+            SetStatus("已完成連結。圖檔處理器會在背景執行，您可以關閉此視窗。", false);
         }
         catch (TimeoutException)
         {

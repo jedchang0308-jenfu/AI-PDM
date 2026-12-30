@@ -56,7 +56,7 @@ describe("canonical 2D preview projection", () => {
       const result = canonicalPreviewSlot(kind, kind, current, [], [{ sourceFileAssetId: source.assetId,
         sourceContentHash: source.contentHash, status, lastHeartbeatAt: "2026-01-01T00:00:00Z" }], "candidate_revision", null);
       expect(result.state).toBe("delayed");
-      expect(result.stateTitle).toBe(status === "queued" ? "預覽工作尚未被接手" : "預覽處理已中斷");
+      expect(result.stateTitle).toBe(status === "queued" ? "預覽圖尚未產生" : "預覽處理已中斷");
       expect(result.stateText).not.toContain("稍後");
     }
   });
@@ -89,7 +89,7 @@ describe("canonical 2D preview projection", () => {
       sourceFileAssetId: source.assetId, sourceContentHash: source.contentHash, status: "failed",
       errorCode: "preview_worker_unavailable", lastHeartbeatAt: new Date().toISOString()
     }], "candidate_revision", null);
-    expect(recoverable).toMatchObject({ state: "queued", stateTitle: "等待已連結的解析電腦" });
+    expect(recoverable).toMatchObject({ state: "queued", stateTitle: "等待已連結的處理電腦" });
     expect(recoverable.mediaHref).toContain("preview=1");
 
     const deterministic = canonicalPreviewSlot("three-d", "3D 模型", { ...source, role: "cad_3d", fileExt: "sldprt" }, [], [{

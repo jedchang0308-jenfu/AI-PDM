@@ -74,7 +74,7 @@ export function useVerifiedReference(targets:ReturnType<typeof missingTargets>, 
     if(match.nextCursor || match.data.length!==1 || !workbenchEditProof({headers:new Headers(headers)}))return;
     const {bindingId,assetId,contentHash,fileName}=match.data[0];
     attempted.current=key;
-    setStatus({key,failed:false,message:"正在引用 "+fileName+" 並重新解析…"});
+    setStatus({key,failed:false,message:"正在引用 "+fileName+" 並重新分析組立結構…"});
     void assemblyRequest<{data:{packageId:string}}>(url,{method:"PATCH",
       headers:{...headers,"content-type":"application/json","idempotency-key":crypto.randomUUID()},
       body:JSON.stringify({action:"adopt-reference",automatic:true,configuration,rowKey,selectionVersion,draftVersion,bindingId,assetId,contentHash})
@@ -149,7 +149,7 @@ export function AssemblyReferencePicker({ url, editHeaders, configuration, rowKe
     <button type="button" disabled={!selected || loading} onClick={() => void adopt()}>確認採用此版本</button>
     <button type="button" className="ghost-button" onClick={() => setOpen(false)}>取消</button>
     </div>
-    {busy && <LoadingIndicator>正在補入檔案並重新解析…</LoadingIndicator>}
+    {busy && <LoadingIndicator>正在補入檔案並重新分析組立結構…</LoadingIndicator>}
     {error && <p role="alert">{error}</p>}
   </fieldset>;
 }

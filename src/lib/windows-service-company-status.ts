@@ -6,9 +6,9 @@ export type CompanyParserWorkStatus = {
 };
 
 export const companyParserMessages = {
-  offline: "共用解析機已離線，恢復連線後會自動處理。",
-  capability_unavailable: "共用解析機已連線，這項解析能力暫停。請聯絡管理員檢查解析服務。",
-  paused: "公司已暫停共用派工。請聯絡管理員確認此工作的處理方式。"
+  offline: "公司共用電腦已離線，恢復連線後會自動處理。",
+  capability_unavailable: "公司共用電腦已連線，這項解析能力暫停。請聯絡管理員檢查圖檔處理器。",
+  paused: "公司已暫停共用處理。請聯絡管理員確認此工作的處理方式。"
 } satisfies Record<CompanyParserWorkStatus["state"], string>;
 
 export function isCompanyParserWorkStatus(value: unknown): value is CompanyParserWorkStatus {
@@ -25,7 +25,7 @@ export function nativePreviewFailureGuidance(code: string | null | undefined, dr
     action: drawing ? "請重新儲存並上傳本版原檔，或上傳本版 PDF 查看完整圖面。" : "請重新儲存並上傳含預覽圖的本版原檔。"
   };
   if (code === "document_manager_open_failed") return {
-    title: "解析機無法開啟本版原檔", action: "請用 SolidWorks 確認檔案可開啟，再上傳本版原檔。"
+    title: "處理電腦無法開啟本版原檔", action: "請用 SolidWorks 確認檔案可開啟，再上傳本版原檔。"
   };
   return null;
 }

@@ -679,11 +679,11 @@ export function canonicalPreviewSlot(
       && isRecoverableUnavailablePreviewJob({ status: item.status, errorCode: item.errorCode }));
     if (state === "failed" && recoverableJob) {
       return { kind, title, fileName: source.displayName || source.fileName, state: "queued",
-        stateTitle: "等待已連結的解析電腦", stateText: "舊的服務未連線紀錄將自動重新排入佇列。",
+        stateTitle: "等待已連結的處理電腦", stateText: "舊的服務未連線紀錄將自動重新排入佇列。",
         mediaHref: appendQuery(readHref, "preview", "1"), downloadHref: readHref, retryCommandRef: null };
     }
-    const text = state === "ready" ? "可直接開啟預覽。" : state === "queued" ? "工作已排入佇列。" : state === "delayed" ? "請稍後重新整理或確認預覽服務。" : state === "failed" ? "可先下載原始檔查看。" : state === "missing" ? "3D 原檔已存在，預覽工作尚未建立。" : "3D 原檔已存在，但目前沒有可看的預覽。";
-    return { kind, title, fileName: resolved.media?.fileName ?? (source.displayName || source.fileName), state, stateTitle: state === "ready" ? "預覽已就緒" : state === "queued" ? "等待預覽服務" : state === "delayed" ? "預覽服務未回應" : state === "failed" ? "預覽產生失敗" : state === "missing" ? "預覽尚未建立" : "預覽暫時無法顯示", stateText: text, mediaHref: resolved.media?.href ?? null, downloadHref: readHref, retryCommandRef: null };
+    const text = state === "ready" ? "可直接開啟預覽。" : state === "queued" ? "圖檔已排入處理順序。" : state === "delayed" ? "請稍後重新整理或確認預覽服務。" : state === "failed" ? "可先下載原始檔查看。" : state === "missing" ? "3D 原檔已存在，預覽工作尚未建立。" : "3D 原檔已存在，但目前沒有可看的預覽。";
+    return { kind, title, fileName: resolved.media?.fileName ?? (source.displayName || source.fileName), state, stateTitle: state === "ready" ? "預覽已就緒" : state === "queued" ? "等待處理" : state === "delayed" ? "預覽服務未回應" : state === "failed" ? "預覽產生失敗" : state === "missing" ? "預覽尚未建立" : "預覽暫時無法顯示", stateText: text, mediaHref: resolved.media?.href ?? null, downloadHref: readHref, retryCommandRef: null };
   }
   if (kind === "two-d" && isPdfMediaCandidate(source.fileExt, source.mimeType)) {
     return { kind, title, fileName: displayName, state: "ready", mediaMimeType: "application/pdf", stateTitle: "PDF 預覽已就緒", stateText: "直接使用受控 PDF 原檔顯示。", mediaHref: appendQuery(readHref, "preview", "1"), downloadHref: readHref, retryCommandRef: null };
@@ -695,7 +695,7 @@ export function canonicalPreviewSlot(
   }
   const job = jobs.find((item) => item.sourceFileAssetId === source.assetId && item.sourceContentHash === source.contentHash);
   if (isRecoverableUnavailablePreviewJob({ status: job?.status ?? "", errorCode: job?.errorCode ?? null })) {
-    return { kind, title, fileName: displayName, state: "queued", stateTitle: "等待已連結的解析電腦",
+    return { kind, title, fileName: displayName, state: "queued", stateTitle: "等待已連結的處理電腦",
       stateText: "舊的服務未連線紀錄將自動重新排入佇列。", mediaHref: appendQuery(readHref, "preview", "1"),
       downloadHref: readHref, retryCommandRef: null };
   }
