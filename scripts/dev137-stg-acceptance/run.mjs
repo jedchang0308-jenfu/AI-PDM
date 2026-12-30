@@ -5,10 +5,42 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {googleEmployeeLogin,portalSessionHooks} from './baseline/dev026-account.mjs'
 const seatsByMode=new Map([
- ['--baseline-release',['05']],['--first-release',['05']],['--approve-research',['02']],['--return-research',['02']],
- ['--raw-note',['05']],['--preview-queue',['05']],['--source-change',['05']],['--batch-failure',['05']],['--file-access',['05','03','04']],['--pending-review',['02','01']],
- ['--prepare-release',['05']],['--check-exit',['05']],['--stop-rerun',['05']],
- ['--part-handoff',['01','05']],['--pdf-first',['05']],['--cad-first',['01']],['--integrated',['01','05']]
+ ['--baseline-release',['05']],
+ ['--second-three',['05']],
+ ['--second-five',['05']],
+ ['--resubmit-five',['05']],
+ ['--cancel-five',['05']],
+ ['--submit-three',['05']],
+ ['--submit-five',['05']],
+ ['--replace-three',['05']],
+ ['--replace-five',['05']],
+ ['--released',['05']],
+ ['--atomic',['05']],
+ ['--first-five',['05']],
+ ['--prepare-five',['05']],
+ ['--first-release',['05']],
+ ['--approve-five-first',['02']],
+ ['--approve-three-second',['02']],
+ ['--return-again-second',['02']],
+ ['--approve-cancel-second',['02']],
+ ['--return-five-second',['02']],
+ ['--approve-first',['02']],
+ ['--approve-five',['02']],
+ ['--approve-research',['02']],
+ ['--return-research',['02']],
+ ['--raw-note',['05']],
+ ['--preview-queue',['05']],
+ ['--source-change',['05']],
+ ['--batch-failure',['05']],
+ ['--file-access',['05','03','04']],
+ ['--pending-review',['02','01']],
+ ['--prepare-release',['05']],
+ ['--check-exit',['05']],
+ ['--stop-rerun',['05']],
+ ['--part-handoff',['01','05']],
+ ['--pdf-first',['05']],
+ ['--cad-first',['01']],
+ ['--integrated',['01','05']]
 ])
 const mode=process.argv[2]??'--integrated'
 if(process.argv.length>3||!seatsByMode.has(mode))throw Error('DEV137_MODE_INVALID')
@@ -87,8 +119,13 @@ async function task([seat,pair]){
  }
 
 if(mode==='--baseline-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,'baseline');return}
+if(mode.startsWith('--second-')){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,2,mode==='--second-five'?5:3);return}
+if(mode==='--released'){await (await import('./joint.mjs')).released(context,pdm);return}
+if(mode==='--resubmit-five'||mode==='--cancel-five'||mode==='--atomic'||mode.startsWith('--submit-')||mode.startsWith('--replace-')){await (await import('./joint.mjs')).joint(context,pdm,mode);return}
+if(mode==='--first-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true,5);return}
+if(mode==='--prepare-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,false,5);return}
 if(mode==='--first-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true);return}
-if(mode==='--approve-research'||mode==='--return-research'){
+if(mode.endsWith('-second')||mode==='--approve-five-first'||mode==='--approve-first'||mode==='--approve-five'||mode==='--approve-research'||mode==='--return-research'){
  await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
  return
 }
@@ -257,7 +294,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})

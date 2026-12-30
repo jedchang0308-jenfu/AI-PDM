@@ -35,7 +35,8 @@ async function stayOnDrawing(page){
   route.request().isNavigationRequest()?route.abort():route.continue())
 }
 
-export async function checkLinkedParts(context,origin){
+export async function checkLinkedParts(context,origin,count=3){
+ assert.ok(count===3||count===5)
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  const request=context.request
  const headers=()=>({origin,'idempotency-key':randomUUID()})
@@ -53,7 +54,7 @@ export async function checkLinkedParts(context,origin){
  const root=drawing.split('-')[0]
  console.log('DEV137_LINKED_FIXTURE',w.workId)
  const added=[]
- for(let i=0;i<2;i++){
+ for(let i=0;i<count-1;i++){
   const r=await request.post(origin+'/api/numbering/roots/'+root+'/parts',{headers:headers(),data:{
    itemKind:'manufactured',structureType:'single_part',linkDrawingNumber:drawing,
    linkRelationType:'primary_manufacturing',sourceEntrypoint:'root_drawer'
@@ -65,8 +66,8 @@ export async function checkLinkedParts(context,origin){
  const after=await request.get(url);assert.equal(after.status(),200,'DEV137_LINK_FINAL_READ')
  const data=(await after.json()).data
  const parts=data.relatedParts
- assert.equal(parts.length,3,'DEV137_LINKED_PART_COUNT')
- assert.equal(new Set(parts.map(p=>p.id??p.partId??p.partNumber)).size,3)
+ assert.equal(parts.length,count,'DEV137_LINKED_PART_COUNT')
+ assert.equal(new Set(parts.map(p=>p.id??p.partId??p.partNumber)).size,count)
  assert.ok(added.every(n=>n&&JSON.stringify(parts).includes(n)))
  const matrix=data.relationMatrix
  for(const part of parts){
