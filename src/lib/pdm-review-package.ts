@@ -1,3 +1,4 @@
+import { engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
 import crypto from "node:crypto";
 import { partAttachmentRestorationBindingSql, proposedAttachmentPartIdSql } from "@/lib/part-work-attachment-changes";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
@@ -106,7 +107,13 @@ function mapFile(row: FileRow, fallbackBindingId = row.id, ordinal = 0): ReviewP
   };
 }
 
-function sealRecognitionProjection(projection: DrawingRecognitionReviewProjectionBody) {
+export function sealRecognitionProjection(projection: DrawingRecognitionReviewProjectionBody, files: ReviewPackageFile[]) {
+  // A formalized result can outlive its engineering files. Freeze only the
+  // current basis, including an explicitly adopted layout change.
+  const current = engineeringSourceFingerprint(files.map(file => ({
+    source_role: file.role ?? "", content_hash: file.contentHash
+  })));
+  if (projection.session.sourceSetFingerprint !== current) return null;
   return { ...projection, projectionHash: reviewPackageHash(projection) } as unknown as ReviewPackageWorkspaceSnapshot["recognition"];
 }
 
@@ -204,7 +211,7 @@ async function readDrawingTarget(client: AsyncDatabaseClient, input: { companyId
     affectedParts: impactProjection.affectedParts,
     files,
     attachments: [],
-    recognition: recognitionProjection ? sealRecognitionProjection(recognitionProjection) : null
+    recognition: recognitionProjection ? sealRecognitionProjection(recognitionProjection, files) : null
   };
 }
 
@@ -364,7 +371,7 @@ async function readDrawingTargetsBatch(client: AsyncDatabaseClient, input: { com
       kind: "drawing", entityId: id,
       identity: { code: drawing.drawing_number, name: drawing.core_name?.trim() || drawing.purpose_description, revision, purposeCode: drawing.purpose_code, purposeDescription: drawing.purpose_description },
       revisionId, payload: payload as ReviewPackageWorkspaceSnapshot["payload"], baselinePayload: baselinePayload as ReviewPackageWorkspaceSnapshot["baselinePayload"], changeImpactRequired: impactProjection.changeImpactRequired, relatedParts: impactProjection.relatedParts, affectedParts: impactProjection.affectedParts, files, attachments: [],
-      recognition: recognition ? sealRecognitionProjection(recognition) : null
+      recognition: recognition ? sealRecognitionProjection(recognition, files) : null
     });
   }
   return result;

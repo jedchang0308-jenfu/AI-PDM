@@ -28,3 +28,13 @@ it("requires complete, unique targets and a matching handoff", () => {
   }
   expect(confirmedCommonFields(event,"s","").size).toBe(0);
 });
+
+import { sealRecognitionProjection } from "./pdm-review-package";
+import { engineeringSourceFingerprint } from "./drawing-recognition-engineering-source";
+it("does not seal an obsolete PDF result after an engineering upload", () => {
+  const projection = { session: { sourceSetFingerprint: engineeringSourceFingerprint([{source_role:"pdf", content_hash:"one"}]) } } as Parameters<typeof sealRecognitionProjection>[0];
+  const files = [{role:"pdf",contentHash:"one"},{role:"other",contentHash:"report"}] as Parameters<typeof sealRecognitionProjection>[1];
+  expect(sealRecognitionProjection(projection,files)).not.toBeNull();
+  expect(sealRecognitionProjection(projection,[...files,{...files[0],role:"cad_3d",contentHash:"two"}])).toBeNull();
+  expect(sealRecognitionProjection(projection,[])).toBeNull();
+});
