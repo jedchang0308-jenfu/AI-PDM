@@ -89,6 +89,11 @@ export async function checkDev132ApiAcceptance({browserReviewId,admin,database,c
   await admin.query(`COMMENT ON DATABASE "${target.databaseName}" IS 'jenfu.local-principal-bootstrap.v1:${sandboxId}:${generation}'`);
   await admin.query(`INSERT INTO ai_pdm_core.companies(id,company_code,display_name) VALUES ('company-jenfu','JENFU','DEV132 isolated company') ON CONFLICT DO NOTHING`);
   if (pilot) {
+    // Direct Next startup bypasses predev:server. Use the same pinned PDF worker and OCR assets.
+    const assets=spawnSync(process.execPath,['scripts/prepare-dev-082-ocr-assets.mjs'],{
+      cwd:root,windowsHide:true,timeout:60000,stdio:['ignore','ignore','inherit'],
+    });
+    assert.equal(assets.status,0,'DEV137 OCR asset preparation failed');
     await accounts.prepare(admin,sql);
   } else {
     const install=spawnSync(process.execPath,['scripts/install-local-test-admin.mjs','--install'],{cwd:root,windowsHide:true,encoding:'utf8',timeout:30000,
