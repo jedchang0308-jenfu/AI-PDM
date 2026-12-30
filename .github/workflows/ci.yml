@@ -179,6 +179,9 @@ jobs:
           if ($changed) {
             node scripts/build-stg-processor.mjs --package-only
             if ($LASTEXITCODE -ne 0) { throw "STG_PROCESSOR_BUILD_FAILED" }
+            $env:DEV125_STG_ARTIFACT = ".tmp/stg-processor"
+            node node_modules/vitest/vitest.mjs run src/lib/windows-service-download.test.ts
+            if ($LASTEXITCODE -ne 0) { throw "STG_PROCESSOR_DOWNLOAD_FAILED" }
             "built=true" >> $env:GITHUB_OUTPUT
           }
 

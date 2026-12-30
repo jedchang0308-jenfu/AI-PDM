@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/settings/windows-service/installer/route";
 import { readWindowsServiceInstaller } from "./windows-service-installer";
@@ -6,6 +7,14 @@ vi.mock("./windows-service-installer", async importOriginal => ({
   ...await importOriginal<typeof import("./windows-service-installer")>(),
   readWindowsServiceInstaller: vi.fn()
 }));
+it("rejects anonymous requests using the actual download policy", async () => {
+  const { windowsServiceUserReadRoute } = await vi.importActual<typeof import("./windows-service-admin-route")>("./windows-service-admin-route");
+  const read = vi.fn();
+  const response = await windowsServiceUserReadRoute(new Request(site), "src/app/api/settings/windows-service/installer/route.ts", read);
+  expect(response.status).toBe(401);
+  expect(read).not.toHaveBeenCalled();
+});
+
 const session = vi.hoisted(() => ({ status: 200 }));
 vi.mock("./windows-service-admin-route", () => ({
   windowsServiceUserReadRoute: (_request: Request, _path: string, read: () => Promise<Response>) =>
@@ -46,3 +55,18 @@ it.each([
     expect(await response.text()).toBe("MZ");
   } else expect(response.headers.has("content-disposition")).toBe(false);
 });
+
+if (process.env.DEV125_STG_ARTIFACT) {
+  it("serves the verified STG executable byte for byte after authorization", async () => {
+    const { readWindowsServiceInstaller: read } = await vi.importActual<typeof import("./windows-service-installer")>("./windows-service-installer");
+    const artifact = await read(process.env.DEV125_STG_ARTIFACT);
+    vi.stubEnv("PDM_PUBLIC_BASE_URL", site);
+    vi.stubEnv("PDM_SOURCE_REVISION", artifact.manifest.sourceRevision);
+    vi.mocked(readWindowsServiceInstaller).mockResolvedValueOnce(artifact);
+    const response = await GET(new Request(site));
+    expect(response.status).toBe(200);
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(body.length).toBe(artifact.manifest.size);
+    expect(createHash("sha256").update(body).digest("hex")).toBe(artifact.manifest.sha256);
+  });
+}
