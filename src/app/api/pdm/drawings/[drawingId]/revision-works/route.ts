@@ -7,12 +7,12 @@ export const runtime = "nodejs";
 export async function POST(request: Request, { params }: { params: Promise<{ drawingId: string }> }) {
   const token = principalSessionTokenFromRequest(request);
   if (!token) return principalRequestFailure(new JenfuPrincipalRequestError("auth_session_invalid"));
+  const body = await dev087Json(request);
   return withPrincipalDev087Route(request, token, {
     path: "src/app/api/pdm/drawings/[drawingId]/revision-works/route.ts", method: "POST",
     permissionCode: "numbering.workspace.create", resourceGroup: "drawing", readOnly: false
   }, async (tx, verified) => {
     const { drawingId } = await params;
-    const body = await dev087Json(request);
     return dev087Success(await new DrawingRevisionWorkService(tx)
       .createPrincipal(drawingId, body, verified, dev087CommandContext(request)));
   });

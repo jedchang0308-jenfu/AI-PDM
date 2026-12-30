@@ -1240,7 +1240,7 @@
         "evidence": [
           {
             "file": "src/app/api/approvals/requests/[requestId]/decisions/route.ts",
-            "line": 46,
+            "line": 47,
             "symbol": "POST",
             "call": "withTransferReviewCommand"
           },
@@ -3007,23 +3007,35 @@
       "resourceType": "lifecycle",
       "kind": "command",
       "status": "pending",
-      "reason": "native command has no reviewed workspace route policy; returns 503",
+      "reason": "DEV-136 native AI acceptance pending",
       "queryFields": [],
       "headers": [],
       "nativeSupport": {
-        "state": "blocked",
-        "reason": "native command has no reviewed workspace route policy; returns 503",
+        "state": "principal",
+        "reason": "native verified Principal request guard",
         "evidence": [
           {
             "file": "src/app/api/lifecycle/obsolete-requests/route.ts",
-            "line": 71,
+            "line": 75,
             "symbol": "POST",
             "call": "requireNumberingPlatformCommandAsync"
           },
           {
             "file": "src/lib/platform-command-context.ts",
-            "line": 112,
-            "symbol": "requireNumberingPlatformCommandAsync"
+            "line": 136,
+            "symbol": "requireNumberingPlatformCommandAsync",
+            "call": "requirePrincipalNumberingPermissionAsync"
+          },
+          {
+            "file": "src/lib/numbering-permission-guard.ts",
+            "line": 107,
+            "symbol": "requirePrincipalNumberingPermissionAsync",
+            "call": "withVerifiedJenfuPrincipalRequest"
+          },
+          {
+            "file": "src/lib/jenfu-principal-request-guard.ts",
+            "line": 85,
+            "symbol": "withVerifiedJenfuPrincipalRequest"
           }
         ]
       },
@@ -3047,8 +3059,17 @@
         "root_code"
       ],
       "formFields": [],
-      "projectionPermissions": [],
-      "policies": []
+      "projectionPermissions": [
+        "numbering.candidate.review.submit"
+      ],
+      "policies": [
+        {
+          "permissionCode": "numbering.candidate.review.submit",
+          "authorizationMode": "permission",
+          "discriminator": null,
+          "scopeResolver": "workspace"
+        }
+      ]
     },
     {
       "name": "native.lifecycle.policy.get",
@@ -13809,7 +13830,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/drawing-rd-branches/[branchId]/void-requests/route.ts",
-            "line": 10,
+            "line": 11,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },
@@ -15017,7 +15038,8 @@
       "formFields": [
         "description",
         "display_name",
-        "file"
+        "file",
+        "purpose"
       ],
       "projectionPermissions": [
         "numbering.workspace.update"
@@ -15078,6 +15100,9 @@
                 "type": "string"
               },
               "description": {
+                "type": "string"
+              },
+              "purpose": {
                 "type": "string"
               }
             }
@@ -15192,7 +15217,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/drawing-revision-works/[workId]/route.ts",
-            "line": 22,
+            "line": 23,
             "symbol": "PATCH",
             "call": "withPrincipalDev087Route"
           },
@@ -15506,7 +15531,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/drawings/[drawingId]/revision-works/route.ts",
-            "line": 10,
+            "line": 11,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },
@@ -16214,7 +16239,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/part-change-works/[workId]/route.ts",
-            "line": 22,
+            "line": 23,
             "symbol": "PATCH",
             "call": "withPrincipalDev087Route"
           },
@@ -16516,7 +16541,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/parts/[partId]/change-works/route.ts",
-            "line": 10,
+            "line": 11,
             "symbol": "POST",
             "call": "withPrincipalDev087Route"
           },

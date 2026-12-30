@@ -163,10 +163,13 @@ function fieldKey(group: Pick<ReviewGroupInput, "category" | "fieldKey" | "field
 function ownerProjection(
   candidateIds: string[],
   candidates: RecognitionReviewCandidateDecision[],
-  partOwnerTargets?: RecognitionPartOwnerTarget[]
+  partOwnerTargets?: RecognitionPartOwnerTarget[],
+  common?: ReadonlySet<string>
 ) {
   const members = candidateIds.map((id) => candidates.find((candidate) => candidate.id === id)).filter((candidate): candidate is RecognitionReviewCandidateDecision => Boolean(candidate));
-  const ownedPartMembers = members.filter((candidate) => candidate.proposedOwnerType === "part_number" && Boolean(candidate.proposedValue?.trim()));
+  const ownedPartMembers = members.filter((candidate) => candidate.proposedOwnerType === "part_number" && Boolean(candidate.proposedValue?.trim())
+    && !(candidate.category === "part_attribute" && candidate.applicabilityScope === "overall" && !candidate.proposedOwnerId
+      && candidate.fieldKey && common?.has(candidate.fieldKey)));
   if (ownedPartMembers.length === 0) return { ownerResolution: "not_required" as const, effectiveOwnerId: null, blockingReason: null };
   const ownerIds = unique(ownedPartMembers.map((candidate) => candidate.proposedOwnerId));
   const ownerless = ownedPartMembers.some((candidate) => !candidate.proposedOwnerId);
@@ -193,7 +196,7 @@ function ownerProjection(
 export function projectDrawingRecognitionReviewFields(
   groups: ReviewGroupInput[],
   candidates: RecognitionReviewCandidateDecision[],
-  options: { partOwnerTargets?: RecognitionPartOwnerTarget[] } = {}
+  options: { partOwnerTargets?: RecognitionPartOwnerTarget[]; confirmedCommonFields?: ReadonlySet<string> } = {}
 ): RecognitionReviewField[] {
   const buckets = new Map<string, ReviewGroupInput[]>();
   for (const group of groups) buckets.set(fieldKey(group), [...(buckets.get(fieldKey(group)) ?? []), { ...group, fieldKey: canonicalDisplayFieldKey(group.fieldKey) }]);
@@ -217,7 +220,7 @@ export function projectDrawingRecognitionReviewFields(
       currentFormalValue,
       observations,
       scopes,
-      ...ownerProjection(memberCandidateIds, candidates, options.partOwnerTargets)
+      ...ownerProjection(memberCandidateIds, candidates, options.partOwnerTargets, options.confirmedCommonFields)
     };
   }).sort((left, right) => `${left.category}:${left.fieldKey ?? ""}:${left.id}`.localeCompare(`${right.category}:${right.fieldKey ?? ""}:${right.id}`));
 }

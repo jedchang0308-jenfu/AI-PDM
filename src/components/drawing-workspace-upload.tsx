@@ -10,8 +10,8 @@ import styles from "./drawing-workspace-upload.module.css";
 
 type Props = { editHeaders?:()=>Record<string,string>; base: string; code: string; compact: boolean; inputId?: string; disabled?: boolean; activePackageId: string | null; downloadHref: string | null; archiveName?: string;
   unfinished?: {packageId:string;fileName:string;transferBusy?:boolean;canFinalize?:boolean;stalled?:boolean;byteSize:number;nextOffset:number};
-  onBegin: () => Promise<void | false>; onComplete: () => Promise<void>; onUploadFile: (file: File, key: string) => Promise<void>; onPendingChange: (pending: boolean) => void; onPackageBusy: (busy: boolean) => void };
-type Plan = PreparedDrawingUpload & { id: string; replaceId?: string; activePackageId: string | null };
+  onBegin: (attachment?: boolean) => Promise<void | false>; onComplete: () => Promise<void>; onUploadFile: (file: File, key: string, attachment?: boolean) => Promise<void>; onPendingChange: (pending: boolean) => void; onPackageBusy: (busy: boolean) => void };
+type Plan = PreparedDrawingUpload & { attachment?: boolean; id: string; replaceId?: string; activePackageId: string | null };
 type Task = { id: string; label: string; state: "uploading" | "done" | "failed"; progress?: number; error?: string };
 function suggested(choices: DrawingUploadFile[], code: string, archive: File | null) {
   if (choices.length === 1) return choices[0].path;
@@ -21,11 +21,12 @@ function suggested(choices: DrawingUploadFile[], code: string, archive: File | n
 }
 export function DrawingWorkspaceUpload(props: Props) {
   const input = useRef<HTMLInputElement>(null);
+  const report = useRef<HTMLInputElement>(null);
   const directory = useRef<HTMLInputElement>(null);
   function selectFiles(element: HTMLInputElement) {
     const files = Array.from(element.files ?? []);
     element.value = "";
-    if (files.length) void accept(Promise.resolve().then(() => selectedDrawingFiles(files)));
+    if (files.length) void accept(Promise.resolve().then(() => selectedDrawingFiles(files)), element === report.current);
   }
   const callbacks = useRef(props); useEffect(() => { callbacks.current = props; }, [props]);
   const pending = useRef(false), started = useRef<Plan | null>(null), completed = useRef(new Set<string>());
@@ -72,13 +73,19 @@ export function DrawingWorkspaceUpload(props: Props) {
     finally { pending.current = false; setBusy(false); callbacks.current.onPackageBusy(false); }
   }
   const mounted = useRef(true); useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  async function accept(files: DrawingUploadFile[] | Promise<DrawingUploadFile[]>) {
+  async function accept(files: DrawingUploadFile[] | Promise<DrawingUploadFile[]>, attachment = false) {
     if (props.disabled || pending.current || unfinished?.transferBusy) return;
     pending.current = true; setBusy(true); setError(""); setTasks([]); setPlan(null); started.current = null; completed.current.clear();
     callbacks.current.onPendingChange(true); setPreparing("正在整理檔案…");
     try {
       const selected = await files;
       if (!selected.length) { callbacks.current.onPendingChange(false); return; }
+      if (attachment) {
+        if (selected.length !== 1 || !/\.pdf$/iu.test(selected[0].file.name)) throw new Error("一般附件限單份 PDF。");
+        setPlan({ id: crypto.randomUUID(), attachment, activePackageId: props.activePackageId,
+          archive: null, files: selected, fileCount: 1, drawingChoices: [], partChoices: [] });
+        return;
+      }
       const loadExisting = async () => {
         if (!props.downloadHref) throw new Error("本版組立檔案無法下載，請確認權限後重試。");
         const response = await pdmPermissionFetch(props.downloadHref, { cache: "no-store" });
@@ -109,7 +116,7 @@ export function DrawingWorkspaceUpload(props: Props) {
     let begun = false, failed = false;
     const update = (task: Task) => { if (mounted.current) setTasks(rows => [...rows.filter(row => row.id !== task.id), task]); };
     try {
-      if (await callbacks.current.onBegin() === false) { resetSelection(); return; }
+      if (await (current.attachment ? callbacks.current.onBegin(true) : callbacks.current.onBegin()) === false) { resetSelection(); return; }
       begun = true; setPreparing("");
       if (current.archive && !completed.current.has(current.id)) {
         const task = { id: current.id, label: `組立檔案 · ${current.fileCount} 個檔案`, state: "uploading" as const };
@@ -146,7 +153,7 @@ export function DrawingWorkspaceUpload(props: Props) {
         const id = current.id + ":" + item.path;
         if (completed.current.has(id)) continue;
         const task = { id, label: item.path, state: "uploading" as const }; update(task);
-        try { await callbacks.current.onUploadFile(item.file, id); completed.current.add(id); update({ ...task, state: "done" }); }
+        try { await (current.attachment ? callbacks.current.onUploadFile(item.file, id, true) : callbacks.current.onUploadFile(item.file, id)); completed.current.add(id); update({ ...task, state: "done" }); }
         catch (reason) { failed = true; update({ ...task, state: "failed", error: reason instanceof Error ? reason.message : "上傳失敗" }); }
       }
       if (!failed) { setPlan(null); setTasks([]); callbacks.current.onPendingChange(false); }
@@ -177,6 +184,8 @@ export function DrawingWorkspaceUpload(props: Props) {
     </button>
     <button type="button" className={styles.folder} title="加入整個資料夾" aria-label="選取資料夾" disabled={blocked} onClick={() => directory.current?.click()}><FolderOpen size={17} aria-hidden="true" /></button>
     </div>
+    <button type="button" className="secondary-button" disabled={blocked} onClick={() => report.current?.click()}>加入 PDF 附件</button>
+    <input type="file" hidden ref={report} accept=".pdf" aria-label="一般 PDF 附件" onChange={event => selectFiles(event.currentTarget)} />
     <input type="file" hidden multiple ref={directory} {...{webkitdirectory:""}} aria-label="加入整個資料夾" onChange={event => selectFiles(event.currentTarget)} />
     <input id={props.inputId} ref={input} type="file" hidden multiple aria-label="加入本版檔案" onChange={event => selectFiles(event.currentTarget)} />
     {preparing && <LoadingIndicator>{preparing}</LoadingIndicator>}

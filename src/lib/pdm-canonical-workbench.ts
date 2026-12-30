@@ -561,7 +561,8 @@ export class PdmCanonicalWorkbenchService {
   }
 
   private async drawingHistory(companyId: string, drawingId: string): Promise<CanonicalDrawingHistory[]> {
-    const rows = await this.client.query<Record<string, unknown>>(`SELECT revision.id, revision.drawing_id, revision.revision, CASE WHEN revision.lifecycle_state = 'released' THEN 'production' ELSE 'rd' END AS layer
+    const rows = await this.client.query<Record<string, unknown>>(`SELECT revision.id, revision.drawing_id, revision.revision, CASE WHEN revision.lifecycle_state = 'released'
+        OR (revision.lifecycle_state = 'superseded' AND revision.released_at IS NOT NULL) THEN 'production' ELSE 'rd' END AS layer
       FROM drawing_revisions revision
       WHERE revision.company_id = :companyId AND revision.drawing_id = :drawingId
         AND (

@@ -33,6 +33,10 @@ decipher.setAuthTag(cipher.getAuthTag())
 assert.deepEqual(Buffer.concat([decipher.update(encrypted), decipher.final()]), plain)
 if (process.argv.includes('--app')) {
   const appRequire = createRequire('/app/server.js')
+  // PDF.js resolves its native DOMMatrix dependency dynamically in the final image.
+  const pdf = await import(appRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'))
+  assert.equal(typeof pdf.getDocument, 'function')
+  appRequire.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')
   const Database = appRequire('better-sqlite3')
   const db = new Database(':memory:')
   try {

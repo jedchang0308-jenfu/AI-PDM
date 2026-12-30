@@ -2,6 +2,7 @@ import { engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineer
 import "server-only";
 
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
+import { parseHandoffDraft } from "@/lib/drawing-recognition-part-work-handoff-contract";
 import { readRecognitionManufacturingDrawingIds } from "@/lib/drawing-recognition-source-evidence";
 import {
   canonicalRecognitionFieldLabel,
@@ -182,6 +183,20 @@ function reviewScopes(candidates: RecognitionReviewCandidateDecision[]): Recogni
   });
 }
 
+// Only the frozen, successful handoff can establish a common field. The raw
+// recognition candidate and the observations remain unchanged in the package.
+export function confirmedCommonFields(event: Record<string, unknown>, sessionId: string, fingerprint: unknown) {
+  const targets = event.targets;
+  if (event.schemaVersion !== 2 || event.destinationKind !== "part_work" || event.sessionId !== sessionId
+    || typeof fingerprint !== "string" || !fingerprint.trim() || !Array.isArray(targets) || !targets.length
+    || targets.length !== event.eligiblePartCount || targets.some(t => !t?.partId || !t.partNumber ||
+      !["created", "updated", "already_current", "already_in_work"].includes(t.result))
+    || new Set(targets.map(t => t.partId)).size !== targets.length) return new Set<string>();
+  try {
+    return new Set<string>(parseHandoffDraft({ commonValues: event.commonValues, overrides: [] }).commonValues.map(v => v.fieldKey));
+  } catch { return new Set<string>(); }
+}
+
 function projectionFor(
   session: SessionRow,
   sources: SourceRow[],
@@ -219,7 +234,7 @@ function projectionFor(
       observations: (observationsByCandidate.get(candidate.id) ?? []).map((observation) => mapObservation(observation, candidate.id, sourceById.get(observation.source_id)))
     };
   });
-  let fields = projectDrawingRecognitionReviewFields(reviewScopes(candidateDecisions), candidateDecisions, { partOwnerTargets });
+  let common = new Set<string>();
   let handoff: DrawingRecognitionPartWorkHandoffProjection | null = null;
   if (handoffEvent) {
     try {
@@ -250,16 +265,22 @@ function projectionFor(
           }))
         };
       }
+      if (handoff && session.status === "formalized" && parsed.eventId === handoffEvent.id) {
+        common = confirmedCommonFields(parsed, session.id, handoff.relationScopeFingerprint);
+      }
     } catch { handoff = null; }
   }
-  if (handoff?.ownerAssignments?.length) {
-    const assignments = new Map(handoff.ownerAssignments.map(entry=>[entry.candidateId,entry]));
-    const decisions = candidateDecisions.map(candidate=>assignments.has(candidate.id)
-      ? {...candidate,proposedOwnerType:"part_number",proposedOwnerId:assignments.get(candidate.id)!.partId} : candidate);
-    const frozenIds = new Set(handoff.ownerAssignments.map(entry=>entry.partId));
-    const frozenOwners: RecognitionPartOwnerTarget[] = handoff.ownerAssignments.map(entry=>({id:entry.partId,partNumber:entry.partNumber,recordStatus:entry.recordStatus,source:"context"}));
-    fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions),decisions,{partOwnerTargets:[...partOwnerTargets.filter(entry=>!frozenIds.has(entry.id)),...frozenOwners]});
-  }
+  const owners = handoff?.ownerAssignments ?? [];
+  const assignments = new Map(owners.map(entry=>[entry.candidateId,entry]));
+  const decisions = candidateDecisions.map(candidate=>assignments.has(candidate.id)
+    ? {...candidate,proposedOwnerType:"part_number",proposedOwnerId:assignments.get(candidate.id)!.partId} : candidate);
+  const frozenIds = new Set(owners.map(entry=>entry.partId));
+  const frozenOwners: RecognitionPartOwnerTarget[] = owners.map(entry=>({id:entry.partId,partNumber:entry.partNumber,recordStatus:entry.recordStatus,source:"context"}));
+  const fields = projectDrawingRecognitionReviewFields(reviewScopes(decisions), decisions,
+    !owners.length && !common.size ? { partOwnerTargets } : {
+      confirmedCommonFields: common,
+      partOwnerTargets: [...partOwnerTargets.filter(entry => !frozenIds.has(entry.id)), ...frozenOwners]
+    });
   return {
     schemaVersion: DRAWING_RECOGNITION_REVIEW_PROJECTION_SCHEMA,
     session: {

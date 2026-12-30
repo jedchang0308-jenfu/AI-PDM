@@ -19,12 +19,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ work
 export async function PATCH(request: Request, { params }: { params: Promise<{ workId: string }> }) {
   const token = principalSessionTokenFromRequest(request);
   if (!token) return principalRequestFailure(new JenfuPrincipalRequestError("auth_session_invalid"));
+  const body = await dev087Json(request);
   return withPrincipalDev087Route(request, token, {
     path: "src/app/api/pdm/drawing-revision-works/[workId]/route.ts", method: "PATCH",
     permissionCode: "numbering.workspace.update", resourceGroup: "drawing", readOnly: false
   }, async (tx, verified) => {
     const { workId } = await params;
     return dev087Success(await new DrawingRevisionWorkService(tx).updatePrincipal(
-      workId, await dev087Json(request), verified, dev087CommandContext(request)));
+      workId, body, verified, dev087CommandContext(request)));
   });
 }

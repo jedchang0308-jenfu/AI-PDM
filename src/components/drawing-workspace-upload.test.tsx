@@ -30,6 +30,14 @@ async function choose(label = "加入本版檔案", files = [new File(["input"],
 }
 function button(text: string) { return [...host.querySelectorAll("button")].find(node => node.textContent === text)!; }
 describe("unified drawing upload", () => {
+  it("keeps a report separate from engineering files and the active assembly", async () => {
+    await render("/current/download");
+    const report = new File(["%PDF-"], "report.pdf");
+    await choose("一般 PDF 附件", [report]);
+    expect(begin).toHaveBeenCalledWith(true);
+    expect(uploadFile).toHaveBeenCalledWith(report, expect.any(String), true);
+    expect(complete).toHaveBeenCalled();
+  });
   it("explains a full replacement before starting, leaving the existing upload intact on cancel",async()=>{
     const confirm=vi.fn().mockReturnValue(false);
     vi.stubGlobal("confirm",confirm);plan.replacesGroup=true;

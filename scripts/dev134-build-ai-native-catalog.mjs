@@ -41,7 +41,8 @@ for (const absolute of files(path.join(root, 'src/app/api')).sort()) {
     const metadata = ['/api/production-slice/status', '/api/numbering/state-flow/status'].includes(nativePath)
     const principal = methodSupport.state === 'principal'
     // Native Principal support alone does not qualify new edit leases, BOM or receipt operations for AI.
-    const awaitingAcceptance = /^\/api\/(?:pdm\/(?:boms|edit-sessions)|numbering\/receipt)(?:\/|$)/u.test(nativePath)
+    const awaitingAcceptance = nativePath === '/api/lifecycle/obsolete-requests' ||
+      /^\/api\/(?:pdm\/(?:boms|edit-sessions)|numbering\/receipt)(?:\/|$)/u.test(nativePath)
     const status = !awaitingAcceptance && !service && !model && !retired && !metadata && principal ? 'available' : 'pending'
     const reason = service ? 'native service or authentication lifecycle; not a business capability' : model ? 'native paid-model proxy; DEV-023 uses the external client account model' :
       metadata ? 'native non-business feature/status metadata; not a Principal business capability' :

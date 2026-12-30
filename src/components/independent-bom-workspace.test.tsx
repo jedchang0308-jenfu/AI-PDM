@@ -206,7 +206,8 @@ it("returns to the unnumbered row and matches the newly created part without los
   let created = false;
   fetcher.mockImplementation(async (url, init) => {
     if (String(url).startsWith("/api/numbering/search?")) return Response.json({results: created
-      ? [{entityId:"new-part", displayCode:"P001", displayName:"潤滑脂"}] : []});
+      ? [{entityId:"new-part", displayCode:"P001", displayName:"潤滑脂", recordStatus:"Released"},
+         ...["Obsolete","Merged","Cancelled"].map(status => ({entityId:status, displayCode:"P-INVALID", displayName:status, recordStatus:status}))] : []});
     if (init?.method === "PATCH") return Response.json({data:{rowVersion:2,payload:{...unresolved.payload,lines:JSON.parse(init.body).lines}}});
     return Response.json({data:unresolved});
   });
@@ -233,6 +234,7 @@ it("returns to the unnumbered row and matches the newly created part without los
     created = true;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await act(async () => vi.advanceTimersByTimeAsync(201).then(() => {}));
+    expect(container.textContent).not.toContain("P-INVALID");
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "P001 潤滑脂")!.click());
   } finally { vi.useRealTimers(); }
   expect(container.textContent).not.toContain("待指定料號");

@@ -35,7 +35,7 @@ async function actorInSnapshot(snapshot: AsyncDatabaseClient, verified: Verified
     // above is decided for the verified principal in this same database snapshot.
     id: verified.profile.pdmUserId,
     companyId: company.companyId,
-    canEditNonOwned: entityType === "drawing" || allowsPartWorkHandoff(decisions[actionCodes.indexOf("numbering.workspace.update")]),
+    canEditNonOwned: entityType === "drawing" || (entityType === "part" && allowsPartWorkHandoff(decisions[actionCodes.indexOf("numbering.workspace.update")])),
     permissions: {
       createWork: can("numbering.workspace.create") && drawingDraft,
       updateWork: can("numbering.workspace.update") && drawingDraft,

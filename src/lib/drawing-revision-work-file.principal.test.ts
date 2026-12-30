@@ -99,7 +99,7 @@ beforeEach(() => {
 });
 
 describe("principal drawing file staging boundary", () => {
-  it.each([["pdf", false], ["dwg", false], ["pdf", true]] as const)("replaces legacy duplicate %s bindings with rollback=%s and preserves source/history bytes", async (extension, rollback) => {
+  it.each([["pdf", false, false], ["dwg", false, false], ["pdf", true, false], ["pdf", false, true]] as const)("handles duplicate %s bindings with rollback=%s, attachment=%s and preserves history", async (extension, rollback, attachment) => {
     const database = new Database(":memory:");
     const actual = createAsyncDatabaseClient({ kind: "sqlite", database });
     database.exec(`
@@ -127,6 +127,19 @@ describe("principal drawing file staging boundary", () => {
     mocks.runPrincipal.mockImplementation(async (_tx, _verified, _command, action) => actual.transaction(action));
     mocks.putObject.mockImplementation(async ({ key, bytes: uploaded }) => ({ key, provider: "test", bytes: uploaded.length, sha256: crypto.createHash("sha256").update(uploaded).digest("hex") }));
     try {
+      if (attachment) {
+        const report = await uploadDrawingRevisionWorkFilePrincipal({ ...input(), client: actual, purpose: "attachment" });
+        expect(report.file.role).toBe("other");
+        const changed = await uploadDrawingRevisionWorkFilePrincipal({ ...input(), client: actual, purpose: "attachment", description: "檢驗報告",
+          context: { ...input().context, expectedRowVersion: 3, idempotencyKey: "change-description" } });
+        expect(changed).toMatchObject({ reused: true, rowVersion: 4, file: { id: report.file.id } });
+        expect(database.prepare("SELECT description FROM drawing_revision_files WHERE id=?").get(report.file.id)).toEqual({description:"檢驗報告"});
+        expect(mocks.putObject).toHaveBeenCalledTimes(1);
+        expect(database.prepare("SELECT role_source,is_primary FROM drawing_revision_files WHERE id=?").get(report.file.id))
+          .toEqual({ role_source: "user", is_primary: 0 });
+        expect(database.prepare("SELECT count(*) AS n FROM drawing_revision_files WHERE role='pdf' AND removed_at IS NULL").get()).toEqual({ n: 2 });
+        return;
+      }
       if (rollback) {
         database.exec("CREATE TRIGGER reject_new_asset BEFORE INSERT ON file_assets BEGIN SELECT RAISE(ABORT, 'fixture_insert_failure'); END");
         await expect(uploadDrawingRevisionWorkFilePrincipal({ ...input(), client: actual, file: new File([bytes], `A.${extension}`) }))
@@ -224,6 +237,11 @@ describe("principal drawing file staging boundary", () => {
     expect(mocks.evaluate).toHaveBeenCalledWith(client, verified, [
       { permissionKind: "action", permissionCode: "numbering.workspace.update", resourceGroup: "drawing" }
     ]);
+  });
+  it("rejects attempts to classify CAD as a report",async()=>{
+    await expect(uploadDrawingRevisionWorkFilePrincipal({...input(),purpose:"attachment",file:new File(["CAD"],"part.SLDPRT")}))
+      .rejects.toMatchObject({code:"DRAWING_REVISION_FILE_ROLE_INVALID"});
+    expect(mocks.putObject).not.toHaveBeenCalled();
   });
   it("reuses a stable Principal/company/work/command blob on unknown-outcome replay", async () => {
     mocks.runPrincipal.mockResolvedValue({reused:true,file:{sourceFileAssetId:"asset-one"}});

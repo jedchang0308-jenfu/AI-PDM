@@ -7,7 +7,7 @@ export function createDrawingWorkFileUploader(workId: string, fetcher: typeof fe
   editHeaders: () => Record<string, string> = () => ({})) {
   const attempts = new Map<string, { version: number; key: string }>();
   const base = `/api/pdm/drawing-revision-works/${encodeURIComponent(workId)}`;
-  return async (file: File, taskId: string) => {
+  return async (file: File, taskId: string, attachment?: boolean) => {
     const pageHeaders = editHeaders();
     for (let retry = 0; retry < 3; retry++) {
       const read = await fetcher(base, { cache: "no-store" });
@@ -18,6 +18,7 @@ export function createDrawingWorkFileUploader(workId: string, fetcher: typeof fe
       const attempt = attempts.get(taskId) ?? { version: snapshot.data.rowVersion!, key: crypto.randomUUID() };
       attempts.set(taskId, attempt);
       const body = new FormData(); body.set("file", file); body.set("display_name", file.name);
+      if (attachment) body.set("purpose", "attachment");
       const response = await fetcher(base + "/files", { method: "POST", body,
         headers: { ...pageHeaders, "if-match": `"${attempt.version}"`, "idempotency-key": attempt.key, "x-pdm-workbench-contract": snapshot.meta.contractToken } });
       const result = await readJson(response);
