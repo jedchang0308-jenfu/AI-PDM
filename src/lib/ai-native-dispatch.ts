@@ -132,6 +132,9 @@ export function nativeRequestShape(op: NativeOperation, raw: unknown, principalI
         form.append(staged?.field??text(file.field,100),new Blob([new Uint8Array(bytes)],{type:staged?.mimeType??text(file.mimeType,255)}),staged?.filename??text(file.filename,255));
       }
     }
+    if (op.name === "native.pdm.drawing_revision_works.by_work_id.files.post") {
+      for (const key of form.keys()) if (!op.formFields.includes(key)) throw new AiAppError("invalid_request");
+    }
     body = form;
   } else if (input.content !== undefined) {
     body = new Uint8Array(decodeContent(input.content));

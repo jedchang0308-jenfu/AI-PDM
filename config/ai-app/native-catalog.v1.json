@@ -1,7 +1,7 @@
 {
   "contractVersion": "jenfu.ai-app.v1",
   "appKey": "ai_pdm",
-  "descriptorVersion": "ai-pdm.native.2026-12-29.v1",
+  "descriptorVersion": "ai-pdm.native.2026-12-30.v1",
   "owner": "AIPDM/DEV-134",
   "crossReference": "JENFU/DEV-023",
   "denominator": {
@@ -14916,7 +14916,7 @@
           },
           {
             "file": "src/lib/drawing-revision-work.ts",
-            "line": 630,
+            "line": 693,
             "symbol": "DrawingRevisionWorkService.removeFilePrincipal",
             "call": "withVerifiedJenfuPrincipalRequest"
           },
@@ -15011,13 +15011,13 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/drawing-revision-works/[workId]/files/route.ts",
-            "line": 20,
+            "line": 26,
             "symbol": "POST",
             "call": "DrawingRevisionWorkService.uploadFilePrincipal"
           },
           {
             "file": "src/lib/drawing-revision-work.ts",
-            "line": 593,
+            "line": 595,
             "symbol": "DrawingRevisionWorkService.uploadFilePrincipal",
             "call": "uploadDrawingRevisionWorkFilePrincipal"
           },
@@ -15091,7 +15091,7 @@
           },
           "form": {
             "type": "object",
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
               "file": {
                 "type": "string"
@@ -15906,7 +15906,7 @@
         "evidence": [
           {
             "file": "src/app/api/pdm/file-assets/[fileAssetId]/route.ts",
-            "line": 637,
+            "line": 653,
             "symbol": "GET",
             "call": "principalFileRead"
           },
@@ -20817,7 +20817,8 @@
       "method": "GET",
       "resourceType": "settings",
       "kind": "query",
-      "status": "available",
+      "status": "pending",
+      "reason": "DEV-136 native AI acceptance pending",
       "queryFields": [],
       "headers": [],
       "nativeSupport": {
@@ -20859,34 +20860,7 @@
           "discriminator": null,
           "scopeResolver": "workspace"
         }
-      ],
-      "inputContract": {
-        "type": "object",
-        "required": [],
-        "properties": {
-          "query": {
-            "type": "object",
-            "additionalProperties": true,
-            "properties": {}
-          },
-          "body": {
-            "type": "object",
-            "additionalProperties": true,
-            "properties": {}
-          },
-          "headers": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {}
-          },
-          "form": {
-            "type": "object",
-            "additionalProperties": true,
-            "properties": {}
-          }
-        },
-        "x-native-read-context": []
-      }
+      ]
     },
     {
       "name": "native.storage.evidence.get",
