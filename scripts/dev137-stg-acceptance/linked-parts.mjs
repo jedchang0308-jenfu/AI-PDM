@@ -290,3 +290,149 @@ export async function checkPartConcurrency(context,origin,previous,runPeer){
   return {independentPartEditable:true,occupiedPartProtected:true,latestReadAfterRelease:true}
  }finally{if(!released)await release()}
 }
+
+export async function reapply(context,origin,seat,mode){
+ assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const workId='c75da133-c9a7-477e-9bd6-bb3df3c6f0da'
+ const base='/api/pdm/drawing-revision-works/'+workId
+ const {data}=await (await context.request.get(origin+base)).json()
+ assert.equal(data.identity.code,'A0101-M01')
+ assert.equal(data.revision,'7')
+ const list=await (await context.request.get(origin+'/api/numbering/drawings/workbench?query=A0101&includePreviews=false&limit=100')).json()
+ const drawingId=list.data.groups.flatMap(g=>g.rows).find(r=>r.code==='A0101-M01'&&r.layer==='production').entityId
+ const p=await context.newPage(),finish=trackLease(p,context,origin,workId)
+ const claims=new Map()
+ p.on('response',r=>{
+  if(r.ok()&&r.request().method()==='POST'&&r.url().startsWith(origin+'/api/pdm/edit-sessions/part/')){
+   const token=r.request().headers()['x-pdm-edit-token']
+   claims.set(r.url(),r.json().then(({data})=>data.owned&&token?{token,generation:data.generation}:null).catch(()=>null))
+  }
+ })
+ try{
+  await p.goto(origin+'/numbering/drawings/'+drawingId+'/workspace?workId='+workId)
+  await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
+  await p.waitForFunction(()=>document.querySelector('button[aria-label="選取資料夾"]')?.disabled===false)
+  if(mode==='--selection'){
+   const rows=data.jointRows
+   const getRow=n=>rows.find(r=>r.number==='A0101-P0'+n)
+   const lease=n=>origin+'/api/pdm/edit-sessions/part/'+getRow(n).workId
+   const held=async n=>{
+    const r=await context.request.get(lease(n))
+    assert.equal(r.status(),200)
+    return !!(await r.json()).data.editor
+   }
+   const table=p.getByRole('table',{name:'進版料號比較'})
+   const field=n=>p.getByLabel('A0101-P0'+n+'材質',{exact:true})
+   await table.waitFor()
+   console.log('DEV137_SELECTION_ROWS',JSON.stringify(rows.map(r=>[r.number,!!r.workId,r.editable])))
+   for(const n of [2,3])assert.equal(await held(n),false)
+   await table.getByRole('columnheader').filter({hasText:'A0101-P02'}).getByText('編輯料號').click()
+   await field(2).waitFor()
+   assert.ok(await held(2))
+   assert.equal(await held(3),false)
+   for(const k of ['formState','fitState','functionState'])await p.locator('[data-fff-axis='+k+']').selectOption('no_impact')
+   assert.equal(await p.locator('.canonical-fff-replacement').count(),0)
+   await p.locator('[data-fff-axis=functionState]').selectOption('confirmed_impact')
+   const box=p.locator('.canonical-fff-replacement').getByRole('checkbox',{name:/A0101-P03/})
+   await box.click()
+   await field(3).waitFor()
+   assert.ok(await box.isChecked())
+   assert.ok(await held(3))
+   assert.ok(await p.locator('.canonical-fff-replacement').getByText(/A0101-P03.*預估/).count())
+   assert.equal(await field(3).inputValue(),getRow(3).fields.materialLabel??'')
+   await field(3).fill('SUS316')
+   p.on('dialog',d=>d.type()==='confirm'&&d.message().includes('放棄未儲存的修改')?d.accept():d.dismiss())
+   await p.getByRole('button',{name:'取消編輯',exact:true}).click()
+   await p.getByRole('button',{name:'取消編輯',exact:true}).waitFor({state:'hidden'})
+   for(const n of [2,3])assert.equal(await held(n),false)
+   const after=(await (await context.request.get(origin+base)).json()).data
+   assert.equal(after.rowVersion,data.rowVersion)
+   assert.deepEqual(after.payload,data.payload)
+   assert.deepEqual(after.jointRows.find(r=>r.number==='A0101-P03').fields,getRow(3).fields)
+   console.log('DEV137_SELECTION_PASS')
+   return
+  }
+  if(!data.files.length){
+   const pdf=await context.newPage()
+   let buffer
+   try{await pdf.setContent('<p>Material: SUS304</p>');buffer=await pdf.pdf()}finally{await pdf.close()}
+   const [upload]=await Promise.all([
+    p.waitForResponse(r=>r.url().endsWith(base+'/files')&&r.request().method()==='POST'),
+    p.locator('input[type=file][id^=drawing-workspace-upload]').first().setInputFiles({name:'DEV137-REAPPLY.pdf',mimeType:'application/pdf',buffer})
+   ])
+   assert.ok(upload.ok())
+   const [adapter]=await Promise.all([
+    p.waitForResponse(r=>r.url().endsWith('/client-adapter-results')&&r.request().method()==='POST'),
+    p.getByRole('button',{name:'開始辨識',exact:true}).first().click()
+   ])
+   assert.ok(adapter.ok())
+  }
+  const color=p.getByRole('textbox',{name:'顏色帶入值'})
+  await color.waitFor()
+  console.log('DEV137_REAPPLY_UI',await color.isEditable(),await p.getByRole('button',{name:'儲存並帶入料號工作',exact:true}).count())
+  assert.ok(await color.isEditable())
+  const peer=seat==='01'
+  const incoming=peer?'BLUE':'BLACK'
+  if(peer){
+   assert.equal(await color.inputValue(),'BLACK')
+   const other=await context.newPage()
+   try{
+    await other.goto(p.url())
+    const readonly=other.getByRole('textbox',{name:'顏色帶入值'})
+    await readonly.waitFor()
+    assert.equal(await readonly.isEditable(),false)
+   }finally{await other.close()}
+   let prompts=0
+   p.on('dialog',async d=>{
+    if(d.type()==='confirm'&&d.message().includes('放棄未儲存的修改')){prompts++;await d.accept()}
+    else await d.dismiss()
+   })
+   const exit=async()=>{
+    const cancel=p.getByRole('button',{name:'取消編輯',exact:true})
+    await cancel.click()
+    await cancel.waitFor({state:'hidden'})
+    await p.reload()
+    await p.getByRole('button',{name:/^(編輯|重新取得編輯權)$/}).first().click()
+    await color.waitFor()
+    assert.equal(await color.inputValue(),'BLACK')
+   }
+   await exit()
+   assert.equal(prompts,0)
+   await color.fill('GREEN')
+   await exit()
+   assert.equal(prompts,1)
+   console.log('DEV137_REAPPLY_CANCEL_PASS')
+  }
+  await color.fill(incoming)
+  const preserved=await p.getByText(/A0101-P05 · 保留人工清空/).count()
+  const white=await p.getByText(/A0101-P01 · 保留原值 WHITE/).count()
+  console.log('DEV137_REAPPLY_PREVIEW',preserved,white,await p.getByText(/A0101-P05 · 保留/).allTextContents())
+  assert.ok(preserved&&white)
+  await stayOnDrawing(p)
+  const [save]=await Promise.all([
+   p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/handoff')&&!r.request().postDataJSON().previewOnly),
+   p.getByRole('button',{name:'儲存並帶入料號工作',exact:true}).click()
+  ])
+  assert.ok(save.ok())
+  const {session}=await (await context.request.get(save.url().replace(/\/handoff$/,''))).json()
+  const values=session.workValues.filter(x=>x.fieldKey==='color')
+  console.log('DEV137_REAPPLIED',JSON.stringify(values.map(v=>[v.partNumber.slice(-3),v.workValue,v.manuallyCleared])))
+  const old=values.find(v=>v.partNumber==='A0101-P05')
+  assert.equal(old.workValue,null)
+  assert.equal(old.manuallyCleared,true)
+  assert.equal(values.find(v=>v.partNumber==='A0101-P01').workValue,'WHITE')
+  assert.ok(values.some(v=>v.workValue==='BLACK'))
+  if(peer)assert.ok(values.every(v=>v.workValue!=='BLUE')&&session.commonFields.some(f=>f.fieldKey==='color'&&f.value==='BLUE'))
+ }finally{
+  await finish()
+  for(const [url,result] of claims){
+   const proof=await result
+   if(!proof)continue
+   const state=await context.request.get(url)
+   if((await state.json()).data.editor){
+    const r=await context.request.delete(url,{headers:{origin,'x-pdm-edit-token':proof.token,'x-pdm-edit-generation':String(proof.generation)}})
+    assert.ok(r.ok())
+   }
+  }
+ }
+}

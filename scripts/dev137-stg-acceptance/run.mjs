@@ -15,7 +15,7 @@ const seatsByMode=new Map([
  ['--replace-three',['05']],
  ['--replace-five',['05']],
  ['--released',['05']],
- ['--before-source',['05']],['--after-source',['05']],['--new-prefill',['05']],['--report-peer',['01']],['--report-submit',['05']],['--report',['05']],['--compatible',['05']],['--bom-approve',['02']],['--bom-impact-reader',['03']],['--bom-impact',['05']],['--bom-read',['05']],['--bom-prepare',['05']],['--replace-sixth',['05']],['--submit-sixth',['05']],['--sixth',['05']],['--fifth',['05']],['--fourth',['05']],['--third',['05']],['--atomic',['05']],
+ ['--before-source',['05']],['--after-source',['05']],['--new-prefill',['05']],['--report-peer',['01']],['--report-submit',['05']],['--report',['05']],['--compatible',['05']],['--bom-approve',['02']],['--bom-impact-reader',['03']],['--bom-impact',['05']],['--bom-read',['05']],['--bom-prepare',['05']],['--replace-sixth',['05']],['--submit-sixth',['05']],['--selection',['05']],['--reapply-peer',['01']],['--reapply',['05']],['--batch-third',['05']],['--batch-hold',['05']],['--batch-send',['05']],['--seventh',['05']],['--sixth',['05']],['--fifth',['05']],['--fourth',['05']],['--third',['05']],['--atomic',['05']],
  ['--first-five',['05']],
  ['--prepare-five',['05']],
  ['--first-release',['05']],
@@ -24,7 +24,7 @@ const seatsByMode=new Map([
  ['--return-again-second',['02']],
  ['--approve-cancel-second',['02']],
  ['--return-five-second',['02']],
- ['--approve-third',['02']],['--approve-sixth',['02']],['--approve-fifth',['02']],['--approve-fourth',['02']],['--return-fourth',['02']],['--return-third',['02']],['--approve-source',['02']],['--approve-first',['02']],
+ ['--approve-third',['02']],['--approve-batch',['02']],['--approve-sixth',['02']],['--approve-fifth',['02']],['--approve-fourth',['02']],['--return-fourth',['02']],['--return-third',['02']],['--approve-source',['02']],['--approve-first',['02']],
  ['--approve-five',['02']],
  ['--approve-research',['02']],
  ['--return-research',['02']],
@@ -121,6 +121,9 @@ async function task([seat,pair]){
 if(mode==='--before-source'||mode==='--after-source'){await (await import('./transfer.mjs')).source(context,pdm,mode);return}
 if(mode.startsWith('--report')){await (await import('./attachments.mjs')).attachments(context,pdm,mode);return}
 if(mode.startsWith('--bom-')){await (await import('./boms.mjs')).boms(context,pdm,mode,seat);return}
+if(mode==='--selection'||mode.startsWith('--reapply')){await (await import('./linked-parts.mjs')).reapply(context,pdm,seat,mode);return}
+if(mode==='--batch-third'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,3,7);return}
+if(mode==='--seventh'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,7,8);return}
 if(mode==='--sixth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,6,7);return}
 if(mode==='--fifth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,5,7);return}
 if(mode==='--fourth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,4,5);return}
@@ -128,11 +131,11 @@ if(mode==='--third'){await (await import('./prepare-release.mjs')).prepareReleas
 if(mode==='--baseline-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,'baseline');return}
 if(mode.startsWith('--second-')){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,2,mode==='--second-five'?5:3);return}
 if(mode==='--released'){await (await import('./joint.mjs')).released(context,pdm);return}
-if(mode==='--compatible'||mode==='--new-prefill'||mode==='--resubmit-five'||mode==='--cancel-five'||mode==='--atomic'||mode.startsWith('--submit-')||mode.startsWith('--replace-')){await (await import('./joint.mjs')).joint(context,pdm,mode);return}
+if(mode.startsWith('--batch-')&&mode!=='--batch-failure'||mode==='--compatible'||mode==='--new-prefill'||mode==='--resubmit-five'||mode==='--cancel-five'||mode==='--atomic'||mode.startsWith('--submit-')||mode.startsWith('--replace-')){await (await import('./joint.mjs')).joint(context,pdm,mode);return}
 if(mode==='--first-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true,5);return}
 if(mode==='--prepare-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,false,5);return}
 if(mode==='--first-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true);return}
-if(mode==='--approve-sixth'||mode==='--approve-fifth'||mode==='--approve-fourth'||mode==='--return-fourth'||mode==='--approve-third'||mode==='--return-third'||mode==='--approve-source'||mode.endsWith('-second')||mode==='--approve-five-first'||mode==='--approve-first'||mode==='--approve-five'||mode==='--approve-research'||mode==='--return-research'){
+if(mode==='--approve-batch'||mode==='--approve-sixth'||mode==='--approve-fifth'||mode==='--approve-fourth'||mode==='--return-fourth'||mode==='--approve-third'||mode==='--return-third'||mode==='--approve-source'||mode.endsWith('-second')||mode==='--approve-five-first'||mode==='--approve-first'||mode==='--approve-five'||mode==='--approve-research'||mode==='--return-research'){
  await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
  return
 }

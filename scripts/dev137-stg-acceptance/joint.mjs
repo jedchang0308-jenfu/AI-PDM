@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 export async function joint(context,origin,mode){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const batch=mode==='--batch-hold'||mode==='--batch-send'
  const sixth=mode.endsWith('-sixth')
  const compatible=mode==='--compatible'
  const fourth=mode==='--new-prefill'
@@ -10,7 +11,7 @@ export async function joint(context,origin,mode){
  const resubmit=mode==='--resubmit-five',cancel=mode==='--cancel-five'
  const submitting=resubmit||cancel||mode.startsWith('--submit-')
  const replacing=fourth||mode.startsWith('--replace')
- const api=context.request,root=five?'A0136':'A0101',work=sixth?'6add2d6f-ff80-4b04-b147-677dae8f56af':compatible?'7b5ee542-3e32-4e27-a380-692549cc5e8d':fourth?'38cadbe8-169d-424e-9380-fab46e688866':five?'1e857931-4023-4ae7-ba2d-c3f24b174ea5':'dd2ea386-b2e5-422e-8cb4-3fe55bededbd'
+ const api=context.request,root=batch||five?'A0136':'A0101',work=batch?'179448e6-708e-4619-b579-f6844af2a9c6':sixth?'6add2d6f-ff80-4b04-b147-677dae8f56af':compatible?'7b5ee542-3e32-4e27-a380-692549cc5e8d':fourth?'38cadbe8-169d-424e-9380-fab46e688866':five?'1e857931-4023-4ae7-ba2d-c3f24b174ea5':'dd2ea386-b2e5-422e-8cb4-3fe55bededbd'
  const base=origin+'/api/pdm/',drawing=base+'drawing-revision-works/'+work
  const held=[]
  async function packet(response){
@@ -35,8 +36,8 @@ export async function joint(context,origin,mode){
  assert.equal(before.data.identity.code,root+'-M01')
  assert.equal(before.data.targetKind,'formal')
  assert.equal(before.data.files.length,4)
- assert.equal(before.data.jointRows.length,sixth||compatible?7:fourth||five?5:3)
- assert.equal(before.data.revision,sixth?'6':compatible?'5':fourth?'4':'2')
+ assert.equal(before.data.jointRows.length,batch?6:sixth||compatible?7:fourth||five?5:3)
+ assert.equal(before.data.revision,batch?'3':sixth?'6':compatible?'5':fourth?'4':'2')
  async function submit(){
   const {data,meta}=await read()
   const pairs=data.payload.replacementPairs
@@ -50,11 +51,23 @@ export async function joint(context,origin,mode){
   assert.ok(result.requestId)
   console.log('DEV137_JOINT_SUBMITTED',root,result.requestId)
  }
+ if(mode==='--batch-send'){
+  const {data,meta}=before
+  assert.deepEqual(data.payload.replacementPairs.map(p=>[data.jointRows.find(r=>r.partId===p.sourcePartNumberId).number,p.number]).sort(),[['A0136-P03','A0136-P08'],['A0136-P04','A0136-P09']])
+  const {data:b}=await packet(await api.post(drawing+'/submit?batch=check',{headers:{origin},data:{}}))
+  assert.deepEqual([...b.parts].sort(),[1,2,5,8,9].map(i=>'A0136-P0'+i))
+  console.log('DEV137_BATCH_READY',JSON.stringify(b.summary))
+  assert.ok(b.formal&&b.basis&&b.rowVersion===data.rowVersion)
+  const {data:result}=await packet(await api.post(drawing+'/submit?batch=submit',{headers:{...cmd(data,meta),'x-pdm-submit-source':'saved-work','x-drawing-check':b.basis},data:{}}))
+  assert.ok(result.requestId)
+  console.log('DEV137_BATCH_SENT',result.requestId)
+  return
+ }
  if(submitting&&!five)return submit()
  try{
   const proof=await lock('drawing',work)
   const edits=[]
-  for(const i of sixth?[5]:compatible?[1,2,5]:cancel?[1]:resubmit?[5]:submitting?[3,4,5]:replacing?(fourth||five?[1,2]:[3]):[1,2]){
+  for(const i of batch?[4,3,1,2,5]:sixth?[5]:compatible?[1,2,5]:cancel?[1]:resubmit?[5]:submitting?[3,4,5]:replacing?(fourth||five?[1,2]:[3]):[1,2]){
    const item=row(before.data,i)
    assert.ok(item.editable)
    const workId=item.workId??(await packet(await api.post(base+'parts/'+item.partId+'/change-works',{headers:cmd({rowVersion:item.formalVersion},before.meta),data:{}}))).data.workId
@@ -87,6 +100,49 @@ export async function joint(context,origin,mode){
   const {data,meta}=await read()
   const changeImpact={...data.payload.changeImpact,formState:'no_impact',fitState:'suspected_impact',functionState:'no_impact',reasonCategory:'fit_review',note:'DEV137 P01 相容，P02 條件相容，裝配需確認'}
   const save=async jointEdits=>api.patch(drawing,{headers:{...cmd(data,meta),...proof},data:{...data.payload,changeImpact,jointEdits,finishEditing:true}})
+  if(batch){
+   const inspect=async()=>{
+    const current=await read()
+    const pairs=current.data.payload.replacementPairs
+    assert.equal(pairs.length,2)
+    assert.deepEqual(pairs.map(p=>p.number).sort(),['A0136-P08','A0136-P09'])
+    for(const n of [3,4]){
+     const source=row(current.data,n)
+     const match=pairs.find(v=>v.sourcePartNumberId===source.partId)
+     assert.deepEqual(match.sourceFields,source.formal)
+     console.log('DEV137_BATCH_PAIR',source.number,match.number)
+    }
+    assert.deepEqual(current.data.payload.jointParts.map(j=>j.partId).sort(),[1,2,5].map(i=>row(current.data,i).partId).sort())
+    return current
+   }
+   if(mode==='--batch-hold'){
+    assert.ok(!data.payload.replacementPairs?.length)
+    const jointEdits=edits.map(({fields,...e},i)=>i<2?{...e,replace:true}:{...e,fields:{...data.jointRows.find(r=>r.partId===e.partId).fields,variantNote:'DEV137 整案 '+i}})
+    const impact={...changeImpact,functionState:'confirmed_impact',reasonCategory:'function_change',note:'DEV137 P03、P04 換號，P01、P02、P05 同案修正'}
+    const patch=items=>api.patch(drawing,{headers:{...cmd(data,meta),...proof},data:{...data.payload,changeImpact:impact,jointEdits:items,finishEditing:true}})
+    const stale=structuredClone(jointEdits)
+    stale.at(-1).rowVersion++
+    const rejection=await patch(stale)
+    assert.equal(rejection.status(),409)
+    assert.equal((await rejection.json()).error.code,'WORKBENCH_ROW_VERSION_CONFLICT')
+    const unchanged=(await read()).data
+    assert.deepEqual(unchanged.payload,data.payload)
+    assert.deepEqual(unchanged.jointRows,data.jointRows)
+    console.log('DEV137_FIVE_ROLLBACK_PASS')
+    await packet(await patch(jointEdits))
+    held.length=0
+    const saved=await inspect()
+    await lock('part',row(saved.data,5).workId)
+    const denied=await api.post(drawing+'/submit?batch=check',{headers:{origin},data:{}})
+    const failure=await denied.json()
+    console.log('DEV137_INCOMPLETE',denied.status(),failure.error?.code)
+    assert.equal(denied.status(),409)
+    assert.equal(failure.error.code,'WORKBENCH_EDIT_LOCK_REQUIRED')
+    assert.deepEqual((await read()).data.payload,saved.data.payload)
+    return
+   }
+
+  }
   if(compatible){
    Object.assign(changeImpact,{fitState:'no_impact',reasonCategory:null,note:'DEV137 STG 相容修正'})
    await packet(await save(edits))
@@ -218,18 +274,19 @@ export async function released(context,origin){
    const list=await get(url+'?query='+root+'&includePreviews=false&limit=100')
    const rows=list.groups.flatMap(g=>g.rows).filter(r=>r.code.startsWith(root+'-'))
    if(path==='parts'){
-    const expected=root==='A0101'?8:7
+    const expected=root==='A0101'?8:9
     assert.deepEqual(rows.filter(r=>r.layer==='formal').map(r=>r.code).sort(),Array.from({length:expected},(_,n)=>root+'-P0'+(n+1)))
     if(root==='A0136')assert.ok(rows.some(r=>r.code==='A0136-P07'&&r.layer==='work'))
-   }else assert.ok(rows.some(r=>r.layer==='production'&&r.code===root+'-M01'))
+   }else assert.ok(rows.some(r=>r.layer==='production'&&r.dataState==='available'&&r.code===root+'-M01'))
    for(const r of rows){
     console.log('DEV137_RELEASED_ROW',r.code,r.layer,r.revision,r.dataState,r.rowVersion)
     const data=await get(url+'/'+encodeURIComponent(r.rowKey))
     assert.equal(data.row.code,r.code)
     const p=data.presentation
-    if(r.layer==='production'&&r.code===root+'-M01'){
-     assert.equal(r.revision,root==='A0101'?'6':'2')
-     assert.ok((root==='A0101'?['0.1','1','2','3','4','5','6']:['0.1','1','2']).every(n=>p.history.some(h=>h.revision===n)))
+    if(r.layer==='production'&&r.dataState==='editing'){assert.equal(r.code,'A0101-M01');assert.equal(r.revision,'7')}
+    if(r.layer==='production'&&r.dataState==='available'&&r.code===root+'-M01'){
+     assert.equal(r.revision,root==='A0101'?'6':'3')
+     assert.ok((root==='A0101'?['0.1','1','2','3','4','5','6']:['0.1','1','2','3']).every(n=>p.history.some(h=>h.revision===n)))
     }
     if(r.code==='A0136-P07'&&r.layer==='work'){
      assert.equal(r.dataState,'editing')

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 // Operator-created research submissions only. No arbitrary target, batch or decision input.
 const scenarios={
+ '--approve-batch':{id:'71d131eb-34b4-4d91-bf13-95a4418432e6',work:'179448e6-708e-4619-b579-f6844af2a9c6',number:'A0136-M01',decision:'approve',parts:[1,2,5,8,9],formal:true},
  '--approve-sixth':{id:'bb621208-18c0-4180-b6b5-1a9356eebd86',work:'6add2d6f-ff80-4b04-b147-677dae8f56af',number:'A0101-M01',decision:'approve',parts:[8],formal:true},
  '--approve-fifth':{id:'bce71a3b-e128-4f5b-9c45-7a3029441b45',work:'7b5ee542-3e32-4e27-a380-692549cc5e8d',number:'A0101-M01',decision:'approve',parts:[1,2,5],formal:true,compatible:true},
  '--return-fourth':{id:'6f537cc9-2eb0-4999-a508-642f8a9f6cfa',work:'38cadbe8-169d-424e-9380-fab46e688866',number:'A0101-M01',decision:'return_for_correction',parts:[5,6,7],formal:true,report:true},
@@ -50,6 +51,7 @@ export async function checkDecision(ctx,origin,mode){
   assert.deepEqual(targets,scenarios[mode].parts.map(i=>root+'-P0'+i))
   assert.ok(data.targets.every(t=>t.number.startsWith(root+'-')))
   assert.ok(data.changes?.length&&data.interaction.canApprove)
+  if(mode==='--approve-batch')assert.deepEqual([...data.changes].sort(),['A0136-P03 → A0136-P08','A0136-P04 → A0136-P09','A0136-P02　個別備註 空白 → DEV137 整案 3','A0136-P01　個別備註 空白 → DEV137 整案 2','A0136-P05　個別備註 空白 → DEV137 整案 4','A0136-P08　首次發行','A0136-P09　首次發行'].sort())
   if(mode==='--approve-sixth')assert.ok(data.changes.join(' ').includes('A0101-P05 → A0101-P08'))
   if(scenarios[mode].compatible){
    assert.equal(data.changes.length,4)

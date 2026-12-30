@@ -29,6 +29,7 @@ export async function prepareRelease(context,origin,first=false,count=3){
  const fixture=first==='baseline'?{drawing:'A0101-M01',workId:'e34df268-d8a6-409b-a185-2380f4d975c6'}:first?await advance(context.request,origin,count,first):await checkLinkedParts(context,origin,count)
  const {workId,drawing}=fixture
  const api=context.request,base=origin+'/api/pdm/drawing-revision-works/'+workId
+ if(first===7){const {data}=await packet(await api.get(base),'READ');assert.equal(data.identity.code,'A0101-M01');console.log('DEV137_SEVENTH',data.revision,data.files.length,data.jointRows?.length);return}
  const lease=origin+'/api/pdm/edit-sessions/drawing/'+workId
  const read=async()=>packet(await api.get(base),'READ')
  const headers={origin,'x-pdm-edit-token':randomUUID()}
@@ -99,7 +100,7 @@ export async function prepareRelease(context,origin,first=false,count=3){
 
 async function advance(api,origin,count,version){
  const second=version>=2
- const root=count===5&&version!==4?'A0136':'A0101'
+ const root=(count===5&&version!==4)||(count===7&&version===3)?'A0136':'A0101'
  const drawing=root+'-M01'
  const list=async path=>{
   const {data}=await packet(await api.get(origin+'/api/'+path+'/workbench?query='+root+'&includePreviews=false&limit=100'),'LIST')
