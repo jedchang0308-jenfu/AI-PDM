@@ -7,7 +7,9 @@ import type { DrawingPreviewSlotModel } from "@/lib/pdm-entity-detail-contract";
 
 afterEach(() => vi.unstubAllGlobals());
 it.each(["application/pdf; charset=binary", " Application/PDF "])("labels a PDF MIME consistently without overriding a specific role: %s", mime_type => {
-  expect(fileRoleLabel({ role: "other", mime_type })).toBe("PDF 圖面");
+  expect(fileRoleLabel({ role: "other", mime_type })).toBe("一般附件");
+  expect(fileRoleLabel({ role: "pdf", mime_type })).toBe("PDF 圖面");
+  expect(fileRoleLabel({ role: "", mime_type })).toBe("PDF 圖面");
   expect(fileRoleLabel({ role: "cad_3d", mime_type })).toBe("3D 模型");
   expect(fileRoleLabel({ role: "other", mime_type: "application/pdfx" })).toBe("其他檔案");
 });

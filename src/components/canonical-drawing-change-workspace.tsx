@@ -160,7 +160,7 @@ function apiCode(body: unknown) {
 export function fileRoleLabel(file: Pick<FileRow, "role" | "mime_type">) {
   if (file.role === "cad_3d") return "3D 模型";
   if (file.role === "drawing_2d") return "2D 圖面";
-  if (file.role === "other") return "一般附件";
+  if (file.role === "other") return normalizeMediaType(file.mime_type) === "application/pdf" ? "一般附件" : "其他檔案";
   if (file.role === "pdf" || normalizeMediaType(file.mime_type) === "application/pdf") return "PDF 圖面";
   return "其他檔案";
 }
