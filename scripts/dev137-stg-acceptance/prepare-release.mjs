@@ -26,7 +26,7 @@ export async function prepareRelease(context,origin,first=false,count=3){
   assert.equal(createHash('sha256').update(buffer).digest('hex').toUpperCase(),hash)
   files.push({name:'DEV137-RELEASE.'+ext,mimeType:ext==='pdf'?'application/pdf':'application/octet-stream',buffer})
  }
- const fixture=first==='baseline'?{drawing:'A0101-M01',workId:'e34df268-d8a6-409b-a185-2380f4d975c6'}:first?await advance(context.request,origin,count,first===2):await checkLinkedParts(context,origin,count)
+ const fixture=first==='baseline'?{drawing:'A0101-M01',workId:'e34df268-d8a6-409b-a185-2380f4d975c6'}:first?await advance(context.request,origin,count,first):await checkLinkedParts(context,origin,count)
  const {workId,drawing}=fixture
  const api=context.request,base=origin+'/api/pdm/drawing-revision-works/'+workId
  const lease=origin+'/api/pdm/edit-sessions/drawing/'+workId
@@ -45,9 +45,10 @@ export async function prepareRelease(context,origin,first=false,count=3){
     'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},multipart:{file}}),'UPLOAD')
    console.log('DEV137_RELEASE_FILE',file.name)
   }
-  if(first===2){
+  if(first>=2){
    const {data}=await read()
    console.log('DEV137_JOINT_ROWS',JSON.stringify(data.jointRows?.map(r=>[r.number,r.editable,!!r.workId,r.formalVersion])))
+   if(first>=3){assert.ok(data.fileReadiness.ready&&data.revision===String(first));return}
    assert.deepEqual(data.jointRows.map(r=>r.number).sort(),numbers(count))
    assert.ok(data.fileReadiness.ready&&data.jointRows.every(r=>r.editable&&!r.workId))
    return
@@ -96,8 +97,9 @@ export async function prepareRelease(context,origin,first=false,count=3){
  console.log('DEV137_RELEASE_SUBMITTED',workId,drawing,submitted.requestId,b.formal,b.parts.length)
 }
 
-async function advance(api,origin,count,second){
- const root=count===5?'A0136':'A0101'
+async function advance(api,origin,count,version){
+ const second=version>=2
+ const root=count===5&&version!==4?'A0136':'A0101'
  const drawing=root+'-M01'
  const list=async path=>{
   const {data}=await packet(await api.get(origin+'/api/'+path+'/workbench?query='+root+'&includePreviews=false&limit=100'),'LIST')
@@ -105,8 +107,8 @@ async function advance(api,origin,count,second){
   console.log('DEV137_ROWS',JSON.stringify(rows.map(r=>[r.code,r.layer,r.dataState,r.actions.map(a=>a.key)])))
   return rows
  }
- const parts=await list('parts')
- assert.deepEqual(parts.map(p=>p.code).sort(),numbers(count))
+ const parts=(await list('parts')).filter(r=>version<3||r.layer==='formal')
+ assert.deepEqual(parts.map(p=>p.code).sort(),Array.from({length:count},(_,i)=>root+'-P0'+(i+1)))
  assert.ok(parts.every(p=>p.layer==='formal'&&p.dataState==='available'))
  const all=await list('numbering/drawings')
  const rows=second?all.filter(r=>r.layer==='production'):all
@@ -121,7 +123,7 @@ async function advance(api,origin,count,second){
  assert.equal(data.source.rowKey,row.rowKey)
  const target=data.candidates.find(c=>c.kind==='production')
  console.log('DEV137_TARGET',target?.enabled,target?.target?.label)
- assert.equal(String(target?.target?.label),second?'2':'1')
+ assert.equal(String(target?.target?.label),String(Number(version)))
  assert.ok(target?.candidateToken&&target.enabled&&data.manualRule.enabled)
  const result=await packet(await api.post(base+'/revision-works',{headers:{origin,'if-match':String(data.source.rowVersion),
   'x-pdm-workbench-contract':meta.contractToken,'idempotency-key':randomUUID()},

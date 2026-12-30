@@ -15,7 +15,7 @@ const seatsByMode=new Map([
  ['--replace-three',['05']],
  ['--replace-five',['05']],
  ['--released',['05']],
- ['--atomic',['05']],
+ ['--before-source',['05']],['--after-source',['05']],['--new-prefill',['05']],['--report-peer',['01']],['--report-submit',['05']],['--report',['05']],['--compatible',['05']],['--bom-approve',['02']],['--bom-impact-reader',['03']],['--bom-impact',['05']],['--bom-read',['05']],['--bom-prepare',['05']],['--replace-sixth',['05']],['--submit-sixth',['05']],['--sixth',['05']],['--fifth',['05']],['--fourth',['05']],['--third',['05']],['--atomic',['05']],
  ['--first-five',['05']],
  ['--prepare-five',['05']],
  ['--first-release',['05']],
@@ -24,7 +24,7 @@ const seatsByMode=new Map([
  ['--return-again-second',['02']],
  ['--approve-cancel-second',['02']],
  ['--return-five-second',['02']],
- ['--approve-first',['02']],
+ ['--approve-third',['02']],['--approve-sixth',['02']],['--approve-fifth',['02']],['--approve-fourth',['02']],['--return-fourth',['02']],['--return-third',['02']],['--approve-source',['02']],['--approve-first',['02']],
  ['--approve-five',['02']],
  ['--approve-research',['02']],
  ['--return-research',['02']],
@@ -37,7 +37,7 @@ const seatsByMode=new Map([
  ['--prepare-release',['05']],
  ['--check-exit',['05']],
  ['--stop-rerun',['05']],
- ['--part-handoff',['01','05']],
+ ['--transfer',['01','05']],['--part-handoff',['01','05']],
  ['--pdf-first',['05']],
  ['--cad-first',['01']],
  ['--integrated',['01','05']]
@@ -118,14 +118,21 @@ async function task([seat,pair]){
  console.log(seat,'PDM admin status',res.status());if(res.status()!==403)throw Error('DEV137_ADMIN_EFFECT')
  }
 
+if(mode==='--before-source'||mode==='--after-source'){await (await import('./transfer.mjs')).source(context,pdm,mode);return}
+if(mode.startsWith('--report')){await (await import('./attachments.mjs')).attachments(context,pdm,mode);return}
+if(mode.startsWith('--bom-')){await (await import('./boms.mjs')).boms(context,pdm,mode,seat);return}
+if(mode==='--sixth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,6,7);return}
+if(mode==='--fifth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,5,7);return}
+if(mode==='--fourth'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,4,5);return}
+if(mode==='--third'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,3,4);return}
 if(mode==='--baseline-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,'baseline');return}
 if(mode.startsWith('--second-')){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,2,mode==='--second-five'?5:3);return}
 if(mode==='--released'){await (await import('./joint.mjs')).released(context,pdm);return}
-if(mode==='--resubmit-five'||mode==='--cancel-five'||mode==='--atomic'||mode.startsWith('--submit-')||mode.startsWith('--replace-')){await (await import('./joint.mjs')).joint(context,pdm,mode);return}
+if(mode==='--compatible'||mode==='--new-prefill'||mode==='--resubmit-five'||mode==='--cancel-five'||mode==='--atomic'||mode.startsWith('--submit-')||mode.startsWith('--replace-')){await (await import('./joint.mjs')).joint(context,pdm,mode);return}
 if(mode==='--first-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true,5);return}
 if(mode==='--prepare-five'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,false,5);return}
 if(mode==='--first-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,true);return}
-if(mode.endsWith('-second')||mode==='--approve-five-first'||mode==='--approve-first'||mode==='--approve-five'||mode==='--approve-research'||mode==='--return-research'){
+if(mode==='--approve-sixth'||mode==='--approve-fifth'||mode==='--approve-fourth'||mode==='--return-fourth'||mode==='--approve-third'||mode==='--return-third'||mode==='--approve-source'||mode.endsWith('-second')||mode==='--approve-five-first'||mode==='--approve-first'||mode==='--approve-five'||mode==='--approve-research'||mode==='--return-research'){
  await (await import('./research-review.mjs')).checkDecision(context,pdm,mode)
  return
 }
@@ -165,9 +172,9 @@ if(mode==='--check-exit'){
 }
 if(fileAccess){await fileAccess(context,pdm,seat,resourceId);return}
 if(mode==='--prepare-release'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm);return}
-if(mode==='--part-handoff'){
+if(mode==='--part-handoff'||mode==='--transfer'){
  if(seat==='05'){await partPeer(context);return}
- const {checkHandoff}=await import('./handoff.mjs')
+ const checkHandoff=mode==='--transfer'?(await import('./transfer.mjs')).transfer:(await import('./handoff.mjs')).checkHandoff
  let completed=false
  partPeer=async peer=>{await checkHandoff(context,peer,pdm);completed=true}
  await task(pairs[1])
@@ -294,7 +301,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:boms|attachments|transfer|joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})

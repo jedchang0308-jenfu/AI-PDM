@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 
 export async function joint(context,origin,mode){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
+ const sixth=mode.endsWith('-sixth')
+ const compatible=mode==='--compatible'
+ const fourth=mode==='--new-prefill'
  const five=mode.endsWith('-five')
  const resubmit=mode==='--resubmit-five',cancel=mode==='--cancel-five'
  const submitting=resubmit||cancel||mode.startsWith('--submit-')
- const replacing=mode.startsWith('--replace')
- const api=context.request,root=five?'A0136':'A0101',work=five?'1e857931-4023-4ae7-ba2d-c3f24b174ea5':'dd2ea386-b2e5-422e-8cb4-3fe55bededbd'
+ const replacing=fourth||mode.startsWith('--replace')
+ const api=context.request,root=five?'A0136':'A0101',work=sixth?'6add2d6f-ff80-4b04-b147-677dae8f56af':compatible?'7b5ee542-3e32-4e27-a380-692549cc5e8d':fourth?'38cadbe8-169d-424e-9380-fab46e688866':five?'1e857931-4023-4ae7-ba2d-c3f24b174ea5':'dd2ea386-b2e5-422e-8cb4-3fe55bededbd'
  const base=origin+'/api/pdm/',drawing=base+'drawing-revision-works/'+work
  const held=[]
  async function packet(response){
@@ -32,17 +35,17 @@ export async function joint(context,origin,mode){
  assert.equal(before.data.identity.code,root+'-M01')
  assert.equal(before.data.targetKind,'formal')
  assert.equal(before.data.files.length,4)
- assert.equal(before.data.jointRows.length,five?5:3)
- assert.equal(before.data.revision,'2')
+ assert.equal(before.data.jointRows.length,sixth||compatible?7:fourth||five?5:3)
+ assert.equal(before.data.revision,sixth?'6':compatible?'5':fourth?'4':'2')
  async function submit(){
   const {data,meta}=await read()
   const pairs=data.payload.replacementPairs
   const actual=pairs.map(p=>[data.jointRows.find(r=>r.partId===p.sourcePartNumberId)?.number,p.number]).sort()
-  assert.deepEqual(actual,cancel?[['A0136-P02','A0136-P06']]:five?[['A0136-P01','A0136-P07'],['A0136-P02','A0136-P06']]:[['A0101-P03','A0101-P04']])
+  assert.deepEqual(actual,sixth?[['A0101-P05','A0101-P08']]:cancel?[['A0136-P02','A0136-P06']]:five?[['A0136-P01','A0136-P07'],['A0136-P02','A0136-P06']]:[['A0101-P03','A0101-P04']])
   const {data:b}=await packet(await api.post(drawing+'/submit?batch=check',{headers:{origin},data:{}}))
   console.log('DEV137_JOINT_MEMBERS',JSON.stringify(b.parts))
   assert.ok(b.formal&&b.basis&&b.rowVersion===data.rowVersion)
-  assert.deepEqual([...b.parts].sort(),(cancel?[3,4,5,6]:five?[3,4,5,6,7]:[1,2,4]).map(i=>root+'-P0'+i))
+  assert.deepEqual([...b.parts].sort(),(sixth?[8]:cancel?[3,4,5,6]:five?[3,4,5,6,7]:[1,2,4]).map(i=>root+'-P0'+i))
   const {data:result}=await packet(await api.post(drawing+'/submit?batch=submit',{headers:{...cmd(data,meta),'x-pdm-submit-source':'saved-work','x-drawing-check':b.basis},data:{}}))
   assert.ok(result.requestId)
   console.log('DEV137_JOINT_SUBMITTED',root,result.requestId)
@@ -51,7 +54,7 @@ export async function joint(context,origin,mode){
  try{
   const proof=await lock('drawing',work)
   const edits=[]
-  for(const i of cancel?[1]:resubmit?[5]:submitting?[3,4,5]:replacing?(five?[1,2]:[3]):[1,2]){
+  for(const i of sixth?[5]:compatible?[1,2,5]:cancel?[1]:resubmit?[5]:submitting?[3,4,5]:replacing?(fourth||five?[1,2]:[3]):[1,2]){
    const item=row(before.data,i)
    assert.ok(item.editable)
    const workId=item.workId??(await packet(await api.post(base+'parts/'+item.partId+'/change-works',{headers:cmd({rowVersion:item.formalVersion},before.meta),data:{}}))).data.workId
@@ -60,10 +63,58 @@ export async function joint(context,origin,mode){
    assert.equal(data.entityId,item.partId)
    assert.equal(data.readonly,false)
    edits.push({partId:item.partId,workId,rowVersion:data.rowVersion,headers,fields:{...data.payload,partName:'DEV137 '+root+' P0'+i,materialLabel:i===2?'SUS316':'SUS304'}})
+   if(compatible){
+    const e=edits.at(-1)
+    e.fields={...data.payload}
+    if(i===1)e.fields.partName='DEV137 相容修正件'
+    if(i===2)e.fields.surfaceTreatment='PASSIVATION'
+    if(i===5){
+     const endpoint=origin+'/api/parts/A0101-P05/attachments'
+     const state=async()=>packet(await api.get(endpoint+'?surface=work'))
+     const current=await state()
+     const file=current.attachments.find(f=>f.fileName==='DEV137-A0101-P05-report.pdf')
+     assert.ok(file)
+     if(!current.pendingRemovalIds.includes(file.id)){
+      await packet(await api.delete(endpoint+'/'+file.id,{headers:{...headers,origin,'x-pdm-work-id':workId,'idempotency-key':randomUUID()},data:{reason:'DEV137 STG 移除專用驗收報告'}}))
+     }
+     assert.ok((await state()).pendingRemovalIds.includes(file.id))
+     e.rowVersion=(await packet(await api.get(base+'part-change-works/'+workId))).data.rowVersion
+     e.fields.colorLabel=null
+     console.log('DEV137_REPORT_PENDING_REMOVAL')
+    }
+   }
   }
   const {data,meta}=await read()
   const changeImpact={...data.payload.changeImpact,formState:'no_impact',fitState:'suspected_impact',functionState:'no_impact',reasonCategory:'fit_review',note:'DEV137 P01 相容，P02 條件相容，裝配需確認'}
   const save=async jointEdits=>api.patch(drawing,{headers:{...cmd(data,meta),...proof},data:{...data.payload,changeImpact,jointEdits,finishEditing:true}})
+  if(compatible){
+   Object.assign(changeImpact,{fitState:'no_impact',reasonCategory:null,note:'DEV137 STG 相容修正'})
+   await packet(await save(edits))
+   for(const h of held)assert.equal((await packet(await api.get(h.url))).data.editor,null)
+   held.length=0
+   const updated=await read()
+   const after=updated.data
+   assert.equal(after.payload.changeImpact.outcome,'no_impact')
+   assert.ok(!after.payload.replacementPairs?.length)
+   for(const i of [1,2,3,5])assert.deepEqual(row(after,i).formal,row(data,i).formal)
+   assert.equal(row(after,2).fields.partName,row(data,2).formal.partName)
+   assert.equal(row(after,5).fields.colorLabel,null)
+   assert.equal(row(after,5).removals,1)
+   const page=await context.newPage()
+   try{
+    await page.goto(origin+'/numbering/drawings/'+after.entityId+'/workspace?workId='+work)
+    await page.getByRole('table',{name:'進版料號比較'}).waitFor()
+    assert.equal(await page.getByText('指定換號來源',{exact:true}).count(),0)
+    assert.ok((await page.getByRole('table',{name:'進版料號比較'}).innerText()).includes('DEV137-A0101-P05-report.pdf'))
+   }finally{await page.close()}
+   const {data:b}=await packet(await api.post(drawing+'/submit?batch=check',{headers:{origin},data:{}}))
+   console.log('DEV137_COMPATIBLE_SUMMARY',JSON.stringify(b.summary))
+   assert.deepEqual([...b.parts].sort(),['A0101-P01','A0101-P02','A0101-P05'])
+   for(const v of ['相容修正件','PASSIVATION','BLACK → 空白','移除 DEV137-A0101-P05-report.pdf'])assert.ok(b.summary.join(' ').includes(v))
+   const {data:result}=await packet(await api.post(drawing+'/submit?batch=submit',{headers:{...cmd(after,updated.meta),'x-pdm-submit-source':'saved-work','x-drawing-check':b.basis},data:{}}))
+   console.log('DEV137_COMPATIBLE_SUBMITTED',result.requestId)
+   return
+  }
   if(submitting){
    assert.equal(data.payload.replacementPairs.length,2)
    if(resubmit||cancel){
@@ -89,7 +140,7 @@ export async function joint(context,origin,mode){
   if(replacing){
    assert.ok(!data.payload.replacementPairs?.length)
    const impact={...data.payload.changeImpact,formState:'no_impact',fitState:'suspected_impact',functionState:'confirmed_impact',reasonCategory:'function_change',
-    note:five?'DEV137 P01與P02 分別換號，P03至P05不換號':'DEV137 P01 相容，P02 裝配需確認，P03 功能不相容需換號'}
+    note:sixth?'DEV137 P05 換號，保留兩份既有 BOM 用料':fourth?'DEV137 來源正式值更新後雙料預填測試':five?'DEV137 P01與P02 分別換號，P03至P05不換號':'DEV137 P01 相容，P02 裝配需確認，P03 功能不相容需換號'}
    const jointEdits=edits.map(({fields,...e})=>({...e,replace:true}))
    const saved=await api.patch(drawing,{headers:{...cmd(data,meta),...proof},data:{...data.payload,changeImpact:impact,jointEdits,finishEditing:true}})
    await packet(saved)
@@ -106,6 +157,13 @@ export async function joint(context,origin,mode){
    assert.deepEqual((await read()).data.payload.replacementPairs,pairs)
    for(const h of held)assert.equal((await packet(await api.get(h.url))).data.editor,null)
    held.length=0
+   if(fourth){
+    const fresh=pairs.find(p=>p.sourcePartNumberId===row(data,1).partId)
+    assert.equal(fresh.sourceFields.materialLabel,'SUS316')
+    assert.equal(fresh.sourceFields.colorLabel,'WHITE')
+    assert.equal(pairs.find(p=>p.sourcePartNumberId===row(data,2).partId).sourceFields.materialLabel,'SUS304')
+    console.log('DEV137_NEW_FORMAL_PREFILL_PASS')
+   }
    const check=await api.post(drawing+'/submit?batch=check',{headers:{origin},data:{}})
    const result=await check.json()
    console.log('DEV137_REPLACEMENT_CHECK',check.status(),result.error?.code,JSON.stringify(result.data?.parts))
@@ -160,7 +218,7 @@ export async function released(context,origin){
    const list=await get(url+'?query='+root+'&includePreviews=false&limit=100')
    const rows=list.groups.flatMap(g=>g.rows).filter(r=>r.code.startsWith(root+'-'))
    if(path==='parts'){
-    const expected=root==='A0101'?4:7
+    const expected=root==='A0101'?8:7
     assert.deepEqual(rows.filter(r=>r.layer==='formal').map(r=>r.code).sort(),Array.from({length:expected},(_,n)=>root+'-P0'+(n+1)))
     if(root==='A0136')assert.ok(rows.some(r=>r.code==='A0136-P07'&&r.layer==='work'))
    }else assert.ok(rows.some(r=>r.layer==='production'&&r.code===root+'-M01'))
@@ -169,9 +227,9 @@ export async function released(context,origin){
     const data=await get(url+'/'+encodeURIComponent(r.rowKey))
     assert.equal(data.row.code,r.code)
     const p=data.presentation
-    if(r.layer==='production'){
-     assert.equal(r.revision,'2')
-     assert.ok(['0.1','1','2'].every(n=>p.history.some(h=>h.revision===n)))
+    if(r.layer==='production'&&r.code===root+'-M01'){
+     assert.equal(r.revision,root==='A0101'?'6':'2')
+     assert.ok((root==='A0101'?['0.1','1','2','3','4','5','6']:['0.1','1','2']).every(n=>p.history.some(h=>h.revision===n)))
     }
     if(r.code==='A0136-P07'&&r.layer==='work'){
      assert.equal(r.dataState,'editing')
@@ -189,8 +247,21 @@ export async function released(context,origin){
     }
     const fields=[...p.fields,...p.recognition.partAttributes].filter(f=>/材質|狀態|替代|取代|換號/.test(f.label)).map(f=>[f.label,f.value])
     if(r.layer==='formal'){
-     const expected={'A0101-P01':'SUS304','A0101-P02':'SUS316','A0136-P03':'SUS304','A0136-P04':'SUS304','A0136-P05':'SUS316'}[r.code]
+     const expected={'A0101-P01':'SUS316','A0101-P02':'SUS304','A0101-P05':'SUS304','A0101-P06':'SUS304','A0101-P07':'SUS316','A0136-P03':'SUS304','A0136-P04':'SUS304','A0136-P05':'SUS316'}[r.code]
      if(expected)assert.equal(p.recognition.partAttributes.find(a=>a.key==='material')?.value,expected)
+     if(r.code==='A0101-P05'){
+      assert.equal(r.name,'DEV137 參考件')
+      assert.ok(p.relationMatrix.cells.some(c=>c.partNumber===r.code&&c.drawingNumber==='A0101-R01'&&c.relationType==='reference'))
+      const files=await api.get(origin+'/api/parts/A0101-P05/attachments')
+      assert.equal(files.status(),200)
+      assert.equal((await files.json()).attachments.filter(a=>a.fileName==='DEV137-A0101-P05-report.pdf').length,0)
+      console.log('DEV137_ATTACHMENT_FORMAL_PASS')
+     }
+     if(r.code==='A0101-P01')assert.equal(r.name,'DEV137 相容修正件')
+     if(r.code==='A0101-P03')assert.equal(r.rowVersion,2)
+     if(r.code==='A0101-P02')assert.equal(p.recognition.partAttributes.find(a=>a.key==='surface_treatment')?.value,'PASSIVATION')
+     if(r.code==='A0101-P02')assert.equal(r.name,'DEV137 交接 P02')
+     if(r.code==='A0101-P05')assert.equal(p.recognition.partAttributes.find(a=>a.key==='color')?.value??'','')
      if(r.code==='A0136-P07')assert.equal(r.rowVersion,1)
     }
     console.log('DEV137_RELEASED_DETAIL',r.code,JSON.stringify(fields),p.history?.map(h=>h.revision).join(','))

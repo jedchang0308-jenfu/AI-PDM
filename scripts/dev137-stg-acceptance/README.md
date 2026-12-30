@@ -40,7 +40,12 @@
 | `--approve-three-second`、`--return-five-second` | 02 | 核對送審目標後核准三料案、退回五料案。 |
 | `--resubmit-five`、`--return-again-second` | 05、02 | 改 P05 材質並驗證配號保留，重送後再退回。 |
 | `--cancel-five`、`--approve-cancel-second` | 05、02 | 取消 P01 對應的 P07，核對剩下四筆送審及核准。 |
-| `--released` | 05 | 唯讀重驗兩案第 2 版、歷史、正式材質及 P07 工作稿。 |
+| `--released` | 05 | 唯讀核對 A0101 第六版、A0136 第二版、歷史及取消換號的獨立稿。 |
+| `--third` 起的接手流程 | 01、05、02 | A0101 第三版，跨人歸還、正式值變更提示、退回與再送。 |
+| `--fourth`、`--new-prefill`、`--report`、`--report-peer`、`--report-submit` | 05、01、02 | 第四版，雙料換號、附件與參考圖關聯。 |
+| `--fifth`、`--compatible`、`--approve-fifth` | 05、02 | 第五版，無影響、人工清空與移除報告。 |
+| `--bom-prepare`、`--bom-approve`、`--bom-read` | 05、02、05 | 兩份 BOM 使用同一舊料，最後一步唯讀比對核准版本、料號與用量。 |
+| `--sixth`、`--bom-impact-reader`、`--bom-impact`、`--replace-sixth`、`--submit-sixth`、`--approve-sixth` | 05、03、05、05、05、02 | 第六版，按席比較影響清單與 BOM 讀權，建立替代後送審。 |
 
 本批寫入模式綁定特定 STG 工作、單據與先後順序。已結案的單據不得重播。建立新樣本不會自動改綁審核清單。一般回歸只使用 `--released`。本批實配順序為 P01 → P07、P02 → P06。
 

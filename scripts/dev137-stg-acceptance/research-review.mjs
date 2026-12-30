@@ -2,6 +2,13 @@ import assert from 'node:assert/strict'
 
 // Operator-created research submissions only. No arbitrary target, batch or decision input.
 const scenarios={
+ '--approve-sixth':{id:'bb621208-18c0-4180-b6b5-1a9356eebd86',work:'6add2d6f-ff80-4b04-b147-677dae8f56af',number:'A0101-M01',decision:'approve',parts:[8],formal:true},
+ '--approve-fifth':{id:'bce71a3b-e128-4f5b-9c45-7a3029441b45',work:'7b5ee542-3e32-4e27-a380-692549cc5e8d',number:'A0101-M01',decision:'approve',parts:[1,2,5],formal:true,compatible:true},
+ '--return-fourth':{id:'6f537cc9-2eb0-4999-a508-642f8a9f6cfa',work:'38cadbe8-169d-424e-9380-fab46e688866',number:'A0101-M01',decision:'return_for_correction',parts:[5,6,7],formal:true,report:true},
+ '--approve-fourth':{id:'e8773b1c-1152-44fb-bbd2-5ef8f074a00f',work:'38cadbe8-169d-424e-9380-fab46e688866',number:'A0101-M01',decision:'approve',parts:[5,6,7],formal:true,report:true},
+ '--return-third':{id:'8e50da5b-0cd4-4d97-bbb7-8b48bb9352b9',work:'96c2c7ce-05fa-42dc-a4d7-66bc08988aed',number:'A0101-M01',decision:'return_for_correction',parts:[2,5],formal:true,transfer:true},
+ '--approve-third':{id:'0cc80602-d68c-4087-ae2a-c859dbc4f136',work:'96c2c7ce-05fa-42dc-a4d7-66bc08988aed',number:'A0101-M01',decision:'approve',parts:[2,5],formal:true,transfer:true},
+ '--approve-source':{id:'dbce6bba-a58b-45ee-9360-2b7b0735a116',work:'5f05676b-939f-4d5a-87ca-adea2031014d',number:'A0101-P01',decision:'approve',part:true},
  '--approve-three-second':{id:'de5a7272-5a42-43c7-a5b2-9b8afe02d85e',work:'dd2ea386-b2e5-422e-8cb4-3fe55bededbd',number:'A0101-M01',decision:'approve',formal:true,parts:[1,2,4]},
  '--return-five-second':{id:'b96afaf0-5235-4d26-9831-99ffd18fb144',work:'1e857931-4023-4ae7-ba2d-c3f24b174ea5',number:'A0136-M01',decision:'return_for_correction',formal:true,parts:[3,4,5,6,7]},
  '--approve-cancel-second':{id:'84a752b8-73a2-43d6-a6f0-80c9dcf2e66e',work:'1e857931-4023-4ae7-ba2d-c3f24b174ea5',number:'A0136-M01',decision:'approve',formal:true,parts:[3,4,5,6]},
@@ -28,25 +35,51 @@ export async function checkDecision(ctx,origin,mode){
  const {data,meta}=await r.json()
  assert.equal(data.requestId,id)
  assert.equal(data.workId,work)
- assert.equal(data.requestKind,'drawing_revision')
+ const part=scenarios[mode].part
+ assert.equal(data.requestKind,part?'part_change':'drawing_revision')
  assert.equal(data.lifecycle?.intent,scenarios[mode].formal?'production_release':'edit')
  const linked=data.targets.slice(1).map(t=>[t.entityType,t.number]).sort()
  console.log('DEV137_LINKED_TARGETS',JSON.stringify(linked))
- if(scenarios[mode].parts){
+ if(part){
+  assert.ok(data.targets.every(t=>t.number.startsWith('A0101-')))
+  assert.deepEqual(data.targets.filter(t=>t.scope==='submitted').map(t=>t.number),[number])
+ }else if(scenarios[mode].parts){
   const root=number.split('-')[0]
   const targets=data.targets.filter(t=>t.scope==='submitted'&&t.entityType==='part').map(t=>t.number).sort()
   console.log('DEV137_SUBMITTED_TARGETS',JSON.stringify(targets),data.changes?.length)
   assert.deepEqual(targets,scenarios[mode].parts.map(i=>root+'-P0'+i))
   assert.ok(data.targets.every(t=>t.number.startsWith(root+'-')))
   assert.ok(data.changes?.length&&data.interaction.canApprove)
+  if(mode==='--approve-sixth')assert.ok(data.changes.join(' ').includes('A0101-P05 → A0101-P08'))
+  if(scenarios[mode].compatible){
+   assert.equal(data.changes.length,4)
+   for(const value of ['相容修正件','PASSIVATION','BLACK → 空白','移除 DEV137-A0101-P05-report.pdf'])assert.ok(data.changes.join(' ').includes(value))
+   const files=await ctx.request.get(origin+'/api/parts/A0101-P05/attachments')
+   assert.equal(files.status(),200)
+   assert.ok((await files.json()).attachments.some(f=>f.fileName==='DEV137-A0101-P05-report.pdf'))
+   console.log('DEV137_REPORT_BEFORE_APPROVAL_PASS')
+  }
+  if(scenarios[mode].report){
+   const changes=data.changes.join(' ')
+   for(const value of ['DEV137 參考件','A0101-R01','DEV137-A0101-P05-report.pdf','A0101-P02 → A0101-P06','A0101-P01 → A0101-P07'])assert.ok(changes.includes(value))
+   assert.ok(!changes.includes('暫名')&&!changes.includes('材質'))
+   console.log('DEV137_REVIEW_REPORT_PASS')
+  }
+  if(scenarios[mode].transfer){
+   const changes=data.changes.join(' ')
+   console.log('DEV137_TRANSFER_REVIEW',JSON.stringify(data.changes).slice(0,200))
+   for(const v of ['A0101-P02','DEV137 交接 P02','SUS304','來源正式值已變更'])assert.ok(changes.includes(v))
+  }
  }else
  assert.deepEqual(linked,decision==='approve'?(number==='A0136-M01'?['01','02','03','04','05']:['01','02','03']).map(i=>['part',number.split('-')[0]+'-P'+i]):[])
- assert.equal(data.targets[0].number,number)
- assert.equal(data.targets[0].entityType,'drawing')
- assert.ok(data.targets[0].identity.name?.startsWith('DEV137'))
+ const primary=data.targets.find(t=>t.targetKey===data.primaryTargetKey)
+ assert.ok(primary)
+ assert.equal(primary.number,number)
+ assert.equal(primary.entityType,part?'part':'drawing')
+ assert.ok(primary.identity.name?.startsWith('DEV137'))
  assert.ok(!data.jointBom&&data.readonly&&data.interaction.canMutateContent===false)
  assert.ok(data.actions.some(a=>a.key===decision))
- if(decision==='approve')assert.equal(data.targets[0].fileCount,4)
+ if(decision==='approve'&&!part)assert.equal(primary.fileCount,4)
  assert.ok(meta.contractToken&&Number.isSafeInteger(data.rowVersion))
  const out=await ctx.request.post(url+'/decisions',{maxRedirects:0,headers:{origin,
   'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,
