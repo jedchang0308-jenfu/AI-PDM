@@ -1,8 +1,10 @@
+import { CURRENT_ASSEMBLY_PARSER_VERSION, isSupportedAssemblyParserVersion } from "./assembly-parser-version";
+
 export const companyParserCheckCapabilities = [
   { code: "solidworks_3d_preview_png", fixture: "3d-preview.SLDPRT", readerVersion: "company-parser-check.v1" },
   { code: "solidworks_2d_preview_png", fixture: "2d-preview.SLDDRW", readerVersion: "company-parser-check.v1" },
   { code: "solidworks_document_manager", fixture: "3d-preview.SLDPRT", readerVersion: "solidworks-native-properties.v1" },
-  { code: "solidworks_assembly_analysis", fixture: "assembly/main.SLDASM", readerVersion: "solidworks-document-manager.assembly.v2" }
+  { code: "solidworks_assembly_analysis", fixture: "assembly/main.SLDASM", readerVersion: CURRENT_ASSEMBLY_PARSER_VERSION }
 ] as const;
 
 export type CompanyParserCapabilityCode = typeof companyParserCheckCapabilities[number]["code"];
@@ -45,7 +47,9 @@ export function parseCompanyParserCheckEvidence(value: unknown, expectedCheckId:
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const evidence = raw as Record<string, unknown>;
     const spec = companyParserCheckCapabilities.find(item => item.code === evidence.code);
-    if (!spec || byCode.has(spec.code) || evidence.fixture !== spec.fixture || evidence.readerVersion !== spec.readerVersion ||
+    if (!spec || byCode.has(spec.code) || evidence.fixture !== spec.fixture ||
+        !(spec.code === "solidworks_assembly_analysis" ? isSupportedAssemblyParserVersion(evidence.readerVersion)
+          : evidence.readerVersion === spec.readerVersion) ||
         !(evidence.status === "ready" || evidence.status === "blocked") ||
         !(evidence.issueCode === null || typeof evidence.issueCode === "string" && issueCodes.has(evidence.issueCode)) ||
         !(evidence.sourceSha256 === undefined || typeof evidence.sourceSha256 === "string" && /^[a-f0-9]{64}$/iu.test(evidence.sourceSha256))) return null;
@@ -61,7 +65,7 @@ export function parseCompanyParserCheckEvidence(value: unknown, expectedCheckId:
         typeof evidence.sourceSha256 !== "string" ||
         (spec.code === "solidworks_3d_preview_png" || spec.code === "solidworks_2d_preview_png") && !output)) return null;
     byCode.set(spec.code, { code: spec.code, fixture: spec.fixture, status: evidence.status,
-      issueCode: evidence.issueCode as string | null, readerVersion: spec.readerVersion,
+      issueCode: evidence.issueCode as string | null, readerVersion: String(evidence.readerVersion),
       ...(typeof evidence.sourceSha256 === "string" ? { sourceSha256: evidence.sourceSha256.toLowerCase() } : {}),
       ...(output ? { output } : {}) });
   }

@@ -63,7 +63,7 @@ export async function POST(request: Request) {
         if (body.stopSessionId) {
           if (!batch) throw new DrawingRecognitionError("RECOGNITION_EDITOR_REQUIRED", "請從圖面工作區操作。", 409);
           await settleBatch(snapshot, access.company.companyId, batch.workId,
-            requireSafeRecognitionId(body.stopSessionId, "RECOGNITION_SESSION_ID_INVALID"));
+            requireSafeRecognitionId(body.stopSessionId, "RECOGNITION_SESSION_ID_INVALID"), revisionId);
           return null;
         }
         if (batch && await settleBatch(snapshot, access.company.companyId, batch.workId)) {
