@@ -133,7 +133,8 @@ export function nativeRequestShape(op: NativeOperation, raw: unknown, principalI
       }
     }
     if (op.name === "native.pdm.drawing_revision_works.by_work_id.files.post") {
-      for (const key of form.keys()) if (!op.formFields.includes(key)) throw new AiAppError("invalid_request");
+      const allowed: readonly string[] = op.formFields;
+      for (const key of form.keys()) if (!allowed.includes(key)) throw new AiAppError("invalid_request");
     }
     body = form;
   } else if (input.content !== undefined) {
