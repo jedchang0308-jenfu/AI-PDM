@@ -13,8 +13,10 @@ mkdirSync(".tmp", { recursive: true });
 const root = mkdtempSync(resolve(".tmp", "processor-"));
 const context = join(root, "context");
 mkdirSync(context);
-execFileSync("git", ["archive", "--format=tar", "-o", join(root, "source.tar"), sourceRevision]);
-execFileSync("tar", ["-xf", join(root, "source.tar"), "-C", context]);
+const env = { ...process.env, GIT_INDEX_FILE: join(root, "index") };
+execFileSync("git", ["read-tree", sourceRevision], { env });
+execFileSync("git", ["-c", "core.autocrlf=false", "checkout-index", "--all",
+  "--prefix=" + context.replaceAll("\\", "/") + "/"], { env });
 const run = (command, args) => execFileSync(command, args, { stdio: "inherit" });
 run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
   join(context, "scripts/build-dev125-windows-installer.ps1"), "-BaseUrl", site,
