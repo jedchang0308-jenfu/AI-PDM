@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { assemblyRequest } from "@/lib/assembly-package-upload-client";
 import styles from "./assembly-bom-workspace.module.css";
 export type PartLookupResult = { entityId: string; displayCode: string; displayName: string };
-type Part = PartLookupResult;
+type Part = PartLookupResult & { recordStatus: string };
 
 export function PartLookup({onChoose,missing=false,missingLabel="尚未指定料號"}:{onChoose:(part:Part)=>void;missing?:boolean;missingLabel?:string}) {
   const noticeId=useId();
@@ -23,7 +23,7 @@ export function PartLookup({onChoose,missing=false,missingLabel="尚未指定料
     if (!query.trim()) return;
     const timer=setTimeout(()=>{
       void assemblyRequest<{results:Part[]}>("/api/numbering/search?entityType=part_number&limit=12&query="+encodeURIComponent(query.trim()),{signal:abort.signal})
-        .then(res=>{if (!abort.signal.aborted) { setMatches(res.results); setError(""); }})
+        .then(res=>{if (!abort.signal.aborted) { setMatches(res.results.filter(part => !["Obsolete", "Merged", "Cancelled"].includes(part.recordStatus))); setError(""); }})
         .catch(()=>{if (!abort.signal.aborted) setError("無法查詢料號");});
     },200);
     return ()=>{clearTimeout(timer);abort.abort();};
