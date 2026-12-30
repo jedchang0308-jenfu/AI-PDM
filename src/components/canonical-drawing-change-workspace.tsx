@@ -596,6 +596,66 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
     catch { setError("已完成的上傳已保留，但畫面無法更新，請重新載入。"); setReloadAvailable(true); }
     finally { commandPending.current = false; setBusy(false); }
   }
+  const [generation, setGeneration] = useState<{ binding: string; href: string; jobId?: string;
+    derivative?: string; message: string; pending: boolean }>();
+  const generationLock = useRef(false);
+  async function regenerate(file: FileRow, href: string) {
+    if (!data || !file.source_file_asset_id || generationLock.current) return;
+    generationLock.current = true;
+    const base = { binding: file.id, href };
+    let jobId: string | undefined;
+    setGeneration({ ...base, pending: true, message: "正在排程" });
+    try {
+      const form = new FormData();
+      form.set("action", "regenerate-model-preview");
+      form.set("binding", file.id);
+      form.set("asset", file.source_file_asset_id);
+      const h = new Headers(headers(data.rowVersion));
+      h.delete("content-type");
+      const response = await fetch(`/api/pdm/drawing-revision-works/${encodeURIComponent(data.workId)}/files`,
+        { method: "POST", headers: h, body: form, signal: AbortSignal.timeout(30000) });
+      const body = await response.json();
+      jobId = body.data?.jobId;
+      if (!response.ok || !jobId) {
+        setGeneration({ ...base, pending: false, message: nestedErrorMessage(body, "無法確認排程結果") });
+        return;
+      }
+      setGeneration({ ...base, jobId, pending: true, message: "已排程，等待解析機領件" });
+    } catch {
+      setGeneration({ ...base, pending: false, message: "排程結果未確認，請稍後重新讀取" });
+    } finally { generationLock.current = false; }
+  }
+  const activeJob = generation?.pending ? generation.jobId : undefined;
+  const progressHref = generation?.href;
+  useEffect(() => {
+    if (!activeJob || !progressHref) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = Date.now() + 180000;
+    function show(message: string, pending = false, derivative?: string) {
+      if (!controller.signal.aborted) setGeneration(g => g?.jobId === activeJob ? { ...g, pending, message, derivative } : g);
+    }
+    async function poll() {
+      try {
+        const response = await fetch(progressHref + "&preview=1", {
+          headers: { "x-pdm-preview-job": String(activeJob) }, cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+        if (!response.ok) throw new Error();
+        const job = await response.json();
+        if (job.status === "succeeded" && job.derivative_id) return show("新預覽已產生", false, job.derivative_id);
+        if (!["queued", "running"].includes(job.status)) return show("未產生新預覽");
+        show(job.status === "running" ? "解析機已領件，正在轉檔" : "已排程，等待解析機領件", true);
+      } catch {
+        if (controller.signal.aborted) return;
+        show("正在確認轉檔進度", true);
+      }
+      if (Date.now() >= deadline) return show("尚未確認結果，請稍後重新讀取");
+      if (!controller.signal.aborted) timer = setTimeout(poll, 4000);
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [activeJob, progressHref]);
+
   async function removeFile(file: FileRow) {
     if (!data?.workId || busy || recognitionRunning || !canMutateContent) return;
     if (!Boolean(file.current_revision_upload)) return;
@@ -758,7 +818,8 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         stateTitle: "預覽已就緒",
         stateText: "顯示本次工作資料鎖定的檔案。",
         media: {
-          href: `${href}&preview=1`,
+          href: `${href}&preview=1` + (generation?.binding === file.id && generation?.href === href && generation?.derivative
+            ? "&previewDerivative=" + encodeURIComponent(generation.derivative) : ""),
           mode: kind === "three-d" ? "image" : "document",
           title: file.display_name || file.file_name || "圖面檔案",
           alt: file.display_name || file.file_name || "圖面檔案",
@@ -775,7 +836,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
           : simplePreview ? <div className="dev130-simple-preview" role="note"><strong>簡易預覽</strong><span>目前顯示簡易預覽。若要查看尺寸、圖框或完整圖面，請上傳 PDF。</span>{canMutateContent && uploadInputId ? <button type="button" className="secondary-button" onClick={() => document.getElementById(uploadInputId)?.click()}>上傳 PDF</button> : null}</div> : undefined
       };
     });
-  }, [canMutateContent, currentFiles, data, evidenceLocationNotice, fileReadContext, nativeTwoDFile, reviewRequestId, selectedEvidence, showEvidenceFocus, twoDSelection, uploadInputId]);
+  }, [generation, canMutateContent, currentFiles, data, evidenceLocationNotice, fileReadContext, nativeTwoDFile, reviewRequestId, selectedEvidence, showEvidenceFocus, twoDSelection, uploadInputId]);
   const sourceAssetIds = useMemo(() => workspaceCurrentSourceAssetIds(currentFiles), [currentFiles]);
   const title = data?.identity?.code || drawingId || "圖號工作資料";
   const matrix = data?.relationMatrix ?? emptyRelationMatrix;
@@ -1096,6 +1157,12 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
                   onClick={() => selectAssembly("files")}>組立圖關聯</button>}
               </div>
               <div className="dev079-workspace-file-actions">
+                {canMutateContent && downloadHref && file.role === "cad_3d" && /^(sldprt|sldasm)$/i.test(
+                  (file.file_ext || file.file_name?.split(".").pop() || "").replace(/^\./, "")) &&
+                  <button type="button" className="secondary-button" disabled={busy || recognitionRunning || generation?.pending}
+                    onClick={() => void regenerate(file, downloadHref)}>重新產生 3D 預覽</button>}
+                {generation && generation.binding === file.id && generation.href === downloadHref &&
+                  <small role="status" data-job={generation.jobId} data-derivative={generation.derivative}>{generation.message}</small>}
                 {isAssembly ? <div ref={setAssemblyDownloadTarget} /> : <WorkspaceFileDownload fileName={fileName} originalHref={downloadHref} />}
                 {canMutateContent && <button type="button" className="dev079-file-action dev079-file-remove" disabled={busy || recognitionRunning}
                   onClick={() => void removeFile(file)}>移除</button>}

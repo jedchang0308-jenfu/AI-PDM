@@ -1,6 +1,8 @@
 import { engineeringSource, engineeringSourceFingerprint } from "@/lib/drawing-recognition-engineering-source";
 import { assertRecognitionFilesUnlocked } from "@/lib/drawing-recognition-batch";
 import { jointTargets, jointTransition } from "./drawing-joint-bom";
+import { ensureAutomaticPreviewJobsForSourceAssetsAsync } from "@/lib/preview-derivatives";
+import { authorizeDynamicResourceCapabilityInSnapshot, canonicalCapabilityGroups } from "@/lib/principal-resource-capability";
 import { principalJobInitiatorFromVerifiedRequest } from "@/lib/principal-job-authority";
 import type { ReadPrincipalRouteCapability } from "@/lib/pdm-principal-dev087-route";
 import crypto from "node:crypto";
@@ -624,6 +626,67 @@ export class DrawingRevisionWorkService {
     return result;
   }
 
+  async regenerateModelPreviewPrincipal(workId: string, fileBindingId: string, assetId: string,
+    token: string, request: Request, context: CommandContext) {
+    return withVerifiedJenfuPrincipalRequest(
+      { ...(await principalRequestInput(token, request)), database: this.client }, async (tx, verified) => {
+        const service = new DrawingRevisionWorkService(tx);
+        const profile = await service.requirePrincipalCapability(verified,
+          "numbering.workspace.update");
+        await verifyCanonicalWorkbenchCommandContract(tx, {
+          companyId: profile.companyId, actorId: profile.profileId,
+          token: context.contractToken
+        });
+        return runPrincipalDev087Command(tx, verified, {
+          command: "drawing.file.preview", idempotencyKey: context.idempotencyKey,
+          request: { workId, fileBindingId, assetId, expectedRowVersion: context.expectedRowVersion },
+          effectKey: `drawing-work:${workId}:file-preview:${fileBindingId}`,
+          correlationId: correlation(context.correlationId)
+        }, async (commandTx) => {
+          const { companyId, profileId } = profile;
+          const { locked } = await service.requireEditableFileWork(commandTx, workId, companyId, profileId,
+            context.expectedRowVersion, profile.canEditNonOwned, { verified, proof: context.proof });
+          const file = await commandTx.queryOne<{ linked_entity_type: string; role: string }>(
+            `SELECT asset.linked_entity_type, file.role FROM drawing_revision_work_files binding
+              JOIN drawing_revision_files file ON file.id=binding.file_binding_id AND file.company_id=:companyId
+              JOIN file_assets asset ON asset.id=file.source_file_asset_id
+              WHERE binding.work_id=:workId AND binding.file_binding_id=:fileBindingId
+                AND file.drawing_revision_id=:revisionId AND asset.id=:assetId AND file.role='cad_3d'
+                AND file.removed_at IS NULL AND asset.deleted_at IS NULL`,
+            { companyId, workId, fileBindingId, assetId, revisionId: locked.revision_id });
+          if (!file) throw new CanonicalWorkbenchError("DRAWING_REVISION_FILE_NOT_FOUND", "找不到本版模型", 404);
+          const denied = await authorizeDynamicResourceCapabilityInSnapshot(commandTx, verified,
+            canonicalCapabilityGroups(file.linked_entity_type, file.role), "download");
+          if (denied) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權下載模型", 403);
+          const [job] = await ensureAutomaticPreviewJobsForSourceAssetsAsync(commandTx, {
+            companyId, actorUserId: profileId, sourceFileAssetIds: [assetId], requireQueued: true,
+            regenerateModel: true, principalInitiator: principalJobInitiatorFromVerifiedRequest(verified)
+          });
+          if (job?.disposition !== "queued" || !job.jobId) {
+            throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST",
+              job?.disposition === "active" ? "模型預覽已在處理中" : "目前無法重建這份預覽", 409);
+          }
+          return { jobId: job.jobId };
+        });
+      }, { readOnly: false, isolationLevel: "serializable" });
+  }
+
+  private async requireEditableFileWork(tx: AsyncDatabaseClient, workId: string, companyId: string, actorId: string,
+    expectedRowVersion: number, canEditNonOwned: boolean, editor?: {verified: VerifiedPrincipalRequest; proof?: WorkbenchEditProof | null}) {
+    const repository = new DrawingRevisionWorkAsyncRepository(tx);
+    const locked = await repository.readWork(tx, companyId, workId, true);
+    if (!locked || Number(locked.row_version) !== expectedRowVersion || locked.handling !== "owner") {
+      throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
+    }
+    if (locked.owner_user_id !== actorId && !canEditNonOwned) {
+      throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
+    }
+    if (editor) await new WorkbenchEditLease(tx).assert({ companyId, kind: "drawing", workId }, editor.verified, editor.proof);
+    await assertRecognitionFilesUnlocked(tx, companyId, workId);
+    await repository.assertWorkMutationBasis(tx, locked);
+    return { repository, locked };
+  }
+
   async removeFilePrincipal(workId: string, fileBindingId: string,
     token: string, request: Request, context: CommandContext) {
     let storageKeyToRemove: string | null = null;
@@ -659,17 +722,8 @@ export class DrawingRevisionWorkService {
   private async applyFileRemoval(tx: AsyncDatabaseClient, workId: string,
     fileBindingId: string, companyId: string, actorId: string,
     expectedRowVersion: number, canEditNonOwned: boolean, editor?: {verified: VerifiedPrincipalRequest; proof?: WorkbenchEditProof | null}) {
-    const repository = new DrawingRevisionWorkAsyncRepository(tx);
-    const locked = await repository.readWork(tx, companyId, workId, true);
-    if (!locked || Number(locked.row_version) !== expectedRowVersion || locked.handling !== "owner") {
-      throw new CanonicalWorkbenchError("WORKBENCH_ROW_VERSION_CONFLICT", "重新讀取目前資料", 409);
-    }
-    if (locked.owner_user_id !== actorId && !canEditNonOwned) {
-      throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "無權限執行此操作", 403);
-    }
-    if (editor) await new WorkbenchEditLease(tx).assert({ companyId, kind: "drawing", workId }, editor.verified, editor.proof);
-    await assertRecognitionFilesUnlocked(tx, companyId, workId);
-    await repository.assertWorkMutationBasis(tx, locked);
+    const { repository, locked } = await this.requireEditableFileWork(tx, workId, companyId, actorId,
+      expectedRowVersion, canEditNonOwned, editor);
     const binding = await tx.queryOne<{
       file_binding_id: string; drawing_revision_id: string;
       source_file_asset_id: string; storage_key: string | null;
