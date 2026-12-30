@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 
 // Operator-created research submissions only. No arbitrary target, batch or decision input.
 const scenarios={
+ '--approve-seventh':{id:'dd6a00c5-e81a-4bd2-91b5-bf86338ddb53',work:'c75da133-c9a7-477e-9bd6-bb3df3c6f0da',number:'A0101-M01',decision:'approve',parts:[2,3],formal:true},
+ '--return-seventh':{id:'56a1bbcb-62e4-4c3d-98f6-6103cf2f1019',work:'c75da133-c9a7-477e-9bd6-bb3df3c6f0da',number:'A0101-M01',decision:'return_for_correction',parts:[2,3],formal:true},
+ '--approve-inherit':{id:'ff11ee2b-e72a-449a-97c7-d6e9a62cdcd6',work:'59473397-25e8-44d4-af70-2107d8882306',number:'A0140-P05',decision:'approve',part:true},
  '--approve-batch':{id:'71d131eb-34b4-4d91-bf13-95a4418432e6',work:'179448e6-708e-4619-b579-f6844af2a9c6',number:'A0136-M01',decision:'approve',parts:[1,2,5,8,9],formal:true},
  '--approve-sixth':{id:'bb621208-18c0-4180-b6b5-1a9356eebd86',work:'6add2d6f-ff80-4b04-b147-677dae8f56af',number:'A0101-M01',decision:'approve',parts:[8],formal:true},
  '--approve-fifth':{id:'bce71a3b-e128-4f5b-9c45-7a3029441b45',work:'7b5ee542-3e32-4e27-a380-692549cc5e8d',number:'A0101-M01',decision:'approve',parts:[1,2,5],formal:true,compatible:true},
@@ -30,11 +33,17 @@ export async function checkDecision(ctx,origin,mode){
  assert.equal(origin,'https://ai-pdm-stg-1055054506544.asia-east1.run.app')
  let {id,work,number,decision}=scenarios[mode]
  const url=origin+'/api/pdm/review-requests/'+id
- const r=await ctx.request.get(url,{maxRedirects:0})
+ const proof=mode==='--approve-inherit'||mode==='--approve-seventh'
+ const r=await ctx.request.get(proof?url+'?includePrimary=true':url,{maxRedirects:0})
  console.log('DEV137_REVIEW_PREFLIGHT',r.status())
  assert.equal(r.status(),200,'DEV137_REVIEW_PREFLIGHT')
  const {data,meta}=await r.json()
  assert.equal(data.requestId,id)
+ if(mode==='--approve-seventh'){
+  assert.equal(data.initialTarget.targetKey,data.primaryTargetKey)
+  assert.equal(data.initialTarget.workspace.recognition,null)
+  console.log('DEV137_STALE_REVIEW_EXCLUDED')
+ }
  assert.equal(data.workId,work)
  const part=scenarios[mode].part
  assert.equal(data.requestKind,part?'part_change':'drawing_revision')
@@ -42,7 +51,14 @@ export async function checkDecision(ctx,origin,mode){
  const linked=data.targets.slice(1).map(t=>[t.entityType,t.number]).sort()
  console.log('DEV137_LINKED_TARGETS',JSON.stringify(linked))
  if(part){
-  assert.ok(data.targets.every(t=>t.number.startsWith('A0101-')))
+  assert.ok(data.targets.every(t=>t.number.startsWith(number.split('-')[0]+'-')))
+  if(mode==='--approve-inherit'){
+   const primary=data.targets.find(t=>t.targetKey===data.primaryTargetKey)
+   const fields=o=>Object.keys(o).filter(k=>JSON.stringify(o[k])?.includes('SUS321'))
+   console.log('DEV137_REVIEW_VALUES',fields(data),fields(data.initialTarget??{}))
+   assert.equal(data.initialTarget.targetKey,data.primaryTargetKey);assert.ok(JSON.stringify(data.initialTarget).includes('SUS321'))
+   assert.ok(!JSON.stringify(primary).includes('SUS430'))
+  }
   assert.deepEqual(data.targets.filter(t=>t.scope==='submitted').map(t=>t.number),[number])
  }else if(scenarios[mode].parts){
   const root=number.split('-')[0]
@@ -51,6 +67,7 @@ export async function checkDecision(ctx,origin,mode){
   assert.deepEqual(targets,scenarios[mode].parts.map(i=>root+'-P0'+i))
   assert.ok(data.targets.every(t=>t.number.startsWith(root+'-')))
   assert.ok(data.changes?.length&&data.interaction.canApprove)
+  if(mode==='--approve-seventh'||mode==='--return-seventh')assert.deepEqual([...data.changes].sort(),['A0101-P03　材質 空白 → SUS316','A0101-P03　顏色 空白 → BLACK','A0101-P02　材質 SUS304 → SUS321','A0101-P02　顏色 空白 → BLACK'].sort())
   if(mode==='--approve-batch')assert.deepEqual([...data.changes].sort(),['A0136-P03 → A0136-P08','A0136-P04 → A0136-P09','A0136-P02　個別備註 空白 → DEV137 整案 3','A0136-P01　個別備註 空白 → DEV137 整案 2','A0136-P05　個別備註 空白 → DEV137 整案 4','A0136-P08　首次發行','A0136-P09　首次發行'].sort())
   if(mode==='--approve-sixth')assert.ok(data.changes.join(' ').includes('A0101-P05 → A0101-P08'))
   if(scenarios[mode].compatible){
@@ -85,7 +102,7 @@ export async function checkDecision(ctx,origin,mode){
  assert.ok(meta.contractToken&&Number.isSafeInteger(data.rowVersion))
  const out=await ctx.request.post(url+'/decisions',{maxRedirects:0,headers:{origin,
   'if-match':String(data.rowVersion),'x-pdm-workbench-contract':meta.contractToken,
-  'idempotency-key':id},data:{decision}}).catch(()=>null)
+  'idempotency-key':mode==='--return-seventh'?'a4a06fb3-9e07-4d28-9101-b1bc04e3b542':id},data:{decision}}).catch(()=>null)
  const after=await ctx.request.get(url,{maxRedirects:0})
  console.log('DEV137_REVIEW_RESULT',number,decision,out?.status(),after.status())
  assert.equal(out?.status(),200)

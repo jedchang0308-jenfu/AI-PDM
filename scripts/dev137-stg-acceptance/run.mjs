@@ -14,7 +14,21 @@ const seatsByMode=new Map([
  ['--submit-five',['05']],
  ['--replace-three',['05']],
  ['--replace-five',['05']],
- ['--released',['05']],
+ ['--clear-suggestion',['05']],
+ ['--ui-atomic',['05']],
+ ['--submit-seventh',['05']],
+ ['--inherit',['05']],
+ ['--relation',['05']],
+ ['--two-drawings',['05']],
+ ['--compare',['01']],
+ ['--approve-inherit',['02']],
+ ['--return-seventh',['02']],
+ ['--approve-seventh',['02']],
+ ['--obsolete-request',['01']],
+ ['--obsolete-review',['02']],
+ ['--picker',['05']],
+ ['--obsolete-state',['05']],
+ ['--released',['01']],
  ['--before-source',['05']],['--after-source',['05']],['--new-prefill',['05']],['--report-peer',['01']],['--report-submit',['05']],['--report',['05']],['--compatible',['05']],['--bom-approve',['02']],['--bom-impact-reader',['03']],['--bom-impact',['05']],['--bom-read',['05']],['--bom-prepare',['05']],['--replace-sixth',['05']],['--submit-sixth',['05']],['--selection',['05']],['--reapply-peer',['01']],['--reapply',['05']],['--batch-third',['05']],['--batch-hold',['05']],['--batch-send',['05']],['--seventh',['05']],['--sixth',['05']],['--fifth',['05']],['--fourth',['05']],['--third',['05']],['--atomic',['05']],
  ['--first-five',['05']],
  ['--prepare-five',['05']],
@@ -121,6 +135,16 @@ async function task([seat,pair]){
 if(mode==='--before-source'||mode==='--after-source'){await (await import('./transfer.mjs')).source(context,pdm,mode);return}
 if(mode.startsWith('--report')){await (await import('./attachments.mjs')).attachments(context,pdm,mode);return}
 if(mode.startsWith('--bom-')){await (await import('./boms.mjs')).boms(context,pdm,mode,seat);return}
+if(mode==='--clear-suggestion'){await (await import('./clear-suggestion.mjs')).select(context,pdm);return}
+if(mode==='--ui-atomic'){await (await import('./ui-atomic.mjs')).select(context,pdm);return}
+if(mode==='--submit-seventh'){await (await import('./submit-seventh.mjs')).select(context,pdm);return}
+if(mode==='--inherit'){await (await import('./inherit.mjs')).select(context,pdm);return}
+if(mode==='--relation'){await (await import('./relation.mjs')).select(context,pdm);return}
+if(mode==='--two-drawings'){await (await import('./two-drawings.mjs')).select(context,pdm);return}
+if(mode==='--compare'){await (await import('./compare.mjs')).select(context,pdm);return}
+if(['--approve-seventh','--return-seventh','--approve-inherit'].includes(mode)){await (await import('./research-review.mjs')).checkDecision(context,pdm,mode);return}
+if(mode==='--picker'){await (await import('./picker.mjs')).select(context,pdm);return}
+if(mode.startsWith('--obsolete-')){await (await import('./obsolete.mjs')).checkObsolete(context,pdm,mode,'df41cfe1-b5f9-4383-88d8-f54755b3c489');return}
 if(mode==='--selection'||mode.startsWith('--reapply')){await (await import('./linked-parts.mjs')).reapply(context,pdm,seat,mode);return}
 if(mode==='--batch-third'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,3,7);return}
 if(mode==='--seventh'){await (await import('./prepare-release.mjs')).prepareRelease(context,pdm,7,8);return}
@@ -306,7 +330,7 @@ await show()
  await checkInterruptedBatch(context,pdm,'timeout')
  if(deferredFailure)throw deferredFailure
 }
- }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:material-conflict|history|boms|attachments|transfer|joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
+ }catch(e){process.exitCode=1;console.log(seat,/^(TEST_|DEV137_)[A-Z_0-9]+$/.test(e.message)?e.message:'SESSION_INCOMPLETE');console.log('DEV137_FAILURE_LOCATION',JSON.stringify(String(e.stack??'').split('\n').flatMap(l=>l.match(/(?:picker|obsolete|compare|ui-atomic|submit-seventh|two-drawings|clear-suggestion|inherit|relation|material-conflict|history|boms|attachments|transfer|joint|prepare-release|research-review|personal-worker|linked-parts|source-change|recognition-revision|run)\.mjs:\d+:\d+/g)??[]).slice(0,4)))}
  finally{
  let ok=false
  if(!allowed)for(const p of context.pages())await p.close().catch(()=>{})

@@ -283,10 +283,10 @@ export async function released(context,origin){
     const data=await get(url+'/'+encodeURIComponent(r.rowKey))
     assert.equal(data.row.code,r.code)
     const p=data.presentation
-    if(r.layer==='production'&&r.dataState==='editing'){assert.equal(r.code,'A0101-M01');assert.equal(r.revision,'7')}
+    if(r.layer==='production'&&r.dataState==='editing'){assert.equal(r.code,'A0101-M01');assert.equal(r.revision,'8')}
     if(r.layer==='production'&&r.dataState==='available'&&r.code===root+'-M01'){
-     assert.equal(r.revision,root==='A0101'?'6':'3')
-     assert.ok((root==='A0101'?['0.1','1','2','3','4','5','6']:['0.1','1','2','3']).every(n=>p.history.some(h=>h.revision===n)))
+     assert.equal(r.revision,root==='A0101'?'7':'3')
+     assert.ok((root==='A0101'?['0.1','1','2','3','4','5','6','7']:['0.1','1','2','3']).every(n=>p.history.some(h=>h.revision===n)))
     }
     if(r.code==='A0136-P07'&&r.layer==='work'){
      assert.equal(r.dataState,'editing')
@@ -304,7 +304,7 @@ export async function released(context,origin){
     }
     const fields=[...p.fields,...p.recognition.partAttributes].filter(f=>/材質|狀態|替代|取代|換號/.test(f.label)).map(f=>[f.label,f.value])
     if(r.layer==='formal'){
-     const expected={'A0101-P01':'SUS316','A0101-P02':'SUS304','A0101-P05':'SUS304','A0101-P06':'SUS304','A0101-P07':'SUS316','A0136-P03':'SUS304','A0136-P04':'SUS304','A0136-P05':'SUS316'}[r.code]
+     const expected={'A0101-P01':'SUS316','A0101-P02':'SUS321','A0101-P03':'SUS316','A0101-P05':'SUS304','A0101-P06':'SUS304','A0101-P07':'SUS316','A0136-P03':'SUS304','A0136-P04':'SUS304','A0136-P05':'SUS316'}[r.code]
      if(expected)assert.equal(p.recognition.partAttributes.find(a=>a.key==='material')?.value,expected)
      if(r.code==='A0101-P05'){
       assert.equal(r.name,'DEV137 參考件')
@@ -315,7 +315,8 @@ export async function released(context,origin){
       console.log('DEV137_ATTACHMENT_FORMAL_PASS')
      }
      if(r.code==='A0101-P01')assert.equal(r.name,'DEV137 相容修正件')
-     if(r.code==='A0101-P03')assert.equal(r.rowVersion,2)
+     if(r.code==='A0101-P03')assert.equal(r.rowVersion,3)
+     if(['A0101-P02','A0101-P03'].includes(r.code))assert.equal(p.recognition.partAttributes.find(a=>a.key==='color')?.value,'BLACK')
      if(r.code==='A0101-P02')assert.equal(p.recognition.partAttributes.find(a=>a.key==='surface_treatment')?.value,'PASSIVATION')
      if(r.code==='A0101-P02')assert.equal(r.name,'DEV137 交接 P02')
      if(r.code==='A0101-P05')assert.equal(p.recognition.partAttributes.find(a=>a.key==='color')?.value??'','')

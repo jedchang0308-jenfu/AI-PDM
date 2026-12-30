@@ -98,7 +98,7 @@ export async function prepareRelease(context,origin,first=false,count=3){
  console.log('DEV137_RELEASE_SUBMITTED',workId,drawing,submitted.requestId,b.formal,b.parts.length)
 }
 
-async function advance(api,origin,count,version){
+export async function advance(api,origin,count,version){
  const second=version>=2
  const root=(count===5&&version!==4)||(count===7&&version===3)?'A0136':'A0101'
  const drawing=root+'-M01'
