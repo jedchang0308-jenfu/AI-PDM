@@ -173,7 +173,7 @@ source现況：`submissions.project_code`已有專案字串，`readonly_shares`�
 
 外部入口沿既有`/share/[token]`→`GET /api/public/shares/[token]`，登入後由share token正常查看（不以猜token或直接URL代導航驗收）。server同snapshot驗Principal/company、token hash、share active且未到期未撤銷、submission Released、release package/manifest與原canonical target合法；取得非NULLproject_scope_key，與**當前DB submission.project_code及OrgMaster該原指派scopeKey精確相等**，不自行大小寫／前綴轉換或跨company推論。缺／不同／未知則拒絕；project碼更改不能用舊分享擴到新project。
 
-只讀對照[OrgMaster v4 projection](../../../OrgMaster/db/migrations/029_dev057_human_business_principal_grants_v4.sql)：scope_key取原assignment.scope.value；validation.scopeKey()的project:value是治理去重鍵，不是PDM接收的scope_key。本契約比較raw scope.value與DB project_code，UI可說明專案碼必須一致；不在PDM改寫原任用或自行補前綴。這是工作區source證據，不是live provider讀回。
+只讀對照[OrgMaster v4 projection](https://github.com/jedchang0308-jenfu/OrgMaster/blob/5d7538f0bb82fc48edc3bd79d18b2d889321f197/db/migrations/029_dev057_human_business_principal_grants_v4.sql)：scope_key取原assignment.scope.value；validation.scopeKey()的project:value是治理去重鍵，不是PDM接收的scope_key。本契約比較raw scope.value與DB project_code，UI可說明專案碼必須一致；不在PDM改寫原任用或自行補前綴。這是工作區source證據，不是live provider讀回。
 
 得到typed `ExternalProjectReadContext={principalId,companyId,originalAssignmentId,projectScopeKey,shareId,submissionId,releasePackageId,releasePackageSha256,decisionAt}`，全部server取得，不接受body authority。只回交付manifest／Released submission中各group授權的metadata、BOM/模型清單與既有安全預覽；沒有model snapshot/合法refs只回該交付的模型檔metadata，不能追到未交付內部live模型。逐欄／資源檢查group.view，不回未授內容及download URL。不列舉其他active分享或以project.view讀內部draft/search/workbench；沒有安全預覽不補原bytes。原package API仍驗Principal與token，再要求view+download，external預設且本版scope不支援download所以拒絕。
 
@@ -307,7 +307,7 @@ apply commit後開始的新授權請求讀新policy；已通過判權的短請�
 
 ## 8. UI 與 JF-FMS 操作
 
-正常入口仍為`設定 → 流程 → 角色與權限`（/settings/workflow）。[JF-FMS矩陣](../../../JF-FMS/components/configuration/capability-matrix.tsx)及[editor](../../../JF-FMS/components/configuration/api-catalog-editor.tsx)只參考操作：七日常role/custom為欄、五作業為列、同格垂直排列獨立動作，欄名進角色工作台。PDM沿自有判權，不複製finance/union/測試身分。
+正常入口仍為`設定 → 流程 → 角色與權限`（/settings/workflow）。[JF-FMS矩陣](https://github.com/jedchang0308-jenfu/JF-FMS/blob/a25688c15bf721ce0d77f4d91c6ee5329bfb8543/components/configuration/capability-matrix.tsx)及[editor](https://github.com/jedchang0308-jenfu/JF-FMS/blob/a25688c15bf721ce0d77f4d91c6ee5329bfb8543/components/configuration/api-catalog-editor.tsx)只參考操作：七日常role/custom為欄、五作業為列、同格垂直排列獨立動作，欄名進角色工作台。PDM沿自有判權，不複製finance/union/測試身分。
 
 矩陣與工作台共用draft/dirty/revision，切視圖不save；角色新增/停用/恢復及勾選一次保存或取消，server生成正式ID並回roleBindings。離開dirty給save/discard/stay；取消不刪已保存角色。alias/system放只讀詳情，採購／生管停用確認明說同時停止兩類舊指派授權，保留歷史。admin格為protected標示，不可自授管理資格。
 

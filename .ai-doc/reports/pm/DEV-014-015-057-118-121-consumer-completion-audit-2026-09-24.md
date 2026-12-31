@@ -19,5 +19,5 @@
 
 ## 邊界與後續序列
 
-AI-PDM 只管理自身 session、role catalog、route policy、effective grants 與 own service；不讀 OrgMaster core、不修改 Platform／OrgMaster 資料。真人完成 Free-only Google 互動後，依序重驗 bridge → target authority／effective projection → PDM allow／deny → assertion TTL／reload → global／local logout → observation／cleanup。跨專案彙總見 Platform [completion audit](../../../../Jenfu-Platform/ai-doc/reports/pm/DEV-014-015-057-118-121-completion-audit-2026-09-24.md)。
+AI-PDM 只管理自身 session、role catalog、route policy、effective grants 與 own service；不讀 OrgMaster core、不修改 Platform／OrgMaster 資料。真人完成 Free-only Google 互動後，依序重驗 bridge → target authority／effective projection → PDM allow／deny → assertion TTL／reload → global／local logout → observation／cleanup。跨專案彙總見 Platform [completion audit](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/reports/pm/DEV-014-015-057-118-121-completion-audit-2026-09-24.md)。
 

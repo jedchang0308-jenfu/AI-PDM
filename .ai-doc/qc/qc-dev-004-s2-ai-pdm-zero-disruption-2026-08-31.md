@@ -3,7 +3,7 @@
 - 日期：2026-08-31
 - 狀態：`Local Complete / Focused QC PASS / Legacy Gates PASS / Production Release Gated`
 - 使用者指令：本輪`14A`，S2必須設計成不影響目前AI-PDM使用與開發
-- Authority：[Platform DEV-004 direct spec](../../../Jenfu-Management-system/ai-doc/specs/DEV-004-common-iam-app-local-session-implementation.md) §9.3／§9.3.1
+- Authority：[Platform DEV-004 direct spec](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-004-common-iam-app-local-session-implementation.md) §9.3／§9.3.1
 - 環境：`local-isolated`；沒有產品server、browser、port、Firebase、Cloud SQL或live principal
 
 ## 結論

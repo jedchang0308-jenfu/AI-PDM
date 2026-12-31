@@ -31,8 +31,8 @@
 - 來源 ID：`DEV-PDM-INDEPENDENT-PRODUCTION-DEPLOYMENT-001`
 - 決策來源：使用者明確要求「AI_PDM 及 Jenfu-Platform 分開部署」並要求先完成可執行部署前的開發文件
 - 父關卡：`DEV-116` Production Level 4 smoke tenant evidence
-- 外部相容契約：[Platform DEV-011](../../../Jenfu-Platform/ai-doc/specs/DEV-011-independent-platform-production-deployment-contract.md)
-  app-independent deployment、[Platform DEV-010](../../../Jenfu-Platform/ai-doc/specs/DEV-010-three-system-database-consolidation-contract.md)
+- 外部相容契約：[Platform DEV-011](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-011-independent-platform-production-deployment-contract.md)
+  app-independent deployment、[Platform DEV-010](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-010-three-system-database-consolidation-contract.md)
   shared production foundation
 - QA authority：[QA-DEV-117](../qa/qa-dev-117-ai-pdm-independent-production-deployment-validation-plan-2026-09-07.md)
 
