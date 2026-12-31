@@ -2,10 +2,8 @@
 export function normalizeAssemblyQuantity(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string" || value.length > 80 || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(value)) throw new Error("ASSEMBLY_QUANTITY_INVALID");
-  const [whole, fraction = ""] = value.split(".");
-  const normalizedFraction = fraction.replace(/0+$/u, "");
-  const result = normalizedFraction ? `${whole}.${normalizedFraction}` : whole;
-  if (!/[1-9]/u.test(result)) throw new Error("ASSEMBLY_QUANTITY_INVALID");
+  const result = value.includes(".") ? value.replace(/\.?0+$/u, "") : value;
+  if (result === "0") throw new Error("ASSEMBLY_QUANTITY_INVALID");
   return result;
 }
 export function addAssemblyQuantities(left: string, right: string): string {

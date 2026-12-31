@@ -82,8 +82,8 @@ function groupFileInstances(rows:BomTreeRow[], dependencies:AssemblyFileDependen
     if(visiting.has(row.rowKey))return row.rowKey;
     visiting.add(row.rowKey);
     const value=JSON.stringify([target(row),row.fileStatus,row.disposition,
-      (tree.children.get(row.rowKey)??[]).map(signature).sort(),
-      (dependenciesByOwner.get(row.rowKey)??[]).map(dep=>[target(dep),dep.fileStatus]).sort()]);
+      tree.children.get(row.rowKey)?.map(signature).sort() ?? [],
+      dependenciesByOwner.get(row.rowKey)?.map(dep => [target(dep), dep.fileStatus]).sort() ?? []]);
     visiting.delete(row.rowKey);signatures.set(row.rowKey,value);
     return value;
   }

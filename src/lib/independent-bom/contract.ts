@@ -137,9 +137,9 @@ export function bomSubmissionIssues(payload: BomPayload, purpose: BomPurpose, jo
     if (line.parentId && !all.has(line.parentId)) issues.push({ lineId: line.id, field: "parentId", message: "原父件已移除，請重新指定父件" });
     if (line.partId === payload.mother.partId) issues.push({ lineId: line.id, field: "partId", message: "母件不能作為自己的下階用料" });
     let parent = line.parentId;
-    while (parent && all.has(parent)) {
+    while (line.partId && parent && all.has(parent)) {
       const node = all.get(parent)!;
-      if (line.partId && node.partId === line.partId) { issues.push({ lineId: line.id, field: "partId", message: "同一路徑不可重複引用相同料號" }); break; }
+      if (node.partId === line.partId) { issues.push({ lineId: line.id, field: "partId", message: "同一路徑不可重複引用相同料號" }); break; }
       parent = node.parentId;
     }
   }

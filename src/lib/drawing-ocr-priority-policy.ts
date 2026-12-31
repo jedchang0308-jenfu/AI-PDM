@@ -219,8 +219,7 @@ function asciiWord(character: string | undefined) {
   return Boolean(character && /[a-z0-9]/iu.test(character));
 }
 
-function findLabelMatches(line: string, firstOnly = false) {
-  const normalized = normalizedMatchText(line);
+function findLabelMatches(line: string, firstOnly = false, normalized = normalizedMatchText(line)) {
   const matches: LabelMatch[] = [];
   for (const field of DRAWING_OCR_POLICY.fields) {
     for (const alias of field.aliases) {
@@ -326,10 +325,11 @@ function potentialFromBlocks(blocks: DrawingOcrTextBlock[]) {
     const lines = block.text.split(/\r?\n/gu).map(normalizedText).filter(Boolean);
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const rawLine = lines[lineIndex];
-      const matches = findLabelMatches(rawLine);
+      const normalizedLine = normalizedMatchText(rawLine);
+      const matches = findLabelMatches(rawLine, false, normalizedLine);
       for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
         const match = matches[matchIndex];
-        const nextStart = matches[matchIndex + 1]?.start ?? normalizedMatchText(rawLine).length;
+        const nextStart = matches[matchIndex + 1]?.start ?? normalizedLine.length;
         let value = rawLine.slice(match.end, nextStart);
         if (match.field.tier === 0 && matches.length === 1 && lines[lineIndex + 1] && !trimCandidateValue(value) && findLabelMatches(lines[lineIndex + 1], true).length === 0) {
           value = lines[lineIndex + 1];
@@ -338,7 +338,6 @@ function potentialFromBlocks(blocks: DrawingOcrTextBlock[]) {
         if (potential) potentials.push(potential);
       }
       if (matches.length === 0) {
-        const normalizedLine = normalizedMatchText(rawLine);
         const keyword = DRAWING_OCR_POLICY.tier3EngineeringKeywords.find((item) => normalizedLine.includes(item));
         if (keyword && rawLine.length >= 4 && rawLine.length <= DRAWING_OCR_POLICY.limits.maxValueCharacters) {
           const fieldKey = `engineering_keyword_${safeFieldKey(keyword) || "text"}`;

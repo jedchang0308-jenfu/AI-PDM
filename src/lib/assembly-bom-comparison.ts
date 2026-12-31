@@ -19,20 +19,19 @@ export type BomComparison = {
 type Overrides = Record<string, Record<string, Partial<AssemblyBomRow>>>;
 
 function identity(row: AssemblyBomRow, config: string, paths: ReadonlyMap<string,string>, main: string | null) {
-  if (row.virtual || !row.entryKey || !row.occurrenceKey?.includes("/") || !main) return null;
-  const entry = paths.get(row.entryKey);
-  const root = paths.get(main);
-  if (!entry || !root) return null;
+  const entry = !row.virtual && row.entryKey && paths.get(row.entryKey);
+  const root = main && paths.get(main);
+  const occurrence = entry && root && placement(row);
+  if (!occurrence) return null;
   // IDs along the original CAD instance chain preserve placement even when BOM
   // promotion changes the displayed parent. An aggregate is matched per parent.
-  const occurrence = row.occurrenceKey.slice(row.occurrenceKey.indexOf("/"));
   const aggregated = Array.isArray(row.occurrences) && row.occurrences.length > 0;
-  const placement = aggregated ? occurrence.slice(0, occurrence.lastIndexOf("/")) : occurrence;
-  return JSON.stringify([root, config, placement, entry, row.configuration, aggregated]);
+  return JSON.stringify([root, config, aggregated ? occurrence.slice(0, occurrence.lastIndexOf("/")) : occurrence, entry, row.configuration, aggregated]);
 }
 
 function placement(row: AssemblyBomRow) {
-  return row.occurrenceKey?.includes("/") ? row.occurrenceKey.slice(row.occurrenceKey.indexOf("/")) : null;
+  const slash = row.occurrenceKey?.indexOf("/") ?? -1;
+  return slash < 0 ? null : row.occurrenceKey!.slice(slash);
 }
 
 function quantity(value: string | null) {
@@ -113,7 +112,7 @@ export function compareAssemblyBomSources(input: {
       if (Object.hasOwn(patch, "quantity") || Object.hasOwn(patch, "unit")) {
         const oldQuantity = quantity(old.quantity);
         const newQuantity = quantity(row.quantity);
-        const previousQuantity = quantity(patch.quantity === undefined ? old.quantity : patch.quantity);
+        const previousQuantity = patch.quantity === undefined ? oldQuantity : quantity(patch.quantity);
         const previousUnit = patch.unit === undefined ? old.unit : patch.unit;
         const compatible = old.unit === row.unit && oldQuantity !== null && newQuantity !== null && previousUnit === row.unit;
         const reason = !compatible ? "needs_review" : oldQuantity === newQuantity ? "manual_retained" : "cad_changed";

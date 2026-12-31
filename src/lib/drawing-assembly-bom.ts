@@ -69,8 +69,8 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
       // Keep one subtree; multiplying here would count the parent quantity twice.
       const descendants = children.get(representative.rowKey);
       if (descendants) emit(descendants, rowKey, depth + 1);
-      for(const duplicate of group.slice(1)){
-        const stack=[...(children.get(duplicate.rowKey)??[])];while(stack.length){const child=stack.pop()!;if(visited.has(child.rowKey))continue;visited.add(child.rowKey);stack.push(...children.get(child.rowKey)??[]);}
+      for (let i = 1; i < group.length; i++) {
+        const stack=[...(children.get(group[i].rowKey)??[])];while(stack.length){const child=stack.pop()!;if(visited.has(child.rowKey))continue;visited.add(child.rowKey);stack.push(...children.get(child.rowKey)??[]);}
       }
     }
   };
