@@ -111,8 +111,9 @@ export function effectiveBomLines(lines: readonly BomLine[]) {
   return lines.filter(row => {
     if (row.included === false) return false;
     let parent = row.parentId, depth = 0;
-    while (parent && byId.has(parent)) {
-      const node = byId.get(parent)!;
+    while (parent) {
+      const node = byId.get(parent);
+      if (!node) break;
       if (node.included === false || depth++ > 256) return false;
       parent = node.parentId;
     }
@@ -150,7 +151,10 @@ export function bomSubmissionIssues(payload: BomPayload, purpose: BomPurpose, jo
 export type BomLineDifference = { id: string; before: BomLine | null; after: BomLine | null; parentId: string | null };
 export function compareBomLines(before: readonly BomLine[], after: readonly BomLine[]): BomLineDifference[] {
   const left = new Map(before.map(row => [row.id, row])), right = new Map(after.map(row => [row.id, row]));
-  const identity = (row: BomLine | undefined) => row ? JSON.stringify([row.parentId, row.partId, row.name, row.quantity, row.unit, row.included]) : null;
-  return [...new Set([...left.keys(), ...right.keys()])].flatMap(key => identity(left.get(key)) === identity(right.get(key)) ? [] :
-    [{ id: key, before: left.get(key) ?? null, after: right.get(key) ?? null, parentId: right.get(key)?.parentId ?? left.get(key)?.parentId ?? null }]);
+  const fields = ["parentId", "partId", "name", "quantity", "unit", "included"] as const;
+  return [...new Set([...left.keys(), ...right.keys()])].flatMap(id => {
+    const before = left.get(id) ?? null, after = right.get(id) ?? null;
+    if (before && after && fields.every(key => (before[key] ?? null) === (after[key] ?? null))) return [];
+    return [{ id, before, after, parentId: after?.parentId ?? before?.parentId ?? null }];
+  });
 }

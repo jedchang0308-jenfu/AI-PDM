@@ -55,6 +55,7 @@ export const DRAWING_LAYOUT_STORAGE_KEY = "pdm-canonical-drawing-layout-v1" as c
 export const PART_LAYOUT_STORAGE_KEY = "pdm-canonical-part-layout-v1" as const;
 export type CanonicalWorkbenchLayout = "list" | "list_3d" | "preview";
 
+const THREE_D_PRIORITY = new Map([["cad_3d", 0], ["cad3d", 1], ["model", 2]]);
 const THREE_D_EXTENSIONS = new Set(["sldprt", "sldasm", "step", "stp", "iges", "igs", "x_t", "x_b", "sat", "stl", "jt"]);
 const READY_DERIVATIVE_KINDS = new Set(["model_preview_png", "thumbnail_png"]);
 const TWO_D_EXTENSIONS = new Set(["slddrw", "pdf", "dwg", "dxf", "png", "jpg", "jpeg", "webp"]);
@@ -81,12 +82,17 @@ export function normalizeCanonicalWorkbenchLayout(value: string | null | undefin
 }
 
 export function selectCanonicalThreeDSource(rows: readonly CanonicalPreviewSourceRow[], revisionId: string) {
-  return rows
-    .filter((row) => row.revisionId === revisionId && isThreeDSource(row))
-    .sort((left, right) => sourcePriority(left) - sourcePriority(right)
-      || Number(right.isPrimary) - Number(left.isPrimary)
-      || Number(left.sortOrder) - Number(right.sortOrder)
-      || left.bindingId.localeCompare(right.bindingId))[0] ?? null;
+  const candidates = [];
+  for (const row of rows) {
+    if (row.revisionId !== revisionId) continue;
+    const priority = THREE_D_PRIORITY.get(row.role.trim().toLowerCase());
+    if (priority === undefined && !THREE_D_EXTENSIONS.has(row.fileExt.replace(/^\./u, "").toLowerCase())) continue;
+    candidates.push({ row, priority: priority ?? THREE_D_PRIORITY.size });
+  }
+  return candidates.sort((left, right) => left.priority - right.priority
+    || Number(right.row.isPrimary) - Number(left.row.isPrimary)
+    || Number(left.row.sortOrder) - Number(right.row.sortOrder)
+    || left.row.bindingId.localeCompare(right.row.bindingId))[0]?.row ?? null;
 }
 
 export function selectCanonicalTwoDSource(
@@ -139,17 +145,14 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
   const matchesKind = (file: T) => kind === "three-d"
     ? file.role === "cad_3d"
     : file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file));
-  const candidates = files.filter(matchesKind);
-  const current = candidates.filter((file) => Boolean(file.current_revision_upload));
+  // Historical files remain references, never current preview sources.
+  const current = files.filter(file => file.current_revision_upload && matchesKind(file));
   const pdfs = kind === "two-d" ? current.filter(isWorkspacePdf) : [];
   const primaries = pdfs.filter((file) => Boolean(file.is_primary));
   const requiresChoice = pdfs.length > 1 && primaries.length !== 1;
-  const selected = requiresChoice ? pdfs.find((file) => file.id === selectedBindingId) : null;
-  const preferredPdf = selected ?? (pdfs.length === 1 ? pdfs[0] : primaries.length === 1 ? primaries[0] : null);
-  // Previous-revision files remain references. A workspace must never label a
-  // historical CAD or PDF as the source for the current revision.
-  const fallback = current.find((file) => !isWorkspacePdf(file)) ?? null;
-  return { file: requiresChoice ? selected ?? null : preferredPdf ?? fallback, pdfs, requiresChoice };
+  if (requiresChoice) return { file: pdfs.find(file => file.id === selectedBindingId) ?? null, pdfs, requiresChoice };
+  const file = primaries[0] ?? pdfs[0] ?? current.find(item => !isWorkspacePdf(item));
+  return { file: file ?? null, pdfs, requiresChoice };
 }
 
 export function workspaceCurrentSourceAssetIds(files: readonly WorkspacePreviewFile[]) {
@@ -217,9 +220,11 @@ export function resolveCanonicalDrawingPreview(input: {
     };
   }
 
-  const latestJob = matching
-    .filter((row) => row.recordKind === "job")
-    .sort((left, right) => String(right.lastHeartbeatAt ?? "").localeCompare(String(left.lastHeartbeatAt ?? "")))[0];
+  let latestJob: CanonicalPreviewDerivativeJobRow | undefined;
+  for (const row of matching) {
+    if (row.recordKind !== "job") continue;
+    if (!latestJob || String(row.lastHeartbeatAt ?? "").localeCompare(String(latestJob.lastHeartbeatAt ?? "")) > 0) latestJob = row;
+  }
   if (latestJob?.status === "queued" || latestJob?.status === "running") {
     const stale = previewJobWaitingState(latestJob.status, latestJob.lastHeartbeatAt).delayed;
     return { state: stale ? "delayed" : "pending", media: null, ...base };
@@ -271,20 +276,6 @@ export function buildCanonicalDrawingPreviewMap(input: {
     });
   }
   return result;
-}
-
-function isThreeDSource(row: CanonicalPreviewSourceRow) {
-  const role = row.role.trim().toLowerCase();
-  const ext = row.fileExt.replace(/^\./u, "").toLowerCase();
-  return role === "cad_3d" || role === "cad3d" || role === "model" || THREE_D_EXTENSIONS.has(ext);
-}
-
-function sourcePriority(row: CanonicalPreviewSourceRow) {
-  const role = row.role.trim().toLowerCase();
-  if (role === "cad_3d") return 0;
-  if (role === "cad3d") return 1;
-  if (role === "model") return 2;
-  return 3;
 }
 
 function twoDSourcePriority(
