@@ -36,6 +36,7 @@ function assertValue<T extends string>(value: string, config: PdmWorkbenchFilter
 }
 
 function uniqueAndSort<T extends string>(values: readonly T[], config: PdmWorkbenchFilterSelectionConfig<T>) {
+  if (values.length < 2) return [...values];
   const unique = [...new Set(values)];
   if (config.allowedValues) {
     const order = new Map(config.allowedValues.map((value, index) => [value, index]));
@@ -60,9 +61,7 @@ export function parsePdmWorkbenchFilterSelection<T extends string = string>(
   if (rawValues.some((value) => LEGACY_ALL_TOKENS.has(value))) throw new PdmWorkbenchFilterSelectionError();
   if (rawValues.length > (config.maxValues ?? 50)) throw new PdmWorkbenchFilterSelectionError();
   for (const value of rawValues) assertValue(value, config);
-  const values = uniqueAndSort(rawValues as T[], config);
-  if (values.length === 0) return { mode: "none" };
-  return { mode: "some", values };
+  return { mode: "some", values: uniqueAndSort(rawValues as T[], config) };
 }
 
 export function parsePdmWorkbenchFilterSelectionForBrowser<T extends string = string>(

@@ -38,10 +38,11 @@ export function bomUnitEditValue(value: string, sourceUnit: string | null) {
 
 export function bomRowLabel(row: BomTreeRow) {
   if (row.fileStatus) return row.reference?.split(/[\\/]/u).at(-1) || row.componentName || "內嵌件";
+  if (row.partNumber) return row.partNumber;
   const cadNumber = row.cadPartNumber?.trim();
   const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
   const fileName = row.reference?.split(/[\\/]/u).at(-1);
-  return row.partNumber || (placeholder ? fileName : cadNumber) || row.drawingNumber ||
+  return (placeholder ? fileName : cadNumber) || row.drawingNumber ||
     (!row.occurrences?.length && row.componentName) || fileName || row.occurrenceKey || "內嵌件";
 }
 
@@ -65,22 +66,22 @@ export function buildBomTree(rows: BomTreeRow[], mainEntryKey?: string | null) {
     } else unresolved.push(row);
   }
   const reachable = new Set<string>();
-  const pending = [...roots, ...unresolved];
-  while (pending.length) {
-    const row = pending.pop()!;
-    if (reachable.has(row.rowKey)) continue;
-    reachable.add(row.rowKey);
-    pending.push(...children.get(row.rowKey) ?? []);
+  function visit(pending: BomTreeRow[]) {
+    while (pending.length) {
+      const row = pending.pop()!;
+      if (reachable.has(row.rowKey)) continue;
+      reachable.add(row.rowKey);
+      const next = children.get(row.rowKey);
+      if (next) pending.push(...next);
+    }
   }
-  for (const row of rows) {
-    if (reachable.has(row.rowKey)) continue;
-    unresolved.push(row);
-    const stack = [row];
-    while (stack.length) {
-      const next = stack.pop()!;
-      if (reachable.has(next.rowKey)) continue;
-      reachable.add(next.rowKey);
-      stack.push(...children.get(next.rowKey) ?? []);
+  if (children.size) {
+    visit([...roots, ...unresolved]);
+    for (const row of rows) {
+      if (reachable.size === rows.length) break;
+      if (reachable.has(row.rowKey)) continue;
+      unresolved.push(row);
+      visit([row]);
     }
   }
   return { byKey, children, roots, unresolved };

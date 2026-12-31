@@ -13,13 +13,6 @@ vi.mock("./canonical-workbench-drawer", () => {
 });
 vi.mock("next/navigation", () => ({ usePathname: () => "/parts", useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/pdm-detail-drawer", () => ({ useRememberedDrawerWidth: () => ({ drawerWidth: 480, startDrawerResize: vi.fn() }) }));
-vi.mock("@/components/drawing-detail-preview", () => ({ DrawingDetailPreview: () => null }));
-vi.mock("@/components/pdm-entity-detail-drawer", () => ({ PdmEntityDetailDrawer: () => null }));
-vi.mock("@/components/canonical-pdm-preview-gallery", () => ({ CanonicalEntityPreviewGallery: () => null, CanonicalPreviewThumbnail: () => null }));
-vi.mock("@/components/canonical-preview-panel", () => ({ CanonicalPreviewPanel: () => null }));
-vi.mock("@/components/part-preview-source-control", () => ({ PartPreviewSourceControl: () => null }));
-vi.mock("@/components/canonical-part-preview-section", () => ({ CanonicalPartPreviewSection: () => null }));
-vi.mock("@/components/canonical-relation-matrix-section", () => ({ CanonicalRelationMatrixSection: () => null }));
 vi.mock("@/components/canonical-numbering-create-action", () => ({ CanonicalNumberingCreateAction: () => null }));
 import { CanonicalPdmWorkbench } from "./canonical-pdm-workbench";
 import { PdmPermissionProvider } from "./pdm-permission-provider";

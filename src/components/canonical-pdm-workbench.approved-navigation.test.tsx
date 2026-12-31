@@ -15,7 +15,6 @@ vi.mock("./canonical-workbench-drawer", () => ({
 }));
 vi.mock("@/components/pdm-detail-drawer", () => ({ useRememberedDrawerWidth: () => ({ drawerWidth: 480, startDrawerResize: vi.fn() }) }));
 vi.mock("@/components/canonical-numbering-create-action", () => ({ CanonicalNumberingCreateAction: () => null }));
-vi.mock("@/components/canonical-pdm-preview-gallery", () => ({ CanonicalEntityPreviewGallery: () => null, CanonicalPreviewThumbnail: () => null }));
 import { CanonicalPdmWorkbench } from "./canonical-pdm-workbench";
 
 const key = "cw_f708662e-e8ce-43cd-a4bf-d069cb8c395c";

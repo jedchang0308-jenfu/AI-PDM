@@ -12,6 +12,8 @@ import {
 import { isGoogleDriveServiceConfigured, setFileAppProperties, uploadFileToDrive } from "@/lib/gdrive";
 import { normalizeRevisionCode, revisionValidationMessage, validateRevisionCode } from "@/lib/revision-policy";
 import { getMasterAttachmentUploadPolicy } from "@/lib/storage-upload-policy";
+import { sanitizeUploadFilename } from "@/lib/file-name";
+import { inferAttachmentMimeType, validateAttachmentFile } from "@/lib/master-attachment-file";
 
 export type MasterAttachmentEntityType = "drawing_number" | "part_number";
 export type DrawingAttachmentCategory = "cad_3d" | "intermediate" | "drawing_2d" | "dwg" | "pdf" | "other";
@@ -150,36 +152,6 @@ type EntityRef = {
 
 const drawingCategories = new Set<MasterAttachmentCategory>(["cad_3d", "intermediate", "drawing_2d", "dwg", "pdf", "other"]);
 const partCategories = new Set<MasterAttachmentCategory>(["cad_3d", "intermediate", "catalog", "spec_sheet", "supplier_doc", "test_report", "other"]);
-const allowedAttachmentExtensions = new Set([
-  "sldprt",
-  "sldasm",
-  "slddrw",
-  "step",
-  "stp",
-  "iges",
-  "igs",
-  "igf",
-  "x_t",
-  "x_b",
-  "sat",
-  "stl",
-  "jt",
-  "dwg",
-  "dxf",
-  "pdf",
-  "doc",
-  "docx",
-  "xls",
-  "xlsx",
-  "csv",
-  "txt",
-  "html",
-  "htm",
-  "zip",
-  "png",
-  "jpg",
-  "jpeg"
-]);
 
 export function listMasterAttachments(input: { entityType: MasterAttachmentEntityType; entityCode: string }) {
   const database = getDb();
@@ -273,9 +245,8 @@ export async function createMasterAttachment(input: {
   const category = normalizeCategory(entity.type, input.documentCategory);
   const revision = normalizeAttachmentRevision(input.revision);
   const fileBuffer = Buffer.from(await input.file.arrayBuffer());
-  validateAttachmentFile(input.file.name, fileBuffer.byteLength);
   const originalFilename = input.file.name.trim();
-  const fileExt = getFileExtension(originalFilename);
+  const fileExt = validateAttachmentFile(originalFilename, fileBuffer.byteLength, getMasterAttachmentUploadPolicy().maxUploadFileBytes);
   const now = new Date().toISOString();
   const duplicate = findActiveDuplicate(database, {
     entity,
@@ -312,7 +283,7 @@ export async function createMasterAttachment(input: {
       saved.storageKey,
       originalFilename,
       fileExt,
-      input.file.type || inferMimeType(originalFilename),
+      input.file.type || inferAttachmentMimeType(originalFilename),
       fileBuffer.byteLength,
       contentHash,
       "SHA-256",
@@ -440,7 +411,7 @@ export async function syncMasterAttachmentToDrive(input: { attachmentId: string;
       localPath: row.original_path,
       filename: row.file_name,
       targetFolderId: driveFolderId,
-      mimeType: row.mime_type ?? inferMimeType(row.file_name)
+      mimeType: row.mime_type ?? inferAttachmentMimeType(row.file_name)
     });
     await setFileAppProperties(fileId, {
       Source: "AI_PDM_MASTER_ATTACHMENT",
@@ -555,22 +526,15 @@ function normalizeCategory(entityType: MasterAttachmentEntityType, value: string
   throw new Error("MASTER_ATTACHMENT_CATEGORY_INVALID");
 }
 
-function validateAttachmentFile(filename: string, fileSize: number) {
-  const ext = getFileExtension(filename);
-  if (!ext || !allowedAttachmentExtensions.has(ext)) throw new Error("MASTER_ATTACHMENT_EXTENSION_NOT_ALLOWED");
-  if (fileSize <= 0) throw new Error("MASTER_ATTACHMENT_FILE_EMPTY");
-  if (fileSize > getMaxAttachmentBytes()) throw new Error("MASTER_ATTACHMENT_FILE_TOO_LARGE");
-}
-
 async function saveMasterAttachmentFile(input: { entity: EntityRef; originalFilename: string; bytes: Buffer }) {
   const now = new Date();
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const safeName = sanitizeFilename(input.originalFilename);
+  const safeName = sanitizeUploadFilename(input.originalFilename);
   const entityDir = input.entity.type === "drawing_number" ? "drawing-number" : "part-number";
   const storedName = `${crypto.randomUUID()}-${safeName}`;
   const stored = await createFileStorageService().putObject({
-    key: buildStorageKey(["master-attachments", entityDir, sanitizeFilename(input.entity.code), yyyy, mm, storedName]),
+    key: buildStorageKey(["master-attachments", entityDir, sanitizeUploadFilename(input.entity.code), yyyy, mm, storedName]),
     bytes: input.bytes
   });
   return {
@@ -656,32 +620,4 @@ function normalizeAttachmentRevision(value: string | null | undefined) {
   const error = validateRevisionCode(text, { required: false });
   if (error) throw new Error(`MASTER_ATTACHMENT_REVISION_INVALID: ${revisionValidationMessage(error)}`);
   return normalizeRevisionCode(text);
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
-}
-
-function sanitizeFilename(filename: string) {
-  return filename.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_").trim() || "uploaded-file";
-}
-
-function inferMimeType(filename: string) {
-  const ext = getFileExtension(filename);
-  if (ext === "pdf") return "application/pdf";
-  if (ext === "dwg") return "application/acad";
-  if (ext === "dxf") return "image/vnd.dxf";
-  if (ext === "csv") return "text/csv";
-  if (ext === "txt") return "text/plain";
-  if (ext === "html" || ext === "htm") return "text/html";
-  if (ext === "png") return "image/png";
-  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
-  if (ext === "zip") return "application/zip";
-  return "application/octet-stream";
-}
-
-function getMaxAttachmentBytes() {
-  return getMasterAttachmentUploadPolicy().maxUploadFileBytes;
 }

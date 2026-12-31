@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { buildStorageKey, createFileStorageService, storagePointerFromStoredObject, type FileStorageProvider } from "@/lib/file-storage";
 import { normalizeFileRole } from "@/lib/validation";
+import { sanitizeUploadFilename } from "@/lib/file-name";
 
 export type SavedSubmissionFile = {
   fileRole: string;
@@ -42,7 +43,7 @@ export async function saveSubmissionFileBuffers(
 
   const saved: SavedSubmissionFile[] = [];
   for (const file of files) {
-    const safeName = sanitizeFilename(file.filename);
+    const safeName = sanitizeUploadFilename(file.filename);
     const stored = await storage.putObject({
       key: buildStorageKey(["pending", yyyy, mm, submissionFolderName, safeName]),
       bytes: file.bytes
@@ -78,10 +79,6 @@ export async function removeSubmissionUploadFolder(submissionFolderName: string)
   }
 
   await fs.rm(resolvedTarget, { recursive: true, force: true });
-}
-
-function sanitizeFilename(filename: string) {
-  return filename.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_").trim() || "uploaded-file";
 }
 
 function getRepositoryDir() {

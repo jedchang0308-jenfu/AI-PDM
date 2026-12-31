@@ -1,6 +1,7 @@
 ﻿import type { ExtractorRuntimeProfile } from "@/lib/metadata-adapter-profile";
 import { extractNativeCadMetadata } from "@/lib/pdm-metadata-adapter";
 import { flattenMetadataObject, pickAliasedMetadataFields } from "@/lib/pdm-metadata-field-mapping";
+import { getFileExtension } from "@/lib/file-name";
 
 export type PdmMetadata = {
   drawing_number: string;
@@ -277,10 +278,4 @@ function documentTypeFromExtension(ext: string) {
   if (ext === "pdf") return "PDF";
   if (ext === "dwg") return "DWG";
   return "";
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
 }

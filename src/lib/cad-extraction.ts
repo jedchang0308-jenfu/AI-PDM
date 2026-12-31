@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { ExtractorRuntimeProfile } from "@/lib/metadata-adapter-profile";
 import type { FileRole } from "@/lib/types";
+import { getFileExtension, replaceInvalidFilenameCharacters } from "@/lib/file-name";
 
 export type CadReferenceCandidate = {
   sourceFilename: string;
@@ -68,7 +69,7 @@ async function extractWithExternalCommand(file: File, extractor?: ExtractorRunti
   if (!command) return { references: [], warnings: [] };
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-pdm-cad-ref-"));
-  const tempPath = path.join(tempDir, sanitizeFilename(file.name));
+  const tempPath = path.join(tempDir, replaceInvalidFilenameCharacters(file.name));
 
   try {
     await fs.writeFile(tempPath, Buffer.from(await file.arrayBuffer()));
@@ -129,13 +130,14 @@ function normalizeReference(entry: unknown, sourceFile: File): CadReferenceCandi
   const referencedFilename = stringValue(value.referencedFilename ?? value.referenced_filename ?? value.filename ?? value.name);
   if (!referencedFilename) return null;
 
+  const sourceFilename = stringValue(value.sourceFilename ?? value.source_filename) || sourceFile.name;
   const referenceType = stringValue(value.referenceType ?? value.reference_type);
   const confidence = stringValue(value.confidence);
   const quantity = Number(value.quantity ?? 1);
 
   return {
-    sourceFilename: stringValue(value.sourceFilename ?? value.source_filename) || sourceFile.name,
-    sourceFileRole: fileRoleFromName(stringValue(value.sourceFilename ?? value.source_filename) || sourceFile.name),
+    sourceFilename,
+    sourceFileRole: fileRoleFromName(sourceFilename),
     referencedFilename,
     referencedPartNumber: stringValue(value.referencedPartNumber ?? value.referenced_part_number ?? value.partNumber ?? value.part_number) || undefined,
     referencedDrawingNumber: stringValue(value.referencedDrawingNumber ?? value.referenced_drawing_number ?? value.drawingNumber ?? value.drawing_number) || undefined,
@@ -163,14 +165,4 @@ function isConfidence(value: string): value is CadReferenceCandidate["confidence
 
 function stringValue(value: unknown) {
   return String(value ?? "").trim();
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
-}
-
-function sanitizeFilename(filename: string) {
-  return filename.replace(/[<>:"/\\|?*\u0000-\u001F]/gu, "_");
 }

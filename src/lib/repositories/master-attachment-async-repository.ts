@@ -19,6 +19,8 @@ import type {
   MasterAttachmentRecord
 } from "@/lib/repositories/master-attachment-repository";
 import { assertPdmEntityWriteAllowedAsync } from "@/lib/pdm-review-lock";
+import { sanitizeUploadFilename } from "@/lib/file-name";
+import { inferAttachmentMimeType, validateAttachmentFile } from "@/lib/master-attachment-file";
 
 type MasterAttachmentRow = {
   id: string;
@@ -553,36 +555,6 @@ export const SELECT_ASYNC_MASTER_ATTACHMENT_GDRIVE_FOLDER_SQL = `
 
 const drawingCategories = new Set<MasterAttachmentCategory>(["cad_3d", "intermediate", "drawing_2d", "dwg", "pdf", "other"]);
 const partCategories = new Set<MasterAttachmentCategory>(["cad_3d", "intermediate", "catalog", "spec_sheet", "supplier_doc", "test_report", "other"]);
-const allowedAttachmentExtensions = new Set([
-  "sldprt",
-  "sldasm",
-  "slddrw",
-  "step",
-  "stp",
-  "iges",
-  "igs",
-  "igf",
-  "x_t",
-  "x_b",
-  "sat",
-  "stl",
-  "jt",
-  "dwg",
-  "dxf",
-  "pdf",
-  "doc",
-  "docx",
-  "xls",
-  "xlsx",
-  "csv",
-  "txt",
-  "html",
-  "htm",
-  "zip",
-  "png",
-  "jpg",
-  "jpeg"
-]);
 
 export class AsyncMasterAttachmentRepository {
   constructor(
@@ -682,9 +654,8 @@ export class AsyncMasterAttachmentRepository {
     const category = normalizeMasterAttachmentCategory(entity.type, input.documentCategory);
     const revision = normalizeAttachmentRevision(input.revision);
     const fileBuffer = Buffer.from(await input.file.arrayBuffer());
-    validateAttachmentFile(input.file.name, fileBuffer.byteLength);
     const originalFilename = input.file.name.trim();
-    const fileExt = getFileExtension(originalFilename);
+    const fileExt = validateAttachmentFile(originalFilename, fileBuffer.byteLength, getMasterAttachmentUploadPolicy().maxUploadFileBytes);
     const now = this.clock();
     const duplicate = await this.findActiveDuplicate({
       entity,
@@ -709,7 +680,7 @@ export class AsyncMasterAttachmentRepository {
       storageBucket:saved.storageBucket,storageGeneration:saved.storageGeneration,storageMetageneration:saved.storageMetageneration,
       fileName: originalFilename,
       fileExt,
-      mimeType: input.file.type || inferMimeType(originalFilename),
+      mimeType: input.file.type || inferAttachmentMimeType(originalFilename),
       fileSize: fileBuffer.byteLength,
       contentHash,
       hashAlgorithm: "SHA-256",
@@ -910,7 +881,7 @@ export class AsyncMasterAttachmentRepository {
         localPath: row.original_path,
         filename: row.file_name,
         targetFolderId: driveFolderId,
-        mimeType: row.mime_type ?? inferMimeType(row.file_name)
+        mimeType: row.mime_type ?? inferAttachmentMimeType(row.file_name)
       });
       await setFileAppProperties(fileId, {
         Source: "AI_PDM_MASTER_ATTACHMENT",
@@ -1097,25 +1068,18 @@ export function normalizeMasterAttachmentCategory(entityType: MasterAttachmentEn
   throw new Error("MASTER_ATTACHMENT_CATEGORY_INVALID");
 }
 
-function validateAttachmentFile(filename: string, fileSize: number) {
-  const ext = getFileExtension(filename);
-  if (!ext || !allowedAttachmentExtensions.has(ext)) throw new Error("MASTER_ATTACHMENT_EXTENSION_NOT_ALLOWED");
-  if (fileSize <= 0) throw new Error("MASTER_ATTACHMENT_FILE_EMPTY");
-  if (fileSize > getMaxAttachmentBytes()) throw new Error("MASTER_ATTACHMENT_FILE_TOO_LARGE");
-}
-
 async function saveMasterAttachmentFile(input: { entity: EntityRef; originalFilename: string; bytes: Buffer; companyId?: string; attachmentId?: string }) {
   const now = new Date();
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const safeName = sanitizeFilename(input.originalFilename);
+  const safeName = sanitizeUploadFilename(input.originalFilename);
   const entityDir = input.entity.type === "drawing_number" ? "drawing-number" : "part-number";
   const storedName = `${crypto.randomUUID()}-${safeName}`;
   const storage = createFileStorageService();
   const key = input.attachmentId && input.companyId
-    ? buildStorageKey(["master-attachments", sanitizeFilename(input.companyId), entityDir,
-      sanitizeFilename(input.entity.id), sanitizeFilename(input.attachmentId), `${sha256(input.bytes)}-${safeName}`])
-    : buildStorageKey(["master-attachments", entityDir, sanitizeFilename(input.entity.code), yyyy, mm, storedName]);
+    ? buildStorageKey(["master-attachments", sanitizeUploadFilename(input.companyId), entityDir,
+      sanitizeUploadFilename(input.entity.id), sanitizeUploadFilename(input.attachmentId), `${sha256(input.bytes)}-${safeName}`])
+    : buildStorageKey(["master-attachments", entityDir, sanitizeUploadFilename(input.entity.code), yyyy, mm, storedName]);
   const stored = await storage.putObject({ key, bytes: input.bytes });
   if (!await storage.verifyObjectHash(stored.key, sha256(input.bytes))) {
     throw new Error("MASTER_ATTACHMENT_STORED_CONTENT_MISMATCH");
@@ -1196,32 +1160,4 @@ function normalizeAttachmentRevision(value: string | null | undefined) {
   const error = validateRevisionCode(text, { required: false });
   if (error) throw new Error(`MASTER_ATTACHMENT_REVISION_INVALID: ${revisionValidationMessage(error)}`);
   return normalizeRevisionCode(text);
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
-}
-
-function sanitizeFilename(filename: string) {
-  return filename.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_").trim() || "uploaded-file";
-}
-
-function inferMimeType(filename: string) {
-  const ext = getFileExtension(filename);
-  if (ext === "pdf") return "application/pdf";
-  if (ext === "dwg") return "application/acad";
-  if (ext === "dxf") return "image/vnd.dxf";
-  if (ext === "csv") return "text/csv";
-  if (ext === "txt") return "text/plain";
-  if (ext === "html" || ext === "htm") return "text/html";
-  if (ext === "png") return "image/png";
-  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
-  if (ext === "zip") return "application/zip";
-  return "application/octet-stream";
-}
-
-function getMaxAttachmentBytes() {
-  return getMasterAttachmentUploadPolicy().maxUploadFileBytes;
 }

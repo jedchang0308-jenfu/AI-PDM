@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { ExtractorRuntimeProfile } from "@/lib/metadata-adapter-profile";
 import type { PdmMetadata } from "@/lib/pdm-metadata";
 import { flattenMetadataObject, pickAliasedMetadataFields } from "@/lib/pdm-metadata-field-mapping";
+import { getFileExtension, replaceInvalidFilenameCharacters } from "@/lib/file-name";
 
 export type NativeMetadataExtraction = {
   metadata: Partial<PdmMetadata>;
@@ -61,7 +62,7 @@ async function extractWithExternalCommand(file: File, extractor?: ExtractorRunti
   if (!command) return { metadata: {}, source: file.name, warnings: [] };
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-pdm-metadata-"));
-  const tempPath = path.join(tempDir, sanitizeFilename(file.name));
+  const tempPath = path.join(tempDir, replaceInvalidFilenameCharacters(file.name));
 
   try {
     await fs.writeFile(tempPath, Buffer.from(await file.arrayBuffer()));
@@ -128,14 +129,4 @@ function pickKnownFields(values: Record<string, unknown>): Partial<PdmMetadata> 
 
 function hasMetadata(metadata: Partial<PdmMetadata>) {
   return Object.values(metadata).some((value) => String(value ?? "").trim());
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
-}
-
-function sanitizeFilename(filename: string) {
-  return filename.replace(/[<>:"/\\|?*\u0000-\u001F]/gu, "_");
 }

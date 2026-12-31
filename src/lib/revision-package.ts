@@ -1,3 +1,5 @@
+import { getFileExtension } from "@/lib/file-name";
+
 export type RevisionPackageFileRole = "cad_3d" | "drawing_2d" | "intermediate" | "pdf" | "dwg_dxf" | "other";
 
 export type RevisionPackageWarningCode =
@@ -177,10 +179,4 @@ export function evaluateRevisionPackageCompleteness(input: {
   }
 
   return warnings;
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
 }

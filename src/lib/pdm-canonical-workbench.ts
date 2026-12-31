@@ -62,7 +62,7 @@ export class PdmCanonicalWorkbenchService {
       const repository = new PdmCanonicalWorkbenchAsyncRepository(snapshot);
       const result = await repository.listWithinSnapshot(snapshot, { companyId: actor.companyId, entityType, query,
         includeTotals: url.searchParams.get("includeTotals") !== "false", includePreviews });
-      const visibleRows = result.groups.flatMap((group) => group.rows);
+      const visibleRows = drawingPreviewEnabled || partPreviewEnabled ? result.groups.flatMap(group => group.rows) : [];
       let previewByRowKey = drawingPreviewEnabled
         ? buildCanonicalDrawingPreviewMap({
             rows: visibleRows,
@@ -91,8 +91,11 @@ export class PdmCanonicalWorkbenchService {
     });
     const response: CanonicalWorkbenchListDto = {
       data: {
-        groups: result.groups.map((group) => ({ groupKey: group.groupKey, rows: sortCanonicalGroupRows(group.rows).flatMap((row) => projectCanonicalWorkbenchRows(row, actor))
-          .filter(row => entityType !== "drawing" || query.layers.includes(row.layer)) })).filter(group => group.rows.length),
+        groups: result.groups.map(({ groupKey, rows }) => {
+          const projected = rows.length === 1 ? projectCanonicalWorkbenchRows(rows[0], actor)
+            : sortCanonicalGroupRows(rows).flatMap(row => projectCanonicalWorkbenchRows(row, actor));
+          return { groupKey, rows: entityType === "drawing" ? projected.filter(row => query.layers.includes(row.layer)) : projected };
+        }).filter(group => group.rows.length),
         nextCursor: result.nextCursor,
         previousCursor: result.previousCursor,
         totalGroups: result.totalGroups,
@@ -110,16 +113,16 @@ export class PdmCanonicalWorkbenchService {
   }
 
   async previews(url: URL, entityType: WorkbenchEntityType, actor: CanonicalWorkbenchActor) {
-    const keys = [...new Set(url.searchParams.getAll("rowKey"))];
-    if (!keys.length || keys.length > 100) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "預覽範圍無效", 400);
+    const keys = new Set(url.searchParams.getAll("rowKey"));
+    if (!keys.size || keys.size > 100) throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "預覽範圍無效", 400);
     const enabled = entityType === "drawing" ? isDrawingWorkbenchPreviewGalleryV1Enabled() : isPartWorkbenchPreviewGalleryV1Enabled();
     if (!enabled) return { data: { previewByRowKey: {} } };
     const repository = new PdmCanonicalWorkbenchAsyncRepository(this.client);
-    const rows = await repository.getPreviewRows(actor.companyId, entityType, keys.map(key =>
+    const rows = await repository.getPreviewRows(actor.companyId, entityType, Array.from(keys, key =>
       parseCanonicalRowKey(entityType === "drawing" ? key.replace(/_approved$/u, "") : key)));
     if (entityType === "drawing") {
       const { previewSources, previewDerivativeJobs } = await repository.readDrawingPreviews(this.client, actor.companyId, rows);
-      const approved = rows.filter(row => keys.includes(`cw_${row.id}_approved`) && row.approvedRevisionId);
+      const approved = rows.filter(row => keys.has(`cw_${row.id}_approved`) && row.approvedRevisionId);
       const approvedPreviews = await repository.readDrawingPreviews(this.client, actor.companyId, approved, true);
       const previewByRowKey = { ...buildCanonicalDrawingPreviewMap({
         rows, sources: previewSources, derivativeJobs: previewDerivativeJobs
@@ -127,7 +130,7 @@ export class PdmCanonicalWorkbenchService {
         rows: approved.map(row => ({ ...row, id: `${row.id}_approved`, revisionId: row.approvedRevisionId })),
         sources: approvedPreviews.previewSources, derivativeJobs: approvedPreviews.previewDerivativeJobs
       }) };
-      return { data: { previewByRowKey: Object.fromEntries(Object.entries(previewByRowKey).filter(([key]) => keys.includes(key))) } };
+      return { data: { previewByRowKey: Object.fromEntries(Object.entries(previewByRowKey).filter(([key]) => keys.has(key))) } };
     }
     const rowKeysByPartId = partRowKeys(rows);
     return { data: { previewByRowKey: await resolvePartPreviewsAsync(this.client, {
@@ -663,27 +666,27 @@ export function canonicalPreviewSlot(
       ]
     });
     const state = resolved.state === "pending" ? "queued" : resolved.state;
-    const waitingJob = jobs.filter(item => item.sourceFileAssetId === source.assetId && item.sourceContentHash === source.contentHash)
+    const waitingJob = state === "ready" ? undefined : jobs.filter(item => item.sourceFileAssetId === source.assetId && item.sourceContentHash === source.contentHash)
       .sort((a, b) => b.lastHeartbeatAt.localeCompare(a.lastHeartbeatAt))[0];
-    const guidance = nativePreviewFailureGuidance(waitingJob?.errorCode, false);
-    if (state === "failed" && guidance) {
+    const guidance = state === "failed" && nativePreviewFailureGuidance(waitingJob?.errorCode, false);
+    if (guidance) {
       return { kind, title, fileName: displayName, state, stateTitle: guidance.title, stateText: guidance.action,
         mediaHref: null, downloadHref: readHref, retryCommandRef: null };
     }
     if ((state === "queued" || state === "delayed") && waitingJob && ["queued", "running"].includes(waitingJob.status)) {
       const waiting = previewJobWaitingState(waitingJob.status, waitingJob.lastHeartbeatAt);
-      return { kind, title, fileName: source.displayName || source.fileName, state, stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: waitingJob.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
+      return { kind, title, fileName: displayName, state, stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: waitingJob.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
     }
-    const recoverableJob = jobs.find((item) => item.sourceFileAssetId === source.assetId
+    const recoverableJob = state === "failed" && jobs.some(item => item.sourceFileAssetId === source.assetId
       && item.sourceContentHash === source.contentHash
-      && isRecoverableUnavailablePreviewJob({ status: item.status, errorCode: item.errorCode }));
-    if (state === "failed" && recoverableJob) {
-      return { kind, title, fileName: source.displayName || source.fileName, state: "queued",
+      && isRecoverableUnavailablePreviewJob(item));
+    if (recoverableJob) {
+      return { kind, title, fileName: displayName, state: "queued",
         stateTitle: "等待已連結的處理電腦", stateText: "舊的服務未連線紀錄將自動重新排入佇列。",
         mediaHref: appendQuery(readHref, "preview", "1"), downloadHref: readHref, retryCommandRef: null };
     }
     const text = state === "ready" ? "可直接開啟預覽。" : state === "queued" ? "圖檔已排入處理順序。" : state === "delayed" ? "請稍後重新整理或確認預覽服務。" : state === "failed" ? "可先下載原始檔查看。" : state === "missing" ? "3D 原檔已存在，預覽工作尚未建立。" : "3D 原檔已存在，但目前沒有可看的預覽。";
-    return { kind, title, fileName: resolved.media?.fileName ?? (source.displayName || source.fileName), state, stateTitle: state === "ready" ? "預覽已就緒" : state === "queued" ? "等待處理" : state === "delayed" ? "預覽服務未回應" : state === "failed" ? "預覽產生失敗" : state === "missing" ? "預覽尚未建立" : "預覽暫時無法顯示", stateText: text, mediaHref: resolved.media?.href ?? null, downloadHref: readHref, retryCommandRef: null };
+    return { kind, title, fileName: resolved.media?.fileName ?? displayName, state, stateTitle: state === "ready" ? "預覽已就緒" : state === "queued" ? "等待處理" : state === "delayed" ? "預覽服務未回應" : state === "failed" ? "預覽產生失敗" : state === "missing" ? "預覽尚未建立" : "預覽暫時無法顯示", stateText: text, mediaHref: resolved.media?.href ?? null, downloadHref: readHref, retryCommandRef: null };
   }
   if (kind === "two-d" && isPdfMediaCandidate(source.fileExt, source.mimeType)) {
     return { kind, title, fileName: displayName, state: "ready", mediaMimeType: "application/pdf", stateTitle: "PDF 預覽已就緒", stateText: "直接使用受控 PDF 原檔顯示。", mediaHref: appendQuery(readHref, "preview", "1"), downloadHref: readHref, retryCommandRef: null };
@@ -699,13 +702,9 @@ export function canonicalPreviewSlot(
       stateText: "舊的服務未連線紀錄將自動重新排入佇列。", mediaHref: appendQuery(readHref, "preview", "1"),
       downloadHref: readHref, retryCommandRef: null };
   }
-  if (job?.status === "running") {
+  if (job?.status === "running" || job?.status === "queued") {
     const waiting = previewJobWaitingState(job.status, job.lastHeartbeatAt);
-    return { kind, title, fileName: displayName, state: waiting.delayed ? "delayed" : "running", stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: job.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
-  }
-  if (job?.status === "queued") {
-    const waiting = previewJobWaitingState(job.status, job.lastHeartbeatAt);
-    return { kind, title, fileName: displayName, state: waiting.delayed ? "delayed" : "queued", stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: job.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
+    return { kind, title, fileName: displayName, state: waiting.delayed ? "delayed" : job.status, stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: job.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
   }
   if (job?.status === "failed") {
     const guidance = nativePreviewFailureGuidance(job.errorCode, true);

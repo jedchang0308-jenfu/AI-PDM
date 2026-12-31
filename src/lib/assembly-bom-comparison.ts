@@ -47,6 +47,8 @@ export function compareAssemblyBomSources(input: {
   const changes: BomComparison["changes"] = Object.create(null);
   const oldPaths = new Map(input.previousManifest.entries.map(entry=>[entry.entryKey,entry.windowsKey]));
   const nextPaths = new Map(input.nextManifest.entries.map(entry=>[entry.entryKey,entry.windowsKey]));
+  const oldMain = input.previousManifest.entries.find(entry => entry.entryKey === input.previous.mainEntryKey);
+  const nextMain = input.nextManifest.entries.find(entry => entry.entryKey === input.next.mainEntryKey);
   for (const config of input.next.configurations) {
     const before = input.previous.configurations.find(value => value.name === config.name);
     if (!before) continue;
@@ -65,13 +67,11 @@ export function compareAssemblyBomSources(input: {
         if(row.virtual) manualVirtualConfigs.add(row.configuration);
       }
     }
-    for (const row of config.bom.rows) {
-      const key = identity(row, config.name, nextPaths, input.next.mainEntryKey);
+    const nextKeys = config.bom.rows.map(row => identity(row, config.name, nextPaths, input.next.mainEntryKey));
+    for (const key of nextKeys) {
       if (key) newCounts.set(key, (newCounts.get(key) ?? 0) + 1);
     }
     const edits: Record<string, Partial<AssemblyBomRow>> = Object.create(null);
-    const oldMain = input.previousManifest.entries.find(entry => entry.entryKey === input.previous.mainEntryKey);
-    const nextMain = input.nextManifest.entries.find(entry => entry.entryKey === input.next.mainEntryKey);
     // Supplementing a referenced file does not change the target mother. Carry
     // it only when the root model itself is the exact same immutable content.
     if (configEdits.$mother?.partId && oldMain?.sha256 && oldMain.sha256 === nextMain?.sha256 && oldMain.windowsKey === nextMain.windowsKey) {
@@ -79,8 +79,8 @@ export function compareAssemblyBomSources(input: {
       edits.$mother = { partId, partNumber, partRecordStatus };
     }
     const differences: Record<string, BomQuantityChange> = Object.create(null);
-    for (const row of config.bom.rows) {
-      const key = identity(row, config.name, nextPaths, input.next.mainEntryKey);
+    for (const [index, row] of config.bom.rows.entries()) {
+      const key = nextKeys[index];
       const matches = key ? oldByIdentity.get(key) : null;
       if (!key || newCounts.get(key) !== 1 || matches?.length !== 1) {
         const path=row.entryKey && nextPaths.get(row.entryKey),position=placement(row);

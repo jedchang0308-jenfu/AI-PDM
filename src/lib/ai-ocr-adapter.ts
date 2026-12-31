@@ -1,4 +1,5 @@
 import type { PdmMetadata, PdmMetadataCandidate } from "@/lib/pdm-metadata";
+import { getFileExtension } from "@/lib/file-name";
 
 const ocrSupportedExtensions = new Set(["pdf", "dwg", "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"]);
 const maxOcrProbeBytes = 2 * 1024 * 1024;
@@ -116,12 +117,6 @@ function fieldFromAlias(rawKey: string): keyof PdmMetadata | null {
       aliases[candidate].some((alias) => normalizeKey(alias) === normalized || normalized.endsWith(`.${normalizeKey(alias)}`))
     ) ?? null
   );
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
 }
 
 function normalizeKey(value: string) {

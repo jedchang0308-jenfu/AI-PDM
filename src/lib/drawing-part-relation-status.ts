@@ -93,13 +93,15 @@ export function projectRelationHumanStatus(source: DrawingPartRelationStatusSour
 export function projectNumberingRootStatus(
   detail: Pick<NumberingRootDetailRecord, "root" | "partNumbers" | "drawingNumbers" | "links" | "summary">
 ): NumberingRootStatusProjection {
-  const manufacturingDrawingIds = new Set(
-    detail.drawingNumbers.filter((drawing) => drawing.purposeCode === "M" || drawing.purposeCode === "MA").map((drawing) => drawing.id)
-  );
-  const hasMissingManufacturingDrawing = detail.partNumbers.some((part) => {
-    if (part.itemKind !== "manufactured") return false;
-    return !detail.links.some((link) => link.partNumberId === part.id && link.linkType === "primary_manufacturing" && manufacturingDrawingIds.has(link.drawingNumberId));
-  });
+  const manufacturingDrawingIds = new Set<string>();
+  for (const drawing of detail.drawingNumbers) {
+    if (drawing.purposeCode === "M" || drawing.purposeCode === "MA") manufacturingDrawingIds.add(drawing.id);
+  }
+  const linkedParts = new Set<string>();
+  for (const link of detail.links) {
+    if (link.linkType === "primary_manufacturing" && manufacturingDrawingIds.has(link.drawingNumberId)) linkedParts.add(link.partNumberId);
+  }
+  const hasMissingManufacturingDrawing = detail.partNumbers.some(part => part.itemKind === "manufactured" && !linkedParts.has(part.id));
   const relationshipHealth: DrawingPartRelationHealth = detail.summary.hasMainDrawingInvalid
     ? "blocked"
     : detail.partNumbers.length === 0
