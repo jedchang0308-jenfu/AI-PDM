@@ -2010,7 +2010,7 @@ function buildBlockers(input: {
 }) {
   const recoveryHref = `/numbering/drawings?query=${encodeURIComponent(input.drawing.drawing_number)}`;
   const blockers: DrawingSubmissionContext["blockers"] = [];
-  const linkedRootIds = uniqueStrings(input.linkedPartRows.map((row) => row.part_root_id).filter(Boolean));
+  const ambiguousRoot = input.linkedPartRows.some(row => row.part_root_id && row.part_root_id !== input.drawing.part_root_id);
   if (input.linkedPartRows.length === 0) {
     blockers.push(makeSubmissionBlocker({
       code: "drawing_part_link_missing",
@@ -2018,7 +2018,7 @@ function buildBlockers(input: {
       recoveryHref
     }));
   }
-  if (linkedRootIds.length > 1 || (linkedRootIds.length === 1 && linkedRootIds[0] !== input.drawing.part_root_id)) {
+  if (ambiguousRoot) {
     blockers.push(makeSubmissionBlocker({
       code: "ambiguous_root",
       message: "此圖號連到多個圖料根號，系統無法判定送審來源，請先修正圖料關聯。",

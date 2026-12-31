@@ -55,6 +55,7 @@ const NUMBERING_TEXT_REPLACEMENTS: Array<[RegExp, string]> = [
 ];
 
 export function rewriteNumberingHumanText(value: string): string {
+  if (!/[\u4e00-\u9fff]/u.test(value)) return value;
   return NUMBERING_TEXT_REPLACEMENTS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), value);
 }
 

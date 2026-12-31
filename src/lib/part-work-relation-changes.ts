@@ -7,11 +7,13 @@ export type PartRelationChange = { baseline: PartRelationLink[]; proposed: PartR
 
 export function validatePartRelationChange(value: unknown): PartRelationChange | undefined {
   if (value === undefined) return undefined;
-  const valid = (links: unknown): links is PartRelationLink[] => Array.isArray(links) && links.length <= 2500 &&
-    links.every(link => link && typeof link.drawingNumberId === "string" && Boolean(link.drawingNumberId.trim()) &&
-      ["manufacturing_basis", "reference"].includes(link.relationType)) &&
-    new Set(links.map(link => link.drawingNumberId)).size === links.length &&
-    links.filter(link => link.relationType === "manufacturing_basis").length <= 1;
+  const valid = (links: unknown): links is PartRelationLink[] => {
+    let primaryCount = 0;
+    return Array.isArray(links) && links.length <= 2500 &&
+      links.every(link => link && typeof link.drawingNumberId === "string" && link.drawingNumberId.trim() &&
+        (link.relationType === "reference" || (link.relationType === "manufacturing_basis" && ++primaryCount === 1))) &&
+      new Set(links.map(link => link.drawingNumberId)).size === links.length;
+  };
   if (!value || typeof value !== "object" || !("baseline" in value) || !("proposed" in value) ||
     !valid(value.baseline) || !valid(value.proposed)) {
     throw new CanonicalWorkbenchError("WORKBENCH_SNAPSHOT_DRIFT", "料號關聯變更資料無效，請重新載入", 409);

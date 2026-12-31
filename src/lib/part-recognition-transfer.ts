@@ -66,17 +66,14 @@ export function projectPartRecognitionTransferSummary(input: {
   sources?: unknown[];
   candidates?: RecognitionTransferCandidate[];
 }, partId: string) {
-  const candidates = (input.candidates ?? []).filter((candidate) =>
-    candidate.category === "part_attribute"
-    && candidate.proposedOwnerType === "part_number"
-    && candidate.proposedOwnerId === partId
-  );
+  let pendingCount = 0;
   const acceptedByField = new Map<string, RecognitionTransferCandidate>();
-  for (const candidate of candidates) {
-    if (!candidate.fieldKey || !["accepted", "corrected", "mapped"].includes(candidate.reviewState)) continue;
-    if (candidate.proposedValue == null) continue;
+  input.candidates?.forEach(candidate => {
+    if (candidate.category !== "part_attribute" || candidate.proposedOwnerType !== "part_number" || candidate.proposedOwnerId !== partId) return;
+    if (isRecognitionCandidateFormalizationPending(candidate)) pendingCount++;
+    if (!candidate.fieldKey || candidate.proposedValue == null || !["accepted", "corrected", "mapped"].includes(candidate.reviewState)) return;
     acceptedByField.set(candidate.fieldKey, candidate);
-  }
+  });
   return {
     id: input.id,
     status: input.status,
@@ -84,6 +81,6 @@ export function projectPartRecognitionTransferSummary(input: {
     sourceCount: input.sources?.length ?? 0,
     acceptedFieldCount: acceptedByField.size,
     fieldLabels: [...acceptedByField.values()].map((candidate) => candidate.fieldLabel),
-    pendingCount: candidates.filter(isRecognitionCandidateFormalizationPending).length
+    pendingCount
   };
 }
