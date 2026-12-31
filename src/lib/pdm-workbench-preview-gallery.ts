@@ -5,6 +5,7 @@ import {
 } from "@/lib/preview-derivatives";
 import type { PdmWorkbenchPreviewSummary } from "@/lib/pdm-workbench-contract";
 import { compareRevisionCodes } from "@/lib/revision-policy";
+import { groupPreviewRows } from "@/lib/pdm-canonical-preview";
 
 type DrawingPreviewRow = {
   rowKey: string;
@@ -167,8 +168,11 @@ function sourceSummary(
     };
   }
 
-  const sourceJobs = jobs.filter((row) => row.source_file_asset_id === source.sourceFileAssetId && row.source_content_hash === source.sourceContentHash);
-  const latestJob = sourceJobs.sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+  let latestJob: JobRow | undefined;
+  for (const job of jobs) {
+    if (job.source_file_asset_id === source.sourceFileAssetId && job.source_content_hash === source.sourceContentHash
+      && (!latestJob || job.updated_at.localeCompare(latestJob.updated_at) > 0)) latestJob = job;
+  }
   if (latestJob?.status === "queued" || latestJob?.status === "running") {
     const stale = Date.now() - new Date(latestJob.updated_at).getTime() > previewHeartbeatStaleAfterMs;
     return { summary: { ...base, state: stale ? "delayed" : "pending", href: null }, derivativeId: null, sourceFileAssetId: source.sourceFileAssetId, sourceContentHash: source.sourceContentHash };
@@ -221,8 +225,9 @@ async function resolveForDrawings(
     paramsFor("revisionDrawing", knownIds, { companyId })
   );
   const latestByDrawing = new Map<string, RevisionRow>();
+  const revisions = groupPreviewRows(sourceProjection, row => row.drawing_id);
   for (const drawingId of knownIds) {
-    const selected = latestRevision(sourceProjection.filter((row) => row.drawing_id === drawingId));
+    const selected = latestRevision(revisions.get(drawingId) ?? []);
     if (selected) latestByDrawing.set(drawingId, selected);
   }
   const revisionIds = new Set([...latestByDrawing.values()].map(row => row.id));
@@ -313,11 +318,12 @@ export async function resolvePartWorkbenchPreviewReferences(client: AsyncDatabas
     }].filter((item): item is RepresentativeDrawingCandidate => Boolean(item)) );
     if (selected) selectedByKey.set(key, selected);
   }
-  const selectedRows = rows.map((row) => {
+  const selectedRows = [];
+  for (const row of rows) {
     const key = row.partRootId ? `root:${row.partRootId}` : row.workspaceId ? `workspace:${row.workspaceId}` : null;
     const selected = key ? selectedByKey.get(key) : null;
-    return selected ? { rowKey: row.rowKey, drawingId: selected.id, sourceKind: "root_representative_latest_3d" as const, projectionToken: row.projectionToken } : null;
-  }).filter((row): row is { rowKey: string; drawingId: string; sourceKind: "root_representative_latest_3d"; projectionToken: string | null | undefined } => Boolean(row));
+    if (selected) selectedRows.push({ rowKey: row.rowKey, drawingId: selected.id, sourceKind: "root_representative_latest_3d" as const, projectionToken: row.projectionToken });
+  }
   const resolved = await resolveForDrawings(client, selectedRows, companyId);
   for (const row of rows) {
     const found = resolved.get(row.rowKey);

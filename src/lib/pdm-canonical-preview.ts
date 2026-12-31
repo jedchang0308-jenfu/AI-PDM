@@ -103,9 +103,11 @@ export function selectCanonicalTwoDSource(
   const candidates = rows.filter((row) => row.revisionId === revisionId
     && (TWO_D_ROLES.includes(row.role as (typeof TWO_D_ROLES)[number]) || TWO_D_EXTENSIONS.has(row.fileExt)));
   const pdfs = candidates.filter(row => isCanonicalPdfSource(row) && (row.role === "pdf" || TWO_D_ROLES.some(role => role === row.role)));
-  const primaryPdfs = pdfs.filter((row) => Boolean(row.isPrimary));
-  const preferredPdf = pdfs.length === 1 ? pdfs[0] : primaryPdfs.length === 1 ? primaryPdfs[0] : null;
-  if (preferredPdf) return preferredPdf;
+  if (pdfs.length === 1) return pdfs[0];
+  if (pdfs.length > 1) {
+    const primary = pdfs.filter(row => row.isPrimary);
+    if (primary.length === 1) return primary[0];
+  }
   // A stable sort is not evidence that one of several PDFs is the main drawing.
   return candidates
     .filter((row) => !isCanonicalPdfSource(row))

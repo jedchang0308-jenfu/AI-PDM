@@ -149,12 +149,9 @@ function drawingSource(row: PartPreviewDrawingSourceRow): CanonicalPreviewSource
 
 type PartDrawingPreviewCandidate = {
   rowId: string;
-  revisionId: string;
   dataLayer: "drawing_production" | "drawing_rd";
-  drawingNumber: string;
   revision: string;
   updatedAt: number;
-  source: CanonicalPreviewSourceRow | null;
   projection: CanonicalPreviewProjection;
 };
 
@@ -175,15 +172,15 @@ function readyDerivativeTimestamp(
   if (!source) return 0;
   return jobs.reduce((latest, job) => {
     if (job.recordKind !== "derivative"
+      || job.sourceFileAssetId !== source.assetId
+      || job.sourceContentHash !== source.contentHash
       || job.status !== "ready"
       || !job.id
       || !job.storageKey
       || job.mimeType?.toLowerCase() !== "image/png"
       || !["model_preview_png", "thumbnail_png"].includes(job.derivativeKind ?? "")
       || job.generatorProfile === "fake_preview_worker"
-      || job.generatorVersion === "fake-local-pipeline"
-      || job.sourceFileAssetId !== source.assetId
-      || job.sourceContentHash !== source.contentHash) return latest;
+      || job.generatorVersion === "fake-local-pipeline") return latest;
     return Math.max(latest, timestamp(job.createdAt));
   }, 0);
 }
@@ -231,22 +228,15 @@ function resolveAutomaticPartPreview(input: {
         alt
       }
     });
-    const updatedAt = Math.max(
-      ...rows.flatMap((row) => [
-        timestamp(row.binding_updated_at),
-        timestamp(row.revision_updated_at),
-        timestamp(row.state_updated_at)
-      ]),
-      readyDerivativeTimestamp(source, jobs)
-    );
+    let updatedAt = readyDerivativeTimestamp(source, jobs);
+    for (const row of rows) {
+      updatedAt = Math.max(updatedAt, timestamp(row.binding_updated_at), timestamp(row.revision_updated_at), timestamp(row.state_updated_at));
+    }
     return {
       rowId: identity.row_id!,
-      revisionId: identity.revision_id!,
       dataLayer: identity.data_layer!,
-      drawingNumber: identity.drawing_number,
       revision: identity.revision!,
       updatedAt,
-      source,
       projection
     };
   });

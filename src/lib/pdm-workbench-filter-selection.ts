@@ -85,13 +85,12 @@ export function canonicalizePdmWorkbenchFilterSelection<T extends string>(
 ): PdmWorkbenchFilterSelection<T> {
   if (selection.mode === "all") return { mode: "all" };
   if (selection.mode === "none") return { mode: "none" };
-  const values = uniqueAndSort(selection.values, options.length > 0 ? { ...config, allowedValues: options } : config);
-  if (values.length === 0) return { mode: "none" };
-  if (values.length === options.length) {
-    const selected = new Set(values);
-    if (options.every(option => selected.has(option))) return { mode: "all" };
+  if (!selection.values.length) return { mode: "none" };
+  if (options.length && selection.values.length >= options.length) {
+    const selected = new Set(selection.values);
+    if (selected.size === options.length && options.every(option => selected.has(option))) return { mode: "all" };
   }
-  return { mode: "some", values };
+  return { mode: "some", values: uniqueAndSort(selection.values, options.length ? { ...config, allowedValues: options } : config) };
 }
 
 export function serializePdmWorkbenchFilterSelection<T extends string>(

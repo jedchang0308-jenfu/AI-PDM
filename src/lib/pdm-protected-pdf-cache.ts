@@ -37,7 +37,13 @@ export function createPdmProtectedPdfCache(fetcher: typeof fetch = (...args) => 
       const entry = { blob, headers: new Headers(response.headers), at: Date.now() };
       if (blob.size > 0 && blob.size <= maxBytes) {
         entries.delete(key);
-        while ([...entries.values()].reduce((sum, item) => sum + item.blob.size, 0) + blob.size > maxBytes) entries.delete(entries.keys().next().value!);
+        let size = blob.size;
+        for (const item of entries.values()) size += item.blob.size;
+        for (const [oldKey, item] of entries) {
+          if (size <= maxBytes) break;
+          entries.delete(oldKey);
+          size -= item.blob.size;
+        }
         entries.set(key, entry);
       }
       return entry;
