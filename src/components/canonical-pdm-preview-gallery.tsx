@@ -35,18 +35,17 @@ export function CanonicalPreviewThumbnail({ preview, density }: {
   </span>;
 }
 
-function ProjectedThumbnail({ preview, density }: ThumbnailProps) {
+const ProjectedThumbnail = memo(function ProjectedThumbnail({ preview: source, density }: ThumbnailProps) {
   const [mediaFailed, setMediaFailed] = useState(false);
   const [hasEnteredLoadRange, setHasEnteredLoadRange] = useState(false);
   const thumbnailRef = useRef<HTMLSpanElement>(null);
-  const mediaIdentity = `${preview.state}|${preview.media?.href ?? ""}`;
-  useEffect(() => { setMediaFailed(false); }, [mediaIdentity]);
-  const failedPreview = mediaFailed ? { ...preview, state: "unavailable" as const, media: null } : preview;
-  const ready = failedPreview.state === "ready" && Boolean(failedPreview.media);
+  const href = source.media?.href ?? "";
+  useEffect(() => { setMediaFailed(false); }, [source.state, href]);
+  const preview = mediaFailed ? { ...source, state: "unavailable" as const, media: null } : source;
+  const ready = preview.state === "ready" && Boolean(preview.media);
   useEffect(() => {
-    if (!ready || hasEnteredLoadRange) return;
     const thumbnail = thumbnailRef.current;
-    if (!thumbnail) return;
+    if (!ready || hasEnteredLoadRange || !thumbnail) return;
     if (typeof IntersectionObserver === "undefined") {
       setHasEnteredLoadRange(true);
       return;
@@ -57,21 +56,21 @@ function ProjectedThumbnail({ preview, density }: ThumbnailProps) {
     observer.observe(thumbnail);
     return () => observer.disconnect();
   }, [hasEnteredLoadRange, ready]);
-  const accessibleName = `${failedPreview.sourceLabel}，${stateLabel(failedPreview)}`;
+  const accessibleName = `${preview.sourceLabel}，${stateLabel(preview)}`;
   return <span
     ref={thumbnailRef}
     className={`canonical-preview-thumbnail is-${density}`}
     role="img"
     aria-label={accessibleName}
     data-canonical-inline-preview={density === "inline" ? "true" : undefined}
-    data-preview-state={failedPreview.state}
+    data-preview-state={preview.state}
     onErrorCapture={(event) => {
       if (event.target instanceof HTMLImageElement) setMediaFailed(true);
     }}
   >
-    {ready && hasEnteredLoadRange && failedPreview.media ? <CanonicalPreviewMedia media={{ ...failedPreview.media, title: failedPreview.sourceLabel, alt: failedPreview.alt }} interactive={false} compact /> : <span className={`canonical-preview-placeholder is-${failedPreview.state}`}><span className="canonical-preview-placeholder-content">{failedPreview.state === "pending" || failedPreview.state === "delayed" ? <span className="canonical-preview-progress" aria-hidden="true" /> : null}<span>{previewText(failedPreview)}</span></span></span>}
+    {ready && hasEnteredLoadRange && preview.media ? <CanonicalPreviewMedia media={{ ...preview.media, title: preview.sourceLabel, alt: preview.alt }} interactive={false} compact /> : <span className={`canonical-preview-placeholder is-${preview.state}`}><span className="canonical-preview-placeholder-content">{preview.state === "pending" || preview.state === "delayed" ? <span className="canonical-preview-progress" aria-hidden="true" /> : null}<span>{previewText(preview)}</span></span></span>}
   </span>;
-}
+});
 
 export function CanonicalEntityPreviewGallery({
   rows,
