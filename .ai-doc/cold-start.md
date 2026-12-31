@@ -1,6 +1,6 @@
 # AI_PDM Cold Start
 
-用途：讓下一輪 AI 先用低 token 成本理解目前交付邊界，再依選定 DEV 讀直接相關文件。
+> 請從[任務索引](../ai-doc/dev_task.md)或[文件地圖](../ai-doc/documentation_map.md)開始。以下版本快照保留供追溯，其中的現行狀態與授權以當時為限。
 
 ## Active Repo
 
@@ -9,26 +9,19 @@
 > **2026-09-22 DEV-118 zero-paid-seat handoff（現行）**：Platform DEV-014 已固定 v2 plan；不新增付費席次、不改 `employee-shijie`／`jedchang0308@jenfu.com.tw`，只建立兩個 Cloud Identity Free-only／無 Gmail disposable principals 及其 marked fixture state。Workspace pending 兩格改由 current Workspace principal 的 Google／工號直接證據輸出 equivalence receipts，Free pending／active、PDM Free 四格中的兩格、deny／rate／race／logout與cleanup仍須直接執行。只以 `jenfu.dev014.login-production-completion.v2` PASS 將 DEV-118 結案。
 
 - Active repo：`C:\VIBE CODING\AI_PDM`
-- 文件中心：`.ai-doc`
+- [共同文件入口](../ai-doc/documentation_map.md)
 - 不要預設讀取整個 `.ai-doc/specs`、`.ai-doc/qa`、`.ai-doc/qc`、`.ai-doc/reports` 或 `.ai-doc/archived`。
 
 ## Progressive Read Order
 
-1. 先讀本檔。
-2. 再讀 `.ai-doc/dev_task.md` 的 `### 派工規則` 與 `### 目前派工任務清單`；不得整段載入
-   `## 總任務清單`。
-3. 已知 DEV ID 時，搜尋該 DEV 的索引起點，只讀到下一個同層狀態符號 DEV 項目前；未知 DEV ID 時，
-   先用狀態符號與功能詞搜尋候選，不掃描所有任務明細。
-4. 選定一個 DEV / package 後，才到 `.ai-doc/documentation_map.md` 搜尋該 package heading。
-5. 只讀該 DEV 直接連結的 SPEC / ADR / QA / QC / report。
-6. 只有文件治理、archive restructure 或 cross-package consistency audit 才讀完整 `documentation_map.md`。
+已知 DEV 直接查[任務結果與證據](../ai-doc/dev_task.md)，未知編號從[業務名稱](../ai-doc/documentation_map.md)找適用條款。只讀相依規格、決策及驗收。原始錨點與程式相依見[相容路徑](../ai-doc/specs/README.md#相容路徑)。
 
 ## Spec Impact Preflight
 
 修改產品程式、API、schema、狀態機、權限、主要 UI flow、驗收或 release 行為前：
 
 1. 若已知 DEV / package，先讀該 DEV 在 `dev_task.md` 的索引與直接連結的 active SPEC / ADR / QA / QC。
-2. 若未知 DEV，先用功能名、component、route、API、table、status、permission、provider 或錯誤訊息搜尋 `documentation_map.md`、`dev_task.md` 與 spec 檔名；只讀命中項。
+2. 若未知 DEV，先用功能名、component、route、API、table、status、permission、provider 或錯誤訊息搜尋 `ai-doc/documentation_map.md`、`ai-doc/dev_task.md` 與 spec 檔名；只讀命中項。
 3. 對照 active contract 的 scope / out of scope、authoritative source、accepted/rejected decisions、狀態轉換、資料/API/權限、驗收與 release gate。
 4. 結論分類為 `No conflict`、`Compatible exception`、`Intentional replacement` 或 `Unresolved conflict`。
 5. `Unresolved conflict` 不得直接改碼；`Intentional replacement` 必須同步更新 authoritative spec / ADR / dev_task / documentation_map 或取得使用者決策。
@@ -105,5 +98,5 @@
 
 - Completed / protected context 只作歷史與 evidence，不代表可自動執行。
 - `archived/` 只在追查完成任務、舊 evidence、歷史快照或一致性稽核時搜尋命中段落。
-- 若只需狀態判斷，優先引用 `dev_task.md` 索引與本檔；不要把大型 spec/report 整份載入。
+- 若只需狀態判斷，查[任務結果與未驗範圍](../ai-doc/dev_task.md)；不要把大型 spec/report 整份載入。
 - `## 總任務清單` 是任務容器，不是冷啟動的全文讀取範圍；一律先定位子章節或目標 DEV。

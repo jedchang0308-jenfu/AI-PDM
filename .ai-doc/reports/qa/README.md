@@ -1,5 +1,3 @@
 # QA Reports
 
-Use this directory for new source-controlled QA process reports and validation summaries.
-
-Validation plans should be placed in `.ai-doc/qa/`.
+新增驗證計畫、過程與結果請到[驗證](../../../ai-doc/qa/README.md)。舊報告保留在此處供追溯。
