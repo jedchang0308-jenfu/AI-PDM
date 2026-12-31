@@ -69,10 +69,10 @@ Do not start GATE-B until every precondition below is true.
 | Rollback | Rollback readiness plan accepted before provider-mode smoke. |
 | Cleanup | Cleanup owner and cleanup criteria accepted. |
 | Migration history | `supabase migration list` evidence or approved migration-history policy path is available. |
-| Current Supabase changes | [.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md) accepted; Target Postgres major version evidence required before smoke. |
-| Target identity receipt | [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md) accepted; complete before runtime API smoke. |
-| Smoke API matrix | [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md) accepted; validate with `npm.cmd run qc:supabase-runtime-smoke-api-matrix` before runtime API smoke. |
-| Auth/session boundary | [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md) accepted; validate with `npm.cmd run qc:supabase-runtime-smoke-auth-session-boundary` before runtime API smoke. |
+| Current Supabase changes | [.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md](../../qa/qa-supabase-current-change-impact-audit-2026-06-16.md) accepted; Target Postgres major version evidence required before smoke. |
+| Target identity receipt | [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](../qc/qc-supabase-target-identity-receipt-template-2026-06-16.md) accepted; complete before runtime API smoke. |
+| Smoke API matrix | [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md) accepted; validate with `npm.cmd run qc:supabase-runtime-smoke-api-matrix` before runtime API smoke. |
+| Auth/session boundary | [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md) accepted; validate with `npm.cmd run qc:supabase-runtime-smoke-auth-session-boundary` before runtime API smoke. |
 | Secrets | No `NEXT_PUBLIC_*` database password, service role, secret, token, or Postgres URL exposure. |
 
 Required local checks before approval execution:
@@ -175,13 +175,13 @@ Stop and report if any condition below appears:
 
 When GATE-B is executed, write the runtime smoke report under `.ai-doc/reports/rd/` or `.ai-doc/reports/qc/` with:
 
-- Follow this runbook: [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
-- Use this template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
-- Use this API matrix: [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
-- Use this auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
-- Pre-approval local suite: [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
-- Pre-approval local suite report: [.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md)
-- Post-approval blocked execution report: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md)
+- Follow this runbook: [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](../../runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
+- Use this template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](../qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
+- Use this API matrix: [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
+- Use this auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- Pre-approval local suite: [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](../../qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
+- Pre-approval local suite report: [.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md](../qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md)
+- Post-approval blocked execution report: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](../qc/qc-supabase-runtime-smoke-report-2026-06-16.md)
 - Approval source and timestamp.
 - Target identity evidence.
 - Target identity receipt.

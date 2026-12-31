@@ -83,7 +83,7 @@ This document prepares rollback readiness only. It does not prove live rollback 
 
 ## References
 
-- [Supabase Runtime Provider Gate Validation Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
-- [Supabase Migration History Policy](C:/VIBE%20CODING/AI_PDM/.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
+- [Supabase Runtime Provider Gate Validation Plan](qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
+- [Supabase Migration History Policy](../decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
 - https://supabase.com/docs/guides/deployment/database-migrations
 - https://supabase.com/docs/guides/deployment/branching/troubleshooting

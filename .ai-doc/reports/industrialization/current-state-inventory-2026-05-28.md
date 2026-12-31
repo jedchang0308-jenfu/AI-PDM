@@ -1,7 +1,7 @@
 ﻿# AI PDM Current-State Inventory
 
 Generated: 2026-05-28
-Workspace: C:\VIBE CODING\AI_PDM
+Workspace: 【AI_PDM 專案根目錄】
 
 ## Baseline Notes
 
@@ -307,7 +307,7 @@ scripts\register-sw-addin.ps1:46:Write-Host "4. Fill data/sw-addin-test-reports/
 .ai-doc\qc\qc-field-test-document-manager-handoff-validation-report-2026-05-27.md:20:| `cmd /c npm run field-test:handoff` | PASS, generated `data/field-test-handoffs/20260527-151716` |
 .ai-doc\qc\qc-field-test-require-evidence-preflight-validation-report-2026-05-27.md:23:| `cmd /c npm run field-test:handoff` | PASS, generated `data/field-test-handoffs/20260527-153805` |
 .ai-doc\qc\qc-validation-report-2026-05-15.md:187:data/repository actual files: 8
-.ai-doc\qc\qc-validation-report-2026-05-15.md:194:C:\VIBE CODING\AI_PDM\data\repository\pending\2026\05\SUB-20260515-E6A13100\QC-DUP-633070.pdf
+.ai-doc\qc\qc-validation-report-2026-05-15.md:194:【AI_PDM 專案根目錄】\data\repository\pending\2026\05\SUB-20260515-E6A13100\QC-DUP-633070.pdf
 .ai-doc\qc\qc-validation-report-2026-05-15.md:210:4. 但檔案已先寫入 `data/repository/pending`。
 .ai-doc\qc\qc-windows-upload-validation-report-2026-05-26.md:5:Scope: `/upload` and `POST /api/file-metadata/detect`  
 .ai-doc\qc\qc-windows-upload-validation-report-2026-05-26.md:24:| `POST /api/file-metadata/detect` authorization | PASS |
@@ -321,18 +321,18 @@ scripts\register-sw-addin.ps1:46:Write-Host "4. Fill data/sw-addin-test-reports/
 .ai-doc\reports\rd\rd-file-endpoint-report-2026-05-18.md:22:- 讀檔前檢查 `local_path` 必須位於 `data/repository` 底下，避免讀取 repository 外部檔案。
 .ai-doc\reports\rd\rd-fix-report-2026-05-18.md:15:- 結果造成 `data/repository` 中出現 DB 沒有紀錄的 orphan file。
 .ai-doc\reports\rd\rd-fix-report-2026-05-18.md:40:data/repository/pending/yyyy/mm/SUB-...
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:1:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\Views\LoginWindow.baml
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:2:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\Views\SubmissionWindow.baml
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:3:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\Views\LoginWindow.g.cs
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:4:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\Views\SubmissionWindow.g.cs
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:5:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin_MarkupCompile.cache
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:6:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin.g.resources
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:7:C:\VIBE CODING\AI_PDM\sw-addin\bin\Release\AiPdmAddin.dll
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:8:C:\VIBE CODING\AI_PDM\sw-addin\bin\Release\AiPdmAddin.pdb
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:9:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin.dll
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:10:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin.pdb
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:11:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin.csproj.AssemblyReference.cache
-sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:12:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\AiPdmAddin.csproj.CoreCompileInputs.cache
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:1:【AI_PDM 專案根目錄】\sw-addin\obj\Release\Views\LoginWindow.baml
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:2:【AI_PDM 專案根目錄】\sw-addin\obj\Release\Views\SubmissionWindow.baml
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:3:【AI_PDM 專案根目錄】\sw-addin\obj\Release\Views\LoginWindow.g.cs
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:4:【AI_PDM 專案根目錄】\sw-addin\obj\Release\Views\SubmissionWindow.g.cs
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:5:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin_MarkupCompile.cache
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:6:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin.g.resources
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:7:【AI_PDM 專案根目錄】\sw-addin\bin\Release\AiPdmAddin.dll
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:8:【AI_PDM 專案根目錄】\sw-addin\bin\Release\AiPdmAddin.pdb
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:9:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin.dll
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:10:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin.pdb
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:11:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin.csproj.AssemblyReference.cache
+sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:12:【AI_PDM 專案根目錄】\sw-addin\obj\Release\AiPdmAddin.csproj.CoreCompileInputs.cache
 .ai-doc\reports\rd\rd-document-manager-report-schema-upgrade-report-2026-05-27.md:15:  - `data/document-manager-reports/20260527-145712/report.json`
 .ai-doc\reports\rd\rd-document-manager-report-schema-upgrade-report-2026-05-27.md:16:  - `data/document-manager-reports/20260527-145712/report.md`
 .ai-doc\reports\rd\rd-high-efficiency-pdm-sprint1-report-2026-05-26.md:33:Continue Sprint 1 by confirming SolidWorks Document Manager licensing/deployment, then implement the real metadata/reference extraction adapter behind `src/lib/cad-extraction.ts`.
@@ -365,7 +365,7 @@ sw-addin\obj\Release\AiPdmAddin.csproj.FileListAbsolute.txt:12:C:\VIBE CODING\AI
 .ai-doc\runbooks\solidworks-addin-manual-test-checklist.md:43:data/sw-addin-test-reports/<reportId>/report.json
 .ai-doc\runbooks\solidworks-addin-manual-test-checklist.md:44:data/sw-addin-test-reports/<reportId>/report.md
 .ai-doc\runbooks\solidworks-addin-manual-test-checklist.md:235:data/quality/defect-register.json
-sw-addin\obj\Release\AiPdmAddin_MarkupCompile.cache:7:C:\VIBE CODING\AI_PDM\sw-addin\obj\Release\
+sw-addin\obj\Release\AiPdmAddin_MarkupCompile.cache:7:【AI_PDM 專案根目錄】\sw-addin\obj\Release\
 ```
 
 ## DEV-IND-001 QA Checklist Mapping

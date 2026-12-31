@@ -17,7 +17,7 @@ It is intentionally not a runtime smoke. It does not approve or run staging, pro
 
 The durable local evidence report is:
 
-- [.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md)
+- [.ai-doc/reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md](../reports/qc/qc-supabase-runtime-gate-b-local-suite-report-2026-06-16.md)
 - Validate it with `npm.cmd run qc:supabase-runtime-gate-b-local-suite-report`
 
 ## Allowed Scope

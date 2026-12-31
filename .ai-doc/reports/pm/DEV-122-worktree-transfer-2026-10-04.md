@@ -2,8 +2,8 @@
 
 2026-10-04 使用者回覆 annotation 1「請執行這些」，授權建立 AI-PDM 獨立分支／工作樹並逐項移入既有 DEV-122 候選。此次出口是可審查的候選移交；功能修復、完整 QA/QC、合併與正式發布尚未完成。
 
-- Canonical repository：C:/VIBE CODING/AI_PDM
-- DEV-122 工作樹：C:/Users/user/.codex/worktrees/dev122-internal-functions/AI_PDM
+- Canonical repository：【AI_PDM 專案根目錄】
+- DEV-122 工作樹：【AI_PDM 任務根目錄】
 - Branch：codex/dev122-internal-functions
 - 最新遠端 main 起點：93b9b4cf67444d461aaa8934b8b1616537301b38（fetch 與 ls-remote 同步核對）
 - 來源：AIPDM/DEV-121，codex/dev121-owner-ledger-floor，capture HEAD e09e3d42f37ebf405ce061be6a82922104216a97

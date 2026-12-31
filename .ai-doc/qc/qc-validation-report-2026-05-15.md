@@ -191,7 +191,7 @@ DB tracked submission_files: 7
 發現 orphan file：
 
 ```text
-C:\VIBE CODING\AI_PDM\data\repository\pending\2026\05\SUB-20260515-E6A13100\QC-DUP-633070.pdf
+【AI_PDM 專案根目錄】\data\repository\pending\2026\05\SUB-20260515-E6A13100\QC-DUP-633070.pdf
 ```
 
 ## 8. 缺陷清單

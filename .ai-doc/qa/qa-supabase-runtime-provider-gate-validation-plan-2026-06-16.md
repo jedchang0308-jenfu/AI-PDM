@@ -28,9 +28,9 @@ Official Supabase references reviewed for this gate:
 - Securing your API guide, including explicit grants and Data API exposure controls: https://supabase.com/docs/guides/api/securing-your-api
 - Database advisor guidance for GraphQL table exposure: https://supabase.com/docs/guides/database/database-advisors
 - Supabase GitHub integration / branching guide, including no production data copied to preview branches: https://supabase.com/docs/guides/deployment/branching/github-integration
-- Supabase current-change impact audit: [.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md)
-- Supabase target identity receipt template: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
-- Supabase runtime smoke auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- Supabase current-change impact audit: [.ai-doc/qa/qa-supabase-current-change-impact-audit-2026-06-16.md](qa-supabase-current-change-impact-audit-2026-06-16.md)
+- Supabase target identity receipt template: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](../reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
+- Supabase runtime smoke auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
 
 ## 3. Pre-Approval Local Checks
 
@@ -85,7 +85,7 @@ Expected results:
 
 The base migration history exception is controlled by:
 
-- [.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
+- [.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md](../decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
 - `npm.cmd run qc:supabase-migration-history-policy`
 
 The policy accepts the raw `psql -f` base apply as a staging-only exception. It does not approve production cutover, runtime provider smoke, or migration-history repair. Any future repair must first prove target identity, schema/RLS parity, source SHA evidence, secret boundary, and explicit PM approval.
@@ -94,12 +94,12 @@ The policy accepts the raw `psql -f` base apply as a staging-only exception. It 
 
 The staging runtime smoke approval decision is controlled by:
 
-- [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
-- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
-- [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
+- [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](../reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
+- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](../reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
+- [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](../runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
 - `npm.cmd run qc:supabase-runtime-approval-package`
 - `npm.cmd run qc:supabase-runtime-local-readiness`
 - `npm.cmd run qc:supabase-runtime-smoke-report-template`
@@ -124,11 +124,11 @@ Do not start staging runtime smoke until all items below are available:
 - `PDM_SUPABASE_TARGET_NAME=AI_PDM_STAGING`.
 - Confirmation that the smoke uses non-production data only.
 - Rollback proof prepared before provider pointer change.
-- Rollback readiness plan accepted: [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
+- Rollback readiness plan accepted: [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
 - Cleanup criteria and owner approved.
 - Current-change impact audit accepted, including target Postgres major version evidence requirement.
-- Target identity receipt template accepted before live target setup: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
-- Runtime smoke auth/session boundary accepted before app API smoke: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- Target identity receipt template accepted before live target setup: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](../reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
+- Runtime smoke auth/session boundary accepted before app API smoke: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
 
 ## 5. Staging Smoke Scope After Approval
 
@@ -150,9 +150,9 @@ Suggested domain path:
 - Rule simulator read / simulation.
 - Variant or impact-analysis read path if data exists.
 
-The exact API set is controlled by [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md) and must be copied into the runtime smoke report before execution.
+The exact API set is controlled by [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](qa-supabase-runtime-smoke-api-matrix-2026-06-16.md) and must be copied into the runtime smoke report before execution.
 
-The auth/session setup is controlled by [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md) and must be copied into the runtime smoke report before execution.
+The auth/session setup is controlled by [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md) and must be copied into the runtime smoke report before execution.
 
 ## 6. Post-Approval Command Sequence
 
@@ -194,7 +194,7 @@ Rollback evidence must be captured before any provider pointer change is treated
 
 Readiness plan:
 
-- [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
 - `npm.cmd run qc:supabase-runtime-rollback-readiness`
 
 Required proof:
@@ -222,7 +222,7 @@ This gate does not approve full production data migration.
 
 Data Parity Policy:
 
-- [.ai-doc/qa/qa-supabase-data-parity-policy-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-data-parity-policy-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-data-parity-policy-2026-06-16.md](qa-supabase-data-parity-policy-2026-06-16.md)
 - `npm.cmd run qc:supabase-data-parity-policy`
 
 Allowed data:
@@ -275,10 +275,10 @@ No-go if:
 
 When this gate is actually executed, write a runtime smoke report under `.ai-doc/reports/rd/` or `.ai-doc/reports/qc/` containing:
 
-- Follow the execution runbook: [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
-- Use the report template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
-- Use the API matrix: [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
-- Use the auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- Follow the execution runbook: [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](../runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
+- Use the report template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](../reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
+- Use the API matrix: [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
+- Use the auth/session boundary: [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
 - Approval source and timestamp.
 - Target identity evidence.
 - Target identity receipt.

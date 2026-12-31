@@ -51,7 +51,7 @@ These decisions apply until PM changes the runtime gate scope:
 
 When GATE-B is approved and executed, the runtime smoke report must capture:
 
-- Target identity receipt: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
+- Target identity receipt: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](../reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
 - Target project name: `AI_PDM_STAGING`.
 - Target Postgres major version, with secret values redacted.
 - Whether Data API / GraphQL table exposure is used: expected `no` for this gate.

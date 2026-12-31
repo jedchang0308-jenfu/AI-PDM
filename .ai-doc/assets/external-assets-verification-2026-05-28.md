@@ -1,7 +1,7 @@
 ﻿# External Assets Verification - 2026-05-28
 
 ## Scope
-- Source root: `C:\VIBE CODING\AI_PDM`
+- Source root: `【AI_PDM 專案根目錄】`
 - External root: `C:\VIBE CODING\AI_PDM_external_assets`
 - Manifest: `.ai-doc/assets/external-assets-manifest.json`
 

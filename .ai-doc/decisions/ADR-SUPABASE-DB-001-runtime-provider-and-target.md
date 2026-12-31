@@ -68,7 +68,7 @@ AI_PDM 已完成本機 runtime 資料重置，舊測試檔案、release packages
 
 ## References
 
-- [SPEC-SUPABASE-DB-001](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md)
-- [Supabase Runtime Migration Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/industrialization/supabase-runtime-migration-plan-2026-06-08.md)
+- [SPEC-SUPABASE-DB-001](../specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md)
+- [Supabase Runtime Migration Plan](../reports/industrialization/supabase-runtime-migration-plan-2026-06-08.md)
 - [Supabase database connection docs](https://supabase.com/docs/guides/database/connecting-to-postgres)
 - [Supabase secure data docs](https://supabase.com/docs/guides/database/secure-data)

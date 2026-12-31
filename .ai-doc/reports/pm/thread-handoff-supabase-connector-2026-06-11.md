@@ -1,7 +1,7 @@
 # Thread Handoff: Supabase Connector Refresh for AI_PDM_STAGING
 
 Date: 2026-06-11  
-Workspace: `C:\VIBE CODING\AI_PDM`  
+Workspace: `【AI_PDM 專案根目錄】`\
 Purpose: Start a fresh Codex thread after reconnecting the Supabase connector, verify that the connector can see the new `Jenfu Machinery / AI_PDM_STAGING` project, then continue `DEV-SUPABASE-DB-001` and `DEV-IND-007` safely.
 
 ## Paste This Into The New Thread
@@ -11,7 +11,7 @@ Purpose: Start a fresh Codex thread after reconnecting the Supabase connector, v
 工作目錄：
 
 ```text
-C:\VIBE CODING\AI_PDM
+【AI_PDM 專案根目錄】
 ```
 
 已由人類確認的 Supabase target：

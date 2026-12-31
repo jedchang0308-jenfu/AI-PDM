@@ -22,7 +22,7 @@
 
 已完成的本機基準與架構工作：
 
-- `C:\VIBE CODING\AI_PDM\data` 已完成 full reset。
+- `【AI_PDM 專案根目錄】\data` 已完成 full reset。
 - `data/quality/defect-register.json` 已依決策刪除，並保留為 Git tracked deletion。
 - `supabase/migrations` 已建立 Supabase migration mirror。
 - `db/postgres` 已建立 Postgres schema mirror。

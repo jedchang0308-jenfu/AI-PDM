@@ -22,7 +22,7 @@ Allowed:
 - Unique smoke prefix: `AI_PDM_GB_SMOKE_<YYYYMMDDHHmm>_<operator>`.
 - Admin test session or equivalent approved role with numbering permissions.
 - Redacted status, response shape, created IDs, cleanup result, and rollback proof.
-- Auth/session boundary from [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md), validated with `npm.cmd run qc:supabase-runtime-smoke-auth-session-boundary`.
+- Auth/session boundary from [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md), validated with `npm.cmd run qc:supabase-runtime-smoke-auth-session-boundary`.
 
 Not allowed:
 

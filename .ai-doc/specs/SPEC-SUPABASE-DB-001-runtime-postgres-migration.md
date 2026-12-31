@@ -208,11 +208,11 @@ Storage 另開任務，不併入 DB runtime completion。後續才處理 private
 
 ## 12. 參考文件
 
-- [PostgreSQL / Supabase Migration README](C:/VIBE%20CODING/AI_PDM/db/postgres/README.md)
-- [Supabase migration mirror README](C:/VIBE%20CODING/AI_PDM/supabase/README.md)
-- [RD Supabase DB Migration Development Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md)
-- [QA Supabase DB Migration Validation Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-db-migration-validation-plan-2026-06-08.md)
-- [QC Supabase DB Migration Fact-Check Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md)
+- [PostgreSQL / Supabase Migration README](../../db/postgres/README.md)
+- [Supabase migration mirror README](https://github.com/jedchang0308-jenfu/AI-PDM/blob/b0addf660d399408373eea08026e111f725e2349/supabase/README.md)
+- [RD Supabase DB Migration Development Plan](../reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md)
+- [QA Supabase DB Migration Validation Plan](../qa/qa-supabase-db-migration-validation-plan-2026-06-08.md)
+- [QC Supabase DB Migration Fact-Check Plan](../qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md)
 - [Supabase database connection docs](https://supabase.com/docs/guides/database/connecting-to-postgres)
 - [Supabase secure data docs](https://supabase.com/docs/guides/database/secure-data)
 - [Supabase Storage access control docs](https://supabase.com/docs/guides/storage/security/access-control)

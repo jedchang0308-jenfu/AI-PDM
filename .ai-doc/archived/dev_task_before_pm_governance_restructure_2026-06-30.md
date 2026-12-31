@@ -5,7 +5,7 @@ Owner: PM-dev
 
 Legacy snapshot:
 
-- [dev_task_legacy_before_pm_cleanup_2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/archived/dev_task_legacy_before_pm_cleanup_2026-06-16.md)
+- [dev_task_legacy_before_pm_cleanup_2026-06-16.md](dev_task_legacy_before_pm_cleanup_2026-06-16.md)
 
 ## 1. PM Snapshot
 
@@ -180,20 +180,20 @@ Controlled evidence notes:
 
 Linked evidence:
 
-- [.ai-doc/qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
-- [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
-- [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
-- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md)
-- [.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md)
-- [.ai-doc/reports/qc/qc-supabase-gate-b-staging-validation-report-2026-06-18.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-gate-b-staging-validation-report-2026-06-18.md)
-- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
-- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md)
-- [.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
-- [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
-- [supabase/README.md](C:/VIBE%20CODING/AI_PDM/supabase/README.md)
-- [supabase/migrations/manifest.json](C:/VIBE%20CODING/AI_PDM/supabase/migrations/manifest.json)
+- [.ai-doc/qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md](../qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
+- [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](../reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
+- [.ai-doc/runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md](../runbooks/runbook-supabase-runtime-gate-b-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](../qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](../qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](../reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md](../qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md)
+- [.ai-doc/reports/qc/qc-supabase-gate-b-staging-validation-report-2026-06-18.md](../reports/qc/qc-supabase-gate-b-staging-validation-report-2026-06-18.md)
+- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](../reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
+- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md](../reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md)
+- [.ai-doc/decisions/ADR-SUPABASE-DB-002-migration-history-policy.md](../decisions/ADR-SUPABASE-DB-002-migration-history-policy.md)
+- [.ai-doc/qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md](../qa/qa-supabase-runtime-rollback-readiness-plan-2026-06-16.md)
+- [supabase/README.md](https://github.com/jedchang0308-jenfu/AI-PDM/blob/b0addf660d399408373eea08026e111f725e2349/supabase/README.md)
+- [supabase/migrations/manifest.json](https://github.com/jedchang0308-jenfu/AI-PDM/blob/67d7591c724a5b039626ce46e6ca860151352267/supabase/migrations/manifest.json)
 
 ## 6. Stop Conditions
 

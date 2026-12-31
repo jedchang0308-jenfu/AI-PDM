@@ -67,25 +67,25 @@
 
 | 狀態 | Spec | 關聯任務 | 位置 | 備註 |
 |---|---|---|---|---|
-| [/] | SPEC-SUPABASE-DB-001 | DEV-SUPABASE-DB-001 | [.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md) | Spec / ADR / RD / QA / QC / PM package 已建立；資料庫先行，Storage 延後；以新 AI_PDM Supabase staging/prod 執行正式 runtime 遷移 |
-| [x] | SPEC-BOM-VISUAL-EDITOR-001 | DEV-BOM-VISUAL-EDITOR-001 | [.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md) | Implemented；BOM 工作台升級為 XMind 式混合畫布與圖號模組同款 drawer，QC 通過 |
-| [x] | SPEC-UX-PLATFORM-001 | DEV-UX-PLATFORM-001 | [.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md) | Phase 1A/1B Implemented；首頁工作台、平台導覽、流程定位、空狀態/完成狀態 CTA 已落地 |
-| [x] | SPEC-UX-RD-LIFECYCLE-001 | DEV-UX-RD-LIFECYCLE-001 | [.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md) | Implemented；依 RD 實測 QA 報告修補物件級狀態、草稿追蹤與領號到送審 context bridge |
-| [x] | SPEC-BOM-WORKBENCH-001 | DEV-BOM-WORKBENCH-001 | [.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md) | Implemented；BOM 工作台第一版 QC 通過 |
-| [x] | SPEC-PDM-NUMBERING-001 | DEV-PDM-NUMBERING-001 | [.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md) | Implemented；圖號料號自動化第一版 QC 通過 |
-| [x] | SPEC-PDM-PART-COST-001 | DEV-PDM-PART-COST-001 | [.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md) | Implemented；料號變體、成本 profile/tier/standard/change request、圖號反向明細、審核閉環與 QC 已完成 |
-| [x] | SPEC-PDM-MASTER-WORKBENCH-001 | DEV-PDM-MASTER-WORKBENCH-001 | [.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md) | Implemented；三頁一致化主資料工作台與 QC script 已落地 |
-| [x] | SPEC-PDM-IDENTITY-LIST-001 | DEV-PDM-IDENTITY-LIST-001 | [.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md) | Spec document created；延伸三頁主資料工作台，定義圖號 / 品名 / 料號主識別清單與欄寬驗收 |
-| [x] | SPEC-PDM-DETAIL-DRAWER-001 | DEV-PDM-DETAIL-DRAWER-001 | [.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md) | Implemented；全系統資料明細 drawer 模板、排除範圍與 QC 檢查已落地 |
-| [x] | SPEC-UX-FILE-DROPZONE-001 | DEV-UX-FILE-DROPZONE-001 | [.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md) | Implemented；全系統上傳入口統一拖曳 UX |
-| [x] | Google Drive Folder Tree Settings Spec | DEV-GDRIVE-001 | [.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md) | Implemented；保留於既有 docs 位置 |
+| [/] | SPEC-SUPABASE-DB-001 | DEV-SUPABASE-DB-001 | [.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md](../specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md) | Spec / ADR / RD / QA / QC / PM package 已建立；資料庫先行，Storage 延後；以新 AI_PDM Supabase staging/prod 執行正式 runtime 遷移 |
+| [x] | SPEC-BOM-VISUAL-EDITOR-001 | DEV-BOM-VISUAL-EDITOR-001 | [.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md](../specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md) | Implemented；BOM 工作台升級為 XMind 式混合畫布與圖號模組同款 drawer，QC 通過 |
+| [x] | SPEC-UX-PLATFORM-001 | DEV-UX-PLATFORM-001 | [.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](../specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md) | Phase 1A/1B Implemented；首頁工作台、平台導覽、流程定位、空狀態/完成狀態 CTA 已落地 |
+| [x] | SPEC-UX-RD-LIFECYCLE-001 | DEV-UX-RD-LIFECYCLE-001 | [.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md](../specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md) | Implemented；依 RD 實測 QA 報告修補物件級狀態、草稿追蹤與領號到送審 context bridge |
+| [x] | SPEC-BOM-WORKBENCH-001 | DEV-BOM-WORKBENCH-001 | [.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md](../specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md) | Implemented；BOM 工作台第一版 QC 通過 |
+| [x] | SPEC-PDM-NUMBERING-001 | DEV-PDM-NUMBERING-001 | [.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md](../specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md) | Implemented；圖號料號自動化第一版 QC 通過 |
+| [x] | SPEC-PDM-PART-COST-001 | DEV-PDM-PART-COST-001 | [.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md](../specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md) | Implemented；料號變體、成本 profile/tier/standard/change request、圖號反向明細、審核閉環與 QC 已完成 |
+| [x] | SPEC-PDM-MASTER-WORKBENCH-001 | DEV-PDM-MASTER-WORKBENCH-001 | [.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md](../specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md) | Implemented；三頁一致化主資料工作台與 QC script 已落地 |
+| [x] | SPEC-PDM-IDENTITY-LIST-001 | DEV-PDM-IDENTITY-LIST-001 | [.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md](../specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md) | Spec document created；延伸三頁主資料工作台，定義圖號 / 品名 / 料號主識別清單與欄寬驗收 |
+| [x] | SPEC-PDM-DETAIL-DRAWER-001 | DEV-PDM-DETAIL-DRAWER-001 | [.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md](../specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md) | Implemented；全系統資料明細 drawer 模板、排除範圍與 QC 檢查已落地 |
+| [x] | SPEC-UX-FILE-DROPZONE-001 | DEV-UX-FILE-DROPZONE-001 | [.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md](../specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md) | Implemented；全系統上傳入口統一拖曳 UX |
+| [x] | Google Drive Folder Tree Settings Spec | DEV-GDRIVE-001 | [.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md](../specs/google-drive-folder-tree-settings-spec-2026-05-30.md) | Implemented；保留於既有 docs 位置 |
 
 ## DEV-BOM-VISUAL-EDITOR-001：BOM XMind 式圖像化編輯器
 
 狀態：[x]
 優先級：P1
 類型：UX / BOM 關係編輯器
-關聯 spec：[.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md)
+關聯 spec：[.ai-doc/specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md](../specs/SPEC-BOM-VISUAL-EDITOR-001-xmind-style-bom-editor.md)
 
 ## 任務目標
 
@@ -118,14 +118,14 @@
 
 - SPEC：`SPEC-BOM-VISUAL-EDITOR-001`
 - DEV：`DEV-BOM-VISUAL-EDITOR-001`
-- RD 證據：BOM 工作台 React Flow 畫布與 drawer 實作 diff；[.ai-doc/reports/rd/rd-qc-bom-visual-editor-report-2026-06-07.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-qc-bom-visual-editor-report-2026-06-07.md)
+- RD 證據：BOM 工作台 React Flow 畫布與 drawer 實作 diff；[.ai-doc/reports/rd/rd-qc-bom-visual-editor-report-2026-06-07.md](../reports/rd/rd-qc-bom-visual-editor-report-2026-06-07.md)
 - QA/QC 證據：`lint`、`build`、`qc:bom-workbench-tree-rules` 22/22、`qc:bom-workbench-ui` 34/34、`qc:pdm-system-detail-drawer-ui` 53/53 通過
 
 ## DEV-UX-PLATFORM-001：多角色 AI PDM 平台 UX 架構優化
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md)
+關聯 spec：[.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](../specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md)
 
 ## 任務目標
 
@@ -177,8 +177,8 @@
 狀態：[x]
 優先級：P0
 類型：UX 修復 / RD lifecycle
-關聯 spec：[.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md)
-來源報告：[.ai-doc/reports/qa/qa-rd-lifecycle-ux-validation-report-2026-06-07.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qa/qa-rd-lifecycle-ux-validation-report-2026-06-07.md)
+關聯 spec：[.ai-doc/specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md](../specs/SPEC-UX-RD-LIFECYCLE-001-object-status-repair.md)
+來源報告：[.ai-doc/reports/qa/qa-rd-lifecycle-ux-validation-report-2026-06-07.md](../reports/qa/qa-rd-lifecycle-ux-validation-report-2026-06-07.md)
 
 ## 任務目標
 
@@ -215,14 +215,14 @@
 
 - SPEC：`SPEC-UX-RD-LIFECYCLE-001`
 - DEV：`DEV-UX-RD-LIFECYCLE-001`
-- RD 證據：[.ai-doc/reports/rd/rd-qc-rd-lifecycle-ux-implementation-report-2026-06-07.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-qc-rd-lifecycle-ux-implementation-report-2026-06-07.md)
+- RD 證據：[.ai-doc/reports/rd/rd-qc-rd-lifecycle-ux-implementation-report-2026-06-07.md](../reports/rd/rd-qc-rd-lifecycle-ux-implementation-report-2026-06-07.md)
 - QA/QC 證據：`lint`、request 23/23、dashboard quick access 16/16、dashboard find-first 16/16、numbering search 28/28、numbering task center 22/22、browser smoke 通過；截圖位於 `artifacts/ux-rd-lifecycle-implementation/`
 
 ## DEV-UX-PLATFORM-002：自適應任務路由與角色視角模型
 
 狀態：[x]
 優先級：P2
-關聯 spec：[.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md)
+關聯 spec：[.ai-doc/specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md](../specs/SPEC-UX-PLATFORM-001-multi-role-pdm-platform-ux.md)
 
 ## 任務目標
 
@@ -253,7 +253,7 @@
 - Delivery: 新增 `src/lib/adaptive-task-feed.ts`，定義 `TaskSummary`、`TaskSummaryRole`、`TaskSummarySource`、`TaskSummarySignal`、`ROLE_TASK_WEIGHTS` 與 `buildAdaptiveTaskFeed`。
 - Delivery: 首頁 dashboard 新增 `AdaptiveTaskFeedPanel`，從既有 submissions、notifications、numbering drafts 與 storage evidence 組出排序後任務 feed；原本多角色工作台卡片保留為 fallback。
 - Delivery: 新增 `scripts/qc-adaptive-task-feed.mjs` 與 `qc:adaptive-task-feed`，檢查角色、訊號、資料來源 adapter、排序、fallback、dashboard 接線與 CSS 狀態 class。
-- Evidence: [.ai-doc/reports/rd/rd-adaptive-task-feed-report-2026-06-11.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-adaptive-task-feed-report-2026-06-11.md)
+- Evidence: [.ai-doc/reports/rd/rd-adaptive-task-feed-report-2026-06-11.md](../reports/rd/rd-adaptive-task-feed-report-2026-06-11.md)
 - Verification: `npx.cmd tsc --noEmit`、`npm.cmd run qc:adaptive-task-feed` 43/43、`npm.cmd run lint`、`npm.cmd run build` 通過；Browser smoke `/` HTTP 200，未登入畫面正常，console 僅預期 401 resource 訊息。
 - Residual: 目前不新增 task engine schema；BOM review 與未來 QA/QC evidence 已保留 source type，待該 domain 有穩定 API 後可改成 server-side feed。
 
@@ -261,7 +261,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md)
+關聯 spec：[.ai-doc/specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md](../specs/SPEC-PDM-MASTER-WORKBENCH-001-drawing-part-master-layout.md)
 
 ## 任務目標
 
@@ -313,7 +313,7 @@
 狀態：[x]
 優先級：P1
 類型：UX / PDM 主資料清單優化
-關聯 spec：[.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md)
+關聯 spec：[.ai-doc/specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md](../specs/SPEC-PDM-IDENTITY-LIST-001-master-list-primary-columns.md)
 關聯任務：`DEV-PDM-MASTER-WORKBENCH-001`
 
 ## 任務目標
@@ -412,7 +412,7 @@
 狀態：[x]
 優先級：P1
 類型：UX / 管理系統清單頁明細互動一致化
-關聯 spec：[.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md)
+關聯 spec：[.ai-doc/specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md](../specs/SPEC-PDM-DETAIL-DRAWER-001-system-detail-drawer-standard.md)
 關聯 skill：`ui-design-principles`
 關聯任務：`DEV-PDM-DRAWING-SHORTCUTS-001`、`DEV-PDM-MASTER-WORKBENCH-001`
 
@@ -480,7 +480,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md)
+關聯 spec：[.ai-doc/specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md](../specs/SPEC-UX-FILE-DROPZONE-001-system-upload-drag-drop.md)
 
 ## 任務目標
 
@@ -514,7 +514,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md)
+關聯 spec：[.ai-doc/specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md](../specs/SPEC-PDM-PART-COST-001-root-linked-drawing-part-cost.md)
 
 ## 任務目標
 
@@ -605,7 +605,7 @@
 - Delivery: `/numbering/drawings` 圖號明細新增同主根號料號清單，顯示材質、顏色、料號狀態、標準成本狀態與 primary MA link；同圖多料號且圖面描述含材質/顏色/表面處理語彙時顯示 title-block 變體風險提醒。
 - Delivery: `qc:part-number-module` 新增 revision history read-only contract，確認 `/api/items/[partNumber]/revisions` 僅讀取 revision history，不呼叫成本審核流程且不觸碰 `part_cost_change_requests` / `part_standard_costs`。
 - Delivery: 新增 `scripts/qc-part-cost-review-e2e.mjs` 與 `qc:part-cost-review-e2e`，以 in-memory SQLite 正式 schema 驗證採購送審 pending 不生效、主管核准建立 active standard cost、退回不覆蓋標準成本、audit 追溯與 revision lookup 不觸發成本流程。
-- Evidence: [.ai-doc/reports/rd/rd-part-cost-review-resolution-report-2026-06-11.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-part-cost-review-resolution-report-2026-06-11.md)
+- Evidence: [.ai-doc/reports/rd/rd-part-cost-review-resolution-report-2026-06-11.md](../reports/rd/rd-part-cost-review-resolution-report-2026-06-11.md)
 - Verification: `npx.cmd tsc --noEmit`、`npm.cmd run qc:part-number-module` 79/79、`npm.cmd run qc:part-cost-review-e2e` 16/16、`npm.cmd run lint`、`npm.cmd run build`、`npm.cmd run qc:file-storage-contract` 81/81、`npm.cmd run qc:db-provider-postgres` 9/9 通過；Browser smoke `/parts`、`/`、`/numbering/drawings` HTTP 200，未登入 / 未授權畫面正常，console 僅預期 401 resource 訊息。
 - Residual: Supabase live target / provider cutover 仍保留外部阻塞；完整瀏覽器登入跨角色流程可在帳號/測試資料固定後另做 UI E2E，但本任務的成本審核資料流 E2E 已有 in-memory schema fixture。
 
@@ -613,7 +613,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md)
+關聯 spec：[.ai-doc/specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md](../specs/SPEC-PDM-NUMBERING-001-drawing-part-number-automation.md)
 
 ## 任務目標
 
@@ -759,7 +759,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md)
+關聯 spec：[.ai-doc/specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md](../specs/SPEC-BOM-WORKBENCH-001-bom-workbench.md)
 
 ## 任務目標
 
@@ -859,7 +859,7 @@
 
 狀態：[x]
 優先級：P1
-關聯 spec：[.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md)
+關聯 spec：[.ai-doc/specs/google-drive-folder-tree-settings-spec-2026-05-30.md](../specs/google-drive-folder-tree-settings-spec-2026-05-30.md)
 
 ## 任務目標
 
@@ -1094,14 +1094,14 @@
 狀態：[/]
 優先級：P0
 類型：資料庫平台 / Supabase runtime cutover
-關聯 spec：[.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md)
-關聯 ADR：[.ai-doc/decisions/ADR-SUPABASE-DB-001-runtime-provider-and-target.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/decisions/ADR-SUPABASE-DB-001-runtime-provider-and-target.md)
-RD 計畫：[.ai-doc/reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md)
-QA 計畫：[.ai-doc/qa/qa-supabase-db-migration-validation-plan-2026-06-08.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-db-migration-validation-plan-2026-06-08.md)
-QC 計畫：[.ai-doc/qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md)
-PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-2026-06-08.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/pm-supabase-db-migration-development-package-2026-06-08.md)
-開發文件總索引：[.ai-doc/reports/pm/supabase-db-migration-development-docs-index-2026-06-08.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/supabase-db-migration-development-docs-index-2026-06-08.md)
-2026-06-09 重新制定主文件：[.ai-doc/reports/pm/supabase-db-migration-replanned-development-document-2026-06-09.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/supabase-db-migration-replanned-development-document-2026-06-09.md)
+關聯 spec：[.ai-doc/specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md](../specs/SPEC-SUPABASE-DB-001-runtime-postgres-migration.md)
+關聯 ADR：[.ai-doc/decisions/ADR-SUPABASE-DB-001-runtime-provider-and-target.md](../decisions/ADR-SUPABASE-DB-001-runtime-provider-and-target.md)
+RD 計畫：[.ai-doc/reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md](../reports/rd/rd-supabase-db-migration-development-plan-2026-06-08.md)
+QA 計畫：[.ai-doc/qa/qa-supabase-db-migration-validation-plan-2026-06-08.md](../qa/qa-supabase-db-migration-validation-plan-2026-06-08.md)
+QC 計畫：[.ai-doc/qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md](../qc/qc-supabase-db-migration-fact-check-plan-2026-06-08.md)
+PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-2026-06-08.md](../reports/pm/pm-supabase-db-migration-development-package-2026-06-08.md)
+開發文件總索引：[.ai-doc/reports/pm/supabase-db-migration-development-docs-index-2026-06-08.md](../reports/pm/supabase-db-migration-development-docs-index-2026-06-08.md)
+2026-06-09 重新制定主文件：[.ai-doc/reports/pm/supabase-db-migration-replanned-development-document-2026-06-09.md](../reports/pm/supabase-db-migration-replanned-development-document-2026-06-09.md)
 
 ## 任務目標
 
@@ -1185,7 +1185,7 @@ PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-
 
 - Task: `DEV-SUPABASE-DB-001` Supabase DB runtime migration.
 - Phase: local async runtime provider checklist sync.
-- Evidence: [.ai-doc/reports/rd/rd-postgres-async-provider-local-gate-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-postgres-async-provider-local-gate-report-2026-06-12.md)
+- Evidence: [.ai-doc/reports/rd/rd-postgres-async-provider-local-gate-report-2026-06-12.md](../reports/rd/rd-postgres-async-provider-local-gate-report-2026-06-12.md)
 - Local state: `getAsyncDatabaseClient()` supports `sqlite` and `postgres`; SQLite remains the fallback, and Postgres requires `PDM_POSTGRES_URL` fail-closed.
 - Verification: `npm.cmd run qc:db-provider-contract` passed 35/35.
 - Verification: `npm.cmd run qc:db-provider-postgres` passed 9/9; live probe was skipped because `PDM_POSTGRES_URL` is not configured.
@@ -1195,7 +1195,7 @@ PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-
 
 - Task: `DEV-SUPABASE-DB-001` Supabase DB runtime migration.
 - Phase: server-side secret boundary static gate.
-- Evidence: [.ai-doc/reports/rd/rd-supabase-secret-boundary-qc-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supabase-secret-boundary-qc-report-2026-06-12.md)
+- Evidence: [.ai-doc/reports/rd/rd-supabase-secret-boundary-qc-report-2026-06-12.md](../reports/rd/rd-supabase-secret-boundary-qc-report-2026-06-12.md)
 - Added `scripts/qc-supabase-secret-boundary.mjs` and `qc:supabase-secret-boundary`.
 - Coverage: `.env.example` documents server-only Postgres runtime/admin vars without `NEXT_PUBLIC_*` secrets; `next.config.mjs` exposes no `env` block; `PDM_POSTGRES_URL` is scoped to `src/lib/db-async-provider.ts`; Storage rejects public Supabase service-role and S3 credential env names; SPEC / ADR / handoff docs preserve server-side secret boundary.
 - Verification: `node --check scripts/qc-supabase-secret-boundary.mjs` passed.
@@ -1206,7 +1206,7 @@ PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-
 
 - Task: `DEV-SUPABASE-DB-001` Supabase DB runtime migration.
 - Phase: staging target identity / emptiness / advisor preflight.
-- Evidence: [.ai-doc/reports/rd/rd-supabase-staging-readonly-preflight-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supabase-staging-readonly-preflight-report-2026-06-12.md)
+- Evidence: [.ai-doc/reports/rd/rd-supabase-staging-readonly-preflight-report-2026-06-12.md](../reports/rd/rd-supabase-staging-readonly-preflight-report-2026-06-12.md)
 - Connector evidence: `list_projects` and `get_project` confirmed `AI_PDM_STAGING / qerabudthnnpqvybpcsq`, organization `Jenfu Machinery / ydxbtstvlunmpjdlrhml`, region `ap-northeast-1`, status `ACTIVE_HEALTHY`, Postgres engine `17`, database version `17.6.1.127`.
 - Connector evidence: `list_tables(public)` returned empty, and `list_migrations` returned empty.
 - Connector evidence: project URL resolved; publishable key inventory exists and keys are not disabled, but key values were not recorded.
@@ -1217,7 +1217,7 @@ PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-
 
 - Task: `DEV-SUPABASE-DB-001` Supabase DB runtime migration.
 - Phase: SQLite fallback local runtime gate.
-- Evidence: [.ai-doc/reports/rd/rd-sqlite-fallback-local-gate-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-sqlite-fallback-local-gate-report-2026-06-12.md)
+- Evidence: [.ai-doc/reports/rd/rd-sqlite-fallback-local-gate-report-2026-06-12.md](../reports/rd/rd-sqlite-fallback-local-gate-report-2026-06-12.md)
 - Local state: with `PDM_DB_PROVIDER=sqlite`, `db:init` initialized `data/ai-pdm.sqlite`; provider contracts, TypeScript, lint, production build, and dev-mode API regression all passed against SQLite fallback.
 - Verification: `npm.cmd run db:init` passed.
 - Verification: `npm.cmd run qc:db-provider-contract` passed 35/35.
@@ -1235,7 +1235,7 @@ PM 文件包：[.ai-doc/reports/pm/pm-supabase-db-migration-development-package-
 父交付點：無；但實作順序應晚於 `DEV-SUPABASE-DB-001` 的 staging/prod DB runtime gate
 是否計入產品交付完成：是，Phase 0A storage inventory / cost report、Phase 1A local service boundary、Phase 1B/1C local file IO boundary、Phase 2A/2B metadata audit、Phase 3A migration dry-run、Phase 3B Supabase provider contract、Phase 3C download access contract、Phase 3D route-level authenticated storage access audit、Phase 3E public share package access audit、Phase 4A egress analytics report、Phase 4B monthly PM/QC evidence generator、Phase 4C scheduled evidence runner、Phase 4D dashboard / notification evidence source、Phase 4E dashboard storage evidence panel、Phase 4F archive restore drill、Phase 4G migration runbook package、Phase 4H controlled migration execution gate、Phase 4I S3-compatible dry-run / adapter contract、Phase 4J lifecycle policy dry-run、Phase 4K metadata model blueprint / QC、Phase 4L dedup reference dry-run、Phase 4M runtime upload policy gate、Phase 4N large-file decision gate、Phase 4O controlled Admin upload override gate、Phase 4P alternate large-file intake package、Phase 4Q external large-file registration contract、Phase 4R schema migration proposal package、Phase 4S disposable schema apply gate、Phase 4T read-only schema verify gate、Phase 4U schema promotion evidence gate、Phase 4V Supabase advisor evidence normalizer、Phase 4W known Supabase target denylist、Phase 4X Supabase target readiness gate、Phase 4Y target readiness handoff package、Phase 4Z target cost confirmation package、Phase 5A formal migration review package、Phase 5B actual target provisioning evidence、Phase 5C user cost confirmation evidence gate、Phase 5D actual blocked confirmation evidence folder、Phase 5E Supabase target create request gate、Phase 5F target create result evidence gate、Phase 5G connector receipt evidence gate、Phase 5H formal review provisioning-result integration、Phase 5I target provisioning execution package、Phase 5J forced RLS hardening 已啟動
 最新補充：Phase 5K cost-confirmation freshness hardening、Phase 5L governance snapshot、Phase 5M governance gate artifact、Phase 5N storage access audit QC gate、Phase 5O runtime API storage access audit regression、Phase 5P QC runtime provenance / governance exclusion、Phase 5Q evidence provenance quality governance、Phase 5R scheduled evidence quality handoff、Phase 5S migration execution governance gate integration、Phase 5T migration runbook governance handoff、Phase 5U local provider file-domain regression gate、Phase 5V file storage role/share access gate、Phase 5W upload detail metadata gate、Phase 5X local upload dedup gate、Phase 5Y migration link-invariance dry-run gate 已啟動；目前仍未建立 Supabase target、未套用正式 DB migration、未做 live provider cutover。
-PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-plan-2026-06-10.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/pdm-file-storage-cost-control-development-plan-2026-06-10.md)
+PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-plan-2026-06-10.md](../reports/pm/pdm-file-storage-cost-control-development-plan-2026-06-10.md)
 
 ## 任務目標
 
@@ -1882,7 +1882,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 
 ## Completed / Archived Index
 
-以下項目已完成，主檔只保留索引；詳細證據見 `.ai-doc/reports/rd/`、`.ai-doc/qa/`、`.ai-doc/qc/`、`.ai-doc/reports/industrialization/` 或 [.ai-doc/dev_task_archive_2026-05.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/dev_task_archive_2026-05.md)。
+以下項目已完成，主檔只保留索引；詳細證據見 `.ai-doc/reports/rd/`、`.ai-doc/qa/`、`.ai-doc/qc/`、`.ai-doc/reports/industrialization/` 或 [.ai-doc/dev_task_archive_2026-05.md](../dev_task_archive_2026-05.md)。
 
 ### Dashboard / UI Performance
 - [x] DEV-PERF-001：搜尋輸入 debounce 與短字元保護。
@@ -2600,7 +2600,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `AsyncBomWorkbenchRepository.getReleaseSnapshotById(...)`, `SELECT_ASYNC_BOM_WORKBENCH_RELEASE_SNAPSHOT_SQL`, and shared release snapshot parsing for by-id snapshot reads.
 - Added `getBomReleaseSnapshotByIdAsync(...)` and rewired the release export route to use async snapshot and submission helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with release export route wiring checks and an in-memory SQLite semantic gate for release snapshot lookup by id.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-release-export-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-release-export-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-release-export-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-release-export-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed; `npx.cmd tsc --noEmit` passed; `npm.cmd run qc:access-control-async-repository` passed 177/177; `npm.cmd run lint -- --quiet` passed; `npm.cmd run build` passed with the existing Turbopack NFT tracing warning; `npm.cmd run qc:bom-workbench-release-export` passed 21/21.
 - Runtime note: BOM release export regression was run on temporary `next dev` at `127.0.0.1:3006`; the temporary 3006 listener was stopped after validation.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/reviews/pending`, and `/api/bom/releases/[releaseId]/export` no longer import `@/lib/db`. Remaining gates are BOM draft create/save/from-assembly/import-xls/submit-review/review approve/reject paths, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2612,7 +2612,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `AsyncBomWorkbenchRepository.getReviewById(...)`, `AsyncBomWorkbenchRepository.rejectReview(...)`, `SELECT_ASYNC_BOM_WORKBENCH_REVIEW_SQL`, `REJECT_ASYNC_BOM_WORKBENCH_DRAFT_SQL`, and `REJECT_ASYNC_BOM_WORKBENCH_REVIEW_SQL`.
 - Added `getBomWorkbenchReviewByIdAsync(...)` and `rejectBomWorkbenchReviewAsync(...)`, then rewired the reject route to use async review, draft, submission, and reject helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with reject route wiring checks and an in-memory SQLite semantic gate proving draft status, review decision metadata, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-review-reject-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-review-reject-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-review-reject-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-review-reject-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed; `npx.cmd tsc --noEmit` passed; `npm.cmd run qc:access-control-async-repository` passed 179/179; `npm.cmd run lint -- --quiet` passed; `npm.cmd run build` passed with the existing Turbopack NFT tracing warning; `npm.cmd run qc:bom-workbench-review-release` passed 25/25.
 - Runtime note: BOM review release regression was run on temporary `next dev` at `127.0.0.1:3007`; the temporary 3007 listener was stopped after validation.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/reviews/pending`, `/api/bom/releases/[releaseId]/export`, and `/api/bom/reviews/[reviewId]/reject` no longer import `@/lib/db`. Remaining gates are BOM draft create/save/from-assembly/import-xls/submit-review/review approve paths, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2624,7 +2624,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `AsyncBomWorkbenchRepository.submitReview(...)`, `SELECT_ASYNC_BOM_WORKBENCH_EXISTING_PENDING_REVIEW_SQL`, `SUBMIT_ASYNC_BOM_WORKBENCH_DRAFT_REVIEW_SQL`, and `INSERT_ASYNC_BOM_WORKBENCH_REVIEW_SQL`.
 - Added `submitBomWorkbenchDraftReviewAsync(...)`, then rewired the submit-review route to use async draft, submission, and submit-review helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with submit-review route wiring checks and an in-memory SQLite semantic gate proving pending conflict lookup, review_attempt increment, review request insert, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-submit-review-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-submit-review-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-submit-review-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-submit-review-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed; `npx.cmd tsc --noEmit` passed; `npm.cmd run qc:access-control-async-repository` passed 181/181; `npm.cmd run lint -- --quiet` passed; `npm.cmd run build` passed with the existing Turbopack NFT tracing warning; `npm.cmd run qc:bom-workbench-review-release` passed 25/25.
 - Runtime note: BOM review release regression was run on temporary `next dev` at `127.0.0.1:3008`; the temporary 3008 listener was stopped after validation.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/reviews/pending`, `/api/bom/releases/[releaseId]/export`, `/api/bom/reviews/[reviewId]/reject`, and `/api/bom/drafts/[draftId]/submit-review` no longer import `@/lib/db`. Remaining gates are BOM draft create/save/from-assembly/import-xls/review approve paths, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2637,7 +2637,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Ported draft tree normalization into the async repository, preserving duplicate id, missing parent, cycle/depth, sibling merge, and deterministic ordering behavior.
 - Added `saveBomWorkbenchDraftTreeAsync(...)`, then rewired the draft detail/save route to use async draft, submission, and save helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with draft route wiring checks and an in-memory SQLite semantic gate proving line replacement, item lookup, draft update, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-save-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-draft-save-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-save-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-draft-save-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed; `npx.cmd tsc --noEmit` passed; `npm.cmd run qc:access-control-async-repository` passed 183/183; `npm.cmd run lint -- --quiet` passed; `npm.cmd run build` passed with the existing Turbopack NFT tracing warning; `npm.cmd run qc:bom-workbench-review-release` passed 25/25.
 - Runtime note: BOM review release regression was run on temporary `next dev` at `127.0.0.1:3009`; the temporary 3009 listener was stopped after validation.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/drafts/[draftId]`, `/api/bom/reviews/pending`, `/api/bom/releases/[releaseId]/export`, `/api/bom/reviews/[reviewId]/reject`, and `/api/bom/drafts/[draftId]/submit-review` no longer import `@/lib/db`. Remaining gates are BOM draft create/from-assembly/import-xls/review approve paths, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2650,7 +2650,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Ported assembly-reference merge behavior into the async repository, preserving child part/revision grouping, quantity summing, active draft deactivation, child item lookup, `create_from_assembly` edit event, and `BomWorkbenchDraftCreated` audit evidence.
 - Added `createBomWorkbenchDraftFromAssemblyAsync(...)`, then rewired the from-assembly route to use async submission and draft-creation helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with from-assembly route wiring checks and an in-memory SQLite semantic gate proving draft insert, line insert, source reference traceability, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-from-assembly-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-draft-from-assembly-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-from-assembly-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-draft-from-assembly-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed; `npx.cmd tsc --noEmit` passed; `npm.cmd run qc:access-control-async-repository` passed 185/185; `npm.cmd run lint -- --quiet` passed; `npm.cmd run build` passed with the existing Turbopack NFT tracing warning; `npm.cmd run qc:bom-workbench-foundation` passed 27/27.
 - Runtime note: BOM workbench foundation regression was run on temporary `next dev` at `127.0.0.1:3010`; the temporary 3010 listener was stopped after validation.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/drafts/[draftId]`, `/api/bom/drafts/from-assembly`, `/api/bom/reviews/pending`, `/api/bom/releases/[releaseId]/export`, `/api/bom/reviews/[reviewId]/reject`, and `/api/bom/drafts/[draftId]/submit-review` no longer import `@/lib/db`. Remaining gates are BOM draft import-xls/review approve paths, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2663,7 +2663,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Ported release gate behavior into the async repository: missing child item, missing child revision, child not released, and child outdated revision still block approval with `BOM_RELEASE_GATE_BLOCKED`.
 - Added `approveBomWorkbenchReviewAsync(...)`, then rewired the approve route to use async review, draft, submission, and approval helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with approve route wiring checks and an in-memory SQLite semantic gate proving gate lookup, review approval, draft release, snapshot insertion, prior snapshot/draft obsoletion, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-review-approve-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-review-approve-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-review-approve-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-review-approve-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 187/187, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning.
 - Runtime verification: `npm.cmd run qc:bom-workbench-review-release` passed 25/25 and `npm.cmd run qc:bom-workbench-release-gate-resubmit` passed 43/43 against temporary `next dev` at `127.0.0.1:3011`; the 3011 listener was stopped afterward.
 - Current local state: `/api/bom/workbench`, `/api/bom/drafts/[draftId]/active`, `/api/bom/drafts/[draftId]/diff`, `/api/bom/drafts/[draftId]`, `/api/bom/drafts/from-assembly`, `/api/bom/reviews/pending`, `/api/bom/releases/[releaseId]/export`, `/api/bom/reviews/[reviewId]/approve`, `/api/bom/reviews/[reviewId]/reject`, and `/api/bom/drafts/[draftId]/submit-review` no longer import `@/lib/db`. Remaining gates are BOM draft import-xls path, numbering, release package/share/supplier/sandbox, attachment, AI, remaining sync repositories, live Supabase staging/prod validation, advisor/RLS review, real Postgres-mode API regression, production cutover, rollback evidence, and Supabase Storage follow-up.
@@ -2676,7 +2676,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Preserved existing import semantics: binary `.xls` explicit rejection, duplicate part/revision row merge, default `solidworks_bom_default` profile, original repository file write, `file_assets` metadata, `solidworks_xls` source priority 20, active draft switching, `import_solidworks_xls` edit event, and `BomWorkbenchDraftImported` audit.
 - Added `createBomWorkbenchDraftFromSolidWorksXlsAsync(...)`, then rewired the import-xls route to use async submission and import helpers instead of direct `@/lib/db` imports.
 - Expanded `qc:access-control-async-repository` with import-xls route wiring checks and an in-memory SQLite semantic gate proving profile, file asset, import job, draft line, edit event, and audit log writes.
-- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-import-xls-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-bom-draft-import-xls-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-bom-draft-import-xls-async-provider-report-2026-06-12.md](../reports/rd/rd-bom-draft-import-xls-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 189/189, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning.
 - Runtime verification: `npm.cmd run qc:bom-workbench-solidworks-xls-import` passed 34/34 against temporary `next dev` at `127.0.0.1:3012`; the 3012 listener was stopped afterward.
 - Route scan: `rg -n '@/lib/db|from "@/lib/db"' src/app/api/bom` returned no matches. All current BOM API routes are now free of direct `@/lib/db` imports.
@@ -2689,7 +2689,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `AsyncNotificationRepository`, async notification SQL constants, and `src/lib/notifications-async.ts` so release failure, pending review, upload failure, missing release package, and active lock notifications are read through `AsyncDatabaseClient`.
 - Rewired `/api/notifications` to use `listNotificationsAsync(...)` and `summarizeNotifications(...)` instead of direct `@/lib/db` imports while preserving the Admin / R&D Manager storage evidence alert and `{ notifications, summary }` response contract.
 - Expanded `qc:access-control-async-repository` with notification route wiring checks, sync DB import denial, SQL constant extraction, in-memory SQLite semantic notification coverage, and engineer scope enforcement.
-- RD evidence: [.ai-doc/reports/rd/rd-notifications-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-notifications-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-notifications-async-provider-report-2026-06-12.md](../reports/rd/rd-notifications-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 194/194, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning.
 - Runtime verification: manager login returned 200 and `/api/notifications` returned 200 with `summary` and `notifications` against temporary `next dev` at `127.0.0.1:3013`; the 3013 listener was stopped afterward. This local smoke wrote only the normal login/session/audit side effects.
 - Current local state: all current BOM API routes and `/api/notifications` are free of direct `@/lib/db` imports.
@@ -2703,7 +2703,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Rewired the handoff JSON route, handoff CSV export route, and procurement releases integration route to use `@/lib/handoff-async` instead of direct `@/lib/db` imports.
 - Preserved existing contracts: latest Released submission per item, engineer submittedBy scoping through `scopedSubmittedBy(...)`, R&D Manager / Admin procurement access, handoff JSON shape, CSV export header/body, and procurement `schema_version=1` payload.
 - Expanded `qc:access-control-async-repository` with handoff static route/repository checks and in-memory SQLite semantic coverage for latest release selection, superseded release exclusion, submittedBy scope, and limit behavior.
-- RD evidence: [.ai-doc/reports/rd/rd-handoff-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-handoff-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-handoff-async-provider-report-2026-06-12.md](../reports/rd/rd-handoff-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 199/199, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning.
 - Runtime verification: manager login returned 200; `/api/handoff`, `/api/handoff/export`, and `/api/integrations/procurement/releases?limit=5` returned 200 against temporary `next dev` at `127.0.0.1:3014`; the 3014 listener was stopped afterward. This local smoke wrote only the normal login/session/audit side effects.
 - Current local state: all current BOM API routes, `/api/notifications`, `/api/handoff`, `/api/handoff/export`, and `/api/integrations/procurement/releases` are free of direct `@/lib/db` imports.
@@ -2718,7 +2718,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Rewired procurement sync-run routes to use async release helpers and `getSubmissionAsync(...)` instead of direct `@/lib/db` imports.
 - Preserved route behavior: R&D Manager / Admin guard, target-system validation, submission read guard, Released-only guard, release-package-required guard, sent-only acknowledge/fail guard, payload shape, and audit actions.
 - Expanded `qc:access-control-async-repository` with procurement sync-run static route/repository checks and in-memory SQLite semantic coverage for create/list/get/filter/decision/audit behavior.
-- RD evidence: [.ai-doc/reports/rd/rd-procurement-sync-runs-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-procurement-sync-runs-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-procurement-sync-runs-async-provider-report-2026-06-12.md](../reports/rd/rd-procurement-sync-runs-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 204/204, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning.
 - Runtime verification: manager login returned 200; procurement sync-run GET returned 200; POST returned 201 with `status=sent`; PATCH acknowledge returned 200 with `status=acknowledged`; filtered GET returned the created run against temporary `next dev` at `127.0.0.1:3015`; the 3015 listener was stopped afterward. This local smoke wrote one normal procurement sync-run and its acknowledge/audit side effects.
 - Current local state: all current BOM API routes, `/api/notifications`, `/api/handoff`, `/api/handoff/export`, `/api/integrations/procurement/releases`, and procurement sync-run routes are free of direct `@/lib/db` imports.
@@ -2732,7 +2732,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `src/lib/ai-async.ts` helper methods: `createLlmConversationAsync(...)`, `getLlmConversationAsync(...)`, and `addLlmMessageAsync(...)`.
 - Rewired `/api/chat` to persist conversations and messages through async helpers instead of direct `@/lib/db` imports while preserving `requireAuthAsync(...)`, cross-user conversation denial, answer generation, source payload, and `{ answer, sources, conversationId }` contract.
 - Expanded `qc:access-control-async-repository` with `AI-CHAT-ASYNC-001` through `AI-CHAT-ASYNC-005`, covering static async repository/helper/route wiring and SQLite semantic conversation create/get/message timestamp behavior.
-- RD evidence: [.ai-doc/reports/rd/rd-chat-conversation-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-chat-conversation-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-chat-conversation-async-provider-report-2026-06-12.md](../reports/rd/rd-chat-conversation-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 209/209, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning through the chat import trace.
 - Runtime verification: manager login returned 200; first `POST /api/chat` returned `conversationId=f1cd1512-8cf2-4efa-a409-4ff60f949135`, `answer`, and one source; second `POST /api/chat` with the same `conversationId` returned the same `conversationId`; temporary `next dev` at `127.0.0.1:3016` was stopped afterward. This local smoke wrote one normal chat conversation and its user/assistant message rows.
 - Current local state: all current BOM API routes, `/api/notifications`, `/api/handoff`, `/api/handoff/export`, `/api/integrations/procurement/releases`, procurement sync-run routes, and `/api/chat` conversation persistence are free of direct `@/lib/db` imports.
@@ -2748,7 +2748,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Rewired `/api/submissions/[id]/supplier-responses`, `/api/submissions/[id]/supplier-responses/[responseId]`, and `/api/public/shares/[token]/responses` away from direct `@/lib/db` imports.
 - Preserved route behavior: R&D Manager / Admin guard, submission read guard, public token validation, Released + release-package requirement, response create/list/close payload shape, and `SupplierPortalResponseCreated` / `SupplierPortalResponseClosed` audit actions.
 - Expanded `qc:access-control-async-repository` with `SUPPLIER-RESPONSE-ASYNC-001` through `SUPPLIER-RESPONSE-ASYNC-005`, covering static async wiring and SQLite semantic share lookup, response create/list/filter/close, and audit behavior.
-- RD evidence: [.ai-doc/reports/rd/rd-supplier-response-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supplier-response-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-supplier-response-async-provider-report-2026-06-12.md](../reports/rd/rd-supplier-response-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 214/214, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning through the chat import trace.
 - Runtime verification: manager login returned 200; released submission with package was discovered via API; management share creation returned a token; public supplier response POST returned `status=open`; management supplier response GET returned the created response; management supplier response PATCH returned `status=closed` and `closed_by=user-manager-demo` against temporary `next dev` at `127.0.0.1:3017`; the 3017 listener was stopped afterward. This local smoke wrote normal share, supplier response, close, and audit side effects.
 - Current local state: all current BOM API routes, `/api/notifications`, `/api/handoff`, `/api/handoff/export`, `/api/integrations/procurement/releases`, procurement sync-run routes, `/api/chat` conversation persistence, and supplier response routes are free of direct `@/lib/db` imports.
@@ -2764,7 +2764,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Rewired `/api/submissions/[id]/shares` and `/api/submissions/[id]/shares/[shareId]` away from direct `@/lib/db` imports and toward `getSubmissionAsync(...)` plus async share helpers.
 - Preserved route behavior: R&D Manager / Admin guard, submission read guard, Released-only share creation, release-package-required guard, share token/public URL response, revoke response shape, and readonly share audit actions.
 - Expanded `qc:access-control-async-repository` with `READONLY-SHARE-ASYNC-001` through `READONLY-SHARE-ASYNC-005`, covering static async wiring and SQLite semantic share create/list/revoke/audit behavior.
-- RD evidence: [.ai-doc/reports/rd/rd-readonly-share-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-readonly-share-async-provider-report-2026-06-12.md)
+- RD evidence: [.ai-doc/reports/rd/rd-readonly-share-async-provider-report-2026-06-12.md](../reports/rd/rd-readonly-share-async-provider-report-2026-06-12.md)
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs`, `npx.cmd tsc --noEmit`, `npm.cmd run qc:access-control-async-repository` 219/219, `npm.cmd run lint -- --quiet`, and `npm.cmd run build` passed; build still reports the existing Turbopack NFT tracing warning through the chat import trace.
 - Runtime verification: manager login returned 200; released submission with package was discovered via API; share POST returned share id, token, and public URL; share GET returned the created share with `status=active`; share PATCH returned `status=revoked` and `revoked_by=user-manager-demo` against temporary `next dev` at `127.0.0.1:3018`; the 3018 listener was stopped afterward. This local smoke wrote normal share create/revoke and audit side effects.
 - Current local state: all current BOM API routes, `/api/notifications`, `/api/handoff`, `/api/handoff/export`, `/api/integrations/procurement/releases`, procurement sync-run routes, `/api/chat` conversation persistence, readonly share routes, and supplier response routes are free of direct `@/lib/db` imports.
@@ -3005,7 +3005,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Task: `DEV-STORAGE-COST-001` Supabase PDM file storage cost-control development plan.
 - Phase: file storage role/share access gate.
 - Added `scripts/qc-file-storage-role-access.mjs` and `qc:file-storage-role-access`; the focused gate locks Manufacturing / Procurement released-only submission file and release package access, PDF-only preview guard, token-scoped public package share access, revoked/expired share rejection, share metadata redaction, and existing procurement release API denial/redaction coverage.
-- Updated [.ai-doc/reports/rd/rd-file-storage-role-access-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-file-storage-role-access-report-2026-06-12.md) with scope, coverage, verification, and boundary.
+- Updated [.ai-doc/reports/rd/rd-file-storage-role-access-report-2026-06-12.md](../reports/rd/rd-file-storage-role-access-report-2026-06-12.md) with scope, coverage, verification, and boundary.
 - Boundary: this gate covers supplier access to shared release packages. Specified single-file supplier share is not productized yet and remains a separate open slice.
 - Scope: no Supabase connector calls, no Supabase Storage bucket creation, no S3-compatible provider request, no DB schema migration, no provider pointer update, no file migration, no deletion, and no production data mutation.
 - Verification: `node --check scripts/qc-file-storage-role-access.mjs` passed.
@@ -3016,7 +3016,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Task: `DEV-STORAGE-COST-001` Supabase PDM file storage cost-control development plan.
 - Phase: upload detail metadata gate.
 - Added `scripts/qc-file-storage-upload-detail-metadata.mjs` and `qc:file-storage-upload-detail-metadata`; the focused gate locks CAD / PDF / DWG allowed roles, upload saved metadata, submission file DB insert fields, submission detail `files` payload, file count / role summary, auth visibility guard, and existing `qc:api` runtime detail metadata coverage.
-- Updated [.ai-doc/reports/rd/rd-file-storage-upload-detail-metadata-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-file-storage-upload-detail-metadata-report-2026-06-12.md) with scope, coverage, verification, and boundary.
+- Updated [.ai-doc/reports/rd/rd-file-storage-upload-detail-metadata-report-2026-06-12.md](../reports/rd/rd-file-storage-upload-detail-metadata-report-2026-06-12.md) with scope, coverage, verification, and boundary.
 - Scope: no Supabase connector calls, no Supabase Storage bucket creation, no S3-compatible provider request, no DB schema migration, no provider pointer update, no file migration, no deletion, no server startup, and no production data mutation.
 - Verification: `node --check scripts/qc-file-storage-upload-detail-metadata.mjs` passed.
 - Verification: `npm.cmd run qc:file-storage-upload-detail-metadata` passed 13/13.
@@ -3028,7 +3028,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/file-storage.ts`; `LocalRepositoryStorageAdapter.putObject(...)` now computes SHA-256 before write and reuses an existing repository object with the same hash, so duplicate local uploads point to one canonical physical file.
 - Updated `scripts/generate-file-storage-cost-report.mjs`; duplicate recoverable bytes are now computed from unique physical objects, so already-shared local paths are not counted as reclaimable duplicate storage.
 - Added `scripts/qc-file-storage-upload-dedup.mjs` and `qc:file-storage-upload-dedup`; runtime fixture compiles the adapter, writes duplicate and distinct objects in an isolated repository, verifies canonical reuse, verifies read/hash behavior, and verifies business file rows / Submit audit remain per upload.
-- Updated [.ai-doc/reports/rd/rd-file-storage-upload-dedup-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-file-storage-upload-dedup-report-2026-06-12.md) with scope, coverage, verification, and boundary.
+- Updated [.ai-doc/reports/rd/rd-file-storage-upload-dedup-report-2026-06-12.md](../reports/rd/rd-file-storage-upload-dedup-report-2026-06-12.md) with scope, coverage, verification, and boundary.
 - Boundary: this closes local provider upload-time physical-object dedup only. Formal `storage_objects` / `storage_object_references` persistence and live provider dedup remain open under schema / provider gates.
 - Scope: no Supabase connector calls, no Supabase Storage bucket creation, no S3-compatible provider request, no DB schema migration, no provider pointer update, no file migration, no deletion, no server startup, and no production data mutation.
 - Verification: `node --check scripts/qc-file-storage-upload-dedup.mjs` passed.
@@ -3041,7 +3041,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Phase: provider migration business-link invariance dry-run gate.
 - Updated `scripts/generate-file-storage-migration-dry-run.mjs`; planned objects now include `businessLinkInvariant`, which records preserved source identity, linked entity type / id, SHA-256, allowed storage pointer fields, and relationship tables that must remain untouched.
 - Updated `scripts/qc-file-storage-migration-dry-run.mjs`; QC now proves pointer fields do not include `submission_id`, `item_id`, `drawing_number`, `part_number`, or `bom_header_id`, and that relationship tables including `submissions`, `bom_lines`, and `drawing_part_links` are explicitly untouched by dry-run.
-- Updated [.ai-doc/reports/rd/rd-file-storage-migration-link-invariance-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-file-storage-migration-link-invariance-report-2026-06-12.md) with scope, coverage, verification, and boundary.
+- Updated [.ai-doc/reports/rd/rd-file-storage-migration-link-invariance-report-2026-06-12.md](../reports/rd/rd-file-storage-migration-link-invariance-report-2026-06-12.md) with scope, coverage, verification, and boundary.
 - Boundary: this proves dry-run / runbook / execution-gate link invariance only. Live provider migration, metadata pointer update, app smoke, and rollback proof remain open.
 - Scope: no Supabase connector calls, no Supabase Storage bucket creation, no S3-compatible provider request, no DB schema migration, no live provider copy, no metadata pointer update, no file deletion, and no production data mutation.
 - Verification: `node --check scripts/generate-file-storage-migration-dry-run.mjs` passed.
@@ -3066,7 +3066,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Local preflight: `npm.cmd run qc:postgres-shadow` passed 22/22; report showed `postgresShadowConfigured=false`, so the check stayed local and did not connect to a live DB.
 - Local preflight: `npm.cmd run supabase:migrations:sync` passed; it regenerated the repo migration mirror and reported `supabaseCli.available=false` plus `localMigrationList.attempted=false`, with no live Supabase migration history operation.
 - Local preflight: `npm.cmd run qc:supabase-runtime-migrations` passed 19/19, covering migration mirror files, source hashes, forced RLS / direct-access deny baseline, CLI migration-list readiness, README guard text, env documentation, package scripts, and `dev_task` traceability.
-- Evidence report: [.ai-doc/reports/rd/rd-supabase-cli-migration-list-readiness-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-supabase-cli-migration-list-readiness-report-2026-06-12.md).
+- Evidence report: [.ai-doc/reports/rd/rd-supabase-cli-migration-list-readiness-report-2026-06-12.md](../reports/rd/rd-supabase-cli-migration-list-readiness-report-2026-06-12.md).
 - PM status correction: the Supabase Storage follow-up gate under `DEV-SUPABASE-DB-001` is closed by the separate active `DEV-STORAGE-COST-001` task; RLS / secret-boundary QA is marked partial because local RLS baseline and server-side secret boundary are verified, while live post-apply RLS proof remains open.
 - Next gate: with the server-side staging database URL configured outside the repo and live pre-migration target guard passed, PM/RD may plan staging migration apply, then post-apply guard, advisor evidence, schema compare, and Postgres-mode API regression.
 
@@ -3090,7 +3090,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/readonly-share-async.ts`; added `recordPublicShareAccessAsync(...)` and `serializePublicShareAsync(...)`, including async supplier response lookup for public share payloads.
 - Updated `src/app/api/public/shares/[token]/route.ts` and `src/app/api/public/shares/[token]/package/route.ts`; both now use async public share helpers and avoid sync `@/lib/readonly-share` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; added `PUBLIC-SHARE-ASYNC-001..004`, route source checks, access SQL extraction, and SQLite semantic proof for access count/timestamp updates.
-- Updated [.ai-doc/reports/rd/rd-public-share-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-public-share-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-public-share-async-provider-report-2026-06-12.md](../reports/rd/rd-public-share-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3019` passed manager login, share creation, public share serialization, and public package ZIP download for `SUB-20260612-284CDBA2`; package response returned `application/zip`, `content-length=1931`, and filename `QC-REL-A-791882_rev-A_release-package.zip`.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3106,7 +3106,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/app/api/submissions/[id]/release-package/route.ts`; route now uses `getSubmissionAsync(...)` instead of direct synchronous `getSubmission(...)` from `@/lib/db`.
 - Preserved route behavior: `requireAuthAsync(...)`, `canReadSubmission(...)`, Released / Obsolete guard, release-package-required guard, storage key read, storage access audit, zip headers, and existing error handling.
 - Updated `scripts/qc-access-control-async-repository.mjs`; `ROUTE-AUTH-ASYNC-016` now rejects sync DB imports across release package/share/supplier response routes, and `RELEASE-PACKAGE-ASYNC-001` locks async submission detail plus package audit/download markers.
-- Updated [.ai-doc/reports/rd/rd-release-package-download-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-release-package-download-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-release-package-download-async-provider-report-2026-06-12.md](../reports/rd/rd-release-package-download-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3020` passed manager login and direct `GET /api/submissions/SUB-20260612-284CDBA2/release-package`; response returned `application/zip`, `content-length=1931`, filename `QC-REL-A-791882_rev-A_release-package.zip`, and matching downloaded byte length.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3122,7 +3122,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/app/api/submissions/[id]/ai-summary/route.ts` and `src/app/api/submissions/[id]/ai-risks/route.ts`; both routes now use `getSubmissionAsync(...)` instead of direct synchronous `getSubmission(...)` from `@/lib/db`.
 - Preserved route behavior: `requireAuthAsync(...)`, `canReadSubmission(...)`, Engineer-scoped `submittedBy`, `buildAiSubmissionSummary(...)`, `buildAiRiskReport(...)`, and existing response envelope shapes.
 - Updated `scripts/qc-access-control-async-repository.mjs`; `ROUTE-AUTH-ASYNC-017` now rejects sync DB imports and `AI-ROUTE-ASYNC-001` locks async submission detail plus AI builder markers.
-- Updated [.ai-doc/reports/rd/rd-ai-summary-risk-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-ai-summary-risk-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-ai-summary-risk-async-provider-report-2026-06-12.md](../reports/rd/rd-ai-summary-risk-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3021` passed manager login, `GET /api/submissions/SUB-20260612-24EA18A9/ai-summary`, and `GET /api/submissions/SUB-20260612-24EA18A9/ai-risks`; summary returned keys `submission_id`, `title`, `generated_at`, `sections`, `missing_file_roles`, `source_count`, `sources`; risk report returned keys `submission_id`, `generated_at`, `risk_count`, `risks`.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no LLM provider behavior change, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3139,7 +3139,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `src/lib/item-locks-async.ts`; it exposes `findActiveItemLockForSubmissionIdentifiersAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/submissions/preflight-lock/route.ts`; the route now uses the async item lock helper and no longer imports synchronous `@/lib/db`.
 - Updated `scripts/qc-access-control-async-repository.mjs`; added static route/source checks and SQLite semantic proof for active lookup by part number, active lookup by drawing number, and expired lock release.
-- Updated [.ai-doc/reports/rd/rd-preflight-lock-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-preflight-lock-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-preflight-lock-async-provider-report-2026-06-12.md](../reports/rd/rd-preflight-lock-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3022` passed Engineer login, checkout setup lock creation for `SUB-20260612-3D550288`, preflight lookup by drawing number, preflight lookup by part number, missing drawing unlocked response, checkout lock release, and server cleanup.
 - Boundary: checkout create/release still uses synchronous DB helpers and was used only as smoke setup/cleanup for this phase.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3157,7 +3157,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/item-locks-async.ts`; added `createItemLockAsync(...)` and `releaseItemLockAsync(...)`.
 - Updated `src/app/api/submissions/[id]/checkout/route.ts`; the route now uses `getSubmissionAsync(...)`, `createItemLockAsync(...)`, and `releaseItemLockAsync(...)`, and no longer imports synchronous `@/lib/db`.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync checkout DB/helper usage and SQLite semantic coverage now proves checkout create/release/audit SQL.
-- Updated [.ai-doc/reports/rd/rd-checkout-lock-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-checkout-lock-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-checkout-lock-async-provider-report-2026-06-12.md](../reports/rd/rd-checkout-lock-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3023` passed Engineer login, unlocked submission selection, checkout create for `SUB-20260612-3D550288`, same-user reuse, preflight lock visibility, checkout release, second release=false, and server cleanup.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3175,7 +3175,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/submissions-async.ts`; added `listDesignReuseCandidatesAsync(...)` and `listDuplicateGeometryCandidatesAsync(...)`.
 - Updated `src/app/api/submissions/[id]/reuse-candidates/route.ts` and `src/app/api/submissions/[id]/duplicate-geometry/route.ts`; both now use `getSubmissionAsync(...)` and async candidate helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync candidate route DB/helper usage and SQLite semantic coverage proves reuse file names plus duplicate fingerprints.
-- Updated [.ai-doc/reports/rd/rd-reuse-duplicate-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-reuse-duplicate-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-reuse-duplicate-async-provider-report-2026-06-12.md](../reports/rd/rd-reuse-duplicate-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3024` passed Manager login, reuse candidate response for `SUB-20260612-3D550288` with 6 candidates, duplicate geometry response shape with `method=file_fingerprint`, and server cleanup.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3193,7 +3193,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `src/lib/bom-async.ts`; it exposes `getBomBySubmissionIdAsync(...)`, `materializeBomDraftFromReferencesAsync(...)`, `findPreviousBomSubmissionIdAsync(...)`, and `getBomDiffBetweenSubmissionsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/submissions/[id]/bom/route.ts`, `src/app/api/submissions/[id]/bom/export/route.ts`, and `src/app/api/submissions/[id]/bom/diff/route.ts`; all three routes now use `getSubmissionAsync(...)` and BOM async helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync BOM route DB/helper usage and SQLite semantic coverage proves BOM detail SQL, previous BOM ordering, materialize upsert/delete/insert, and `BomDraftMaterialized` audit write.
-- Updated [.ai-doc/reports/rd/rd-submission-bom-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-submission-bom-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-submission-bom-async-provider-report-2026-06-12.md](../reports/rd/rd-submission-bom-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3025` passed `qc:bom-productized` 23/23 and an API-only BOM smoke 8/8 covering manager/engineer login, BOM detail, BOM CSV export, explicit BOM diff, and diff CSV export; server and temporary logs were cleaned up.
 - Runtime note: `qc:bom-diff-productized` API checks passed through `BDIFF-008`, then failed in the UI locator section because the matching metadata span was hidden. This is tracked as a UI locator issue outside the 3BV API provider conversion boundary.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3212,7 +3212,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `src/lib/sandbox-async.ts`; it exposes `listSandboxBranchesForSubmissionAsync(...)`, `getSandboxBranchByIdAsync(...)`, `getSandboxMergePreviewAsync(...)`, `createSandboxBranchAsync(...)`, `updateSandboxBranchStatusAsync(...)`, and `mergeSandboxBranchAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/submissions/[id]/sandbox/route.ts` and `src/app/api/submissions/[id]/sandbox/[branchId]/route.ts`; both routes now use `getSubmissionAsync(...)` and sandbox async helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync sandbox route DB/helper usage and SQLite semantic coverage proves sandbox branch create/list/close/merge SQL.
-- Updated [.ai-doc/reports/rd/rd-sandbox-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-sandbox-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-sandbox-async-provider-report-2026-06-12.md](../reports/rd/rd-sandbox-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3026` passed API smoke 7/7 covering engineer login, source submission with assembly reference, sandbox branch creation, source branch list, sandbox current branch lookup, branch detail with merge preview, branch close, and server cleanup.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3230,7 +3230,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Added `src/lib/numbering-async.ts`; it exposes `checkNumberingDuplicatesAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/duplicate-check/route.ts`; the route now uses `checkNumberingDuplicatesAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync duplicate-check DB/helper usage and SQLite semantic coverage proves duplicate lookup, warning event, duplicate event, and audit SQL.
-- Updated [.ai-doc/reports/rd/rd-numbering-duplicate-check-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-duplicate-check-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-duplicate-check-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-duplicate-check-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3027` passed API smoke 3/3 covering engineer login, empty duplicate-check 400 validation, valid duplicate-check response shape, and server cleanup.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3248,7 +3248,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `updateNumberingTaskStatusAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/tasks/[taskId]/route.ts`; PATCH now uses `updateNumberingTaskStatusAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync task status DB/helper usage and SQLite semantic coverage proves handled/cancelled SQL behavior.
-- Updated [.ai-doc/reports/rd/rd-numbering-task-status-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-task-status-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-task-status-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-task-status-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3028` passed admin login, temporary task fixture insert, PATCH task handled response, fixture cleanup, and server cleanup.
 - Scope: did not convert `src/app/api/numbering/tasks/route.ts` GET in this slice; no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3266,7 +3266,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `listNumberingTasksAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/tasks/route.ts`; GET now uses `requireNumberingPageAsync(...)` and `listNumberingTasksAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync task list DB/helper usage and SQLite semantic coverage proves role assignment, role scope, active delegation, and task list SQL.
-- Updated [.ai-doc/reports/rd/rd-numbering-task-list-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-task-list-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-task-list-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-task-list-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3029` passed admin demo login and `GET /api/numbering/tasks?status=open`; response returned `200 OK` with `generatedAt` and `tasks` JSON fields, then server and temporary files were cleaned up.
 - Runtime boundary: local `data/ai-pdm.sqlite` did not contain numbering task tables, so row-level task list behavior is covered by the in-memory SQLite semantic QC fixture rather than a persisted runtime fixture.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3285,7 +3285,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `listNumberingNotificationsAsync(...)` and `updateNumberingNotificationStateAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/notifications/route.ts`, `src/app/api/numbering/notifications/[notificationId]/read/route.ts`, and `src/app/api/numbering/notifications/[notificationId]/handled/route.ts`; all three now use async numbering helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync notification DB/helper usage and SQLite semantic coverage proves notification list, read update, handled update, and non-dismissible fixture behavior.
-- Updated [.ai-doc/reports/rd/rd-numbering-notifications-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-notifications-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-notifications-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-notifications-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3030` passed admin demo login, `GET /api/numbering/notifications?read=unread&handled=unhandled`, POST read, and POST handled for `notification-runtime-async-3030`; server, temporary files, and fixture row were cleaned up.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
 - Verification: `node --check scripts/qc-access-control-async-repository.mjs` passed.
@@ -3303,7 +3303,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `createNumberingExportJobAsync(...)`, `getNumberingExportJobAsync(...)`, and `listNumberingExportJobsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/export-jobs/route.ts` and `src/app/api/numbering/export-jobs/[jobId]/route.ts`; both now use async numbering helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync export-job DB/helper usage and SQLite semantic coverage proves export payload, job insert/list/get, and audit SQL.
-- Updated [.ai-doc/reports/rd/rd-numbering-export-jobs-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-export-jobs-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-export-jobs-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-export-jobs-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3031` passed admin demo login, POST create, GET list, and GET detail for export job `82cc7e5e-717d-43dc-b0f5-63d22ff16c5a`.
 - Runtime cleanup: temporary server and files were cleaned; the temporary export job row was deleted; the local append-only audit row `df18d237-7a6d-489d-ba76-3a0cbb6a4b68` remains because `AUDIT_LOG_APPEND_ONLY` prevents audit deletion by design.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3322,7 +3322,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `generateMonthlyNumberingAuditReportAsync(...)`, `getMonthlyNumberingAuditReportAsync(...)`, and `listMonthlyNumberingAuditReportsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/monthly-audit-reports/route.ts` and `src/app/api/numbering/monthly-audit-reports/[reportId]/route.ts`; both now use async numbering helpers without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync monthly-audit DB/helper usage and SQLite semantic coverage proves monthly counts, department page source counts, project bucket aggregation, report insert/list/get, and audit SQL.
-- Updated [.ai-doc/reports/rd/rd-numbering-monthly-audit-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-monthly-audit-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Updated [.ai-doc/reports/rd/rd-numbering-monthly-audit-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-monthly-audit-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3032` passed admin demo login, POST create, GET list, and GET detail for monthly audit report `8ceb8240-ed59-4e8a-a40d-7aac58fa75cb`.
 - Runtime cleanup: temporary server and files were cleaned; the temporary monthly audit report row was deleted; local append-only audit rows `91094a84-b0bf-4e90-96e3-977c80c41eeb` and `54090252-90dd-4bb3-8e12-8152b5b6d18c` remain because `AUDIT_LOG_APPEND_ONLY` prevents audit deletion by design.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3343,7 +3343,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `markOverdueDraftNumberingRecordsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/drafts/overdue/route.ts`; POST now uses `markOverdueDraftNumberingRecordsAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync overdue draft DB/helper usage and SQLite semantic coverage proves overdue selection, state updates, task, notification, and audit SQL.
-- Added [.ai-doc/reports/rd/rd-numbering-drafts-overdue-async-provider-report-2026-06-12.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-drafts-overdue-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-numbering-drafts-overdue-async-provider-report-2026-06-12.md](../reports/rd/rd-numbering-drafts-overdue-async-provider-report-2026-06-12.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3033` with isolated `PDM_DATA_DIR=tmp-runtime-3cd-data` passed admin demo login, overdue fixture insert, POST overdue mark, and DB verification for root/part/drawing status plus task, notification, and audit creation.
 - Runtime cleanup: temporary server, files, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3363,7 +3363,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `getNumberingRootDetailAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/roots/[rootCode]/route.ts`; GET now uses `getNumberingRootDetailAsync(...)` without synchronous numbering repository access.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync root detail DB/helper usage and SQLite semantic coverage proves parts, drawings, links, variants, warnings, and audit SQL.
-- Added [.ai-doc/reports/rd/rd-numbering-root-detail-async-provider-report-2026-06-14.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-root-detail-async-provider-report-2026-06-14.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-numbering-root-detail-async-provider-report-2026-06-14.md](../reports/rd/rd-numbering-root-detail-async-provider-report-2026-06-14.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3034` with isolated `PDM_DATA_DIR=tmp-runtime-3ce-data` passed admin login, root detail fixture insert, GET root detail, and response verification for one part, one drawing, one primary manufacturing count, one link, one variant, one warning, and one audit entry.
 - Runtime cleanup: temporary server, files, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3383,7 +3383,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `searchNumberingRecordsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/search/route.ts`; GET now uses `searchNumberingRecordsAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync search DB/helper usage and SQLite semantic coverage proves root, part, drawing, primary drawing, warning count, and linked part count SQL.
-- Added [.ai-doc/reports/rd/rd-numbering-search-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-search-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-numbering-search-async-provider-report-2026-06-15.md](../reports/rd/rd-numbering-search-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3035` with isolated `PDM_DATA_DIR=tmp-runtime-3cf-data` passed admin login, search fixture insert, GET numbering search, and response verification for root, part, drawing, primary drawing, warning count, and linked part count.
 - Runtime cleanup: temporary server, files, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3403,7 +3403,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `listDrawingModuleRecordsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/numbering/drawings/route.ts`; GET now uses `listDrawingModuleRecordsAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync drawing module DB/helper usage and SQLite semantic coverage proves drawing rows, linked part numbers, same-root parts, variant attributes, and standard cost status.
-- Added [.ai-doc/reports/rd/rd-numbering-drawings-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-numbering-drawings-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-numbering-drawings-async-provider-report-2026-06-15.md](../reports/rd/rd-numbering-drawings-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3036` with isolated `PDM_DATA_DIR=tmp-runtime-3cg-data` passed admin login, drawing fixture insert, GET numbering drawings, and response verification for linked part count, linked part numbers, same-root parts, warning count, title-block variant warning, and active standard cost status.
 - Runtime cleanup: temporary server, files, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3423,7 +3423,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `listPartModuleRecordsAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/route.ts`; GET now uses `listPartModuleRecordsAsync(...)` and `requireNumberingPageAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync parts list DB/helper usage and SQLite semantic coverage proves variant, primary drawing, drawing count, pending cost request count, and standard cost fields.
-- Added [.ai-doc/reports/rd/rd-parts-list-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-list-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-list-async-provider-report-2026-06-15.md](../reports/rd/rd-parts-list-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3037` with isolated `PDM_DATA_DIR=tmp-runtime-3ch-data` passed admin login, parts fixture insert, GET parts list, and response verification for primary drawing, drawing count, pending cost request count, variant material, standard cost profile, and standard unit cost.
 - Runtime cleanup: temporary server, logs, pid file, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3439,7 +3439,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `getPartModuleDetailAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/[partNumber]/route.ts`; GET now uses `getPartModuleDetailAsync(...)` and `requireNumberingPageAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync part detail DB/helper usage and SQLite semantic coverage proves linked drawing, same-drawing variant, cost profile, tier, and pending cost change SQL.
-- Added [.ai-doc/reports/rd/rd-parts-detail-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-detail-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-detail-async-provider-report-2026-06-15.md](../reports/rd/rd-parts-detail-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3038` with isolated `PDM_DATA_DIR=tmp-runtime-3ci-data` passed admin login, parts detail fixture insert, GET part detail, 404 missing part check, and response verification for linked drawing, same-drawing variant, cost profile tier, standard cost, and cost change request.
 - Runtime cleanup: temporary server, logs, pid file, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3458,7 +3458,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `upsertPartVariantAttributesAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/[partNumber]/variant/route.ts`; PUT now uses `upsertPartVariantAttributesAsync(...)` and `requireNumberingActionAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync part variant DB/helper usage and SQLite semantic coverage proves variant update, insert, detail readback, and audit SQL.
-- Added [.ai-doc/reports/rd/rd-parts-variant-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-variant-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-variant-async-provider-report-2026-06-15.md](../reports/rd/rd-parts-variant-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3039` with isolated `PDM_DATA_DIR=tmp-runtime-3cj-data` passed admin login, PUT insert, PUT update via snake_case aliases, missing part 400 check, response verification for variant fields, and audit-row verification.
 - Runtime cleanup: temporary server, logs, pid file, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3477,7 +3477,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `createPartCostProfileAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/[partNumber]/cost-profiles/route.ts`; POST now uses `createPartCostProfileAsync(...)` and `requireNumberingActionAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync part cost profile DB/helper usage and SQLite semantic coverage proves profile, tier, pending change request, and audit SQL.
-- Added [.ai-doc/reports/rd/rd-parts-cost-profiles-async-provider-report-2026-06-15.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-cost-profiles-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-cost-profiles-async-provider-report-2026-06-15.md](../reports/rd/rd-parts-cost-profiles-async-provider-report-2026-06-15.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3040` with isolated `PDM_DATA_DIR=tmp-runtime-3ck-data` passed admin login, POST create, missing part 400 check, unsupported costType 400 validation check, response verification for profile/tier/change request fields, and audit-row verification.
 - Runtime cleanup: temporary server, logs, pid file, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3496,7 +3496,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `decidePartCostChangeRequestAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/[partNumber]/cost-change-requests/[requestId]/route.ts`; PATCH now uses `decidePartCostChangeRequestAsync(...)` and `requireNumberingActionAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync part cost change DB/helper usage and SQLite semantic coverage proves approve standard-cost behavior plus reject pending-profile behavior.
-- Added [.ai-doc/reports/rd/rd-parts-cost-change-request-async-provider-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-cost-change-request-async-provider-report-2026-06-16.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-cost-change-request-async-provider-report-2026-06-16.md](../reports/rd/rd-parts-cost-change-request-async-provider-report-2026-06-16.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3041` with isolated `PDM_DATA_DIR=tmp-runtime-3cl-data` passed admin login, cost-profile fixture creation, approve PATCH, already-decided 400 check, reject PATCH, invalid decision 400 check, response verification for profile/request/standard-cost fields, and approve/reject audit-row verification.
 - Runtime cleanup: temporary server, logs, pid file, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.
@@ -3515,7 +3515,7 @@ PM 開發計畫：[.ai-doc/reports/pm/pdm-file-storage-cost-control-development-
 - Updated `src/lib/numbering-async.ts`; added `resolvePartCostAsync(...)` through `getAsyncDatabaseClient()`.
 - Updated `src/app/api/parts/[partNumber]/cost-resolution/route.ts`; GET now uses `resolvePartCostAsync(...)` and `requireNumberingPageAsync(...)` without synchronous `@/lib/db` imports.
 - Updated `scripts/qc-access-control-async-repository.mjs`; static checks now reject sync part cost resolution DB/helper usage and SQLite semantic coverage proves standard and typed approved profile tier resolution.
-- Added [.ai-doc/reports/rd/rd-parts-cost-resolution-async-provider-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/rd/rd-parts-cost-resolution-async-provider-report-2026-06-16.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
+- Added [.ai-doc/reports/rd/rd-parts-cost-resolution-async-provider-report-2026-06-16.md](../reports/rd/rd-parts-cost-resolution-async-provider-report-2026-06-16.md) with scope, coverage, verification, runtime smoke evidence, and boundary.
 - Runtime smoke: temporary `next dev` on `http://127.0.0.1:3042` with isolated `PDM_DATA_DIR=tmp-runtime-3cm-data` passed admin login, standard cost resolution, typed `in_house` cost resolution, missing tier 400 check, missing part 400 check, and response verification for selected profiles, tiers, unit costs, setup costs, and extended costs.
 - Runtime cleanup: temporary server, logs, pid file, port listener, and temporary data directory were cleaned; local `data/ai-pdm.sqlite` was not mutated.
 - Scope: no Supabase connector calls, no migration apply, no Supabase project/branch creation, no live Postgres validation, no provider pointer update, no production cutover, and no rollback operation.

@@ -25,14 +25,14 @@ DEV 任務：`DEV-SUPABASE-DB-001`
 
 清理對象：
 
-- `C:\VIBE CODING\AI_PDM\data\ai-pdm.sqlite`
-- `C:\VIBE CODING\AI_PDM\data\repository`
-- `C:\VIBE CODING\AI_PDM\data\release-packages`
-- `C:\VIBE CODING\AI_PDM\data\backups`
-- `C:\VIBE CODING\AI_PDM\data\quality`
-- `C:\VIBE CODING\AI_PDM\data\postgres-shadow-handoffs`
+- `【AI_PDM 專案根目錄】\data\ai-pdm.sqlite`
+- `【AI_PDM 專案根目錄】\data\repository`
+- `【AI_PDM 專案根目錄】\data\release-packages`
+- `【AI_PDM 專案根目錄】\data\backups`
+- `【AI_PDM 專案根目錄】\data\quality`
+- `【AI_PDM 專案根目錄】\data\postgres-shadow-handoffs`
 - 其他 `data` 下 runtime / QC / handoff / report 資料夾
-- `C:\VIBE CODING\AI_PDM\data\quality\defect-register.json`
+- `【AI_PDM 專案根目錄】\data\quality\defect-register.json`
 
 清理依據：
 
@@ -305,16 +305,16 @@ staging / production 額外驗證：
 
 本文件是主控文件，細節文件如下：
 
-- PM package：`C:\VIBE CODING\AI_PDM\.ai-doc\reports\pm\pm-supabase-db-migration-development-package-2026-06-08.md`
-- RD plan：`C:\VIBE CODING\AI_PDM\.ai-doc\reports\rd\rd-supabase-db-migration-development-plan-2026-06-08.md`
-- QA plan：`C:\VIBE CODING\AI_PDM\.ai-doc\qa\qa-supabase-db-migration-validation-plan-2026-06-08.md`
-- QC plan：`C:\VIBE CODING\AI_PDM\.ai-doc\qc\qc-supabase-db-migration-fact-check-plan-2026-06-08.md`
-- Docs index：`C:\VIBE CODING\AI_PDM\.ai-doc\reports\pm\supabase-db-migration-development-docs-index-2026-06-08.md`
-- Spec：`C:\VIBE CODING\AI_PDM\.ai-doc\specs\SPEC-SUPABASE-DB-001-runtime-postgres-migration.md`
-- ADR：`C:\VIBE CODING\AI_PDM\.ai-doc\decisions\ADR-SUPABASE-DB-001-runtime-provider-and-target.md`
-- Runtime migration plan：`C:\VIBE CODING\AI_PDM\.ai-doc\reports\industrialization\supabase-runtime-migration-plan-2026-06-08.md`
-- Supabase mirror：`C:\VIBE CODING\AI_PDM\supabase\README.md`
-- Postgres schema：`C:\VIBE CODING\AI_PDM\db\postgres\README.md`
+- PM package：`【AI_PDM 專案根目錄】\.ai-doc\reports\pm\pm-supabase-db-migration-development-package-2026-06-08.md`
+- RD plan：`【AI_PDM 專案根目錄】\.ai-doc\reports\rd\rd-supabase-db-migration-development-plan-2026-06-08.md`
+- QA plan：`【AI_PDM 專案根目錄】\.ai-doc\qa\qa-supabase-db-migration-validation-plan-2026-06-08.md`
+- QC plan：`【AI_PDM 專案根目錄】\.ai-doc\qc\qc-supabase-db-migration-fact-check-plan-2026-06-08.md`
+- Docs index：`【AI_PDM 專案根目錄】\.ai-doc\reports\pm\supabase-db-migration-development-docs-index-2026-06-08.md`
+- Spec：`【AI_PDM 專案根目錄】\.ai-doc\specs\SPEC-SUPABASE-DB-001-runtime-postgres-migration.md`
+- ADR：`【AI_PDM 專案根目錄】\.ai-doc\decisions\ADR-SUPABASE-DB-001-runtime-provider-and-target.md`
+- Runtime migration plan：`【AI_PDM 專案根目錄】\.ai-doc\reports\industrialization\supabase-runtime-migration-plan-2026-06-08.md`
+- Supabase mirror：`【AI_PDM 專案根目錄】\supabase\README.md`
+- Postgres schema：`【AI_PDM 專案根目錄】\db\postgres\README.md`
 
 ## 11. 2026-06-08 Phase 3V Development Evidence
 

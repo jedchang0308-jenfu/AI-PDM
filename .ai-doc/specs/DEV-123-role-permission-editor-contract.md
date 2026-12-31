@@ -331,7 +331,7 @@ legacy唯讀若細能力不一致，顯示「既有權限不同」/indeterminate
 
 ## 9. OrgMaster 相容範圍（另案執行）
 
-OrgMaster仍唯一負責人員指派、scope、期間、代理及撤銷。本節只列AI-PDM所需外部相容；**目前可在授權隔離工作樹協同開發／驗證相容reader與caller，並交付branch／PR／required CI；正式migration、部署及正式資料寫入暫停，IAM／Secrets不在範圍。** 10/23曾允許jenfu-platform-prod／orgmaster-prod的034–036相容migration與reader部署，已完成的schema保留為歷史結果；後續正式操作以頁首現行限制為準，不推定DEV-121 v7授權已包含此功能。canonical repo為`C:\VIBE CODING\OrgMaster`；來源`AIPDM/DEV-123#orgmaster-compatibility`，由其owner核對規範與現況。
+OrgMaster仍唯一負責人員指派、scope、期間、代理及撤銷。本節只列AI-PDM所需外部相容；**目前可在授權隔離工作樹協同開發／驗證相容reader與caller，並交付branch／PR／required CI；正式migration、部署及正式資料寫入暫停，IAM／Secrets不在範圍。** 10/23曾允許jenfu-platform-prod／orgmaster-prod的034–036相容migration與reader部署，已完成的schema保留為歷史結果；後續正式操作以頁首現行限制為準，不推定DEV-121 v7授權已包含此功能。canonical repo為`【OrgMaster 專案根目錄】`；來源`AIPDM/DEV-123#orgmaster-compatibility`，由其owner核對規範與現況。
 
 | 對照 | 外部必需結果／範圍 |
 |---|---|

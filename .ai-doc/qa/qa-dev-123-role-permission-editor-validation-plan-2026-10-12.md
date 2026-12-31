@@ -206,7 +206,7 @@ CI `39983011836` 的0c3來源：Production Slice QC SUCCESS；DEV012在npm ci遇
 - `abort-r1.log`為6／6 PASS；`db-boundary-r1.log`為DEV010_DB_RULESET_V1 PASS。本地`qc:dev-117:continuous`包含isolated build，25GiB容量保留要求被governor判BLOCKED，因此未啟動，不記PASS；既有required CI依planner執行受影響契約、資料庫及isolated build，不改gate或放寬保護。
 
 
-新增caller來源已收斂於`813bd297e`（承接partner `f5d4a1397`，沒有local SSO或DDL）。新增與上一輪package／file-asset／formalize原件均留在`C:/VIBE CODING/.worktrees/AI_PDM/dev123-local-sso-20261024/output/qa/dev-123/`；本PR自身release回歸及來源等價核對留在rollout-evidence工作樹的`output/qa/dev-123-forward-continuation/`。
+新增caller來源已收斂於`813bd297e`（承接partner `f5d4a1397`，沒有local SSO或DDL）。新增與上一輪package／file-asset／formalize原件均留在`【AI_PDM 任務根目錄】/output/qa/dev-123/`；本PR自身release回歸及來源等價核對留在rollout-evidence工作樹的`output/qa/dev-123-forward-continuation/`。
 
 | 追加證據 | 有效結果與保留範圍 |
 |---|---|
@@ -309,7 +309,7 @@ Platform聚焦3檔47 PASS及typecheck、OrgMaster聚焦2檔27 PASS及journey syn
 
 原生r3沿現有numbering201→三檔upload200→submit200→review決策路徑完成14個HTTP案例。實際file assets讀回`drawing_2d`、`cad_3d`、`intermediate`各一筆，內容hash分別精確對應SLDDRW、SLDPRT與STEP；review package同時凍結三個不同role，`multipleBindings.status=PASS`。分別撤`model.review`與`drawing.review`皆得403，兩次168張`ai_pdm_core`全表row count／digest不變；恢復後approve200並留下精確Principal／profile completed receipt。baseline own空合法part200／foreign403及全表不變沿同run通過。
 
-主證據=`dev123-native-model-review-http-20261025-r3.json`，SHA-256=`373B14B2F0F698F7C71B0E91AF3CB163F7CA45B4B65C811D4C3C85C2E090BBB8`；status=`PASS_WITH_NOT_RUN`，PG ERROR/FATAL=0、asyncErrors=0、source before／after相同，PG64871與bridge58260均由Governor讀回released，runtime root已移除。第一次啟動因Windows loader絕對路徑未轉`file:///`而在runtime／案例前停止；只修啟動參數後重跑，產品與斷言未變，原件=`dev123-native-model-review-launch-precondition-20261025-r3.json`。此外部來源BLOCKED已關閉；QA50仍因model-basis及baseline create／release的非Principal舊入口維持PARTIAL，52 QA／17 AC／CG分母不變。本輪沒有正式migration、部署、正式資料寫入、IAM或Secret變更。
+主證據=`dev123-native-model-review-http-20261025-r3.json`，SHA-256=`373B14B2F0F698F7C71B0E91AF3CB163F7CA45B4B65C811D4C3C85C2E090BBB8`；status=`PASS_WITH_NOT_RUN`，PG ERROR/FATAL=0、asyncErrors=0、source before／after相同，PG64871與bridge58260均由Governor讀回released，runtime root已移除。第一次啟動因Windows loader絕對路徑未轉成檔案 URI而在runtime／案例前停止；只修啟動參數後重跑，產品與斷言未變，原件=`dev123-native-model-review-launch-precondition-20261025-r3.json`。此外部來源BLOCKED已關閉；QA50仍因model-basis及baseline create／release的非Principal舊入口維持PARTIAL，52 QA／17 AC／CG分母不變。本輪沒有正式migration、部署、正式資料寫入、IAM或Secret變更。
 
 ### 2026-10-26 R19：QA50 model-basis／baseline mutation Principal 接線
 
@@ -366,7 +366,7 @@ R20關閉正式consumer rollout、writer rollout、protected deployment、正常
 |---|---|
 | `npm run test:dev-123:contracts` | PASS：registry `roles=9 / businessActions=20 / legacyBindings=66`；Node 8/8；Vitest 62 files／595 tests。證據：`output/qa/dev-123/dev123-gap-closure-20261026-contracts.log`。 |
 | DEV-123 focused role-policy suite | 首次 48/49：唯一失敗為未設定 `ORGMASTER_DEV058_ROOT` 的 fail-closed 前置檢查，未進入產品斷言；綁定隔離 OrgMaster contract source 後 49/49 PASS，涵蓋候選角色／停用恢復、CAS／身份與 session admission、嚴格 payload、草稿防重、apply replay、route actor binding。這個前置失敗保留，不改判為產品缺陷。 |
-| `npm run test:dev-123:bilateral` | PASS：owner manifest 與 consumer manifest／migration hash 相符，Node 1/1＋Vitest 1/1。重跑使用 `C:\VIBE CODING\.worktrees\OrgMaster\dev058-controlled-rotation-fix-20261024` 的隔離來源；沒有把未指定來源的第一次失敗隱藏。證據：`output/qa/dev-123/dev123-gap-closure-20261026-bilateral.log`。 |
+| `npm run test:dev-123:bilateral` | PASS：owner manifest 與 consumer manifest／migration hash 相符，Node 1/1＋Vitest 1/1。重跑使用 `【OrgMaster 任務根目錄】` 的隔離來源；沒有把未指定來源的第一次失敗隱藏。證據：`output/qa/dev-123/dev123-gap-closure-20261026-bilateral.log`。 |
 | `npm run check:db-boundary`、`npm run typecheck:app` | PASS；沒有新增或修改共享 migration／DB ACL。 |
 | DEV-117 continuous／QC／abort | 本輪不重跑高成長 continuous：Governor 對 C: 10 GiB `integration_test` 預留判定 `BLOCKED`（可用預留後低於保護底線）；沿用 R21 同一 current-source、輸入與無漂移條件下的 497/497、隔離 QC `artifact=true; primary=true; cleanup=true`、abort 6/6 證據，不把未重跑寫成新結果。 |
 

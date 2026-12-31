@@ -8,7 +8,7 @@
 
 > **2026-09-22 DEV-118 zero-paid-seat handoff（現行）**：Platform DEV-014 已固定 v2 plan；不新增付費席次、不改 `employee-shijie`／`jedchang0308@jenfu.com.tw`，只建立兩個 Cloud Identity Free-only／無 Gmail disposable principals 及其 marked fixture state。Workspace pending 兩格改由 current Workspace principal 的 Google／工號直接證據輸出 equivalence receipts，Free pending／active、PDM Free 四格中的兩格、deny／rate／race／logout與cleanup仍須直接執行。只以 `jenfu.dev014.login-production-completion.v2` PASS 將 DEV-118 結案。
 
-- Active repo：`C:\VIBE CODING\AI_PDM`
+- Active repo：`【AI_PDM 專案根目錄】`
 - [共同文件入口](../ai-doc/documentation_map.md)
 - 不要預設讀取整個 `.ai-doc/specs`、`.ai-doc/qa`、`.ai-doc/qc`、`.ai-doc/reports` 或 `.ai-doc/archived`。
 
