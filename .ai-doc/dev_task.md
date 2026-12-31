@@ -1,6 +1,8 @@
+> [開發任務入口](../ai-doc/dev_task.md) · [按業務查規格](../ai-doc/documentation_map.md)。本檔保留[既有讀寫相依](../ai-doc/specs/README.md#相容路徑)與未驗項。已移交的項目以承接表為準，歷史結果不再派工。
+
 <a id="dev-137"></a>
 
-- **DEV-137 · 本機隔離驗收 33/33**　[圖面預覽、智慧辨識、工作區編輯與圖料資料歸屬](specs/DEV-137-drawing-workspace-simplification.md)。七章規格已納入[技術長複審的五項修正](specs/DEV-137-drawing-workspace-simplification.md#cto-adoption)。[核心原則](specs/DEV-137-drawing-workspace-simplification.md#principles) · [圖面預覽](specs/DEV-137-drawing-workspace-simplification.md#preview) · [智慧辨識](specs/DEV-137-drawing-workspace-simplification.md#recognition) · [工作區編輯](specs/DEV-137-drawing-workspace-simplification.md#workspace) · [圖面進版與料號](specs/DEV-137-drawing-workspace-simplification.md#revision) · [審核與發行](specs/DEV-137-drawing-workspace-simplification.md#release) · [驗收條件](specs/DEV-137-drawing-workspace-simplification.md#checks)。[附錄保留第 1–77 題決策](specs/DEV-137-drawing-workspace-simplification.md#decisions)。[PR #744](https://github.com/jedchang0308-jenfu/AI-PDM/pull/744) · [33 個情境驗收紀錄](specs/DEV-137-drawing-workspace-simplification.md#local-acceptance)。未發布。
+- [DEV-137 圖面預覽、辨識與進版的結果與未驗範圍](../ai-doc/dev_task.md#dev-137) · [七章規格](specs/DEV-137-drawing-workspace-simplification.md) · [原始決策](specs/DEV-137-drawing-workspace-simplification.md#decisions) · [五項複審修正](specs/DEV-137-drawing-workspace-simplification.md#cto-adoption) · [PR #744](https://github.com/jedchang0308-jenfu/AI-PDM/pull/744)
 
 <a id="acceptance-dev-136"></a>
 
@@ -106,6 +108,8 @@ Cross-ref `JENFU/DEV-023`。[本專案契約與交接](specs/DEV-134-platform-ai
 - 唯一契約：[DEV-126 前端權限投影契約](specs/DEV-126-app-scoped-frontend-permission-projection.md)。
 - 交付：使用者已授權 protected merge，合併／最新 CI 以 PR #555 provider 為準；未正式發布。既有163項及兩埠各7案證據保留，launcher擴至20個情境且QC通過。自有npm40056程序樹、Chrome、PG及其他App已停止，12020／15432釋放；資料與私密fixture保留供後續，未入Git。
 
+<a id="legacy-handoff"></a>
+
 ## DEV-122／124／125：現行任務分工（2026-10-28）
 
 依使用者「系統精簡、OpenSWX 不使用就拆掉、不雙系統並行、舊任務盡量結案、新架構移到新任務」指示，以下是唯一現行工作分配。任務結案不等於功能 PASS，舊失敗與未驗證據保留。
@@ -118,7 +122,7 @@ Cross-ref `JENFU/DEV-023`。[本專案契約與交接](specs/DEV-134-platform-ai
 
 <a id="dev-125-windows-service"></a>
 
-DEV-125：[唯一契約 §11.15 結案處置](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#dev-125-結案處置-2026-10-28)／[驗收 JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json)。R30／後續 corrective 程式、CI、正式發布與 provider 讀回已交付；外部 Chrome PDF 預覽 PASS。使用者明確決定其餘正式 Windows／角色／原生 CAD／redaction 驗證確定不執行，DEV-125 以範圍決策結案；未執行項不列 PASS。OrgMaster 仍只做人員角色指派，無裝置 writer／安裝管理修改。
+DEV-125：[唯一契約 §11.15 結案處置](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#1115-dev-125-結案處置2026-10-28)／[驗收 JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json)。R30／後續 corrective 程式、CI、正式發布與 provider 讀回已交付；外部 Chrome PDF 預覽 PASS。使用者明確決定其餘正式 Windows／角色／原生 CAD／redaction 驗證確定不執行，DEV-125 以範圍決策結案；未執行項不列 PASS。OrgMaster 仍只做人員角色指派，無裝置 writer／安裝管理修改。
 
 現行 installer：`.1405` 已由 R30 正式發布；#544 修正服務停止／移除／覆寫等待與禁止跳過，#545 移除 DB-free producer 的 eager pg 相依；PR #554 的外部 Chrome PDF 修正已發布。原 `.1400` 首敗與確切 Win32 原因 UNKNOWN 保留。依最新結案決定，AI 不再執行實機／三角色／原生 CAD／redaction 驗收，未執行項明確標為 `NOT_EXECUTED_NOT_PASS`。
 
@@ -242,6 +246,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 - RD 正式發布恢復點維持可追溯：C67 owner run `39254333670` 在 prepare 以 `DATA_CUTOVER_AUTHORITY_REF_INVALID` 停止，build／migration／candidate／traffic 均未執行；C69 只有 exact-source 輸入準備，未派送。正式 service 仍在既有 revision／traffic，085、catalog v7 與專用測試 RD 帳號正負驗收仍未完成。
 - 2026-10-27 D122-05 歷史 ID／DEV-125 退出盤點：正式 A0001 preview root-cause readback 已由舊 RD permission operation 證明會先卡 catalog；本輪新增 actor-independent fixed diagnostic，綁 exact drawing／files／舊 worker heartbeat、current-hash job／derivative、OpenSWX counts及唯一100% serving revision flag。DB 為 repeatable-read readonly；Cloud Run execution／immutable GCS receipts明列為 evidence side effects。它未讀完整 OpenSWX Job／Scheduler／execution inventory，故零 pending＋flag off 仍只標示「provider inventory required」，不宣稱 no current need／可刪除。Local focused tests通過；PR／required CI／正式 runner rollout／fresh readback 尚未完成，故 D122-05 不改判，DEV-124維持取消，後續責任在DEV-125。
 
+<a id="dev-121-current-contract"></a>
+
 ## DEV-121 現行交付
 
 <a id="dev-121-rd-capabilities"></a>
@@ -310,8 +316,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 這是目前 AI/PM 協作的任務容器，不是冷啟動的全文讀取範圍。`DEV-001` 這類短碼是溝通用別名；
 原本的語意來源 ID 仍是規格、QC 腳本、證據路徑與歷史引用的權威 ID。
 
-低 token 讀取邊界：先讀 `### 派工規則` 與 `### 目前派工任務清單`。已知 DEV ID 時，只搜尋並讀取
-該 DEV 的 `### 任務索引` 項目，讀到下一個同層狀態符號 DEV 項目前；不得順序載入所有任務明細。
+已知 DEV 時按[任務入口](../ai-doc/dev_task.md)定位原項目，讀到下一個同層任務為止。需要派工才核對[派工規則](#派工規則)與[目前派工任務清單](#目前派工任務清單)。
+
 
 狀態符號：
 
@@ -332,7 +338,7 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 
 ### 目前派工任務清單
 
-先看頁首的進行中任務，再依編號查[任務索引](#任務索引)。未完成關卡、外部阻塞及相容表只在涉及該作業時核對。已完成本機開發不代表正式放行。
+按[任務入口](../ai-doc/dev_task.md)查受影響工作與[原任務索引](#任務索引)。未完成關卡、外部阻塞及相容表只在涉及該作業時核對。已完成本機開發不代表正式放行。
 
 ### 任務索引
 - × DEV-085 [歷史／已整併] [Historical / Superseded by DEV-087 and DEV-090 / Shared Mechanics Retained / No Separate Release Target] [P1] [Historical Only] 三工作台 Excel 式複選篩選器 · `DEV-PDM-WORKBENCH-MULTISELECT-FILTER-001` · [規格](specs/SPEC-PDM-WORKBENCH-MULTISELECT-FILTER-001-excel-style-filter-contract.md)
@@ -423,7 +429,7 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
   - **DEV-129-10 [P0 已實作／U09 待驗] 未完成上傳與安全復原**　[契約](specs/DEV-129-assembly-package-cad-bom-draft.md#dev-129-10)。先驗證舊包保護、接手及逾時競態。Peter 的 A0040-M01 研發版 0.1 另列正式復原待驗，未操作正式資料。
   - **DEV-129-11 [P1 已實作／1021 已測] 工作台操作與診斷**　[契約](specs/DEV-129-assembly-package-cad-bom-draft.md#dev-129-11)。依 DEV-129-10 的合法操作與本節錯誤碼，在同一上傳區提供重試、重新選檔與取消，於 1021 驗收。
   - **DEV-129-12 [P1 已檢視／取件異常待追蹤] 相鄰流程阻塞檢查**　[契約](specs/DEV-129-assembly-package-cad-bom-draft.md#dev-129-12)。逐項查智慧辨識、Windows 解析、BOM、批次送審，僅將確定缺陷交回所屬模組。
-  - 2026-12-11 後續階段：[獨立 BOM 模組與審核發布](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md)。DEV-129-01～08 已有 [DEV-135 整合證據](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-04)，未覆蓋的組合維持待驗。三工作台共用編輯與返回機制獨立由 DEV-134 交付。父任務仍涵蓋 B01～B14 及全部補充情境。
+  - <a id="dev-129-bom-results"></a>2026-12-11 後續階段：[獨立 BOM 模組與審核發布](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md)。DEV-129-01～08 已有 [DEV-135 整合證據](specs/DEV-135-pdm-lifecycle-simplification.md#dev-135-04)，未覆蓋的組合維持待驗。三工作台共用編輯與返回機制獨立由 DEV-134 交付。父任務仍涵蓋 B01～B14 及全部補充情境。
   - **DEV-129-01 [已有實作] 獨立資料與遷移**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-01)。承接舊草稿及人工修改，建立獨立 BOM 身分，解除圖號送審相依。遷移對照見 DEV-134 基礎測試。
   - **DEV-129-02 [已有實作] 工作台與組立入口**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-02)。依 DEV-129-01 與 DEV-134 接清單、搜尋建單、同頁開啟與返回。
   - **DEV-129-03 [已有實作] 用料編輯與未建模用料**：[範圍與驗收](specs/SPEC-PDM-BOM-STAGED-REVIEW-RELEASE-001.md#dev-129-03)。依 DEV-129-01、02 實作配號、人工加入、用量單位、排除與缺漏定位。
@@ -442,11 +448,11 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
   - A0054 在 Edge 一次選檔、一次下載，經實際 Windows worker 與授權的 Document Manager 自動建立草稿。接手端的下載副本可用完整 SOLIDWORKS 開啟重建，3 種零件、4 個實例的數量與原生 BOM 相符。
   - [RD 實作交接](specs/DEV-129-assembly-package-cad-bom-draft.md#7-rd-實作交接)含版次頁例外處理。各案例的測試資料、實測範圍及隔離環境限制見[驗收記錄](specs/DEV-129-assembly-package-cad-bom-draft.md#6-驗收)。
 
-- ◐ DEV-122 [開發點] [7 ISSUES／29 GROUPS NOT_ACCEPTED] [P2] AI-PDM 內部自用核心能力
+- × DEV-122 [舊階段結案，部分移交] [7 ISSUES／29 GROUPS NOT_ACCEPTED] AI-PDM 內部自用核心能力 · [移交與原驗收缺口](#legacy-handoff)
   - 摘要：保留原始 7 issues／29 groups 總分母，以 `identity_roles`、`pdm_lifecycle`、`drawing_preview`、`operations` 四項能力與 11 個優先核心案例管理施工與選測。
   - 來源 ID：使用者 2026-10-03 集中問題，以及 2026-10-19 內部自用精簡決策。
-  - 下一步：只補各能力尚缺的真實身分、交易、目前版本 PDF 或實際發布證據；能力可獨立結案。
-  - 阻塞 / 恢復條件：各能力只由其未處理 FAIL／PENDING 阻擋；整體仍需原始 7／29 全部有可接受結果。supplier 與完整原生 CAD 本次不恢復施工。
+  - 原驗收缺口依[結案入口](#dev-122-current)與[承接表](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#legacy-outcome-handoff)追溯。
+  - 保留原始 FAIL、PENDING 及 7／29 分母。未驗不計通過，不重開供應商或完整原生 CAD 範圍。
   - 證據：[現行契約](specs/DEV-122-ai-pdm-internal-function-issues.md)、[machine-readable acceptance](specs/DEV-122-self-use-acceptance.v1.json)、[完整歷史原文](specs/DEV-122-ai-pdm-internal-function-issues.history-through-2026-10-19.md)。既有 R10／B37 與原始 FAIL／UNKNOWN 保留。
   - 計入交付：能力可獨立交付；局部 PASS 不推定其他能力或整體 PASS。
 - ✓ DEV-121 [開發點] [本批最高管理能力正式結案／其他子項原判定] [P0] [Principal-only owner release] 目標端授權邊界重構
@@ -581,6 +587,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 - × DEV-038 [關卡] [人類決策取消] [不計為通過] 正式現場測試證據 · `DEV-FIELD-001`
 - ✓ DEV-040 [交付點] [本輪本地範圍已完成] [P0] [Release Gate Required for production use] 正式領號 / 草稿 production slice · `DEV-PDM-PRODUCTION-SLICE-001` · [規格](specs/SPEC-PDM-PRODUCTION-SLICE-001-official-numbering-draft-launch.md)
 
+<a id="pending-gates"></a>
+
 ## 1. 未完成任務與 release gate 明細
 
 此 active board 只保留尚未完成、本輪可執行、需高風險確認、需外部證據、需產品上線決策，或本地已完成但仍需 release gate 的項目。已完成任務的完整歷史細節已歸檔到 2026-07 completed index 與 sweep 前快照；本節只作為派工與恢復條件的明細。
@@ -614,6 +622,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 
 稽核紀錄：2026-08-19曾發現`qc:dev-task-completion-audit`漏讀active`☐ DEV-*`；DEV-035 Phase F已修正parser與runtime completion gate。現行DEV-035只有在real secure provider、probe、exact worker ack與兩個獨立A0002 session同時PASS時才能標記`✓`。`DEV-FIELD-001`仍是cancelled而非evidence passed，production readiness仍須顯示`DEV-PDM-ERP-GOOGLE-CLOUDSQL-001` blocker。
 
+<a id="release-gates"></a>
+
 ## 2. 批次發版與正式環境關卡
 
 第一版共用 release gate 已由 `DEV-032` 完成。下列 A-E 保留為本次結案紀錄與未來新release capsule的最低模板，不再表示DEV-032仍active：
@@ -627,6 +637,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 - `DEV-040`：正式領號 / 草稿 production slice；Phase 1 local product slice 已完成並驗證，release/deploy 仍走 `DEV-032`。
 
 使用者已授權本輪依Gate A-E順序執行所有Codex可完成工作；任何delete/replace、USD 240以上估算、target/provenance不一致、migration/restore/rollback/reconciliation/Level 3或4失敗仍須立即停止。Google re-auth、provider/MFA、DNS與必要的authenticated Level 4集中在人類／具登入能力的工作包；不再建立named-user Wave 0工作包。
+
+<a id="parked-scope"></a>
 
 ## 3. External Blockers / Parked Scope（外部阻塞與暫停範圍）
 
@@ -650,6 +662,8 @@ RD 能力修正見[現行交付](#dev-121-rd-capabilities)。[既有升級、重
 - [x] `P1` 完成035-F：只透過UI且不restart的invalid-key／rotation／revoke／restart persistence／redaction／三viewport evidence。
 - [x] `P1` 以A0002代表檔完成file-level／configuration-specific property、中文alias、原始／resolved value與安全diagnostics；real native adapter兩次successor、八欄exact與21/21 completion均PASS。
 - [x] `P1` 固定 `製圖=drawn_by_name` drawing-revision metadata字串、`3D圖號(主)=model_root_number` drawing identity evidence；兩者均不查user ID或自動改canonical identity。
+
+<a id="completed-results"></a>
 
 ## 4. 已完成任務與證據摘要
 
@@ -754,7 +768,7 @@ OrgMaster047 typed Principal readers 歷史 checkpoint：consumer source已實�
 
 來源：`JENFU/DEV-022#pdm-administration`。狀態 `SOURCE_MERGED / LOCAL_ACCEPTED / PRODUCTION_NOT_AFFECTED`。現行受保護來源為 `main@f219f4c623ede6683b90438f55d4f6ef7fe1a062`；正式 `ai-pdm-prod-a0a313a8ab4e` 維持服務。本輪 local loopback normalization 已完成 PR、required CI 與 authenticated local cold start；它不影響 production runtime，故不執行 owner release。未變的本人 app-admin／UI 與 deny-path 證據重用，不以重複登入增加驗收負擔。
 
-[唯一契約／當前表](specs/DEV-127-platform-super-admin-consumer-contract.md#84-唯一當前進度與下一步)及[QA狀態](qa/DEV-127-platform-super-admin-verification-status.md)。現行 main 的 `DEV-012 Isolated PostgreSQL Cutover` 與 `Production Slice QC` 均成功；PR571／572、CI42130771577及較早SQL component42120180413保留原source／nonce／skipped界線，不改綁現行 source。
+[管理資格契約與分版證據](specs/DEV-127-platform-super-admin-consumer-contract.md)及[QA狀態](qa/DEV-127-platform-super-admin-verification-status.md)。現行 main 的 `DEV-012 Isolated PostgreSQL Cutover` 與 `Production Slice QC` 均成功；PR571／572、CI42130771577及較早SQL component42120180413保留原source／nonce／skipped界線，不改綁現行 source。
 
 歷史 release `REL-AIPDM-DEV127-20261106-002`／workflow42155111795 的 gen368、operation source DENIED、catalog Job 未執行與 rollback fence 保留作 attempt 紀錄；它們不是現行待部署狀態。現行受保護 `main@fca2a6a`、正式 `ai-pdm-prod-a0a313a8ab4e`（100%）及地端1020同 source 已就緒；剩餘是指定本人兩環境 fresh session、exact app-admin/UI 與 business-write deny 的正常讀回。local-only091–095／097不入formal profile；自由DB URL commit仍在connect前拒絕。
 

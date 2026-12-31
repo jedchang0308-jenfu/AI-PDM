@@ -1,4 +1,5 @@
-`.ai-doc` is the single project documentation center；本檔只提供現行文件導覽與狀態入口。
+> [ai-doc/](../ai-doc/documentation_map.md) 是本站唯一開發文件入口（single project documentation center）。
+> 依編號查[原任務與證據](../ai-doc/dev_task.md)。本檔保留原錨點及既有檢查所需的版本紀錄。下文的「現行」、派工、讀取順序與發布狀態只適用於原記錄當時，後續不再更新本檔。保留及解除條件見[相容路徑](../ai-doc/specs/README.md#相容路徑)。
 
 - [DEV-137 任務](dev_task.md#dev-137) · [圖面預覽、辨識與進版同案變更](specs/DEV-137-drawing-workspace-simplification.md)
 
@@ -41,7 +42,7 @@
 
 [DEV-122](specs/DEV-122-ai-pdm-internal-function-issues.md#dev122-closure-handoff-20261027) 為 `CLOSED_PARTIAL_HANDOFF`；[DEV-124](specs/DEV-124-openswx-worker-independent-repair.md) 為 `CLOSED_CANCELLED_REPLACED / RETIREMENT_COMPLETED_BY_DEV-125`。DEV-125 為 `CLOSED_BY_SCOPE_DECISION / RELEASED_PDF_PREVIEW_PASS / 125-C EXIT COMPLETE`。`.1405` 安裝／Google 連結已由使用者完成；A0001 PDF corrective 已發布，外部 Chrome 預覽記錄 PASS。#535 official interop 保留，#533 已撤回未合併；089 immutable、090 已套用；OrgMaster 無裝置 writer／安裝管理責任。
 
-R30 基線來源為 `638403b4099bc86245278394d0f01219be235605`；#545 PR CI `40624288002`、main CI `40625310026`、R30 owner `40626190128`、provider `40627703440` 全成功。PDF corrective 的 #554 source 為 `6e06ea12a2a4552b5b563f942f87249270b0c4ce`，owner run `40667257139`，正式 revision `ai-pdm-prod-d9de8e77f4a0`；R30 installer `.1405` 與 PDF corrective 均保留 immutable 證據。最新結案處置與未執行邊界見 [DEV-125 §11.15](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#dev-125-結案處置-2026-10-28)／QA JSON。
+R30 基線來源為 `638403b4099bc86245278394d0f01219be235605`；#545 PR CI `40624288002`、main CI `40625310026`、R30 owner `40626190128`、provider `40627703440` 全成功。PDF corrective 的 #554 source 為 `6e06ea12a2a4552b5b563f942f87249270b0c4ce`，owner run `40667257139`，正式 revision `ai-pdm-prod-d9de8e77f4a0`；R30 installer `.1405` 與 PDF corrective 均保留 immutable 證據。最新結案處置與未執行邊界見 [DEV-125 §11.15](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#1115-dev-125-結案處置2026-10-28)／QA JSON。
 
 現行 installer：`.1405` 已由 R30 正式發布；#544 修正服務停止／移除／覆寫等待與禁止跳過，#545 移除 DB-free producer 的 eager pg 相依；PR #554 的外部 Chrome PDF 修正已發布。原 `.1400` 首敗與確切 Win32 原因 UNKNOWN 保留。依最新結案決定，AI 不再執行實機／三角色／原生 CAD／redaction 驗收，未執行項明確標為 `NOT_EXECUTED_NOT_PASS`。
 
@@ -61,7 +62,7 @@ R25 首敗保留於 §11.7；#539 已修正 exact admission、非管理員 probe
 
 ## DEV-121#rd-capabilities — 2026-10-22 applied migration 證據隔離
 
-PR #444 exact main的正式續跑在prepare因完整owner proof遞迴進入無關OpenSWX歷史而停止；corrective以migration-only source／receipt／runner／ledger／recovery reader取代該依賴，existing worker binding只被動帶過，workerless continuation亦可成立。planner僅選documentation＋database＋release-control；fresh 17／17、214／214、27／27與DB boundary PASS。OpenSWX自身修復改由DEV-124獨立追蹤，不阻擋RD，也不被RD結果改判PASS。[current契約](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台當前恢復點2026-10-20)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-22-applied-migration-證據隔離本地-affected-slice-pass待受保護交付)。
+PR #444 exact main的正式續跑在prepare因完整owner proof遞迴進入無關OpenSWX歷史而停止；corrective以migration-only source／receipt／runner／ledger／recovery reader取代該依賴，existing worker binding只被動帶過，workerless continuation亦可成立。planner僅選documentation＋database＋release-control；fresh 17／17、214／214、27／27與DB boundary PASS。OpenSWX自身修復改由DEV-124獨立追蹤，不阻擋RD，也不被RD結果改判PASS。[歷史恢復點](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台歷史恢復點2026-10-20-起)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-22-applied-migration-證據隔離本地-affected-slice-pass待受保護交付)。
 
 ## DEV-124 — 已取消修復，拆除移交 DEV-125
 
@@ -69,11 +70,11 @@ PR #444 exact main的正式續跑在prepare因完整owner proof遞迴進入無�
 
 ## DEV-121#rd-capabilities — 2026-10-21 retained migration-fence source model（本地完整 gate PASS，待受保護交付）
 
-C91 full35於SQL前因runner錯把current release source當retained fence source而拒絕；官方唯讀ledger readback證明仍為33且085未套用。corrective保留fence歷史provenance，僅由持有recovery authority的caller執行exact source join；current migration capsule／bundle、hash、service、MANUAL0、tag及writer守門不變。planner FULL、focused 76／76、continuous 430／430與required QC 483／483及尾端gates均PASS；protected merge、新exact-main runner/full35及專用測試RD actor驗收待完成。[current契約](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台當前恢復點2026-10-20)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-21-retained-migration-fence-source-model本地完整-gate-pass待受保護交付)。
+C91 full35於SQL前因runner錯把current release source當retained fence source而拒絕；官方唯讀ledger readback證明仍為33且085未套用。corrective保留fence歷史provenance，僅由持有recovery authority的caller執行exact source join；current migration capsule／bundle、hash、service、MANUAL0、tag及writer守門不變。planner FULL、focused 76／76、continuous 430／430與required QC 483／483及尾端gates均PASS；protected merge、新exact-main runner/full35及專用測試RD actor驗收待完成。[歷史恢復點](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台歷史恢復點2026-10-20-起)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-21-retained-migration-fence-source-model本地完整-gate-pass待受保護交付)。
 
 ## DEV-121#rd-capabilities — 2026-10-20 large private-object media window（本地驗證中，C83 不重送）
 
-C83 exact-main source lock、76,625,920-byte worker archive與 v5 input已完成immutable provider readback；artifact-reuse因共用GCS media單次60秒deadline短於實測約130～150秒而在publication前兩次 `OUTCOME_UNKNOWN`，provider無新增output、workflow未dispatch、service／traffic未變。corrective code `bc4d9358a11ec894d0a0b79449327683112281bd` 改在共用read-only transport依metadata size產生bounded window；exact-source affected runner 27 groups與continuous QC 483／483等full gates均PASS。C83過期input不重送；protected PR／required CI／merge後才以fresh exact-main C84續接。正式085、catalog v7與專用測試RD actor驗收仍pending。[current契約](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台當前恢復點2026-10-20)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-20-large-private-object-media-window本地驗證中c83-不重送)。
+C83 exact-main source lock、76,625,920-byte worker archive與 v5 input已完成immutable provider readback；artifact-reuse因共用GCS media單次60秒deadline短於實測約130～150秒而在publication前兩次 `OUTCOME_UNKNOWN`，provider無新增output、workflow未dispatch、service／traffic未變。corrective code `bc4d9358a11ec894d0a0b79449327683112281bd` 改在共用read-only transport依metadata size產生bounded window；exact-source affected runner 27 groups與continuous QC 483／483等full gates均PASS。C83過期input不重送；protected PR／required CI／merge後才以fresh exact-main C84續接。正式085、catalog v7與專用測試RD actor驗收仍pending。[歷史恢復點](specs/DEV-122-ai-pdm-internal-function-issues.md#rd-圖號工作台歷史恢復點2026-10-20-起)／[任務](dev_task.md#dev-121rd-capabilities--2026-10-20-large-private-object-media-window本地驗證中c83-不重送)。
 
 ## DEV-123#role-permission-editor — 正式管理生命週期通過／整體驗收部分完成（2026-10-27）
 
@@ -87,7 +88,7 @@ C83 exact-main source lock、76,625,920-byte worker archive與 v5 input已完成
 - R21 current-source regression：DEV-123 contracts 62 files／595 tests、OrgMaster exact-source bilateral 1＋1、DB boundary、typecheck、DEV-117 continuous 497/497、continuous QC（isolated build artifact／primary／cleanup=true）及 abort 6/6 均 PASS；首次 bilateral 缺少來源路徑的前置失敗保留，修正 exact source 後通過。結果只確認 current source 未回歸，不縮減 52／17／CG 分母或 OrgMaster 人員指派邊界。
 - R22 gap follow-up：隔離工作樹重播 contracts `9/20/66`、Node `8/8`、Vitest `62 files／595 tests`；focused role-policy 首次 `48/49` 只因缺 `ORGMASTER_DEV058_ROOT` fail-closed，綁定隔離 OrgMaster contract source 後 `49/49`；bilateral `1＋1`、DB boundary、typecheck PASS。DEV-117 continuous 本輪因 C: 10 GiB 預留會低於 Governor 保護底線而未重跑，沿用無漂移的 R21 497/497／QC／abort evidence，不冒稱新結果。正式 CAS／unknown／撤權競爭、20-action 全caller、七角色逐一任用及正式窄版仍未充分驗證，原分母不變。
 - R23／R24 formal administration：正式390×844、同管理者CAS與unknown outcome PASS；建立20-action custom角色，OrgMaster第23版發布兩項臨時任用、第24版撤銷，角色恢復後已撤指派不復活，最後角色再停用。provider readback為AI-PDM applications 200、OrgMaster versions 201；final services `ai-pdm-prod-3092d00b3653`／`orgmaster-prod-ea3dfa78a218`各100% traffic。詳見[QA R23／R24](qa/qa-dev-123-role-permission-editor-validation-plan-2026-10-12.md#2026-10-26-r23正式管理操作casunknown-與動態角色往返)及[結構化證據](qa/DEV-123-formal-administration-lifecycle-2026-10-26.json)。
-- R25 formal business callers：以正式 `DEV014 Free Google（JFS9014）` 在 `ai-pdm-prod-3092d00b3653` 逐項重播既有20個 `pdm.*` action，9/20 PASS；11/20 因正式資料／第二身分／slice 前置不成立或現行 deny 保持 `BLOCKED_NOT_RUN`／`NOT_RUN`。`A0062` 與 `TP-2026-0002` 為 disposable Draft 驗收資料，未發布、未刪除；詳見 [QA R25](qa/qa-dev-123-role-permission-editor-validation-plan-2026-10-12.md#2026-10-27-r25-20-個正式-business-caller-逐一旅程使用者指定範圍) 與 [structured evidence](qa/DEV-123-formal-business-callers-2026-10-27.json)。
+- R25 formal business callers：以正式 `DEV014 Free Google（JFS9014）` 在 `ai-pdm-prod-3092d00b3653` 逐項重播既有20個 `pdm.*` action，9/20 PASS；11/20 因正式資料／第二身分／slice 前置不成立或現行 deny 保持 `BLOCKED_NOT_RUN`／`NOT_RUN`。`A0062` 與 `TP-2026-0002` 為 disposable Draft 驗收資料，未發布、未刪除；詳見 [QA R25](qa/qa-dev-123-role-permission-editor-validation-plan-2026-10-12.md#2026-10-27-r2520-個正式-business-caller-逐一旅程使用者指定範圍) 與 [structured evidence](qa/DEV-123-formal-business-callers-2026-10-27.json)。
 
 來源修正（已合併且required PR CI通過）：[PR #480](https://github.com/jedchang0308-jenfu/AI-PDM/pull/480)收斂PG manifest／CSV、外部安全預覽、匯出建立、共享模型Principal caller與過期schema capsule的fresh continuation；舊capsule已過期，不重播migration。來源驗證、required CI連結與未驗目的統一記QA §6。
 
@@ -266,7 +267,9 @@ OrgMaster相容來源PR #128已合併至58f6980；own protected owner38118941429
 
 以下 R78／R79 與當時 probe 候選為 HISTORY_ONLY；source／image／100%traffic與正式授權结果只依上方結案證據。078 已納 R81，077 一般業務仍未套用並留 DEV-122；不按歷史失敗紀錄重試。
 
-本輪 auth-only 候選的本機／真實 PostgreSQL 結果及未驗界線在[候選原始QA](qa/DEV-121-authorization-delivery-candidate-2026-10-03.json)，不是正式 PASS。原時點 R78 為 Production 基線；R79 verify stage 的 Platform POST（2026-10-04T02:38:30.564665Z）回 401，02:38:38.744832Z 決策碼為 auth_token_invalid，後已 PRE_ACTIVATION_ABORTED 並保留 R78，見[歷史R79續點](dev_task.md#dev-121-current-contract)及 root 的[workflow readback](../../Jenfu-Platform/output/dev-012/inputs/dev121-r79-owner-run-watch.json)、[smoke auth diagnostic](../../Jenfu-Platform/output/dev-012/inputs/dev121-r79-smoke-auth-diagnostic.json)。v5 auth_time 早於／等於 global logout 僅是因果推論，current DB revokedBefore 未直接讀回。R79 後 producer explicit 5→6 本機測試 19/19 PASS，尚非 official CI／Production 驗收；clean official source 與 fresh owner release 是後續驗證。原QA capture／FAIL 不回寫；一般功能與 077 不移出 DEV-122。
+<a id="dev121-r79-evidence"></a>
+
+本輪 auth-only 候選的本機／真實 PostgreSQL 結果及未驗界線在[候選原始QA](qa/DEV-121-authorization-delivery-candidate-2026-10-03.json)，不是正式 PASS。原時點 R78 為 Production 基線；R79 verify stage 的 Platform POST（2026-10-04T02:38:30.564665Z）回 401，02:38:38.744832Z 決策碼為 auth_token_invalid，後已 PRE_ACTIVATION_ABORTED 並保留 R78，見[歷史R79續點](dev_task.md#dev-121-current-contract)。兩份跨站原件未隨本庫交付，內容未核實。原紀錄位置為 `../../Jenfu-Platform/output/dev-012/inputs/dev121-r79-owner-run-watch.json`、`../../Jenfu-Platform/output/dev-012/inputs/dev121-r79-smoke-auth-diagnostic.json`。v5 auth_time 早於／等於 global logout 僅是因果推論，current DB revokedBefore 未直接讀回。R79 後 producer explicit 5→6 本機測試 19/19 PASS，尚非 official CI／Production 驗收；clean official source 與 fresh owner release 是後續驗證。原QA capture／FAIL 不回寫；一般功能與 077 不移出 DEV-122。
 
 ## 1. Authoritative Entry Points
 
@@ -274,7 +277,7 @@ DEV-109 evidence correction (2026-09-01)：historical aggregate=`output/qa/dev-1
 
 | Need | Read |
 |---|---|
-| DEV-125／Windows 解析服務、電腦清單與 OpenSWX 拆除 | [唯一開發契約](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#dev-125-結案處置-2026-10-28) → [ADR](decisions/ADR-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-worker-derivative-boundary.md) → [Native preview SPEC](specs/SPEC-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-solidworks-preview-derivatives.md) → [QA JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json) → [任務入口](dev_task.md#dev-125-windows-service)。`CLOSED_BY_SCOPE_DECISION`；R30／`.1405` 與 PDF corrective 已發布，外部 Chrome 預覽 PASS；其餘正式驗證確定不執行且不列 PASS。 |
+| DEV-125／Windows 解析服務、電腦清單與 OpenSWX 拆除 | [唯一開發契約](specs/DEV-125-windows-solidworks-service-and-openswx-retirement.md#1115-dev-125-結案處置2026-10-28) → [ADR](decisions/ADR-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-worker-derivative-boundary.md) → [Native preview SPEC](specs/SPEC-PDM-SW-NATIVE-PREVIEW-WORKER-001-windows-solidworks-preview-derivatives.md) → [QA JSON](qa/DEV-125-production-release-and-openswx-retirement-2026-10-27.json) → [任務入口](dev_task.md#dev-125-windows-service)。`CLOSED_BY_SCOPE_DECISION`；R30／`.1405` 與 PDF corrective 已發布，外部 Chrome 預覽 PASS；其餘正式驗證確定不執行且不列 PASS。 |
 | DEV-122／舊階段結案與成果 | [結案入口](dev_task.md#dev-122-current) → [處置與證據](specs/DEV-122-ai-pdm-internal-function-issues.md#dev122-closure-handoff-20261027) → [機器可讀分母](specs/DEV-122-self-use-acceptance.v1.json)。CLOSED_PARTIAL_HANDOFF；本機成果保留，原七項結果未整體驗收，剩餘移交 125，供應商維持停用延期。 |
 | DEV-124／取消 OpenSWX 修復 | [取消紀錄與歷史證據](specs/DEV-124-openswx-worker-independent-repair.md)。`CLOSED_CANCELLED_REPLACED / RETIREMENT_COMPLETED_BY_DEV-125`；修復功能未驗收且不恢復，DB／provider／active source 退出已由 125 完成。 |
 | DEV-120／Platform DEV-013 P_BOTH target session expiry修正 | [任務板](dev_task.md) → [DEV-120 QC receipt](qc/qc-dev-120-dev013-target-session-expiry-2026-09-21.md)；程式 `src/lib/jenfu-sso-handoff.ts`、回歸測試 `src/lib/jenfu-sso-handoff.test.ts`。根因為callback誤把短效`handoff.expiresAt`用作target session上限；current修正固定`min(now + 8h, sourceSessionExpiresAt)`，assertion expiry仍只驗callback freshness。Local=`test:dev-013` 4／4、`test:dev-013:l3` 17／17、typecheck、DB boundary、isolated build PASS；Production已安全回切`employee-shijie / ai-pdm`至`legacy_authority:5`，新revision deploy／re-switch／完整L4／global logout=`NOT_RUN`。 |
@@ -2225,7 +2228,7 @@ DEV-109 current local regression checkpoint（2026-09-01 05:44Z）：fresh unifi
 - [Runner artifact builder](specs/DEV-127-platform-super-admin-consumer-contract.md#841-runner-image-refreshowner-artifact-builder-corrective-source)：原corrective已merge且正常build／rotation完成，保留17項closure與source／receipt provenance。
 - OrgMaster047 typed Principal readers 歷史 checkpoint：consumer source已實作，provider先發布、consumer後部署；127 focused tests與PG18.4真consumer fixture通過。見[DEV127 §8.7](specs/DEV-127-platform-super-admin-consumer-contract.md#dev127-scoped-principal-readers)。
 - [Typed operation source writer corrective](specs/DEV-127-platform-super-admin-consumer-contract.md#dev127-operation-source-writer)：closed own source create-only沿既有builder token，receipt／control／Job／readback維持主身分；相關 PR 已合併並由現行 release 取代「待 review／CI」描述。
-- [唯一契約／當前狀態與下一步](specs/DEV-127-platform-super-admin-consumer-contract.md#84-唯一當前進度與下一步)：保留完整AAL1/AAL2、same-person、中文名、app/business權限與owner責任。
+- [管理資格契約與分版證據](specs/DEV-127-platform-super-admin-consumer-contract.md)：保留完整AAL1/AAL2、same-person、中文名、app/business權限與owner責任。
 - [跨 owner smoke 核身與 credential authority](specs/DEV-121-target-authorization-boundary.md#platform-smoke-credential-authority)：Platform 一次 AAL1 核身並使用既有 immutable identity/readback receipt；AI-PDM 保留自己的 numeric Secret、GitHub environment secret、兩個 candidate-smoke Workflow version binding 與 owner receipt。此為文件契約，不宣稱 AI-PDM producer 已完成改造。
 - [QA證據與缺口](qa/DEV-127-platform-super-admin-verification-status.md)：exact merge／required CI、immutable refs、runner gate與未執行範圍分層；synthetic SQL與真人驗收不混寫。
 - [任務入口](dev_task.md#dev-127-platform-super-admin-pdm-consumer)：source、required CI、正式 release 與地端 source alignment 已完成；下一步只做指定本人兩環境 normal session／UI／deny-path 讀回，不以文件、immutable refs、CI或HTTP 200代替完整接受。

@@ -1,5 +1,3 @@
 # QC Reports
 
-Use this directory for new source-controlled QC fact reports.
-
-Generated machine evidence remains under ignored `data/` report roots unless a handoff workflow explicitly packages it.
+新增查證請到[查證紀錄](../../ai-doc/qc/README.md)。由工具產生的機器證據仍留在原先忽略的資料目錄，除非交接流程另有封裝。
