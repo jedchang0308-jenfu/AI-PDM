@@ -106,7 +106,9 @@ async function projection(ctx){const result=await call(ctx,'/api/numbering/permi
 const result={phase,windowId:windowId??null,result:'FAIL',scope:'PDM owner component; Platform alone schedules grant/business mutations',at:new Date().toISOString()}
 try{
  if(phase==='inspect'){
-  const definitions=await read('C:/Users/user/.codex/worktrees/eab6/OrgMaster/contracts/orgmaster-administration/v4/administrative-definitions.json')
+  const orgRoot = process.env.DEV021_ORGMASTER_ROOT
+  assert.ok(orgRoot && path.isAbsolute(orgRoot), 'DEV021_ORGMASTER_ROOT must be absolute')
+  const definitions=await read(path.join(orgRoot, 'contracts/orgmaster-administration/v4/administrative-definitions.json'))
   const definition=definitions.definitions.find(d=>d.applicationId==='ai-pdm')
   assert.equal(definition.definitionVersion,'ai-pdm.administration.2026-12-01.v2');assert.equal(definition.definitionSha256,'cb5faa69f9adf0055f0ee9fb2dd72840a94823d18a802ff8f6b8654355e630e4')
   result.definition=definition;result.fixture={drawingNumber:'A0065-M01',workId,fileName:attachment.fileName,sha256:attachment.sourceHash}
