@@ -171,6 +171,10 @@ try {
     await save('ordinary-pass.json', { result: 'PASS', evidence: result.evidence })
     result.result = 'PASS'
   } else if (phase === 'observe') {
+    const orgRoot = process.env.DEV021_ORGMASTER_ROOT
+    ensure(orgRoot && path.isAbsolute(orgRoot), 'DEV021_ORGMASTER_ROOT_REQUIRED')
+    const orgSignals = path.join(orgRoot, 'output/dev060-local-host')
+    ensure((await fs.stat(orgSignals)).isDirectory(), 'DEV021_ORGMASTER_SIGNALS_REQUIRED')
     // Auth revocation and nested-count evidence are independent. A fresh, verified
     // bootstrap is sufficient here; the measurement window may run after restore.
     const primary = await fs.stat(path.join(folder, 'baseline.json')).catch(() => null) ? 'baseline.json' : 'bootstrap.json'
@@ -196,7 +200,6 @@ try {
     }
     const portalSources = await Promise.all([portalSourceHash(intentContextA), portalSourceHash(intentContextB)])
     ensure(portalSources[0] !== portalSources[1])
-    const orgSignals = 'C:/Users/user/.codex/worktrees/eab6/OrgMaster/output/dev060-local-host'
     plan = { format: 'jenfu.dev021.pdm-owner-signal.v1', runId: signalId, principalId: people['pdm-engineer'], employeeId: 'employee-local-catalog-rd',
       assignmentId: 'local-assignment-catalog-rd-ai-pdm-role-rd', revokeCommandId: randomUUID(), restoreCommandId: randomUUID(),
       observer: { runId: signalId, pid: process.pid, sourceCommit: result.sourceCommit, sourceHashes },

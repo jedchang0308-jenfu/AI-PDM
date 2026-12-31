@@ -10,7 +10,7 @@ Joint parser 精確支援 central-test `jenfu.local-host-handoff.v1`（有限）
 
 撤銷沿 PDM 原生 registry、Principal auth epoch、帳戶 lifecycle/profile version、登入人物版本、管理員停用與登出/切換人物檢查；只使用 local-only `114_dev021_local_unbounded_principal_sessions.sql` 與 `115_dev021_local_unbounded_application_administrator.sql`，前置 local `112`；由既有 `local:host:install-people` 在已驗 loopback target 依序安裝。不加入正式 manifest；bounded session 相容既有正式 schema。Platform 在 Google authorize/token exchange 會 fresh 核對 provider disabled、email 與 `tokensValidAfterTime`；PDM 不在一般業務請求查上游。Platform provider 撤銷在 PDM session 建立後的非同步傳播尚未由本 owner 證明，須納入共同撤銷驗收，不宣稱通過。
 
-本候選 focused session/parser/launcher、targeted 固定入口 QC、process ownership 與 DB boundary 通過。Disposable PostgreSQL 18 原生 component 已驗 local114/115 實際安裝、700 天 session、公司範圍、人物停用、原生 policy manager／review／publish 及登出撤銷，中央 HTTP 完全停用；完整 log 為 `output/dev021-local-persistent-login/tests/persistent-native-postgres-r3.log`。首次 runner 缺 TS loader、fixture 遺漏 migrator role、過期 launcher QC oracle、stdout 混入人類 URL 及 bounded mock 缺 version 的失敗各自保留，修正後 targeted 檢查通過。兩次 task-owned PG ports 62988／53994 已釋放且臨時目錄移除。本輪不再本機 full build/typecheck；依主控排程重用後續 required CI 的 app 檢查。PR #666 保持 draft，required CI 與共同 solo/joint 正常讀寫／回訪／撤銷組合驗收尚未完成。結構化進度與 fixture 見 [`handoff.json`](../../output/dev021-local-persistent-login/handoff.json)。
+本候選 focused session/parser/launcher、targeted 固定入口 QC、process ownership 與 DB boundary 通過。Disposable PostgreSQL 18 原生 component 已驗 local114/115 實際安裝、700 天 session、公司範圍、人物停用、原生 policy manager／review／publish 及登出撤銷，中央 HTTP 完全停用；完整 log 為 `output/dev021-local-persistent-login/tests/persistent-native-postgres-r3.log`。首次 runner 缺 TS loader、fixture 遺漏 migrator role、過期 launcher QC oracle、stdout 混入人類 URL 及 bounded mock 缺 version 的失敗各自保留，修正後 targeted 檢查通過。兩次 task-owned PG ports 62988／53994 已釋放且臨時目錄移除。本輪不再本機 full build/typecheck；依主控排程重用後續 required CI 的 app 檢查。PR #666 保持 draft，required CI 與共同 solo/joint 正常讀寫／回訪／撤銷組合驗收尚未完成。結構化進度與 fixture 見 [`handoff.json`]（本機留存，版本未核 `../../output/dev021-local-persistent-login/handoff.json`）。
 
 ## DEV-021 本機雙入口候選（2026-12-03，開發中）
 
@@ -107,7 +107,7 @@ focused 入口與 IPC 回歸涵蓋兩模式、無關／重複訊息、父斷線�
 
 本批 focused 15 files／220 tests 通過，包含 manifest／registry 全覆蓋、原生政策 guard 與審核候選。PostgreSQL component 增為四組，驗 App admin review／publish 與真正 native policy-manager 鎖，普通人 manager 拒絕及 session 停用／撤銷。證據在 `.tmp/dev021-full-admin-focused.log`、`.tmp/dev021-postgres-app-admin-r3.log` 及 `.tmp/dev021-admin-typecheck.log`。正式部署、正式任用寫入及真人操作仍待主控確認。
 
-工作樹為 `C:/Users/user/.codex/worktrees/9027/AI_PDM`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
+工作樹為 `【AI_PDM 任務根目錄】`，分支為 `codex/dev021-pdm-local-host`，基線已快轉至 `3d00d496e`。已帶入原現役工作樹尚未提交的四檔一般請求修正，保留 DEV-015 原生快照 guard，日常請求不再呼叫中央 introspection。原工作樹的 UI、資料與其他修改由原 owner 保管。
 
 現行正常命令為 `npm run dev:local`（預設 solo／1021）或 `npm run dev:local -- joint`（整合／1020）。兩模式讀取本工作樹私有 `.local-host.local.json`；`PDM_LOCAL_HOST_BINDING` 可指定私有絕對 JSON，隔離驗收可明示其他 loopback origins。solo 在本 App 選測試人物登入，joint 才接 Platform 1000。程序只啟目前 App；stop／status 用同一公開入口、明示相同模式，沿 App owner IPC／lease 收尾。`local:host` 是保留的底層工程入口，直接執行時不屬新版 managed owner。既存舊控制器只供原 runtime 退役，不再是 `dev:local` fallback。
 
@@ -337,7 +337,7 @@ SSO callback 建立 AI-PDM local session 後，permission projection 不應依�
 - 本次工作樹以無Port override的入口實際啟動1020，health為200／200／401，data/repository位於`tmp/local-dev/1020/`。1020的7個browser案例全數通過（`output/playwright/dev126/1020/result.json`、7張截圖，source `22df6d57e`）；12020沿前列有效App UI結果。原server與兩次驗證程序現在都已停止，1020／12020已釋放；所有本任務capacity lease也已釋放，未啟停已安裝Windows service。
 - 實測補正：共用node_modules時Next worker command解析為依賴實體路徑，舊predicate把自己的worker誤認foreign。加入npm `--prefix`、worktree/port與啟動PID建立時間證明、8層有界父鏈；後續審查再取消僅靠listener命令文字的shortcut，要求每個owner都通過recorded npm祖先、Node executable與完整固定命令列核對。PID重用／cycle／時間相等或倒置／路徑穿越／其他參數夾帶root均拒絕；1個Node測試內19個正反情境通過，已接入`qc:local-dev-entrypoint`。
 - 最終啟動器實測：無Port override啟動1020，native npm PID35568／start token `134376670449967321`，連續兩次CheckOnly均回`healthy_existing`且保留同一證明，沒有重啟。首次嚴格命令列比對因Windows加在尾端的空格而拒絕，保留首敗並補positive regression；僅Trim命令列外圍空白後通過。實測程序已按fingerprint停止，1020釋放。此次follow-up只改launcher／regression，App source與前列瀏覽器、型別及isolated build inputs未變，重用原有效結果；最終required CI仍按PR exact head執行。
-- 依賴先重用已比對的工作樹，該來源後來已不存在；目前 junction改接 `C:\VIBE CODING\.worktrees\d125-infra-20261027\AI_PDM\node_modules`，710個manifest與lock integrity零差異，未執行安裝。Junction 模式以已安裝Next版本支援的 `--webpack`啟動，避免Turbopack外部root限制。
+- 依賴先重用已比對的工作樹，該來源後來已不存在；目前 junction改接 `【d125-infra-20261027 任務根目錄】\node_modules`，710個manifest與lock integrity零差異，未執行安裝。Junction 模式以已安裝Next版本支援的 `--webpack`啟動，避免Turbopack外部root限制。
 - 已建立[PR #555](https://github.com/jedchang0308-jenfu/AI-PDM/pull/555)，沒有merge／release；required CI以該PR的provider狀態為準，本機結果不等於required CI通過。真實non-production IAM／ADC／外部Chrome SSO維持`DEFERRED / NOT_RUN`。
 
 實作回合至少執行：

@@ -36,7 +36,7 @@
 
 ### 驗收
 
-2026-12-10 本輪實作已通過 26 項聚焦測試、型別及 lint。既有隔離 PostgreSQL／Edge runner 通過 11 案，6 案因所需原生輸入或專用模式未提供而略過，不能視為本輪通過；舊原生證據仍依原測試版本與範圍引用。新增實際 GET／PATCH 案例涵蓋多候選拒絕、一筆製造加一筆參考時唯一建議、採用成功、6A 人工改選、stale version 拒絕及凍結讀回。1021 既有 A0054 的唯讀瀏覽器檢查確認樹根呈現建議 A0054-P01，未對該草稿寫入。[1021 畫面](../../output/playwright/dev129-mother-root-1021/root.png)
+2026-12-10 本輪實作已通過 26 項聚焦測試、型別及 lint。既有隔離 PostgreSQL／Edge runner 通過 11 案，6 案因所需原生輸入或專用模式未提供而略過，不能視為本輪通過；舊原生證據仍依原測試版本與範圍引用。新增實際 GET／PATCH 案例涵蓋多候選拒絕、一筆製造加一筆參考時唯一建議、採用成功、6A 人工改選、stale version 拒絕及凍結讀回。1021 既有 A0054 的唯讀瀏覽器檢查確認樹根呈現建議 A0054-P01，未對該草稿寫入。[1021 畫面]（本機留存，版本未核 `../../output/playwright/dev129-mother-root-1021/root.png`）
 
 首輪保留的失敗包括測試等待已改名的 BOM 分頁、fixture 重複加入 link_type、固定引用案例仍等待已刪除的參照摘要。修正定位及 fixture 後，同一 runner 通過。每輪專用 PostgreSQL 均由 runner 停止、釋放 port 並清理暫存資料。
 
@@ -92,9 +92,9 @@ DEV-129 收尾核對沿用主契約 §6 案例 01–10 的原生 CAD、組態／
 
 | 查核 | 實際結果與證據 |
 | --- | --- |
-| A0054 原生完整流程 | 原始 CAD 缺 A0030 → 真實 Windows reader 回 blocked → Edge 從未核准研發草稿確認來源 → 新包經真實 worker／reader 重驗 passed → 下載及審核快照讀回。原包仍可下載，來源在同一研發版替換檔案後新包 bytes 不變，重送仍取得同一新包。母件與人工用量 7 保留，來源及總組立仍未核准。[完整收據](../../output/qa/dev129-reference-native-browser-v6-20261209-final/receipt.json) · [確認來源畫面](../../output/qa/dev129-reference-native-browser-v6-20261209-final/select-draft.png) · [採用後畫面](../../output/qa/dev129-reference-native-browser-v6-20261209-final/fixed-source.png) |
-| 子組立仍缺後代 | 原生 UJoint 副本移除 `crank sub.SLDASM` 與 `crank-shaft.sldprt`，只補回子組立後重新解析；子組立已找到、下層仍缺檔，必要參照保持 blocked。另查核補回葉件可恢復 passed，原有檔案內容指紋保持一致。[巢狀原生收據](../../output/qa/dev129-reference-nested-v6-20261209-r3/receipt.json) · [仍缺後代的結果](../../output/qa/dev129-reference-nested-v6-20261209-r3/partial-subassembly.json) |
-| 權限、競爭與候選版本 | 隔離 PostgreSQL／實際 route 拒絕無讀取或編輯權、外公司同名來源、已移除來源、錯誤內容指紋、舊選取版本及舊草稿版本。43 個來源版本可完整分頁取得；確認前不寫入，UI 重試沿用操作身分。路徑越界與 Windows 大小寫衝突由聚焦案例拒絕。[同份完整收據](../../output/qa/dev129-reference-native-browser-v6-20261209-final/receipt.json) |
+| A0054 原生完整流程 | 原始 CAD 缺 A0030 → 真實 Windows reader 回 blocked → Edge 從未核准研發草稿確認來源 → 新包經真實 worker／reader 重驗 passed → 下載及審核快照讀回。原包仍可下載，來源在同一研發版替換檔案後新包 bytes 不變，重送仍取得同一新包。母件與人工用量 7 保留，來源及總組立仍未核准。[完整收據]（本機留存，版本未核 `../../output/qa/dev129-reference-native-browser-v6-20261209-final/receipt.json`） · [確認來源畫面]（本機留存，版本未核 `../../output/qa/dev129-reference-native-browser-v6-20261209-final/select-draft.png`） · [採用後畫面]（本機留存，版本未核 `../../output/qa/dev129-reference-native-browser-v6-20261209-final/fixed-source.png`） |
+| 子組立仍缺後代 | 原生 UJoint 副本移除 `crank sub.SLDASM` 與 `crank-shaft.sldprt`，只補回子組立後重新解析；子組立已找到、下層仍缺檔，必要參照保持 blocked。另查核補回葉件可恢復 passed，原有檔案內容指紋保持一致。[巢狀原生收據]（本機留存，版本未核 `../../output/qa/dev129-reference-nested-v6-20261209-r3/receipt.json`） · [仍缺後代的結果]（本機留存，版本未核 `../../output/qa/dev129-reference-nested-v6-20261209-r3/partial-subassembly.json`） |
+| 權限、競爭與候選版本 | 隔離 PostgreSQL／實際 route 拒絕無讀取或編輯權、外公司同名來源、已移除來源、錯誤內容指紋、舊選取版本及舊草稿版本。43 個來源版本可完整分頁取得；確認前不寫入，UI 重試沿用操作身分。路徑越界與 Windows 大小寫衝突由聚焦案例拒絕。[同份完整收據]（本機留存，版本未核 `../../output/qa/dev129-reference-native-browser-v6-20261209-final/receipt.json`） |
 
 最終聚焦 Vitest 11 檔 88 案、隔離 PostgreSQL／Edge 預設 11 案通過（6 個具名條件式案例保留原分母，V6 原生完整流程另行選跑通過）。型別、聚焦 lint、資料庫邊界與新增原生 runner 的切片分類回歸通過。隔離建置回報 `artifact=true, primary=true, cleanup=true`，主要資料邏輯指紋未變。整個既有 dirty 工作樹的規劃結果仍為 FULL；本輪沒有把其他任務的未提交修改當成已驗收，也沒有執行正式發布或宣稱真人正式身分驗收。
 
@@ -108,9 +108,9 @@ DEV-129 收尾核對沿用主契約 §6 案例 01–10 的原生 CAD、組態／
 
 預覽為可空的解析附帶資料，無新增資料表或獨立預覽工作佇列；每張上限 256 KiB、2048×2048，整份解析上限 256 張、2 MiB，無圖或超限不影響組立/BOM 判定。讀取圖片沿用包與歷史快照的原生檔查看/下載能力檢查，核對完整來源與組態，伺服器解碼並重編碼為至多 512×512 PNG；BOM 和摘要回傳描述資料，不夾帶圖片內容。歷史與核准版只讀取該版快照的預覽，不拿目前版補圖。舊工作可用一次「取得 3D 預覽」經正常解析流程補入；同一來源的母件及人工修改依既有保留機制承接，既有歷史快照不回填。
 
-3D 預覽本機自查：1021 原始 A0054 組立包讀出主組立、A0030、A0033 預設組態及測試子件彎折組態共四張原生 PNG。瀏覽器確認三個合併後節點的小圖、明細大圖及階層表；A0033 的數量徽章仍為 2。正常解析完成前後人工 BOM 修改及歷史快照一致，未登入圖片讀取為 401、來源雜湊不符為 404；另有歷史快照圖片不讀取目前工作與內嵌件不誤用父件圖片的聚焦案例。62 項聚焦測試、76 項原生介面單元檢查與 11 項隔離 PostgreSQL 案例通過；6 個需額外原生輸入的既有條件案例未在此輪重跑。完整隔離建置因 C 槽容量預檢 BLOCKED 未執行，未發布。單次解析裝置已解除、暫存與測試瀏覽器已清理，保留 1021 及原工作樹。[本機收據](../../output/qa/dev129-3d-previews/receipt.json) · [明細畫面](../../output/qa/dev129-3d-previews/1021-detail.png)
+3D 預覽本機自查：1021 原始 A0054 組立包讀出主組立、A0030、A0033 預設組態及測試子件彎折組態共四張原生 PNG。瀏覽器確認三個合併後節點的小圖、明細大圖及階層表；A0033 的數量徽章仍為 2。正常解析完成前後人工 BOM 修改及歷史快照一致，未登入圖片讀取為 401、來源雜湊不符為 404；另有歷史快照圖片不讀取目前工作與內嵌件不誤用父件圖片的聚焦案例。62 項聚焦測試、76 項原生介面單元檢查與 11 項隔離 PostgreSQL 案例通過；6 個需額外原生輸入的既有條件案例未在此輪重跑。完整隔離建置因 C 槽容量預檢 BLOCKED 未執行，未發布。單次解析裝置已解除、暫存與測試瀏覽器已清理，保留 1021 及原工作樹。[本機收據]（本機留存，版本未核 `../../output/qa/dev129-3d-previews/receipt.json`） · [明細畫面]（本機留存，版本未核 `../../output/qa/dev129-3d-previews/1021-detail.png`）
 
-本輪 19 項聚焦測試通過，涵蓋重複參照、實例合併、子組立相對數量、不同父件／組態／子結構、依賴缺檔與明細定位。1021 A0054 確認 A0030 一格、A0033 一格並顯示 × 2、測試用零件一格，A0033 的兩個實例可在明細查看，階層表同樣合併。[1021 畫面](../../output/playwright/dev129-grouped-instances-1021/tree.png)
+本輪 19 項聚焦測試通過，涵蓋重複參照、實例合併、子組立相對數量、不同父件／組態／子結構、依賴缺檔與明細定位。1021 A0054 確認 A0030 一格、A0033 一格並顯示 × 2、測試用零件一格，A0033 的兩個實例可在明細查看，階層表同樣合併。[1021 畫面]（本機留存，版本未核 `../../output/playwright/dev129-grouped-instances-1021/tree.png`）
 
 | | 圖檔結構 | 用料 BOM 草稿 |
 | --- | --- | --- |
@@ -156,11 +156,11 @@ Windows reader 升為 `solidworks-document-manager.assembly.v3`，同次遍歷�
 
 | 契約 | 實際查核與範圍 |
 | --- | --- |
-| V1 原始父子與提升 | 原生 Learn/UJoint 副本分別保留完整包、設定子組立提升、移除子組立。提升後原始樹仍為 11 個實例且保留子組立與後代，BOM 移除該子組立列；缺檔時必要參照受阻、樹仍列出缺失參照。副本以原生屬性與 Save 寫入，產品 reader 維持唯讀。[原生結果](../../output/qa/dev129-dual-source-promote-v3/source-graph.json) · [官方屬性契約](https://help.solidworks.com/2024/english/api/swdocmgrapi/SolidWorks.Interop.swdocumentmgr~SolidWorks.Interop.swdocumentmgr.ISwDMConfiguration15~ShowChildComponentsInBOM2.html) |
+| V1 原始父子與提升 | 原生 Learn/UJoint 副本分別保留完整包、設定子組立提升、移除子組立。提升後原始樹仍為 11 個實例且保留子組立與後代，BOM 移除該子組立列；缺檔時必要參照受阻、樹仍列出缺失參照。副本以原生屬性與 Save 寫入，產品 reader 維持唯讀。[原生結果]（本機留存，版本未核 `../../output/qa/dev129-dual-source-promote-v3/source-graph.json`） · [官方屬性契約](https://help.solidworks.com/2024/english/api/swdocmgrapi/SolidWorks.Interop.swdocumentmgr~SolidWorks.Interop.swdocumentmgr.ISwDMConfiguration15~ShowChildComponentsInBOM2.html) |
 | V2 交檔與用料 | 原生解析器的受控 API 接點覆蓋隱藏、排除、提升、抑制、外部參照與獨立 BOM 診斷，共 76 項通過。UI 回歸確認必要參照已齊時仍可顯示及定位 BOM 待處理；既有圖版缺 2D 的送審規則沿下文已記錄的正常送審驗證。解析等待曾隨主檔列被隱藏，已補回未綁主檔時的進度與下載入口，完整上傳流程通過。 |
-| V3 父件與用量 | 真實 11 實例巢狀 CAD 由圖號頁上傳，經實際 worker、資料庫及兩檢視顯示。圖檔明細只有來源資訊，BOM 可搜尋下層件、定位父件及收合；來源實例與同父件聚合另由聚焦案例核對。原有跨父件用量隔離的範圍與證據見下文，未把 API fixture 當成新增原生幾何。[工作流程收據](../../output/qa/dev129-dual-final-ui-v3/receipt.json) · [圖檔檢視](../../output/qa/dev129-dual-final-ui-v3/file-structure.png) · [用料檢視](../../output/qa/dev129-dual-final-ui-v3/persisted-bom.png) |
+| V3 父件與用量 | 真實 11 實例巢狀 CAD 由圖號頁上傳，經實際 worker、資料庫及兩檢視顯示。圖檔明細只有來源資訊，BOM 可搜尋下層件、定位父件及收合；來源實例與同父件聚合另由聚焦案例核對。原有跨父件用量隔離的範圍與證據見下文，未把 API fixture 當成新增原生幾何。[工作流程收據]（本機留存，版本未核 `../../output/qa/dev129-dual-final-ui-v3/receipt.json`） · [圖檔檢視]（本機留存，版本未核 `../../output/qa/dev129-dual-final-ui-v3/file-structure.png`） · [用料檢視]（本機留存，版本未核 `../../output/qa/dev129-dual-final-ui-v3/persisted-bom.png`） |
 | V4 料號與母件 | 聚焦比對確認根號唯一候選只列建議、多候選保留衝突，未明確採用不會因舊用途標記變成已配對。隔離 PostgreSQL 與真實 GET/PATCH 驗證母件指定、以母件搜尋、兩入口讀回與 stale version 拒絕。無料號查看權時，草稿、清單與組立摘要均遮蔽配對及待配數量。 |
-| V5 重傳與凍結 | 最終原生 reader 核對 CAD 2 → 人工 3 → 新 CAD 4 採 4、未變來源仍保留 3。隔離資料庫與 Edge 再查核儲存／重開、來源結構不受更正影響、母件與來源同時凍結，以及既有快照仍保留原用量。兩檢視切換不另發資料或解析請求。[原生 2B 結果](../../output/qa/dev129-dual-quantity-final-v3/result.json) |
+| V5 重傳與凍結 | 最終原生 reader 核對 CAD 2 → 人工 3 → 新 CAD 4 採 4、未變來源仍保留 3。隔離資料庫與 Edge 再查核儲存／重開、來源結構不受更正影響、母件與來源同時凍結，以及既有快照仍保留原用量。兩檢視切換不另發資料或解析請求。[原生 2B 結果]（本機留存，版本未核 `../../output/qa/dev129-dual-quantity-final-v3/result.json`） |
 
 本輪聚焦回歸為 8 檔 56 案，Windows worker 與 readiness 14 案，隔離 PostgreSQL／Edge 預設 10 案通過。原生數量、缺檔／提升與完整 worker 流程另依具名樣本執行；預設套件的 6 個條件式案例仍按各自輸入及既有證據說明。證據使用本機隔離身分與裝置准入；正式部署與真人正式身分驗收屬既有發布流程。
 
@@ -270,18 +270,18 @@ flowchart TD
 
 | 已執行範圍 | 結果與證據邊界 |
 | --- | --- |
-| 1021 正常 BOM 清單 → A0054 | 本機隔離管理員，三個子項在 1242 × 678、100% 首屏完整顯示。待處理定位、圖表保留選取及窄版明細共 5 項通過，沒有業務寫入。[畫面](../../output/qa/dev129-bom-workspace/a0054-compact.png) · [結果](../../output/qa/dev129-bom-workspace/result.json) |
-| 深層 UI | 6 節點瀏覽器回應 fixture 的搜尋、自動展開祖先、收合及兄弟分支靠攏 4 項通過。這不是大型實際 CAD 的效能證據。[畫面](../../output/qa/dev129-bom-workspace/nested-ui-fixture.png) |
-| 真實巢狀工作圖 | SOLIDWORKS 2025 Learn/U-Joint 的 10 個原生檔打包後，經正常檔案面板、Windows worker、資料庫及工作圖得到 11 節點，Default 組態必要參照全部通過。搜尋下層件、選取及收合父分支通過；Edge 158 在此樣本量得開圖 108 ms、搜尋 68 ms，非大型組立效能承諾。[收據](../../output/qa/dev129-bom-native-with-drawing/ujoint-learn-final/receipt.json) · [畫面](../../output/qa/dev129-bom-native-with-drawing/ujoint-learn-final/persisted-bom.png) |
-| 原生 CAD 2B | 在隔離副本以真實自訂屬性產出不同 ZIP，用目前 Document Manager reader 讀取，再經正式聚合與比對方法。CAD 2 → 人工 3 → 新 CAD 4 採用 4，CAD 仍為 2 的新包沿用 3；原檔與業務資料庫均未寫入。[原生結果](../../output/qa/dev129-bom-native-with-drawing/result.json) |
-| 替換包與凍結交易 | 已解析原生副本經實際收件、完成回寫、BOM 儲存與比較欄位持久化：2 → 人工 3 → 未變來源仍 3 → 新來源 4 → 草稿還原 3，已凍結快照仍 4。使用專用 PostgreSQL、fixture 身分／准入，沒有正式資料寫入。[執行記錄](../../output/qa/dev129-bom-native-with-drawing/quantity-postgres-identity.log) |
-| Worker、工作圖與下載 | 原生 CAD 的瀏覽器上傳、實際 Windows worker 解析、PostgreSQL 回寫、工作圖連結及下載指紋一致。fixture 裝置准入與記憶體金鑰介面，非正式主機驗收。[收據](../../output/qa/dev129-bom-native-with-drawing/live/receipt.json) |
-| 正常工作頁送審 | 缺 2D 時 UI 定位補檔且不送出請求，直接 API 回 422；補檔後替換來源，解析前回 409，解析後 UI 送審回 200。review package v2 與組立快照同交易保存，指派審核者的 fixture 身分可下載同一 ZIP。[收據](../../output/qa/dev129-bom-native-with-drawing/submit-recognition-compatible/receipt.json) |
-| PostgreSQL 回歸 | 預設套件 9 項通過；加上送審及原生比較同批執行為 11 項通過、2 項條件式略過，live 已依所需原生輸入另行通過。涵蓋大檔收件、下載、版本拒絕、前值還原、母件料號搜尋權限、實際編輯器 GET／PATCH 改用量為 7 並重開讀回及快照保留。[記錄](../../output/qa/dev129-bom-native-with-drawing/final3-postgres.log) |
-| 建檔完整往返 | 真實瀏覽器由 BOM 節點進入現有表單，經實際領號 command、serializable repository、receipt／outbox，再返回原組態與節點配對；重開保留。同 idempotency key 重送僅一筆料號及 outbox。使用一次性 PostgreSQL 與 fixture Principal 准入。[收據](../../output/qa/dev129-bom-create-http-replay/receipt.json) · [畫面](../../output/qa/dev129-bom-create-http-replay/created-part-linked.png) |
-| 多父件、組態、缺件與衝突 | 同料件在左右父件下的用量各自編輯，另一組態保持 4／6；同缺件提供兩個父件定位入口。圖表切換保持選取，409 保留輸入，快取命中保留人工用量；唯讀 UI 不可改用量且 PATCH 回 403。以實際 worker 完成回寫、PostgreSQL 及 UI 驗證，CAD 結果為型別化 fixture，非原生幾何證據。[收據](../../output/qa/dev129-bom-hierarchy-cache-readonly/receipt.json) · [畫面](../../output/qa/dev129-bom-hierarchy-cache-readonly/multi-parent-editing.png) |
+| 1021 正常 BOM 清單 → A0054 | 本機隔離管理員，三個子項在 1242 × 678、100% 首屏完整顯示。待處理定位、圖表保留選取及窄版明細共 5 項通過，沒有業務寫入。[畫面]（本機留存，版本未核 `../../output/qa/dev129-bom-workspace/a0054-compact.png`） · [結果]（本機留存，版本未核 `../../output/qa/dev129-bom-workspace/result.json`） |
+| 深層 UI | 6 節點瀏覽器回應 fixture 的搜尋、自動展開祖先、收合及兄弟分支靠攏 4 項通過。這不是大型實際 CAD 的效能證據。[畫面]（本機留存，版本未核 `../../output/qa/dev129-bom-workspace/nested-ui-fixture.png`） |
+| 真實巢狀工作圖 | SOLIDWORKS 2025 Learn/U-Joint 的 10 個原生檔打包後，經正常檔案面板、Windows worker、資料庫及工作圖得到 11 節點，Default 組態必要參照全部通過。搜尋下層件、選取及收合父分支通過；Edge 158 在此樣本量得開圖 108 ms、搜尋 68 ms，非大型組立效能承諾。[收據]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/ujoint-learn-final/receipt.json`） · [畫面]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/ujoint-learn-final/persisted-bom.png`） |
+| 原生 CAD 2B | 在隔離副本以真實自訂屬性產出不同 ZIP，用目前 Document Manager reader 讀取，再經正式聚合與比對方法。CAD 2 → 人工 3 → 新 CAD 4 採用 4，CAD 仍為 2 的新包沿用 3；原檔與業務資料庫均未寫入。[原生結果]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/result.json`） |
+| 替換包與凍結交易 | 已解析原生副本經實際收件、完成回寫、BOM 儲存與比較欄位持久化：2 → 人工 3 → 未變來源仍 3 → 新來源 4 → 草稿還原 3，已凍結快照仍 4。使用專用 PostgreSQL、fixture 身分／准入，沒有正式資料寫入。[執行記錄]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/quantity-postgres-identity.log`） |
+| Worker、工作圖與下載 | 原生 CAD 的瀏覽器上傳、實際 Windows worker 解析、PostgreSQL 回寫、工作圖連結及下載指紋一致。fixture 裝置准入與記憶體金鑰介面，非正式主機驗收。[收據]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/live/receipt.json`） |
+| 正常工作頁送審 | 缺 2D 時 UI 定位補檔且不送出請求，直接 API 回 422；補檔後替換來源，解析前回 409，解析後 UI 送審回 200。review package v2 與組立快照同交易保存，指派審核者的 fixture 身分可下載同一 ZIP。[收據]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/submit-recognition-compatible/receipt.json`） |
+| PostgreSQL 回歸 | 預設套件 9 項通過；加上送審及原生比較同批執行為 11 項通過、2 項條件式略過，live 已依所需原生輸入另行通過。涵蓋大檔收件、下載、版本拒絕、前值還原、母件料號搜尋權限、實際編輯器 GET／PATCH 改用量為 7 並重開讀回及快照保留。[記錄]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/final3-postgres.log`） |
+| 建檔完整往返 | 真實瀏覽器由 BOM 節點進入現有表單，經實際領號 command、serializable repository、receipt／outbox，再返回原組態與節點配對；重開保留。同 idempotency key 重送僅一筆料號及 outbox。使用一次性 PostgreSQL 與 fixture Principal 准入。[收據]（本機留存，版本未核 `../../output/qa/dev129-bom-create-http-replay/receipt.json`） · [畫面]（本機留存，版本未核 `../../output/qa/dev129-bom-create-http-replay/created-part-linked.png`） |
+| 多父件、組態、缺件與衝突 | 同料件在左右父件下的用量各自編輯，另一組態保持 4／6；同缺件提供兩個父件定位入口。圖表切換保持選取，409 保留輸入，快取命中保留人工用量；唯讀 UI 不可改用量且 PATCH 回 403。以實際 worker 完成回寫、PostgreSQL 及 UI 驗證，CAD 結果為型別化 fixture，非原生幾何證據。[收據]（本機留存，版本未核 `../../output/qa/dev129-bom-hierarchy-cache-readonly/receipt.json`） · [畫面]（本機留存，版本未核 `../../output/qa/dev129-bom-hierarchy-cache-readonly/multi-parent-editing.png`） |
 | 靜態、權限與正式路由 | 11 個聚焦檔案共 169 案通過，含來源身分歧義、B 僅完成主件探索時仍承接 A 草稿、共用草稿、建檔表單、本機背景授權、路由與既有工作台。型別、聚焦 lint、資料庫邊界與 route-map source lock 通過。正式 slice 僅開放兩個確切 BOM 頁面及既有草稿 PATCH 路由，未登入仍拒絕。正式執行環境未變更。 |
-| 遷移發布接線 | migration 112 以第 52 筆追加至既有 owner profile，固定 source／applied SQL 指紋，未更動前 51 筆。owner content proof、前置條件及來源替換拒絕共 61 案通過。僅來源與隔離測試，沒有正式 migration 或發布。[記錄](../../output/qa/dev129-migration-registration.log) |
+| 遷移發布接線 | migration 112 以第 52 筆追加至既有 owner profile，固定 source／applied SQL 指紋，未更動前 51 筆。owner content proof、前置條件及來源替換拒絕共 61 案通過。僅來源與隔離測試，沒有正式 migration 或發布。[記錄]（本機留存，版本未核 `../../output/qa/dev129-migration-registration.log`） |
 
 比較來源在替換包及更換選取版本時保存；原生回傳與快取命中共用對應與 2B 決策。migration 112 的可空比較欄位已由既有執行器套用至綁定的本機隔離資料庫，舊快照不回填。寫入核對包、選取版本、草稿版本及條件更新結果。跨父件、重新命名及聚合對應不明時不承接舊人工值，顯示待核對。送審後獨立入口依服務端工作狀態切為唯讀。
 
@@ -291,7 +291,7 @@ flowchart TD
 
 11 節點真實 CAD 已完成父子階層、搜尋、收合與操作時間；多父件、多組態、缺件定位的 UI 行為另以上述明確 fixture 查核。其他組態及排除／提升的原生解析證據沿用主契約，未把 fixture 冒稱為新增的原生 CAD 驗收。
 
-保留的首敗：舊送審 fixture 缺少當前辨識／關聯欄位，舊 UI 預期仍要求停用按鈕與已移除的成功文字；均依目前產品行為與真實 API 拒絕條件修正。合併跑測時各 fixture 共用 `SUBMIT-M01` 造成快照歧義，已改為各自圖號並保留其他工作的審核記錄。MechanicalMates/universal joint 範例實際含包外參照、沒有預期子組立，因此該樣本的巢狀驗收失敗保留；改用完整 Learn/U-Joint 後通過。[原始失敗](../../output/qa/dev129-bom-native-with-drawing/ujoint-live-ui-label.log)
+保留的首敗：舊送審 fixture 缺少當前辨識／關聯欄位，舊 UI 預期仍要求停用按鈕與已移除的成功文字；均依目前產品行為與真實 API 拒絕條件修正。合併跑測時各 fixture 共用 `SUBMIT-M01` 造成快照歧義，已改為各自圖號並保留其他工作的審核記錄。MechanicalMates/universal joint 範例實際含包外參照、沒有預期子組立，因此該樣本的巢狀驗收失敗保留；改用完整 Learn/U-Joint 後通過。[原始失敗]（本機留存，版本未核 `../../output/qa/dev129-bom-native-with-drawing/ujoint-live-ui-label.log`）
 
 重跑入口：`node scripts/qc-dev129-assembly-postgres.mjs`、`node scripts/qc-dev129-bom-workspace.mjs`。`DEV129_SUBMIT_ONLY=1` 與 `DEV129_COMPARE_ONLY=1` 分別選取送審及原生來源比較；對應的 ZIP、原生 JSON 與只讀金鑰模組按主契約的受控輸入提供，不保存憑證。原生 CAD 舊證據的適用範圍見 DEV-129 主契約 §6。
 

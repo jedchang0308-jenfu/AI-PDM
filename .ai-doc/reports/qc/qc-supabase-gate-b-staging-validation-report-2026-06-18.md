@@ -10,7 +10,7 @@ Scope: `AI_PDM_STAGING` only
 
 QC verified the QA plan:
 
-- [.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md)
+- [.ai-doc/qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md](../../qa/qa-supabase-gate-b-staging-validation-plan-2026-06-18.md)
 
 The verification confirms that GATE-B staging runtime smoke evidence is sufficient for `AI_PDM_STAGING`, while production and cutover remain explicitly unapproved.
 
@@ -90,9 +90,9 @@ QC result: pass.
 
 QC reviewed:
 
-- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md)
-- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md)
-- [.ai-doc/dev_task.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/dev_task.md)
+- [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-2026-06-16.md](qc-supabase-runtime-smoke-report-2026-06-16.md)
+- [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-2026-06-17.md](qc-supabase-target-identity-receipt-2026-06-17.md)
+- [.ai-doc/dev_task.md](../../dev_task.md)
 
 Evidence reviewed:
 

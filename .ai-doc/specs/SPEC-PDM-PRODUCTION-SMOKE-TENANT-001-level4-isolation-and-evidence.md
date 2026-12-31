@@ -14,7 +14,7 @@ Related authority:
 - `.ai-doc/decisions/ADR-PDM-PRODUCTION-SLICE-001-official-numbering-draft-launch-boundary.md`
 - `.ai-doc/qa/qa-dev-116-production-smoke-tenant-isolation-validation-plan-2026-09-04.md`
 - `DEV-032` production release closure、`DEV-040` production slice、`DEV-044` company/principal boundary、`DEV-069` cost boundary
-- Platform [`DEV-010` neutral database topology contract](../../../Jenfu-Platform/ai-doc/specs/DEV-010-three-system-database-consolidation-contract.md)與[`QA-010-R1`](../../../Jenfu-Platform/ai-doc/qa/DEV-010-three-system-database-consolidation-validation-plan.md)
+- Platform [`DEV-010` neutral database topology contract](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-010-three-system-database-consolidation-contract.md)與[`QA-010-R1`](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/qa/DEV-010-three-system-database-consolidation-validation-plan.md)
 
 ## 1. Outcome
 

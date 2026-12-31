@@ -112,7 +112,7 @@ Owner SPEC §18.5.8記錄60 focused tests、LOGIN PG 5／5、S2 PG 7／7與build
 ## 歷史查核（以下不代表現況）
 
 - 日期：2026-09-17
-- 查核 repo：`C:\VIBE CODING\Jenfu-Platform`
+- 查核 repo：`【Jenfu-Platform 專案根目錄】`
 - Branch：`持續優化1`
 - HEAD：`ab38ad87ef5120212f46cba2c1633d995d28a9ad`
 - Working tree：clean

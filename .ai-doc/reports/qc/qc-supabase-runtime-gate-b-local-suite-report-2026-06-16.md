@@ -80,11 +80,11 @@ rg -n "@/lib/db" src/app/api --glob route.ts
 
 ## Evidence Links
 
-- Local suite definition: [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
-- Approval package: [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
-- Runtime smoke report template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md)
-- Target identity receipt template: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md)
-- Current control board: [.ai-doc/dev_task.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/dev_task.md)
+- Local suite definition: [.ai-doc/qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md](../../qa/qa-supabase-runtime-gate-b-local-suite-2026-06-16.md)
+- Approval package: [.ai-doc/reports/pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md](../pm/pm-supabase-runtime-gate-b-approval-package-2026-06-16.md)
+- Runtime smoke report template: [.ai-doc/reports/qc/qc-supabase-runtime-smoke-report-template-2026-06-16.md](qc-supabase-runtime-smoke-report-template-2026-06-16.md)
+- Target identity receipt template: [.ai-doc/reports/qc/qc-supabase-target-identity-receipt-template-2026-06-16.md](qc-supabase-target-identity-receipt-template-2026-06-16.md)
+- Current control board: [.ai-doc/dev_task.md](../../dev_task.md)
 
 ## Closeout Rule
 

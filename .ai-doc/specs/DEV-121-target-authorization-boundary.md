@@ -18,7 +18,7 @@
 
 2026-12-11 後續開發依[一次登入，一份權限](DEV-121-login-session-permissions-and-background-jobs.md)。該增量調整下述普通授權發布撤銷舊登入、角色到期截短快照及背景服務逐次驗權的行為。以下為已交付基線；新語意待實作及三方契約對接。
 
-主控為 Jenfu-Platform 專案的 session，跨系統流程與整合驗收以 `JENFU/DEV-015#pdm-session-revocation` 為準。OrgMaster 授權發布由 `ORGMASTER/DEV-057#pdm-session-revocation` 負責。[跨系統契約](../../../Jenfu-Platform/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#pdm-session-revocation)
+主控為 Jenfu-Platform 專案的 session，跨系統流程與整合驗收以 `JENFU/DEV-015#pdm-session-revocation` 為準。OrgMaster 授權發布由 `ORGMASTER/DEV-057#pdm-session-revocation` 負責。[跨系統契約](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#pdm-session-revocation)
 
 - 沿用 PDM SSO 登入與 session registry。在登入交易中計算一次有效能力、拒絕及公司／專案範圍，與 Principal、來源版本和有效期同交易保存。有效期取來源 session、PDM 現有上限及會影響快照的下一個時間邊界的最早值（含預定生效與到期）；到期重登。前端讀同一份投影。
 - 正常請求驗證本應用的憑證，只用一次 PDM 自有工作階段讀取取得有效性及快照。每日切頁及既有業務命令不用查上游或重算角色。資源範圍併入資料讀寫。草稿版本、引用、刪除範圍與編號重用、審核狀態／指派與禁止自審仍由原子業務操作保證，省去等價的獨立預查。
@@ -106,7 +106,7 @@ flowchart TB
 
 2026-10-03 人類已收斂本輪為 Principal-only identity/auth integration。出口是既有用途的 verified actor、唯一 published grants、scope／撤權、reviewer／owner、command／receipt／worker provenance 與安全發布／回復一致；一般 canonical lifecycle、首次發行 UI、Drawing master lifecycle 同步及附件／工作流功能整理由 [DEV-122 集中問題列表](DEV-122-ai-pdm-internal-function-issues.md) 延後。已完成 local 修正與原 FAIL 證據保留，不回退、不算 auth 邊界 PASS；新 077 不隨本輪發布。安全／可靠發布具有直接因果的修正仍在本 DEV，不能移去延期。
 
-[HISTORY_ONLY原文快照](DEV-121-target-authorization-boundary-history-2026-10-03.md)保留Rxx施工、舊bridge／cohort／双軌、AAL2強制與local ACL歷史，不能繼續按它實作。當前續點只維護於 [DEV-121任務](../dev_task.md#dev-121-current-contract)，跨owner流程階段及根因只在 [JENFU既有盤點](../../../Jenfu-Platform/ai-doc/qa/DEV-015-principal-only-authorization-inventory-2026-09-29.md)；不把規格頂部快照當新發布狀態。
+[HISTORY_ONLY原文快照](DEV-121-target-authorization-boundary-history-2026-10-03.md)保留Rxx施工、舊bridge／cohort／双軌、AAL2強制與local ACL歷史，不能繼續按它實作。當前續點只維護於 [DEV-121任務](../dev_task.md#dev-121-current-contract)，跨owner流程階段及根因只在 [JENFU既有盤點](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/qa/DEV-015-principal-only-authorization-inventory-2026-09-29.md)；不把規格頂部快照當新發布狀態。
 
 <a id="rd-capabilities"></a>
 
@@ -211,7 +211,7 @@ AI-PDM R3 的 Principal API／v6 已正式正常，但正常 `/settings/workflow
 
 `principal_id` 是唯一安全主體。Platform負責verified provider登入、SSO、session／撤銷；OrgMaster發布Principal、Employee狀態、角色、scope與委派。AI-PDM統一解析verified actor、讀grant，判斷自己的capability、company／resource、owner／reviewer及業務狀態。OrgMaster不需要逐一對接AI-PDM API或worker用途。
 
-唯一正常角色來源為 [OrgMaster principal-effective-grants v4](../../contracts/orgmaster-ai-pdm-principal-effective-grants/v4/contract-manifest.json)，對應 [OrgMaster現行producer契約](../../../OrgMaster/ai-doc/specs/DEV-057-identity-and-grant-contract-boundary.md#architecture-final)。AI-PDM本地能力定義用 [本批 immutable role catalog v6](../../config/access-control/jenfu-role-catalog.v6.json)（發布前正式基線 v5 保留）與[route/method permission map](../../config/access-control/jenfu-route-permission-map.v2.json)，同snapshot核對正式publication version/hash及stable role定義；缺失／漂移不是「沒指派」，503拒絕。
+唯一正常角色來源為 [OrgMaster principal-effective-grants v4](../../contracts/orgmaster-ai-pdm-principal-effective-grants/v4/contract-manifest.json)，對應 [OrgMaster現行producer契約](https://github.com/jedchang0308-jenfu/OrgMaster/blob/5d7538f0bb82fc48edc3bd79d18b2d889321f197/ai-doc/specs/DEV-057-identity-and-grant-contract-boundary.md#architecture-final)。AI-PDM本地能力定義用 [本批 immutable role catalog v6](../../config/access-control/jenfu-role-catalog.v6.json)（發布前正式基線 v5 保留）與[route/method permission map](../../config/access-control/jenfu-route-permission-map.v2.json)，同snapshot核對正式publication version/hash及stable role定義；缺失／漂移不是「沒指派」，503拒絕。
 
 所有登入、SSR／middleware、API、業務命令、reviewer selector、下載、背景與audit均抵達同一verified Principal／owner evaluator。沒有 `legacy_compatible`、`legacy_authority`、逐人marker、principal-keyed本機ACL或UID／email／`pdm_user_id`授權fallback；不可從sessionUser.role、display role、command參數或Platform可見性補grant。history pair是provider核實資料，PDM profile id是業務關聯，不可用它重建／覆寫principal或產生 `pdm:<id>`。
 
@@ -307,7 +307,7 @@ workload actor與human actor分型；僅server註冊的worker identity可帶精�
 | P08 | 一次轉換preflight、DBwriterfence、unknownoutcome/readback、idempotent replay、Principal-only recovery及cleanup |
 | P09 | 每項既有必要能力有用途、角色 allow/deny/scope 或明確退役；正常入口、actor／receipt／object 授權按實際層級認列，DEV-122 功能延期不冒稱 PASS |
 
-[JENFU主責驗收與F01–F10](../../../Jenfu-Platform/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#architecture-final)包含登入、指派、查詢、建立、審批、下載、背景、登出與回復；DEV-118/C01/C02與DEV-014原分母保持各自結論。每項進度只按本機／整合／正式證據標記；operator讀回不是service修復，合成session不是real-provider，部分帳號成功不是三系統結案。
+[JENFU主責驗收與F01–F10](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-authentication-authorization-boundary-refactor.md#architecture-final)包含登入、指派、查詢、建立、審批、下載、背景、登出與回復；DEV-118/C01/C02與DEV-014原分母保持各自結論。每項進度只按本機／整合／正式證據標記；operator讀回不是service修復，合成session不是real-provider，部分帳號成功不是三系統結案。
 
 AI-PDM DEV-121 可依自己的 Principal consumer 正常入口安全、正式 owner release／L4／recovery 出口獨立結案；DEV-122 的一般功能延期不阻擋此出口。`JENFU/DEV-015` 彙整三 owner 的 joint 身分與授權整合結果；任何一個 owner 的 PASS 只證明自己的範圍，不推定 joint PASS，也不替其他 owner 結案。AI-PDM 結案仍須自己的實際正式證據，不能由文件收斂或本機 PASS 代替。
 

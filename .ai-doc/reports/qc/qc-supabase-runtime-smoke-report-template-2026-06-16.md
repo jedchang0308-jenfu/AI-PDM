@@ -52,7 +52,7 @@ Secret values redacted: `<yes/no>`
 
 Use the approved auth/session boundary before execution:
 
-- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-auth-session-boundary-2026-06-16.md)
 - `npm.cmd run qc:supabase-runtime-smoke-auth-session-boundary`
 
 Record only cookie names and configured/missing status. Do not record cookie values, `set-cookie` values, passwords, bearer tokens, or auth secrets.
@@ -80,7 +80,7 @@ Record only cookie names and configured/missing status. Do not record cookie val
 
 Use the approved matrix before execution:
 
-- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
+- [.ai-doc/qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md](../../qa/qa-supabase-runtime-smoke-api-matrix-2026-06-16.md)
 - `npm.cmd run qc:supabase-runtime-smoke-api-matrix`
 
 | Step | Command or API | Expected evidence | Status | Notes |

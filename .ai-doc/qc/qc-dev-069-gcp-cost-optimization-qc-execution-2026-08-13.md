@@ -2,7 +2,7 @@
 
 日期：2026-08-13（Asia/Taipei）
 角色：QC（獨立事實驗證）
-Repo：`C:\VIBE CODING\AI_PDM\.worktrees\AI_PDM\DEV-069`
+Repo：`【AI_PDM 專案根目錄】\.worktrees\AI_PDM\DEV-069`
 Branch：`codex/dev-069-cost-optimization`
 Source HEAD：`93cb8170a6d43e100a21036f26d8ad922bc2c263`
 Staging project：`jenfu-ai-pdm-stg-361825`

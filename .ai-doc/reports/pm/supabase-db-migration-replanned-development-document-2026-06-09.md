@@ -26,14 +26,14 @@
 
 已依 reset 計畫清除：
 
-- `C:\VIBE CODING\AI_PDM\data\ai-pdm.sqlite`
-- `C:\VIBE CODING\AI_PDM\data\repository`
-- `C:\VIBE CODING\AI_PDM\data\release-packages`
-- `C:\VIBE CODING\AI_PDM\data\backups`
-- `C:\VIBE CODING\AI_PDM\data\quality`
-- `C:\VIBE CODING\AI_PDM\data\postgres-shadow-handoffs`
+- `【AI_PDM 專案根目錄】\data\ai-pdm.sqlite`
+- `【AI_PDM 專案根目錄】\data\repository`
+- `【AI_PDM 專案根目錄】\data\release-packages`
+- `【AI_PDM 專案根目錄】\data\backups`
+- `【AI_PDM 專案根目錄】\data\quality`
+- `【AI_PDM 專案根目錄】\data\postgres-shadow-handoffs`
 - `data` 底下其他 runtime / QC / handoff / report artifacts
-- `C:\VIBE CODING\AI_PDM\data\quality\defect-register.json`
+- `【AI_PDM 專案根目錄】\data\quality\defect-register.json`
 
 已知原候選資料屬測試 artifacts：
 

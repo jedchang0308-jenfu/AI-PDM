@@ -65,7 +65,7 @@ Official reference: https://supabase.com/docs/guides/database/connecting-to-post
 
 ### 4. Create the ignored local env file
 
-Create `C:\VIBE CODING\AI_PDM\secrets\pdm-staging.env` with this shape:
+Create `【AI_PDM 專案根目錄】\secrets\pdm-staging.env` with this shape:
 
 ```env
 PDM_SUPABASE_TARGET_NAME=AI_PDM_STAGING

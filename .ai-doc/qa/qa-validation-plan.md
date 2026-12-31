@@ -147,11 +147,11 @@ npm.cmd run qc:production-readiness:report
 
 需對照：
 
-- [PDM_dev_task.md](</C:/VIBE CODING/AI_PDM/PDM_dev_task.md>)
-- [.ai-doc/reference/system-design.md](</C:/VIBE CODING/AI_PDM/.ai-doc/reference/system-design.md>)
-- [.ai-doc/reference/pdm-management-policy-draft.md](</C:/VIBE CODING/AI_PDM/.ai-doc/reference/pdm-management-policy-draft.md>)
-- [src/lib/pdm-policy-rag-data.ts](</C:/VIBE CODING/AI_PDM/src/lib/pdm-policy-rag-data.ts>)
-- [scripts/qc-api-test.mjs](</C:/VIBE CODING/AI_PDM/scripts/qc-api-test.mjs>)
+- [PDM_dev_task.md](../../ai-doc/dev_task.md)
+- [.ai-doc/reference/system-design.md](../reference/system-design.md)
+- [.ai-doc/reference/pdm-management-policy-draft.md](../reference/pdm-management-policy-draft.md)
+- [src/lib/pdm-policy-rag-data.ts](../../src/lib/pdm-policy-rag-data.ts)
+- [scripts/qc-api-test.mjs](../../scripts/qc-api-test.mjs)
 
 目的：
 

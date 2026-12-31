@@ -70,5 +70,5 @@ This policy resolves the staging exception as a documented, controlled exception
 - https://supabase.com/docs/guides/deployment/database-migrations
 - https://supabase.com/docs/reference/cli/supabase-migration-repair
 - https://supabase.com/changelog
-- [Supabase Runtime Gate QA Plan](C:/VIBE%20CODING/AI_PDM/.ai-doc/qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
-- [Supabase migration mirror README](C:/VIBE%20CODING/AI_PDM/supabase/README.md)
+- [Supabase Runtime Gate QA Plan](../qa/qa-supabase-runtime-provider-gate-validation-plan-2026-06-16.md)
+- [Supabase migration mirror README](https://github.com/jedchang0308-jenfu/AI-PDM/blob/b0addf660d399408373eea08026e111f725e2349/supabase/README.md)

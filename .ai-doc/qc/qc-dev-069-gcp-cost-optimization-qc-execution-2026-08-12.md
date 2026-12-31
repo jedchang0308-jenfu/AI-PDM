@@ -2,7 +2,7 @@
 
 日期：2026-08-12
 角色：QC（獨立事實驗證）
-Repo：`C:\VIBE CODING\AI_PDM\.worktrees\AI_PDM\DEV-069`
+Repo：`【AI_PDM 專案根目錄】\.worktrees\AI_PDM\DEV-069`
 Branch：`codex/dev-069-cost-optimization`
 Baseline evidence commit：`c5c0c85ebc22ecaa10bd2349e6ead577758d440a`
 RD fix commit：`d4d1b01a`

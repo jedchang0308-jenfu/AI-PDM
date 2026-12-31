@@ -114,7 +114,7 @@ R1A source classifier初始盤點：Platform=`185 release + 28 governance + 1343
 
 OrgMaster第一次build因pinned npm 11.13.0發現lockfile缺`@floating-ui/dom@1.8.0`而fail closed；已用同一builder版本重生lock metadata並以前向commit `e9bf565`修正，沒有放寬成`npm install`。SPDX SBOM三份皆已建立；production dependency audit為Platform 6 moderate、OrgMaster 37 moderate、AI-PDM 0，三者high／critical為0。Moderate仍需release owner處置，且local SBOM／bounded scan不能代替provider-native max-mode provenance、attested SBOM與正式secret scan。
 
-本次GCP費用、Production writes、deploy與traffic change均為0。`USD 65～80／月`正常估計與`USD 100` alerts-only budget不變；R1-04 Cloud Build／Artifact Registry未執行，未來實費須進R1-02 transition receipt。Current=`LOCAL_PACKAGE_BUILD_PASS / RELEASE_ARTIFACT_GATE_BLOCKED`，詳見Platform [R1-04A QC](../../../../Jenfu-Platform/ai-doc/qc/qc-dev-010-r1-04a-local-container-package-2026-09-05.md)。
+本次GCP費用、Production writes、deploy與traffic change均為0。`USD 65～80／月`正常估計與`USD 100` alerts-only budget不變；R1-04 Cloud Build／Artifact Registry未執行，未來實費須進R1-02 transition receipt。Current=`LOCAL_PACKAGE_BUILD_PASS / RELEASE_ARTIFACT_GATE_BLOCKED`，詳見Platform [R1-04A QC](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/qc/qc-dev-010-r1-04a-local-container-package-2026-09-05.md)。
 
 ## Gate結果
 

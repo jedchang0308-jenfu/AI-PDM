@@ -22,7 +22,7 @@
 
 ## DEV-121 · 工作台首次操作與背景工作（2026-12-13）
 
-**P1 · AIPDM/DEV-121**　來源 ID [`JENFU/DEV-015#six-app-health`](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
+**P1 · AIPDM/DEV-121**　來源 ID [`JENFU/DEV-015#six-app-health`](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#six-app-health)。依[共用量測與成長測試](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-measurement)回填本站版本、樣本、失敗及未驗範圍。沿[相容、回復與退役條件](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#health-retirement)獨立交付。本節為新一輪開發契約。
 
 **已有成果。** 沿用下方[正式發布與領件紀錄](#performance-handoff)。12/11 改版後十分鐘的帳號／授權查詢 0／0 次只證明該窗口。16.24 秒的原始個案止於帳號 API，無法代表工作台就緒。Platform 已交付單一目標 SSO。本輪分開量測工作台與 Windows 工作，另見[6 小時耐久與三站 v2 聯測結果](#workbench-health-results)。
 
@@ -243,7 +243,7 @@ node scripts/qc-dev121-session-pair.mjs 8cabac3c7b0e6617fc26d53b9569a051ffb17623
 
 ## DEV-121 · Platform 單一目標 SSO 的 AI-PDM 驗收（2026-12-11）
 
-受測目標為 `ai-pdm`。原正式樣本 15:36:11 從 PDM 發起至 `/api/auth/me` 回 200 共 16.24 秒；已驗證身分後的 authorize 4.21 秒，token 3.88 秒（含在 PDM 回呼 4.80 秒內）。Windows 裝置閒置時的查詢降載已有獨立證據。本段驗收由 PDM owner 自正常登入走到工作台。[Platform DEV-015 共用實作與 SQL 判準](../../../Jenfu-Platform/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#shared-target-sso)
+受測目標為 `ai-pdm`。原正式樣本 15:36:11 從 PDM 發起至 `/api/auth/me` 回 200 共 16.24 秒；已驗證身分後的 authorize 4.21 秒，token 3.88 秒（含在 PDM 回呼 4.80 秒內）。Windows 裝置閒置時的查詢降載已有獨立證據。本段驗收由 PDM owner 自正常登入走到工作台。[Platform DEV-015 共用實作與 SQL 判準](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-015-portal-login-performance-and-pdm-publication.md#shared-target-sso)
 
 - **成功路徑。** 在隔離環境從 PDM 正常入口經 `/api/auth/jenfu-sso/start` 登入，發碼與換碼間維持該人 PDM 授權有效且同版。回呼後同一瀏覽器的 `/api/auth/me` 回 200、顯示預期身分，回到原工作台並可讀一筆本人有權資料；核對登入只擷取一次 PDM 權限，之後讀取沿用該 session。
 - **授權變動。** 每案用新登入與新 code；分別在發碼後撤回 PDM、停用資格、跨過到期時間、變更 PDM 有效授權版本，換碼均應拒絕且不成立新 PDM session。原已無資格者在發碼即拒絕。只改另一 App 的獨立授權，原 PDM code 仍可換碼並讀回工作台。測試對象是這次新登入，普通發布對既有 session 的行為沿原切片。
@@ -257,7 +257,7 @@ node scripts/qc-dev121-session-pair.mjs 8cabac3c7b0e6617fc26d53b9569a051ffb17623
 
 | 項目 | 已有證據 | 下一個可驗收結果 |
 | --- | --- | --- |
-| PDM 登入與裝置空轉 | 合併來源 `781c85e28`，正式版本 `ai-pdm-prod-e52ea025cadf`；遷移 114、115 已套用，正式登入與 Windows 閒置報到通過。12/11 切流前後各十分鐘，兩支有效帳號／授權函式由 434／244 次降至 0／0 次，後段為台北時間 14:21–14:31。[發布](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/48725284021) · [遷移](../../output/dev121-pr669-production/AIPDM-DEV121-20261211-01/migration-suffix.verified.json) · [切流前](../../output/dev121-pr669-production/pre-traffic.json) · [切流後](../../output/dev121-pr669-production/post-traffic.json) | 沿用這次零回查結果。用相近裝置數、工作量與版本比較業務完成時間；預覽、辨識、組立各自以實際工作入列→領取→完工對時，空領取及 HTTP 200 個別計數。樣本不足時列實際筆數與耗時。 |
+| PDM 登入與裝置空轉 | 合併來源 `781c85e28`，正式版本 `ai-pdm-prod-e52ea025cadf`；遷移 114、115 已套用，正式登入與 Windows 閒置報到通過。12/11 切流前後各十分鐘，兩支有效帳號／授權函式由 434／244 次降至 0／0 次，後段為台北時間 14:21–14:31。[發布](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/48725284021) · [遷移]（本機留存，版本未核 `../../output/dev121-pr669-production/AIPDM-DEV121-20261211-01/migration-suffix.verified.json`） · [切流前]（本機留存，版本未核 `../../output/dev121-pr669-production/pre-traffic.json`） · [切流後]（本機留存，版本未核 `../../output/dev121-pr669-production/post-traffic.json`） | 沿用這次零回查結果。用相近裝置數、工作量與版本比較業務完成時間；預覽、辨識、組立各自以實際工作入列→領取→完工對時，空領取及 HTTP 200 個別計數。樣本不足時列實際筆數與耗時。 |
 | 普通發布與立即終止 | PDM 已提供 `/api/internal/pdm-session-publication/v2` 及讀回；回執為 `ai-pdm.session-publication-receipt.v2`，`sessionsPreserved: true`。舊發送端繼續用 v1 時，仍會撤銷原登入。[接收端契約](https://github.com/jedchang0308-jenfu/AI-PDM/blob/781c85e28648d0683748a9584aecf993f0f0e9b3/src/lib/pdm-session-publication-contract.ts) | JENFU/DEV-015 轉送、ORGMASTER/DEV-057 發送端及本接收端用正常入口驗證。v2 保存快照的回執不證明撤權。實質改權後 A 及其工作不得沿用原權，重登 B 使用新版本。帳號停用、明確終止與全域登出仍立即阻止相應登入和工作。發布中的新登入、取消、重送與回執遺失沿既有讀回程序驗收。 |
 | 設定探測 | 取憑證、提交及原登入失效的拒絕已有同提交隔離證據；正式個人裝置端到端探測依使用者決定延後。[同版本測試](https://github.com/jedchang0308-jenfu/AI-PDM/actions/runs/48722926410/job/149773473271) | 保留正式「未執行」。有合適的個人裝置、發起者登入及測試草稿時補驗；沿用既有共用派工與啟用中的金鑰設定。 |
 

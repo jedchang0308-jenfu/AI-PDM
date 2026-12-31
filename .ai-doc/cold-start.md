@@ -8,7 +8,7 @@
 
 > **2026-09-22 DEV-118 zero-paid-seat handoff（現行）**：Platform DEV-014 已固定 v2 plan；不新增付費席次、不改 `employee-shijie`／`jedchang0308@jenfu.com.tw`，只建立兩個 Cloud Identity Free-only／無 Gmail disposable principals 及其 marked fixture state。Workspace pending 兩格改由 current Workspace principal 的 Google／工號直接證據輸出 equivalence receipts，Free pending／active、PDM Free 四格中的兩格、deny／rate／race／logout與cleanup仍須直接執行。只以 `jenfu.dev014.login-production-completion.v2` PASS 將 DEV-118 結案。
 
-- Active repo：`C:\VIBE CODING\AI_PDM`
+- Active repo：`【AI_PDM 專案根目錄】`
 - [共同文件入口](../ai-doc/documentation_map.md)
 - 不要預設讀取整個 `.ai-doc/specs`、`.ai-doc/qa`、`.ai-doc/qc`、`.ai-doc/reports` 或 `.ai-doc/archived`。
 
@@ -43,7 +43,7 @@
   先讀 [DEV-118 SPEC](specs/SPEC-PDM-PRODUCTION-GOOGLE-SIGN-IN-READINESS-001-provider-capability-and-entrypoint-gate.md) §§1–5；
   2026-09-17 決策：SSO 啟用後 PDM 只提供平台主入口；Google／工號是同一核准身分的兩種起手方式。
   Workspace 與 Cloud Identity Free 共用 Google provider；Free 沒有 Gmail 不等於 non-Google，工號仍須 Google 驗證，canonical principal 保留 Firebase issuer＋UID。管理員開通依 §6.1，不要求在不存在的信箱收 invitation。
-  [Platform 014-LOGIN](../../Jenfu-Platform/ai-doc/specs/DEV-014-managed-identity-production-activation.md#dev014-login) 與 [OrgMaster DEV-049](../../OrgMaster/ai-doc/specs/DEV-049-existing-google-primary-account-link.md) 是來源契約。§18.5已定案G1～G4；固定staging owner mutation、三份owner receipt與runtime readback已完成至`OWNER_READY_FOR_L3_BROWSER`，可在輸入未漂移時重用。缺token-free fixture manifest只使選配staging runner維持BLOCKED，不再阻塞開發或release entry。重用bridge／Firebase exchange／SSO，不回pre-auth hint；R2基線QA 0／20、LOGIN full 0／6與PDM C01／C02四格改由Protected Release在production canonical完成。
+  [Platform 014-LOGIN](https://github.com/jedchang0308-jenfu/Jenfu-Platform/blob/99f37e82ee1c72a6c7b8525d4567c50d8b8785c0/ai-doc/specs/DEV-014-managed-identity-production-activation.md#dev014-login) 與 [OrgMaster DEV-049](https://github.com/jedchang0308-jenfu/OrgMaster/blob/5d7538f0bb82fc48edc3bd79d18b2d889321f197/ai-doc/specs/DEV-049-existing-google-primary-account-link.md) 是來源契約。§18.5已定案G1～G4；固定staging owner mutation、三份owner receipt與runtime readback已完成至`OWNER_READY_FOR_L3_BROWSER`，可在輸入未漂移時重用。缺token-free fixture manifest只使選配staging runner維持BLOCKED，不再阻塞開發或release entry。重用bridge／Firebase exchange／SSO，不回pre-auth hint；R2基線QA 0／20、LOGIN full 0／6與PDM C01／C02四格改由Protected Release在production canonical完成。
   舊版 PDM provider 輪詢、直接 Google release gate／Workflow v2 要求已取消，不照舊規格派工。
 - `DEV-117` R78 已完成；DEV-118 不重開 R78、不修改 smoke 憑證與 release 契約。
   118-C 依既有DEV-117 app-owned workflow執行Protected Release；不新增DEV-118專屬staging、重複build、額外Release Capsule或第二次批准。發布後production canonical須完成C01／C02與拒絕路徑，AI-PDM不取得shared identity write authority。
