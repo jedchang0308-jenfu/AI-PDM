@@ -225,8 +225,8 @@ async function resolveForDrawings(
     const selected = latestRevision(sourceProjection.filter((row) => row.drawing_id === drawingId));
     if (selected) latestByDrawing.set(drawingId, selected);
   }
-  const revisionIds = [...latestByDrawing.values()].map((row) => row.id);
-  const files = sourceProjection.filter((row) => revisionIds.includes(row.drawing_revision_id));
+  const revisionIds = new Set([...latestByDrawing.values()].map(row => row.id));
+  const files = sourceProjection.filter(row => revisionIds.has(row.drawing_revision_id));
   const assetIds = [...new Set(files.map((row) => row.source_file_asset_id).filter((value): value is string => Boolean(value)))];
   const derivativeJobs = assetIds.length === 0 ? [] : await client.query<DerivativeJobProjectionRow>(
     `SELECT

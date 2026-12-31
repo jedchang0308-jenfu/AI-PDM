@@ -53,8 +53,7 @@ export function buildNumberingPartRootLifecyclePolicy(input: {
   directGateOpen?: boolean;
   formalGateOpen?: boolean;
 }): RootObsoletePolicy {
-  const terminal = input.rootStatus === "Obsolete" || input.rootStatus === "Merged" || input.childStatuses.some((status) => status === "Merged");
-  if (terminal || input.pendingObsoleteRequest) {
+  if (input.pendingObsoleteRequest || input.rootStatus === "Obsolete" || input.rootStatus === "Merged" || input.childStatuses.includes("Merged")) {
     return {
       action: "none",
       availability: "inert",
@@ -77,17 +76,8 @@ export function buildNumberingPartRootLifecyclePolicy(input: {
     );
   }
 
-  const draftStatuses = new Set<NumberingRecordStatus>(["Draft", "NeedInfo"]);
-  const allDraftMutable = draftStatuses.has(input.rootStatus) && input.childStatuses.every((status) => draftStatuses.has(status));
-  const directCandidate = allDraftMutable && input.controlledReferenceCount === 0;
-  const formalCandidate =
-    input.rootStatus === "Active" ||
-    input.rootStatus === "Released" ||
-    input.rootStatus === "MainDrawingInvalid" ||
-    input.childStatuses.some((status) => status === "Active" || status === "Released" || status === "MainDrawingInvalid") ||
-    input.controlledReferenceCount > 0;
-
-  if (directCandidate) {
+  const draft = (status: NumberingRecordStatus) => status === "Draft" || status === "NeedInfo";
+  if (input.controlledReferenceCount === 0 && draft(input.rootStatus) && input.childStatuses.every(draft)) {
     if (input.canDirectObsolete === false) {
       return rootPolicy("obsolete_draft_official_number", "inert", false, "LIFE_PERMISSION_DENIED", "沒有作廢草稿編號的權限。", false);
     }
@@ -104,7 +94,8 @@ export function buildNumberingPartRootLifecyclePolicy(input: {
     return rootPolicy("obsolete_draft_official_number", "enabled", false, "READY", "可將整組尚未送審的編號標記為作廢；編號不會刪除或回收。", false);
   }
 
-  if (formalCandidate) {
+  const formal = (status: NumberingRecordStatus) => status === "Active" || status === "Released" || status === "MainDrawingInvalid";
+  if (input.controlledReferenceCount > 0 || formal(input.rootStatus) || input.childStatuses.some(formal)) {
     if (input.canRequestObsolete === false) {
       return rootPolicy("request_formal_obsolete", "inert", true, "LIFE_PERMISSION_DENIED", "沒有申請圖料根號作廢的權限。", true);
     }

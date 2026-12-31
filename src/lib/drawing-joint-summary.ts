@@ -1,7 +1,7 @@
-const labels = {
+const labels = Object.entries({
   partName:"品名",customSpecification:"規格",materialLabel:"材質",colorLabel:"顏色",surfaceTreatment:"表面處理",
   variantNote:"個別備註",itemKind:"料件類型",isUniversal:"通用料"
-};
+});
 type Fields = Record<string,unknown>;
 function display(value:unknown) {
   if(value===false) return "否";
@@ -11,10 +11,11 @@ function display(value:unknown) {
   return String(value ?? "") || "空白";
 }
 export function jointSummary(number:string, before:Fields, after:Fields, extra:string[]=[], codes?:ReadonlyMap<string,string>) {
-  const changes=Object.entries(labels).flatMap(([key,label])=>{
-    const from=display(before[key]),to=display(after[key]);
-    return from===to ? [] : [label+" "+from+" → "+to];
-  });
+  const changes: string[] = [];
+  for (const [key, label] of labels) {
+    const from = display(before[key]), to = display(after[key]);
+    if (from !== to) changes.push(label + " " + from + " → " + to);
+  }
   for(const [key,label] of [["attachmentAdditions","新增"],["attachmentRemovals","移除"],["attachmentRestorations","復原"]]){
     const files=after[key];
     if(Array.isArray(files)) for(const file of files) changes.push(label+" "+file.name);

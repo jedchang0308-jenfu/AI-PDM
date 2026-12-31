@@ -201,14 +201,12 @@ export function evaluateCandidateRevisionReadiness(
   candidate: NumberingCandidateRevisionRecord
 ): CandidateRevisionReadiness {
   const missing: CandidateRevisionReadiness["missing"] = [];
-  const activeFiles = candidate.files.filter((file) => !file.removedAt);
+  const primary = candidate.files.filter(file => !file.removedAt && file.isPrimary);
   if (!candidate.revision.trim()) missing.push("revision");
-  if (!activeFiles.some((file) => file.isPrimary)) missing.push("primary_file");
-  if (!activeFiles.some((file) => file.isPrimary && file.role === "drawing_2d")) missing.push("drawing_2d");
-  if (!activeFiles.some((file) => file.isPrimary && file.role === "cad_3d")) missing.push("cad_3d");
-  if (!activeFiles.some((file) => file.isPrimary && file.publicationEvidenceId)) {
-    missing.push("finalized_evidence");
-  }
+  if (!primary.length) missing.push("primary_file");
+  if (!primary.some(file => file.role === "drawing_2d")) missing.push("drawing_2d");
+  if (!primary.some(file => file.role === "cad_3d")) missing.push("cad_3d");
+  if (!primary.some(file => file.publicationEvidenceId)) missing.push("finalized_evidence");
   return { ready: missing.length === 0, missing };
 }
 
@@ -224,12 +222,11 @@ function projection(
 export { isNumberLifecycleAdoptionHiddenFromUser, projectNumberLifecycleUserView } from "@/lib/number-lifecycle-user-view";
 
 export function projectNumberLifecycleV2(input: NumberLifecycleProjectionInput): NumberLifecycleProjectionV2 {
-  const activeReservations = input.reservations.filter((reservation) => reservation.state !== "recycled");
-  const reservationStates = new Set(activeReservations.map((reservation) => reservation.state));
-  const allReservationsAre = (state: ReservationFact["state"]) =>
-    activeReservations.length > 0 && activeReservations.every((reservation) => reservation.state === state);
+  const reservationStates = new Set(input.reservations.map(reservation => reservation.state));
+  reservationStates.delete("recycled");
+  const allReservationsAre = (state: ReservationFact["state"]) => reservationStates.size === 1 && reservationStates.has(state);
 
-  if (input.workspaceLifecycle === "cancelled" || (input.reservations.length > 0 && activeReservations.length === 0)) {
+  if (input.workspaceLifecycle === "cancelled" || (input.reservations.length > 0 && reservationStates.size === 0)) {
     return projection("history_only", "terminal", "view_history");
   }
 
@@ -296,7 +293,7 @@ export function projectNumberLifecycleV2(input: NumberLifecycleProjectionInput):
     return projection("bundle_ready", "bundle_complete", "submit_bundle_review");
   }
 
-  if (activeReservations.length === 0 || allReservationsAre("active")) {
+  if (reservationStates.size === 0 || allReservationsAre("active")) {
     return projection("drawing_preparation", "new_or_legacy_active", "complete_first_drawing");
   }
 

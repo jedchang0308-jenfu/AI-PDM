@@ -6,10 +6,13 @@ export function assemblyFileRows(structure: AssemblyStructure, mainEntryKey: str
     partNumber: null,
     fileStatus: row.suppressed ? "suppressed" : row.virtual ? "embedded" : row.entryKey ? "found" : "missing",
     disposition: row.suppressed || row.entryKey ? "matched" : "missing" }));
+  if (!structure.externalReferences.length) return rows;
+  const parents = new Set(structure.externalReferences.map(edge => edge.parentKey));
+  parents.delete(mainEntryKey);
   const instances = new Map<string, Map<string,BomTreeRow>>();
   const indexRow = (row: BomTreeRow) => {
     for (const key of [row.entryKey, row.rowKey]) {
-      if (!key) continue;
+      if (!key || !parents.has(key)) continue;
       const keys = instances.get(key);
       if (keys) keys.set(row.rowKey, row);
       else instances.set(key, new Map([[row.rowKey, row]]));

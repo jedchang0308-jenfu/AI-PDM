@@ -403,14 +403,13 @@ function normalized(value: string) {
   return value.trim().toLowerCase();
 }
 
-function findDefinition(rawStatus: string, context: StatusDisplayContext) {
-  const needle = normalized(rawStatus);
-  const definitions = contextDefinitions[context] ?? contextDefinitions.generic;
-  return (
-    definitions.find((definition) => definition.keys.some((key) => normalized(key) === needle)) ??
-    contextDefinitions.generic.find((definition) => definition.keys.some((key) => normalized(key) === needle))
-  );
-}
+const statusIndex = new Map(Object.entries(contextDefinitions).map(([context, definitions]) => {
+  const index = new Map<string, StatusDefinition>();
+  for (const definition of definitions) {
+    for (const key of definition.keys) if (!index.has(normalized(key))) index.set(normalized(key), definition);
+  }
+  return [context, index] as const;
+}));
 
 export function getStatusDisplay(rawStatus: unknown, context: StatusDisplayContext = "generic"): StatusDisplay {
   const raw = String(rawStatus ?? "").trim();
@@ -423,7 +422,8 @@ export function getStatusDisplay(rawStatus: unknown, context: StatusDisplayConte
       abnormal: true
     };
   }
-  const definition = findDefinition(raw, context);
+  const key = normalized(raw);
+  const definition = statusIndex.get(context)?.get(key) ?? statusIndex.get("generic")?.get(key);
   if (!definition) {
     return {
       raw,

@@ -210,7 +210,11 @@ function projectionFor(
 ): DrawingRecognitionReviewProjectionBody {
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const observationsByCandidate = new Map<string, ObservationRow[]>();
-  for (const observation of observations) observationsByCandidate.set(observation.candidate_id, [...(observationsByCandidate.get(observation.candidate_id) ?? []), observation]);
+  for (const observation of observations) {
+    const list = observationsByCandidate.get(observation.candidate_id);
+    if (list) list.push(observation);
+    else observationsByCandidate.set(observation.candidate_id, [observation]);
+  }
   const candidateDecisions = candidateRows.map((candidate): RecognitionReviewCandidateDecision => {
     const semantics = canonicalizeRecognitionSemantics({
       category: candidate.category,
