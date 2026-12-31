@@ -30,9 +30,9 @@ export function layoutComparison(previous: LayoutFile[], current: LayoutFile[]) 
   });
   // Do not guess which drawing was replaced when several files with the same
   // purpose have changed. Require a fresh batch for that ambiguous case.
+  if (!changed.length || new Set(changed.map(file => file.sourceRole)).size !== changed.length) return null;
   const after = new Map(remaining.map(file => [file.sourceRole, file.fileName]));
-  if (!changed.length || new Set(changed.map(file => file.sourceRole)).size !== changed.length ||
-    after.size !== changed.length || changed.some(file => !after.has(file.sourceRole))) return null;
+  if (after.size !== changed.length || changed.some(file => !after.has(file.sourceRole))) return null;
   return { fingerprint:sha256Canonical({ previous,current }), changes:changed.map(file =>
     ({ role:file.sourceRole, previousFile:file.fileName, currentFile:after.get(file.sourceRole)! })) };
 }
