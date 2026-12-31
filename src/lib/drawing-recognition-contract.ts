@@ -178,10 +178,19 @@ export function canonicalizeRecognitionValue(fieldKey: string | null | undefined
   if (ISO_A_SERIES_PAPER_SIZES.some((size) => size.label === namedSize)) return namedSize;
   const dimensions = normalized.match(/^(\d+(?:\.\d+)?)\s*(?:mm)?\s*[*x×]\s*(\d+(?:\.\d+)?)\s*(?:mm)?$/iu);
   if (!dimensions) return normalized;
-  const [shortSide, longSide] = [Number(dimensions[1]), Number(dimensions[2])].sort((left, right) => left - right);
+  const width = Number(dimensions[1]), height = Number(dimensions[2]);
+  const shortSide = Math.min(width, height), longSide = Math.max(width, height);
   const size = ISO_A_SERIES_PAPER_SIZES.find((item) => Math.abs(item.width - shortSide) <= 1 && Math.abs(item.height - longSide) <= 1);
   return size?.label ?? normalized;
 }
+
+const canonicalByAlias = new Map([
+  { fieldKey: "drawing_number", category: "identity_relation" as const, aliases: ["drawing_number", "2d圖號_用途", "圖號"] },
+  { fieldKey: "drawn_by_name", category: "drawing_revision" as const, aliases: ["drawn_by", "drawn_by_name", "製圖", "製圖者"] },
+  { fieldKey: "revision", category: "identity_relation" as const, aliases: ["revision", "source_revision", "drawing_revision", "version", "版次", "版本"] },
+  { fieldKey: "surface_finish", category: "part_attribute" as const, aliases: ["surface_finish", "surface_treatment", "表面處理", "表處"] },
+  { fieldKey: "paper_size", category: null, aliases: ["paper_size", "sheet_size", "swformatsize"] }
+].flatMap(field => field.aliases.map(alias => [alias, field] as const)));
 
 /**
  * Canonical semantic identity for a recognition candidate.
@@ -201,21 +210,9 @@ export function canonicalizeRecognitionSemantics(input: {
   let fieldKey = normalizeRecognitionKey(input.fieldKey) || null;
   const ownerType = String(input.ownerType ?? "").trim() || null;
   const ownerId = String(input.ownerId ?? "").trim() || null;
-  const canonicalFields = [
-    { fieldKey: "drawing_number", category: "identity_relation" as const, aliases: ["drawing_number", "2d圖號_用途", "圖號"] },
-    { fieldKey: "drawn_by_name", category: "drawing_revision" as const, aliases: ["drawn_by", "drawn_by_name", "製圖", "製圖者"] },
-    { fieldKey: "revision", category: "identity_relation" as const, aliases: ["revision", "source_revision", "drawing_revision", "version", "版次", "版本"] },
-    { fieldKey: "surface_finish", category: "part_attribute" as const, aliases: ["surface_finish", "surface_treatment", "表面處理", "表處"] },
-    { fieldKey: "paper_size", category: null, aliases: ["paper_size", "sheet_size", "swformatsize"] }
-  ];
-  const normalizedFieldKey = fieldKey;
-  const customDrawingNumber = normalizedFieldKey && /^sw_custom_(?:2d圖號_用途|圖號)_[\p{L}\p{N}]+$/u.test(normalizedFieldKey);
-  const customPaperSize = normalizedFieldKey && /^sw_custom_swformatsize_[\p{L}\p{N}]+$/u.test(normalizedFieldKey);
-  const canonicalField = customDrawingNumber
-    ? canonicalFields[0]
-    : customPaperSize
-      ? canonicalFields[4]
-      : normalizedFieldKey ? canonicalFields.find((field) => field.aliases.includes(normalizedFieldKey)) : null;
+  if (fieldKey && /^sw_custom_(?:2d圖號_用途|圖號)_[\p{L}\p{N}]+$/u.test(fieldKey)) fieldKey = "drawing_number";
+  if (fieldKey && /^sw_custom_swformatsize_[\p{L}\p{N}]+$/u.test(fieldKey)) fieldKey = "paper_size";
+  const canonicalField = fieldKey && canonicalByAlias.get(fieldKey);
   if (canonicalField) {
     fieldKey = canonicalField.fieldKey;
     if (canonicalField.category) category = canonicalField.category;

@@ -251,16 +251,15 @@ function resolveAutomaticPartPreview(input: {
     };
   });
 
-  const production = candidates
-    .filter((candidate) => candidate.dataLayer === "drawing_production")
-    .sort(comparePreviewCandidates);
-  const activeRd = candidates
-    .filter((candidate) => candidate.dataLayer === "drawing_rd")
-    .sort(comparePreviewCandidates);
-  const selected = production.find((candidate) => candidate.projection.state === "ready")?.projection
-    ?? activeRd.find((candidate) => candidate.projection.state === "ready")?.projection
-    ?? production[0]?.projection
-    ?? activeRd[0]?.projection;
+  const best = candidates.reduce<PartDrawingPreviewCandidate | undefined>((current, row) => {
+    if (row.dataLayer !== "drawing_production" && row.dataLayer !== "drawing_rd") return current;
+    if (!current) return row;
+    const order = Number(current.projection.state === "ready") - Number(row.projection.state === "ready")
+      || Number(current.dataLayer === "drawing_production") - Number(row.dataLayer === "drawing_production")
+      || comparePreviewCandidates(row, current);
+    return order < 0 ? row : current;
+  }, undefined);
+  const selected = best?.projection;
   if (selected && selected.sourceType !== "none") return selected;
   return {
     state: "missing", media: null, sourceType: "primary_manufacturing_drawing",

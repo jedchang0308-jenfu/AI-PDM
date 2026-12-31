@@ -201,10 +201,8 @@ export function evaluateDrawingRevisionFileReadiness(
     if (dwgs.length > 1) blockers.push({ code: "FORMAL_DWG_DUPLICATE", message: "正式版只能有 1 個本版 DWG。", fileIds: dwgs.flatMap((file) => file.id ? [file.id] : []) });
     else if (dwgs.length !== 1) blockers.push({ code: "FORMAL_DWG_REQUIRED", message: "正式版送出前必須提供本版 DWG；DXF 不可替代。", fileIds: dwgs.flatMap((file) => file.id ? [file.id] : []) });
 
-    const drawing = required.primary2d[0];
-    const comparable = [drawing, validPdfs[0], dwgs[0]].filter((file): file is RequiredDrawingFileInput => Boolean(file));
-    const names = new Set(comparable.map(baseName));
-    if (comparable.length === 3 && names.size > 1) warnings.push({
+    const comparable = [required.primary2d[0], validPdfs[0], dwgs[0]];
+    if (comparable.every(Boolean) && new Set(comparable.map(baseName)).size > 1) warnings.push({
       code: "FORMAL_2D_FILENAME_MISMATCH",
       message: "2D 原始檔、PDF 與 DWG 的主檔名不一致；請確認版本對應。",
       fileIds: comparable.flatMap((file) => file.id ? [file.id] : [])

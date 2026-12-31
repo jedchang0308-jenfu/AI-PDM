@@ -252,12 +252,11 @@ export function hasKnownDrawingOcrLabel(text: string) {
 
 export function drawingOcrTextLayerIsSufficient(pageText: string, documentPrintableCharacters: number) {
   const printable = normalizedText(pageText).replace(/\s+/gu, "").length;
-  const labelPass = !DRAWING_OCR_POLICY.textLayer.requiresKnownLabelPerPage || hasKnownDrawingOcrLabel(pageText);
-  const pagePass = printable >= DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerPage && labelPass;
-  const documentAssistedPass = printable >= Math.max(8, Math.floor(DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerPage / 3))
-    && documentPrintableCharacters >= DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerDocument
-    && labelPass;
-  return pagePass || documentAssistedPass;
+  const limits = DRAWING_OCR_POLICY.textLayer;
+  const enough = printable >= limits.minimumPrintableCharactersPerPage
+    || (printable >= Math.max(8, Math.floor(limits.minimumPrintableCharactersPerPage / 3))
+      && documentPrintableCharacters >= limits.minimumPrintableCharactersPerDocument);
+  return enough && (!limits.requiresKnownLabelPerPage || hasKnownDrawingOcrLabel(pageText));
 }
 
 function confidenceBand(block: DrawingOcrTextBlock): DrawingRecognitionConfidence {

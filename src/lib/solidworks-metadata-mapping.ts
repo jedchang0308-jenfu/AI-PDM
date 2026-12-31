@@ -168,11 +168,12 @@ function mappedObservation(input: NativeMetadataMappingContext, property: Native
 export function mapNativePropertiesToAdapterResult(input: NativeMetadataMappingContext): DrawingRecognitionAdapterCompletion {
   const aliasMap = aliases(input.companyId, input.companyCode);
   const anchorByScope = new Map<string, string>();
-  for (const property of input.properties) {
-    const entry = aliasMap.get(normalizeAlias(property.name));
-    if (entry?.stableKey === "part_number" && valueOf(property)) anchorByScope.set(scopeKey(property), valueOf(property)!);
-  }
-  const observations = input.properties.map((property, index) => mappedObservation(input, property, aliasMap.get(normalizeAlias(property.name)) ?? null, anchorByScope, index));
+  const entries = input.properties.map(property => aliasMap.get(normalizeAlias(property.name)) ?? null);
+  input.properties.forEach((property, index) => {
+    const anchor = entries[index]?.stableKey === "part_number" && valueOf(property);
+    if (anchor) anchorByScope.set(scopeKey(property), anchor);
+  });
+  const observations = input.properties.map((property, index) => mappedObservation(input, property, entries[index], anchorByScope, index));
   const diagnostics = (input.diagnostics ?? []).filter(Boolean).slice(0, 20);
   return {
     sourceId: input.sourceId,

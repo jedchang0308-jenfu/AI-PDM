@@ -109,10 +109,10 @@ export function selectCanonicalTwoDSource(
   // A stable sort is not evidence that one of several PDFs is the main drawing.
   return candidates
     .filter((row) => !isCanonicalPdfSource(row))
-    .sort((left, right) => twoDSourcePriority(left, derivatives) - twoDSourcePriority(right, derivatives)
-      || Number(right.isPrimary) - Number(left.isPrimary)
-      || Number(left.sortOrder) - Number(right.sortOrder)
-      || left.bindingId.localeCompare(right.bindingId))[0] ?? null;
+    .map(row => ({ row, rank: twoDSourcePriority(row, derivatives) }))
+    .sort((a, b) => a.rank - b.rank || Number(b.row.isPrimary) - Number(a.row.isPrimary)
+      || Number(a.row.sortOrder) - Number(b.row.sortOrder)
+      || a.row.bindingId.localeCompare(b.row.bindingId))[0]?.row ?? null;
 }
 
 function isCanonicalPdfSource(source: CanonicalPreviewSourceRow) {

@@ -64,28 +64,24 @@ export function buildDrawingOcrSpatialLayoutBlocks(input: {
     source: "ocr",
     confidence: Number(line.confidence ?? input.fallbackConfidence),
     titleBlockOrTable: line.bbox.y0 >= input.canvasHeight * 0.55,
-    geometry: {
-      ...normalizeBox(line.bbox)
-    }
+    geometry: normalizeBox(line.bbox)
   }));
-  const labels = lines.flatMap((line) => {
-    const lineText = normalizedOcrLayoutText(line.text);
-    return knownOcrLabels(line.text)
-      .filter((match) => lineText === match.alias || lineText.endsWith(match.alias))
+  const matches = lines.map(line => knownOcrLabels(line.text));
+  const labels = lines.flatMap((line, index) => matches[index]
+      .filter(({ normalized, alias }) => normalized.endsWith(alias))
       .map((match) => {
-        const ratio = Math.max(0, lineText.lastIndexOf(match.alias)) / Math.max(1, lineText.length);
+        const ratio = (match.normalized.length - match.alias.length) / Math.max(1, match.normalized.length);
         return {
           ...match,
           line,
           x: line.bbox.x0 + Math.max(0, line.bbox.x1 - line.bbox.x0) * ratio,
           y: line.bbox.y0
         };
-      });
-  });
+      }));
   const spatialBlocks: DrawingOcrTextBlock[] = [];
   const labelBoxes = labels.map(label => ({ x: label.x, y: label.y,
     width: label.line.bbox.x1 - label.x, height: label.line.bbox.y1 - label.y }));
-  const values = lines.filter(line => knownOcrLabels(line.text).length === 0).map(line => ({
+  const values = lines.filter((_, index) => !matches[index].length).map(line => ({
     x: line.bbox.x0, y: line.bbox.y0, width: line.bbox.x1 - line.bbox.x0,
     height: line.bbox.y1 - line.bbox.y0, line
   }));

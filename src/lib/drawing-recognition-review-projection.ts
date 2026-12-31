@@ -207,7 +207,8 @@ export function projectDrawingRecognitionReviewFields(
     const distinctValues = unique(scopes.flatMap((scope) => scope.distinctValues.length ? scope.distinctValues : [scope.proposedValue])).sort();
     const observations = [...new Map(scopes.flatMap((scope) => scope.observations).map((observation) => [observation.id, observation])).values()];
     const preferredValue = distinctValues.length === 1 ? distinctValues[0] : null;
-    const primary = (preferredValue ? scopes.find((scope) => unique([...scope.distinctValues, scope.proposedValue]).includes(preferredValue)) : null) ?? scopes[0];
+    const primary = (preferredValue && scopes.find(scope =>
+      scope.proposedValue?.trim() === preferredValue || scope.distinctValues.some(value => value?.trim() === preferredValue))) || scopes[0];
     const currentFormalValue = unique(scopes.map((scope) => scope.currentFormalValue)).join(" ／ ") || null;
     const conflict = distinctValues.length > 1 || scopes.some((scope) => scope.conflictState === "conflict" || scope.reviewState === "conflict");
     const blocked = scopes.some((scope) => scope.reviewState === "blocked");
