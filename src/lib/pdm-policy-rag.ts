@@ -20,9 +20,9 @@ const KEYWORD_ALIASES: Record<string, string[]> = {
 export function searchPdmPolicy(query: string) {
   const terms = expandTerms(query);
   const policyChunks = loadPolicyChunks();
+  const exact = query.trim().toLowerCase();
   const ranked = policyChunks.map((chunk) => {
     const haystack = `${chunk.title}\n${chunk.content}`.toLowerCase();
-    const exact = query.trim().toLowerCase();
     const score = terms.reduce((total, term) => total + countMatches(haystack, term), 0);
     return { chunk, score, exact: Boolean(exact && haystack.includes(exact)) };
   })

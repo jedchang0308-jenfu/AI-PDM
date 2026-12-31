@@ -33,16 +33,16 @@ function logicalPartNumber(value: unknown) {
 
 function orderedTargets(targets: RecognitionPartOwnerTarget[]) {
   const sourceRank = { formal: 0, draft: 1, context: 2 } as const;
-  return [...targets]
-    .filter((target) => target.id.trim() && logicalPartNumber(target.partNumber))
-    .filter((target) => !INVALID_RECOGNITION_PART_STATUSES.has(target.recordStatus))
-    .sort((left, right) => sourceRank[left.source] - sourceRank[right.source]
-      || logicalPartNumber(left.partNumber).localeCompare(logicalPartNumber(right.partNumber))
-      || left.id.localeCompare(right.id));
+  return targets.filter(target => target.id.trim() && !INVALID_RECOGNITION_PART_STATUSES.has(target.recordStatus))
+    .map(target => ({ target, number: logicalPartNumber(target.partNumber) }))
+    .filter(item => item.number)
+    .sort((a, b) => sourceRank[a.target.source] - sourceRank[b.target.source]
+      || a.number.localeCompare(b.number) || a.target.id.localeCompare(b.target.id))
+    .map(item => item.target);
 }
 
 function resolved(group: RecognitionPartOwnerTarget[]): RecognitionPartOwnerResolution {
-  const canonical = orderedTargets(group)[0];
+  const canonical = group[0];
   return {
     kind: "resolved",
     ownerId: canonical.id,

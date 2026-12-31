@@ -16,9 +16,9 @@ export function assemblyFileRows(structure: AssemblyStructure, mainEntryKey: str
   };
   for (const row of rows) indexRow(row);
   for (const [index, edge] of structure.externalReferences.entries()) {
-    const parents = [...instances.get(edge.parentKey)?.values() ?? []]
-      .filter(row=>!edge.parentConfiguration || row.configuration===edge.parentConfiguration);
-    const parentKeys = edge.parentKey === mainEntryKey ? [mainEntryKey] : parents.map(row=>row.rowKey);
+    const parentKeys = edge.parentKey === mainEntryKey ? [mainEntryKey] : [...instances.get(edge.parentKey)?.values() ?? []]
+      .filter(row => !edge.parentConfiguration || row.configuration === edge.parentConfiguration)
+      .map(row => row.rowKey);
     for (const parentKey of parentKeys) {
       const row: BomTreeRow = { rowKey: `external:${index}:${parentKey}`, parentKey,
       entryKey: edge.entryKey, configuration: edge.configuration, reference: edge.reference,

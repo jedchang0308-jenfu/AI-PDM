@@ -108,9 +108,9 @@ export function requiredDrawingRoleForExtension(fileName: string, fileExt?: stri
 }
 
 export function drawingUploadRoleForExtension(fileName: string, fileExt?: string | null): DrawingUploadFileRole | null {
-  const extension = extensionOfFileName(fileName, fileExt);
   const requiredRole = requiredDrawingRoleForExtension(fileName, fileExt);
   if (requiredRole) return requiredRole;
+  const extension = extensionOfFileName(fileName, fileExt);
   if (drawingPdfExtensions.has(extension)) return "pdf";
   if (drawingExchangeExtensions.has(extension)) return "dwg";
   if (drawingIntermediateExtensions.has(extension)) return "intermediate";

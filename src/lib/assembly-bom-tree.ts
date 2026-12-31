@@ -40,9 +40,9 @@ export function bomRowLabel(row: BomTreeRow) {
   if (row.fileStatus) return row.reference?.split(/[\\/]/u).at(-1) || row.componentName || "內嵌件";
   if (row.partNumber) return row.partNumber;
   const cadNumber = row.cadPartNumber?.trim();
-  const placeholder = cadNumber && /^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber);
+  if (cadNumber && !/^(?:TBD|TBC|N\/A|NA|未定|待定)$/iu.test(cadNumber)) return cadNumber;
   const fileName = row.reference?.split(/[\\/]/u).at(-1);
-  return (placeholder ? fileName : cadNumber) || row.drawingNumber ||
+  return (cadNumber && fileName) || row.drawingNumber ||
     (!row.occurrences?.length && row.componentName) || fileName || row.occurrenceKey || "內嵌件";
 }
 

@@ -152,7 +152,9 @@ function reviewScopes(candidates: RecognitionReviewCandidateDecision[]): Recogni
   const groups = new Map<string, RecognitionReviewCandidateDecision[]>();
   for (const candidate of candidates) {
     const key = sha256Canonical({ category: candidate.category, fieldKey: candidate.fieldKey, ownerType: candidate.proposedOwnerType, ownerId: candidate.proposedOwnerId });
-    groups.set(key, [...(groups.get(key) ?? []), candidate]);
+    const members = groups.get(key);
+    if (members) members.push(candidate);
+    else groups.set(key, [candidate]);
   }
   return [...groups.entries()].map(([id, members]) => {
     const distinctValues = [...new Set(members.map((member) => member.normalizedValue ?? member.proposedValue).filter((value): value is string => nonempty(value)))].sort();

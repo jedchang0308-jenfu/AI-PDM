@@ -67,7 +67,8 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
         sourceEvidence:{...(representative.sourceEvidence as Record<string,unknown>),occurrencePaths:group.map(value=>value.occurrenceKey)}});
       // Equal subtree fingerprints prove the same quantities per direct parent.
       // Keep one subtree; multiplying here would count the parent quantity twice.
-      emit(children.get(representative.rowKey)??[],rowKey,depth+1);
+      const descendants = children.get(representative.rowKey);
+      if (descendants) emit(descendants, rowKey, depth + 1);
       for(const duplicate of group.slice(1)){
         const stack=[...(children.get(duplicate.rowKey)??[])];while(stack.length){const child=stack.pop()!;if(visited.has(child.rowKey))continue;visited.add(child.rowKey);stack.push(...children.get(child.rowKey)??[]);}
       }

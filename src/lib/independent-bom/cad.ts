@@ -114,10 +114,12 @@ export function importBomCad(payload: BomPayload, source: BomCadSource, selected
     const row = candidates.get(key)!, parentId = row.parentKey ? visit(row.parentKey) : null;
     // The parent may be intentionally omitted. Retain a distinct unresolved ID
     // so children cannot accidentally become root uses.
-    const duplicate = row.partId && (!row.parentKey || parentId) ? payload.lines.find(line => line.origin === "manual" && line.partId === row.partId && line.parentId === parentId) : undefined;
-    const id = selected.has(key) ? idForKey(key) : duplicate?.id ?? null;
+    const include = selected.has(key);
+    const duplicate = !include && row.partId && (!row.parentKey || parentId)
+      ? payload.lines.find(line => line.origin === "manual" && line.partId === row.partId && line.parentId === parentId) : undefined;
+    const id = include ? idForKey(key) : duplicate?.id ?? null;
     anchors.set(key, id);
-    if (selected.has(key)) added.push(candidateLine(row, id!, row.parentKey && !parentId ? `missing-cad:${row.parentKey}` : parentId));
+    if (include) added.push(candidateLine(row, id!, row.parentKey && !parentId ? `missing-cad:${row.parentKey}` : parentId));
     return id;
   };
   for (const key of candidates.keys()) visit(key);
