@@ -387,7 +387,7 @@ export function selectDrawingOcrObservations(blocks: DrawingOcrTextBlock[]): Dra
     grouped.set(key, list);
   }
   const unique = [...grouped.values()].map((items) => {
-    const best = [...items].sort(deterministicOrder)[0];
+    const best = items.reduce((a, b) => deterministicOrder(b, a) < 0 ? b : a);
     return {
       ...best,
       score: best.score + Math.max(0, items.length - 1) * DRAWING_OCR_POLICY.utility.corroboration,

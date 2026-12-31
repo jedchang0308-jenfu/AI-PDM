@@ -1,4 +1,4 @@
-import type { NotificationItem, NotificationSummary, SubmissionStatus, SubmissionSummary } from "@/lib/types";
+import type { NotificationItem, NotificationSummary, SubmissionSummary } from "@/lib/types";
 
 export type TaskSummaryRole = "Engineer" | "R&D Manager" | "Admin" | "QA/QC" | "PM" | "Manufacturing" | "Procurement" | "Supplier";
 export type TaskSummarySource = "numbering_task" | "notification" | "handoff_readiness" | "storage_evidence" | "submission";
@@ -87,13 +87,12 @@ function latestActivityAt(submission: SubmissionSummary) {
 }
 
 function hasMissingHandoff(submission: SubmissionSummary) {
-  const fileRoles = new Set((submission.file_roles ?? "").split(",").filter(Boolean));
-  return submission.status === "Released" && (!submission.has_release_package || !fileRoles.has("pdf") || !fileRoles.has("dwg"));
+  if (submission.status !== "Released") return false;
+  if (!submission.has_release_package) return true;
+  const roles = (submission.file_roles ?? "").split(",");
+  return !roles.includes("pdf") || !roles.includes("dwg");
 }
 
-function statusCount(submissions: SubmissionSummary[], status: SubmissionStatus) {
-  return submissions.filter((submission) => submission.status === status).length;
-}
 
 export function buildAdaptiveTaskFeed(input: AdaptiveTaskFeedInput): TaskSummary[] {
   const now = input.now ?? new Date();
@@ -101,7 +100,8 @@ export function buildAdaptiveTaskFeed(input: AdaptiveTaskFeedInput): TaskSummary
   const releaseFailed = input.submissions.filter(
     (submission) => submission.status === "ReleaseFailed" && !submission.resolved_by_submission_id
   );
-  const pendingCount = statusCount(input.submissions, "Pending");
+  const pendingCount = input.role === "R&D Manager" || input.role === "Admin"
+    ? input.submissions.reduce((count, item) => count + Number(item.status === "Pending"), 0) : 0;
   const handoffGaps = input.submissions.filter(hasMissingHandoff);
 
   if (input.notificationSummary.critical > 0) {
@@ -149,7 +149,7 @@ export function buildAdaptiveTaskFeed(input: AdaptiveTaskFeedInput): TaskSummary
     );
   }
 
-  if ((input.role === "R&D Manager" || input.role === "Admin") && pendingCount > 0) {
+  if (pendingCount > 0) {
     tasks.push(
       task(
         {

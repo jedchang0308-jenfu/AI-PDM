@@ -162,11 +162,11 @@ function fieldKey(group: Pick<ReviewGroupInput, "category" | "fieldKey" | "field
 
 function ownerProjection(
   candidateIds: string[],
-  candidates: RecognitionReviewCandidateDecision[],
+  candidates: Map<string, RecognitionReviewCandidateDecision>,
   partOwnerTargets?: RecognitionPartOwnerTarget[],
   common?: ReadonlySet<string>
 ) {
-  const members = candidateIds.map((id) => candidates.find((candidate) => candidate.id === id)).filter((candidate): candidate is RecognitionReviewCandidateDecision => Boolean(candidate));
+  const members = candidateIds.map((id) => candidates.get(id)).filter((candidate) => candidate !== undefined);
   const ownedPartMembers = members.filter((candidate) => candidate.proposedOwnerType === "part_number" && Boolean(candidate.proposedValue?.trim())
     && !(candidate.category === "part_attribute" && candidate.applicabilityScope === "overall" && !candidate.proposedOwnerId
       && candidate.fieldKey && common?.has(candidate.fieldKey)));
@@ -198,6 +198,8 @@ export function projectDrawingRecognitionReviewFields(
   candidates: RecognitionReviewCandidateDecision[],
   options: { partOwnerTargets?: RecognitionPartOwnerTarget[]; confirmedCommonFields?: ReadonlySet<string> } = {}
 ): RecognitionReviewField[] {
+  const byId = new Map<string, RecognitionReviewCandidateDecision>();
+  for (const candidate of candidates) if (!byId.has(candidate.id)) byId.set(candidate.id, candidate);
   const buckets = new Map<string, ReviewGroupInput[]>();
   for (const group of groups) buckets.set(fieldKey(group), [...(buckets.get(fieldKey(group)) ?? []), { ...group, fieldKey: canonicalDisplayFieldKey(group.fieldKey) }]);
   return [...buckets.values()].map((scopes) => {
@@ -220,7 +222,7 @@ export function projectDrawingRecognitionReviewFields(
       currentFormalValue,
       observations,
       scopes,
-      ...ownerProjection(memberCandidateIds, candidates, options.partOwnerTargets, options.confirmedCommonFields)
+      ...ownerProjection(memberCandidateIds, byId, options.partOwnerTargets, options.confirmedCommonFields)
     };
   }).sort((left, right) => `${left.category}:${left.fieldKey ?? ""}:${left.id}`.localeCompare(`${right.category}:${right.fieldKey ?? ""}:${right.id}`));
 }

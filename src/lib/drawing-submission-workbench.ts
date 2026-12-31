@@ -2510,7 +2510,8 @@ function selectedAttachmentsMatchRevision(attachments: DrawingSubmissionAttachme
 }
 
 function documentTypeFromAttachments(attachments: DrawingSubmissionAttachment[]) {
-  const primary = [...attachments].sort(compareSubmissionAttachments)[0];
+  const primary = attachments.reduce<DrawingSubmissionAttachment | undefined>((best, file) =>
+    !best || compareSubmissionAttachments(file, best) < 0 ? file : best, undefined);
   if (!primary) return "Drawing";
   if (primary.fileExt === "sldprt") return "Part";
   if (primary.fileExt === "sldasm") return "Assembly";

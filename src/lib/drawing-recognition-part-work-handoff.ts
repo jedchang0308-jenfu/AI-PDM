@@ -267,7 +267,8 @@ export async function deriveRecognitionPlan(input: {
     }
     const selected = manual ?? group.entries[0];
     const ids = values.get(sha256Canonical([selected.intent, selected.value]))?.ids ?? [];
-    const entry = { ...selected, sourceCandidateId: [...ids].sort()[0] ?? null, sourceCandidateIds: [...new Set(ids)].sort() };
+    const sourceCandidateIds = [...new Set(ids)].sort();
+    const entry = { ...selected, sourceCandidateId: sourceCandidateIds[0] ?? null, sourceCandidateIds };
     if (group.partId) overrides.set(key, entry);
     else common.set(group.fieldKey, entry);
     if (entry.sourceCandidateId) candidateLink.set(key, entry.sourceCandidateId);

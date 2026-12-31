@@ -96,16 +96,11 @@ function parsePolicyMarkdown(markdown: string): PdmPolicyChunk[] {
 
 function expandTerms(query: string) {
   const normalized = query.toLowerCase();
-  const terms = new Set(
-    normalized
-      .split(/[^\p{L}\p{N}_-]+/u)
-      .map((term) => term.trim())
-      .filter((term) => term.length >= 2)
-  );
+  const terms = new Set(normalized.split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length >= 2));
 
   for (const aliases of Object.values(KEYWORD_ALIASES)) {
-    if (aliases.some((alias) => normalized.includes(alias.toLowerCase()))) {
-      for (const alias of aliases) terms.add(alias.toLowerCase());
+    if (aliases.some((alias) => normalized.includes(alias))) {
+      for (const alias of aliases) terms.add(alias);
     }
   }
 

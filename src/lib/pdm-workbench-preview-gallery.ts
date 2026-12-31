@@ -122,9 +122,8 @@ function latestPrimaryFile(rows: RevisionFileRow[]) {
 
 export function selectRepresentativeDrawing(rows: readonly RepresentativeDrawingCandidate[]) {
   return rows
-    .filter((row) => !["obsolete", "merged", "cancelled"].includes(String(row.lifecycleState ?? "").toLowerCase()))
-    .filter((row) => row.sequenceNo !== null && row.sequenceNo !== undefined && Number.isFinite(Number(row.sequenceNo)))
-    .filter((row) => Boolean(row.drawingNumber))
+    .filter((row) => !["obsolete", "merged", "cancelled"].includes(String(row.lifecycleState ?? "").toLowerCase())
+      && row.sequenceNo != null && Number.isFinite(Number(row.sequenceNo)) && row.drawingNumber)
     .sort((left, right) => Number(left.sequenceNo) - Number(right.sequenceNo)
       || String(left.drawingNumber).localeCompare(String(right.drawingNumber), "zh-Hant", { numeric: true })
       || left.id.localeCompare(right.id))[0] ?? null;
@@ -150,11 +149,10 @@ function sourceSummary(
   if (!source.sourceContentHash) return { summary: { ...base, state: "unavailable", href: null }, derivativeId: null, sourceFileAssetId: source.sourceFileAssetId, sourceContentHash: null };
 
   const usable = derivatives
-    .filter((row) => row.source_file_asset_id === source.sourceFileAssetId)
-    .filter((row) => row.source_content_hash === source.sourceContentHash)
-    .filter((row) => row.status === "ready" && row.storage_key && row.mime_type?.toLowerCase() === "image/png")
-    .filter((row) => row.derivative_kind === "model_preview_png" || row.derivative_kind === "thumbnail_png")
-    .filter((row) => row.generator_profile !== "fake_preview_worker")
+    .filter((row) => row.source_file_asset_id === source.sourceFileAssetId && row.source_content_hash === source.sourceContentHash
+      && row.status === "ready" && row.storage_key && row.mime_type?.toLowerCase() === "image/png"
+      && (row.derivative_kind === "model_preview_png" || row.derivative_kind === "thumbnail_png")
+      && row.generator_profile !== "fake_preview_worker")
     .sort((left, right) => Number(right.derivative_kind === "model_preview_png") - Number(left.derivative_kind === "model_preview_png") || right.created_at.localeCompare(left.created_at) || left.id.localeCompare(right.id));
   const ready = usable[0];
   if (ready) {
