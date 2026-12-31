@@ -133,10 +133,9 @@ export type WorkspacePreviewFile = {
 
 export function isWorkspacePdf(file: WorkspacePreviewFile) {
   const mime = normalizeMediaType(file.mime_type);
-  if (isPdfMediaCandidate(file.file_ext || (/\.pdf$/iu.test(file.file_name || file.display_name || "") ? "pdf" : ""), mime)) return true;
-  if (mime) return mime === "application/pdf";
-  return file.file_ext?.toLowerCase().replace(/^\./u, "") === "pdf"
-    || /\.pdf$/iu.test(file.file_name || file.display_name || "");
+  if (mime && mime !== "application/octet-stream") return mime === "application/pdf";
+  return isPdfMediaCandidate(file.file_ext ?? "", mime)
+    || ((!file.file_ext || !mime) && /\.pdf$/iu.test(file.file_name || file.display_name || ""));
 }
 
 export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
@@ -156,10 +155,11 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
 }
 
 export function workspaceCurrentSourceAssetIds(files: readonly WorkspacePreviewFile[]) {
-  return Array.from(new Set(files
-    .filter((file) => Boolean(file.current_revision_upload) && isEngineeringSourceRole(file.role))
-    .map((file) => file.source_file_asset_id)
-    .filter((id): id is string => Boolean(id))));
+  const ids = new Set<string>();
+  for (const file of files) {
+    if (file.current_revision_upload && file.source_file_asset_id && isEngineeringSourceRole(file.role)) ids.add(file.source_file_asset_id);
+  }
+  return [...ids];
 }
 
 export function resolveCanonicalDrawingPreview(input: {

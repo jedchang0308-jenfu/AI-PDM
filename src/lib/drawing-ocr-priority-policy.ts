@@ -236,9 +236,14 @@ function findLabelMatches(line: string) {
       }
     }
   }
+  let end = -1;
   return matches
     .sort((left, right) => left.start - right.start || (right.end - right.start) - (left.end - left.start) || left.field.key.localeCompare(right.field.key))
-    .filter((match, index, list) => !list.slice(0, index).some((prior) => prior.start === match.start || (prior.start <= match.start && prior.end >= match.end)));
+    .filter((match) => {
+      if (match.end <= end) return false;
+      end = match.end;
+      return true;
+    });
 }
 
 export function hasKnownDrawingOcrLabel(text: string) {

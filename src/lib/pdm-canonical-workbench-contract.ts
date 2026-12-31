@@ -371,28 +371,23 @@ export function normalizeCanonicalWorkbenchQuery(url: URL, domain: WorkbenchEnti
   const hasNoLayers = layerInputs.length === 1 && layerInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const hasNoDataStates = dataStateInputs.length === 1 && dataStateInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const hasNoHandling = handlingInputs.length === 1 && handlingInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const hasInvalidLayerNone = layerInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoLayers;
-  const hasInvalidDataStateNone = dataStateInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoDataStates;
-  const hasInvalidHandlingNone = handlingInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoHandling;
-  if (hasInvalidLayerNone || (!hasNoLayers && layerInputs.some((value) => !allowedLayers.has(value as CanonicalLayer)))) {
+  if (!hasNoLayers && layerInputs.some((value) => !allowedLayers.has(value as CanonicalLayer))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料層篩選條件無效", 400);
   }
-  if (hasInvalidDataStateNone || (!hasNoDataStates && dataStateInputs.some((value) => !dataStateValues.has(value as CanonicalDataState)))) {
+  if (!hasNoDataStates && dataStateInputs.some((value) => !dataStateValues.has(value as CanonicalDataState))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料狀態篩選條件無效", 400);
   }
-  if (hasInvalidHandlingNone || (!hasNoHandling && handlingInputs.some((value) => !handlingValues.has(value as CanonicalHandling)))) {
+  if (!hasNoHandling && handlingInputs.some((value) => !handlingValues.has(value as CanonicalHandling))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "處理狀態篩選條件無效", 400);
   }
   const hasNoPurposes = purposeInputs.length === 1 && purposeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const hasNoDrawingFileTypes = drawingFileTypeInputs.length === 1 && drawingFileTypeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
   const allowedPurposes = new Set<string>(ACTIVE_DRAWING_PURPOSE_CODES);
   if ((domain !== "drawing" && purposeInputs.length > 0)
-    || (purposeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoPurposes)
     || (!hasNoPurposes && purposeInputs.some((value) => !allowedPurposes.has(value)))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖面用途篩選條件無效", 400);
   }
   if ((domain !== "drawing" && drawingFileTypeInputs.length > 0)
-    || (drawingFileTypeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoDrawingFileTypes)
     || (!hasNoDrawingFileTypes && drawingFileTypeInputs.some((value) => !allowedDrawingFileTypes.has(value)))) {
     throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖檔類型篩選條件無效", 400);
   }

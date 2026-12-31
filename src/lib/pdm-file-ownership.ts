@@ -47,7 +47,7 @@ export function detectCandidateRevisionFileRole(input: {
 
 function hasPdfSignature(bytes?: Uint8Array | null) {
   if (!bytes || bytes.byteLength < 5) return false;
-  const sample = new TextDecoder().decode(bytes.slice(0, Math.min(bytes.byteLength, 1024)));
+  const sample = new TextDecoder().decode(bytes.subarray(0, 1024));
   return /^\uFEFF?\s*%PDF-/u.test(sample);
 }
 
@@ -122,19 +122,16 @@ export function isPrimaryFlag(value: unknown) {
 }
 
 export function evaluateRequiredDrawingFiles(files: RequiredDrawingFileInput[]): RequiredDrawingFileReadiness {
-  const primary2d = files.filter((file) => {
-    const role = requiredDrawingRoleForExtension(file.fileName, file.fileExt);
-    return role === "drawing_2d" && isPrimaryFlag(file.isPrimary ?? true);
-  });
-  const primary3d = files.filter((file) => {
-    const role = requiredDrawingRoleForExtension(file.fileName, file.fileExt);
-    return role === "cad_3d" && isPrimaryFlag(file.isPrimary ?? true);
-  });
+  const primary2d: RequiredDrawingFileInput[] = [];
+  const primary3d: RequiredDrawingFileInput[] = [];
+  const roleMismatches: RequiredDrawingFileInput[] = [];
   const blockers: RequiredDrawingFileReadiness["blockers"] = [];
-  const roleMismatches = files.filter((file) => {
-    const extensionRole = requiredDrawingRoleForExtension(file.fileName, file.fileExt);
-    return extensionRole && file.role && file.role !== extensionRole;
-  });
+  for (const file of files) {
+    const role = requiredDrawingRoleForExtension(file.fileName, file.fileExt);
+    if (!role) continue;
+    if (file.role && file.role !== role) roleMismatches.push(file);
+    if (isPrimaryFlag(file.isPrimary ?? true)) (role === "drawing_2d" ? primary2d : primary3d).push(file);
+  }
   if (roleMismatches.length > 0) {
     blockers.push({
       code: "DRAWING_ROLE_EXTENSION_MISMATCH",
