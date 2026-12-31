@@ -53,7 +53,6 @@ function normalizeAlias(value: unknown) {
   return String(value ?? "")
     .trim()
     .normalize("NFKC")
-    .replace(/[（）]/gu, (match) => (match === "（" ? "(" : ")"))
     .toLocaleLowerCase("en-US");
 }
 
@@ -108,20 +107,9 @@ function resolvePartOwner(input: NativeMetadataMappingContext, scope: string, an
     allowUnanchored: ["sldprt", "sldasm"].includes(extension(input.fileExt))
   });
   if (resolution.kind !== "resolved") {
-    return {
-      part: null,
-      confidence: "unknown" as DrawingRecognitionConfidence,
-      resolution: resolution.kind === "ambiguous" ? "ambiguous" as const : "missing" as const
-    };
+    return { id: null, confidence: "unknown" as const, resolution: resolution.kind === "ambiguous" ? "ambiguous" as const : "missing" as const };
   }
-  const part = input.targetContext.parts.find((candidate) => candidate.id === resolution.ownerId)
-    ?? input.targetContext.parts.find((candidate) => normalizeRecognitionValue(candidate.partNumber).toLocaleUpperCase("en-US") === resolution.logicalPartNumber)
-    ?? null;
-  return {
-    part,
-    confidence: anchor ? "high" as DrawingRecognitionConfidence : "medium" as DrawingRecognitionConfidence,
-    resolution: part ? "resolved" as const : "missing" as const
-  };
+  return { id: resolution.ownerId, confidence: anchor ? "high" as const : "medium" as const, resolution: "resolved" as const };
 }
 
 function mappedObservation(input: NativeMetadataMappingContext, property: NativeMetadataProperty, entry: AliasEntry | null, anchorByScope: Map<string, string>, index: number): DrawingRecognitionObservationInput {
@@ -143,7 +131,7 @@ function mappedObservation(input: NativeMetadataMappingContext, property: Native
     proposedOwnerResolution = proposedOwnerId ? "resolved" : "missing";
   } else if (entry?.owner === "part_number") {
     const owner = resolvePartOwner(input, scope, anchorByScope.get(scope) ?? (entry.stableKey === "part_number" ? value : null));
-    proposedOwnerId = owner.part?.id ?? null;
+    proposedOwnerId = owner.id;
     proposedOwnerResolution = owner.resolution;
     confidence = owner.confidence;
   }

@@ -155,10 +155,6 @@ function unique(values: Array<string | null | undefined>) {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
-function fieldKey(group: Pick<ReviewGroupInput, "category" | "fieldKey" | "fieldLabel">) {
-  const canonical = canonicalDisplayFieldKey(group.fieldKey);
-  return canonical ? `field:${canonical}` : `${group.category}:label:${group.fieldLabel}`;
-}
 
 function ownerProjection(
   candidateIds: string[],
@@ -201,7 +197,14 @@ export function projectDrawingRecognitionReviewFields(
   const byId = new Map<string, RecognitionReviewCandidateDecision>();
   for (const candidate of candidates) if (!byId.has(candidate.id)) byId.set(candidate.id, candidate);
   const buckets = new Map<string, ReviewGroupInput[]>();
-  for (const group of groups) buckets.set(fieldKey(group), [...(buckets.get(fieldKey(group)) ?? []), { ...group, fieldKey: canonicalDisplayFieldKey(group.fieldKey) }]);
+  for (const group of groups) {
+    const canonical = canonicalDisplayFieldKey(group.fieldKey);
+    const key = canonical ? `field:${canonical}` : `${group.category}:label:${group.fieldLabel}`;
+    const member = { ...group, fieldKey: canonical };
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(member);
+    else buckets.set(key, [member]);
+  }
   return [...buckets.values()].map((scopes) => {
     const memberCandidateIds = [...new Set(scopes.flatMap((scope) => scope.memberCandidateIds))].sort();
     const distinctValues = unique(scopes.flatMap((scope) => scope.distinctValues.length ? scope.distinctValues : [scope.proposedValue])).sort();

@@ -219,7 +219,7 @@ function asciiWord(character: string | undefined) {
   return Boolean(character && /[a-z0-9]/iu.test(character));
 }
 
-function findLabelMatches(line: string) {
+function findLabelMatches(line: string, firstOnly = false) {
   const normalized = normalizedMatchText(line);
   const matches: LabelMatch[] = [];
   for (const field of DRAWING_OCR_POLICY.fields) {
@@ -231,6 +231,7 @@ function findLabelMatches(line: string) {
         const requiresRightBoundary = asciiWord(alias.at(-1));
         if ((!requiresLeftBoundary || !asciiWord(normalized[start - 1])) && (!requiresRightBoundary || !asciiWord(normalized[end]))) {
           matches.push({ field, alias, start, end, exact: normalized === alias });
+          if (firstOnly) return matches;
         }
         start = normalized.indexOf(alias, start + Math.max(alias.length, 1));
       }
@@ -247,7 +248,7 @@ function findLabelMatches(line: string) {
 }
 
 export function hasKnownDrawingOcrLabel(text: string) {
-  return normalizedText(text).split(/\r?\n/gu).some((line) => findLabelMatches(line).length > 0);
+  return findLabelMatches(normalizedText(text), true).length > 0;
 }
 
 export function drawingOcrTextLayerIsSufficient(pageText: string, documentPrintableCharacters: number) {
@@ -330,7 +331,7 @@ function potentialFromBlocks(blocks: DrawingOcrTextBlock[]) {
         const match = matches[matchIndex];
         const nextStart = matches[matchIndex + 1]?.start ?? normalizedMatchText(rawLine).length;
         let value = rawLine.slice(match.end, nextStart);
-        if (!trimCandidateValue(value) && match.field.tier === 0 && matches.length === 1 && lines[lineIndex + 1] && findLabelMatches(lines[lineIndex + 1]).length === 0) {
+        if (match.field.tier === 0 && matches.length === 1 && lines[lineIndex + 1] && !trimCandidateValue(value) && findLabelMatches(lines[lineIndex + 1], true).length === 0) {
           value = lines[lineIndex + 1];
         }
         const potential = buildPotential(block, match.field, match.alias, rawLine, value, match.exact);
@@ -416,15 +417,13 @@ export function selectDrawingOcrObservations(blocks: DrawingOcrTextBlock[]): Dra
     diagnostics.push(`required_field_${outcome}:${field.key}`);
     if (overflow) diagnostics.push(`required_field_conflict_overflow:${field.key}`);
   }
-  const selectedKeys = new Set(selected.map((item) => `${item.fieldKey}\u0000${normalizedMatchText(item.normalizedValue)}`));
+  const required = new Set(selected);
   let tier3Count = 0;
   for (const potential of unique.filter((item) => item.tier > 0).sort(deterministicOrder)) {
     if (selected.length >= DRAWING_OCR_POLICY.limits.observationsPerSource) break;
     if (potential.tier === 3 && tier3Count >= DRAWING_OCR_POLICY.limits.tier3PerSource) continue;
-    const key = `${potential.fieldKey}\u0000${normalizedMatchText(potential.normalizedValue)}`;
-    if (selectedKeys.has(key)) continue;
+    if (required.has(potential)) continue;
     selected.push(potential);
-    selectedKeys.add(key);
     if (potential.tier === 3) tier3Count += 1;
   }
   const selectedByTier = { "0": 0, "1": 0, "2": 0, "3": 0 };

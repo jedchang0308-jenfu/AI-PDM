@@ -159,11 +159,11 @@ function reviewScopes(candidates: RecognitionReviewCandidateDecision[]): Recogni
   return [...groups.entries()].map(([id, members]) => {
     const distinctValues = [...new Set(members.map((member) => member.normalizedValue ?? member.proposedValue).filter((value): value is string => nonempty(value)))].sort();
     const preferredValue = distinctValues.length === 1 ? distinctValues[0] : null;
-    const primary = [...members].sort((left, right) => {
-      const leftPreferred = preferredValue !== null && (left.normalizedValue ?? left.proposedValue) === preferredValue;
-      const rightPreferred = preferredValue !== null && (right.normalizedValue ?? right.proposedValue) === preferredValue;
-      return Number(rightPreferred) - Number(leftPreferred) || left.id.localeCompare(right.id);
-    })[0];
+    const preferred = (row: typeof members[number]) => preferredValue !== null && (row.normalizedValue ?? row.proposedValue) === preferredValue;
+    const primary = members.reduce((best, row) => {
+      const order = Number(preferred(best)) - Number(preferred(row)) || row.id.localeCompare(best.id);
+      return order < 0 ? row : best;
+    });
     const currentFormalValue = [...new Set(members.map((member) => member.currentFormalValue?.trim()).filter((value): value is string => Boolean(value)))].join(" ／ ") || null;
     const observations = members.flatMap((member) => member.observations);
     const conflict = distinctValues.length > 1 || members.some((member) => member.reviewState === "conflict");

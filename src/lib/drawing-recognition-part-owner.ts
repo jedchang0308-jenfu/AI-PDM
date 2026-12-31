@@ -60,8 +60,8 @@ export function resolveRecognitionPartOwner(input: {
   allowUnanchored?: boolean;
 }): RecognitionPartOwnerResolution {
   const targets = orderedTargets(input.targets);
-  const candidateOwnerIds = targets.map((target) => target.id).sort();
-  if (targets.length === 0) return { kind: "unresolved", reason: "no_valid_part_relation", candidateOwnerIds };
+  const candidateIds = () => targets.map(target => target.id).sort();
+  if (!targets.length) return { kind: "unresolved", reason: "no_valid_part_relation", candidateOwnerIds: [] };
 
   const groups = new Map<string, RecognitionPartOwnerTarget[]>();
   for (const target of targets) {
@@ -72,7 +72,7 @@ export function resolveRecognitionPartOwner(input: {
   const suppliedOwnerId = input.suppliedOwnerId?.trim();
   if (suppliedOwnerId) {
     const supplied = targets.find((target) => target.id === suppliedOwnerId);
-    if (!supplied) return { kind: "unresolved", reason: "supplied_owner_not_related", candidateOwnerIds };
+    if (!supplied) return { kind: "unresolved", reason: "supplied_owner_not_related", candidateOwnerIds: candidateIds() };
     return resolved(groups.get(logicalPartNumber(supplied.partNumber)) ?? [supplied]);
   }
 
@@ -84,12 +84,12 @@ export function resolveRecognitionPartOwner(input: {
     if (suffixMatches.length === 1) return resolved(suffixMatches[0][1]);
   }
   if (anchors.length > 0 && !input.allowUnanchored) {
-    return { kind: "unresolved", reason: "anchor_not_related", candidateOwnerIds };
+    return { kind: "unresolved", reason: "anchor_not_related", candidateOwnerIds: candidateIds() };
   }
   if (groups.size === 1 && input.allowUnanchored !== false) return resolved([...groups.values()][0]);
   return {
     kind: "ambiguous",
-    candidateOwnerIds,
+    candidateOwnerIds: candidateIds(),
     logicalPartNumbers: [...groups.keys()].sort()
   };
 }
