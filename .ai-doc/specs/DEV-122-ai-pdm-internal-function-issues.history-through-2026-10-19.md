@@ -1023,11 +1023,11 @@ RD 可先 syntax/targeted static checks，完整 QC 在 freeze 後派出；每�
 
 B方案已完成：PDM_GCP_PROJECT_ID=jenfu-platform-prod保留，另設PDM_GCP_EXPECTED_PROJECT_NUMBER=9536592944；named請求／numeric canonical回傳分開嚴格核對。clean受測HEAD165a53f0bbcfbb9e54049c191505147936fcfaee已整合官方main46438028。unit83/83（Google57＋Principal26）、static36/36、mock27/27、release134/134及六項必要release檢查（QC97、abort6、boundary、typecheck、isolatedbuild）PASS；獨立gpt-6-luna QC為B_LOCAL_QC_PASS_REQUIRED_CI_PENDING_THREE_RESOURCES_PENDING_APPROVAL。新B required CI待同一草稿PR207刷新，舊b89 CI僅歷史。A未套用、不再待配置核准；僅三項新增正式Secret／IAM待明確資源授權，未merge／apply／deploy。真key/probe/activation及CAD properties由使用者正式驗證；F-01F NOT_RUN，7 issues／29 groups不變、整體未驗收。
 
-[source freeze]（本機產物未隨庫 `../../output/qa/dev-122/DEV-122-gsm-b-source-freeze-2026-10-05.json`）保留當時NOT_RUN_AT_FREEZE；[最後LunaQC]（本機產物未隨庫 `../../output/qa/dev-122/DEV-122-gsm-b-final-luna-qc-2026-10-05.json`）由Root保存獨立Agent回覆，SHA256 628f6f88dda39ba883fb7adc145fa84d446f34fa39bea5bed8cf02891be31fc8。focused綁8項產品檔（.env.example不在該unit binding），完整freeze及release/checks另核九項hash；不補造unit binding。
+source freeze（原附件未隨庫）保留當時NOT_RUN_AT_FREEZE；最後LunaQC（原附件未隨庫）由Root保存獨立Agent回覆，SHA256 628f6f88dda39ba883fb7adc145fa84d446f34fa39bea5bed8cf02891be31fc8。focused綁8項產品檔（.env.example不在該unit binding），完整freeze及release/checks另核九項hash；不補造unit binding。
 
 父／子程序、own temp/build runtime及lease已清理，primary兩SQLite前後ABSENT只證absence不變。fresh2GiB lease允許並釋放；outer maxObserved bytes不能代表inner build完整峰值。六項local檢查對165來源有效；後續三份PM metadata不改產品/config/deps，freshHostedCI綁最終候選。舊UI/native8僅依未變source/layer沿用，101skip非PASS；mock不作真GCP/CAD證據。
 
-[本輪唯一待核准三資源]（本機產物未隨庫 `../../output/qa/dev-122/DEV-122-gsm-b-production-resource-approval-plan-2026-10-05.md`）為exact ownSecret、add/access customrole、該Secret-only runtime binding。既有owner正式發布授權延續，不重問。下方B前FAIL、A提案與當時pending狀態保留歷史，不作新gate或PASS。
+本輪唯一待核准三資源（原附件未隨庫）為exact ownSecret、add/access customrole、該Secret-only runtime binding。既有owner正式發布授權延續，不重問。下方B前FAIL、A提案與當時pending狀態保留歷史，不作新gate或PASS。
 
 ### 歷史 A 提案／UI bounded 診斷（2026-10-05；A 已由 B 取代，未套用）
 
@@ -1043,7 +1043,7 @@ B方案已完成：PDM_GCP_PROJECT_ID=jenfu-platform-prod保留，另設PDM_GCP_
 browser response observer僅explicit denied phase＋GET /api/settings＋403＋JSON/no-store此精確情境保存pending header-only observation；healthy只有成功獨立same-session HTTP＋actual拒絕DOM＋同viewport/actor/path各吻合才可接受對應console403。其他error照原full body/timeout/FAIL，不能任意接受403、不攔截供給body／status。改動僅原browser allowlist的observer、denied step、healthy分類，兩viewport／case IDs／company HTTP拒絕／zero-secretPOST／ownedPG rows before-after／cleanup不變。未獲新plan資源授權與numeric fix仍阻擋release；此測量修正不造成source/profile/infra／授權擴張。
 ### 本輪設定入口驗證結果（2026-10-05）
 
-新 e1c041c4f1bba741 的正常 UI 在 1440×900／390×844 共2案例 PASS；prerequisite native 1／1。允許 settings／secret status GET200、拒絕UI403／DOM無password、獨立same-session HTTP403 permission_not_granted及other-company entitlement_scope_mismatch各自保留。password保持空、secret mutation request=0、鍵盤與overflow通過。本機 provider 沒有真配置／關閉reads與writes，此層只證本地blocked狀態，不證真GCP連線。163 own table rows相同；snapshot含nonce，before／after hash不同。source unchanged，所有ownbrowser／Next／PG／parent／port／temp／lease finally完成，[fresh OS cleanup readback]（本機產物未隨庫 `../../output/qa/dev-122/DEV-122-settings-ui-final-cleanup-readback-2026-10-05.json`）另核exactPID全absent及三埠無listener。原5cbd與941的FAIL／UNKNOWN沒有回填或改寫。
+新 e1c041c4f1bba741 的正常 UI 在 1440×900／390×844 共2案例 PASS；prerequisite native 1／1。允許 settings／secret status GET200、拒絕UI403／DOM無password、獨立same-session HTTP403 permission_not_granted及other-company entitlement_scope_mismatch各自保留。password保持空、secret mutation request=0、鍵盤與overflow通過。本機 provider 沒有真配置／關閉reads與writes，此層只證本地blocked狀態，不證真GCP連線。163 own table rows相同；snapshot含nonce，before／after hash不同。source unchanged，所有ownbrowser／Next／PG／parent／port／temp／lease finally完成，fresh OS cleanup readback（原附件未隨庫）另核exactPID全absent及三埠無listener。原5cbd與941的FAIL／UNKNOWN沒有回填或改寫。
 
 078/079 root／rollback native regression ac875c398fb97ddc為8／8、101 skip不算PASS；focused85／85、release實際134／134、static/mock34+36+9與專案必要release checks以原來源hash沿用，原reporter wrapper FAIL保持。整體PARTIAL_NOT_ACCEPTED只表示DEV尚未完成，不能改成Production或CAD PASS。provider numeric修正與三項新資源仍待具體核准，F-01F保持PENDING_HUMAN_PRODUCTION_VALIDATION／NOT_RUN，由使用者於正式環境自行驗證。
 ### Required CI 的預覽夾具補正（2026-10-05）
