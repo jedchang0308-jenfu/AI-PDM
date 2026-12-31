@@ -127,7 +127,6 @@ export const aiNativeLoaders: Record<string, () => Promise<unknown>> = {
   "src/app/api/settings/windows-service/devices/[deviceId]/revoke/route.ts": () => import("@/app/api/settings/windows-service/devices/[deviceId]/revoke/route"),
   "src/app/api/settings/windows-service/devices/route.ts": () => import("@/app/api/settings/windows-service/devices/route"),
   "src/app/api/settings/windows-service/enrollments/route.ts": () => import("@/app/api/settings/windows-service/enrollments/route"),
-  "src/app/api/settings/windows-service/installer/route.ts": () => import("@/app/api/settings/windows-service/installer/route"),
   "src/app/api/storage/evidence/route.ts": () => import("@/app/api/storage/evidence/route"),
   "src/app/api/submission-readiness/resolve/route.ts": () => import("@/app/api/submission-readiness/resolve/route"),
   "src/app/api/submission-rules/active/route.ts": () => import("@/app/api/submission-rules/active/route"),

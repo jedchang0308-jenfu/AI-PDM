@@ -100,3 +100,22 @@ test('native decision, baseline and recognition inputs expose required fields an
   assert.deepEqual(session.properties.sourceContextType.enum, session.properties.source_context_type.enum)
   assert.ok(session.properties.sourceContextType.enum.includes('drawing_number'))
 })
+
+test('Windows setup stays in the inventory without loading the native executable into AI routes', () => {
+  const setup = op('settings.windows_service.installer.get')
+  assert.equal(setup.nativeSupport.state, 'principal')
+  assert.equal(setup.status, 'pending')
+  assert.ok(!setup.inputContract)
+  const loaders = fs.readFileSync(path.join(root, 'src/lib/ai-native-loaders.generated.ts'), 'utf8')
+  assert.ok(!loaders.includes(setup.file))
+  assert.ok(catalog.operations.some(entry => entry.kind === 'attachment' && entry.status === 'available' && loaders.includes(entry.file)))
+})
+
+test('drawing upload does not opt into preview regeneration through the shared POST', () => {
+  const entry = op('pdm.drawing_revision_works.by_work_id.files.post')
+  assert.equal(entry.status, 'available')
+  assert.equal(entry.nativeSupport.evidence[0].call, 'DrawingRevisionWorkService.uploadFilePrincipal')
+  assert.equal(entry.inputContract.properties.form.additionalProperties, false)
+  assert.deepEqual(entry.formFields, ['description', 'display_name', 'file', 'purpose'])
+  assert.doesNotMatch(JSON.stringify(entry.inputContract), /"(action|asset|binding)"/u)
+})

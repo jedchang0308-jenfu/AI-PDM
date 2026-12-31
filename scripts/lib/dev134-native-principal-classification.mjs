@@ -102,6 +102,9 @@ export function createNativeMethodAnalyzer(root, routePolicy) {
           }
         }
         if (!name) continue
+        // The shared POST also handles a native-only preview command. Its guard cannot prove upload access.
+        if (currentFile === 'src/app/api/pdm/drawing-revision-works/[workId]/files/route.ts' &&
+          symbol === 'POST' && name !== 'DrawingRevisionWorkService.uploadFilePrincipal') continue
         const targetFile = binding ? resolve(currentFile, binding.module) : currentFile
         if (!targetFile) continue
         const nextVisited = new Set([...visited, key])

@@ -10,6 +10,13 @@ function setup() {
 }
 afterEach(() => vi.unstubAllEnvs());
 describe("DEV-134 native invocation boundary", () => {
+  it("keeps preview regeneration out of AI upload requests", () => {
+    setup();
+    const op = findNativeOperation("native.pdm.drawing_revision_works.by_work_id.files.post");
+    const shape = (form: Record<string,string>) => nativeRequestShape(op, {path:{workId:requestId},form}, "p", requestId, requestId);
+    expect(shape({description:"drawing"}).request.method).toBe("POST");
+    expect(() => shape({action:"regenerate-model-preview"})).toThrow("invalid_request");
+  });
   it("keeps the production lifecycle gate on the resolved native command", () => {
     setup();
     vi.stubEnv("PDM_PRODUCTION_SLICE_MODE", "official-numbering-draft");

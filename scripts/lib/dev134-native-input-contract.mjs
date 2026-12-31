@@ -180,6 +180,10 @@ export function createNativeInputContractBuilder(root) {
       headers: { type: 'object', additionalProperties: false, properties: headers },
       form: { type: 'object', additionalProperties: true, properties: form }
     }
+    if (op.name === 'native.pdm.drawing_revision_works.by_work_id.files.post') {
+      properties.form.additionalProperties = false
+      for (const field of Object.keys(form)) if (!op.formFields.includes(field)) delete form[field]
+    }
     if (op.path.includes('[')) required.push('path')
     if (op.kind === 'attachment') required.push('action')
     const readContext = []
