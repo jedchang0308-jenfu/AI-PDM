@@ -620,7 +620,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         setGeneration({ ...base, pending: false, message: nestedErrorMessage(body, "無法確認排程結果") });
         return;
       }
-      setGeneration({ ...base, jobId, pending: true, message: "已排程，等待解析機領件" });
+      setGeneration({ ...base, jobId, pending: true, message: "等待處理" });
     } catch {
       setGeneration({ ...base, pending: false, message: "排程結果未確認，請稍後重新讀取" });
     } finally { generationLock.current = false; }
@@ -644,7 +644,7 @@ export function CanonicalDrawingChangeWorkspace({ drawingId, workId, reviewReque
         const job = await response.json();
         if (job.status === "succeeded" && job.derivative_id) return show("新預覽已產生", false, job.derivative_id);
         if (!["queued", "running"].includes(job.status)) return show("未產生新預覽");
-        show(job.status === "running" ? "解析機已領件，正在轉檔" : "已排程，等待解析機領件", true);
+        show(job.status === "running" ? "正在產生預覽圖…" : "等待處理", true);
       } catch {
         if (controller.signal.aborted) return;
         show("正在確認轉檔進度", true);

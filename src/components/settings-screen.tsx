@@ -1127,11 +1127,11 @@ function SettingsCenterOverview({
         />
         <SettingsStatusTile
           icon={<MonitorCog size={18} />}
-          title="Windows 解析程式"
+          title="圖檔處理器"
           status="電腦管理"
-          detail="下載安裝程式、自助連結自己的電腦並查看連線與解析能力。"
+          detail="設定負責處理 SOLIDWORKS 圖檔的電腦，並查看運作狀態。"
           href="/settings/windows-service"
-          actionLabel="管理解析電腦"
+          actionLabel="管理電腦"
         />
       </div>
     </section>

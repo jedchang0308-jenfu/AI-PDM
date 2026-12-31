@@ -12,6 +12,11 @@ $PSNativeCommandUseErrorActionPreference = $true
 if ($SourceRevision -notmatch '^[a-f0-9]{40}$') { throw 'DEV125_SOURCE_REVISION_REQUIRED' }
 if ($Version -notmatch '^[0-9A-Za-z._-]{1,40}$') { throw 'DEV125_WINDOWS_SERVICE_VERSION_REQUIRED' }
 
+$testBuild = $BaseUrl -ceq 'https://ai-pdm-stg-1055054506544.asia-east1.run.app'
+if (!$testBuild -and $BaseUrl -cne 'https://ai-pdm-prod-9536592944.asia-east1.run.app') { throw 'DEV125_UNKNOWN_SITE' }
+if ($testBuild -ne $Version.StartsWith('stg.')) { throw 'DEV125_SITE_VERSION_MISMATCH' }
+$siteFlags = @()
+if ($testBuild) { $siteFlags = @('/DTEST_BUILD') }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $OutputRoot) { $OutputRoot = Join-Path $root '.tmp\dev125-windows-installer' }
 $output = [IO.Path]::GetFullPath($OutputRoot)
@@ -140,7 +145,7 @@ Assert-NativeSuccess "credential-probe-compile"
 
 $installerName = "AI-PDM-Windows-Setup-$Version.exe"
 $installerPath = Join-Path $downloadDirectory $installerName
-& $makensis /INPUTCHARSET UTF8 "/DSTAGE=$stage" "/DOUTPUT=$installerPath" "/DPRODUCT_VERSION=$Version" `
+& $makensis /INPUTCHARSET UTF8 @siteFlags "/DSTAGE=$stage" "/DOUTPUT=$installerPath" "/DPRODUCT_VERSION=$Version" `
   (Join-Path $root 'windows-service\installer\AI-PDM-Windows-Setup.nsi')
 Assert-NativeSuccess "nsis-compile"
 if (-not (Test-Path -LiteralPath $installerPath)) { throw 'DEV125_INSTALLER_BUILD_FAILED' }

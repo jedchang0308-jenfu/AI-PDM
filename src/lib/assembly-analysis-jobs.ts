@@ -94,7 +94,7 @@ export async function claimAssemblyAnalysis(actor: Actor, parserVersion: string)
         await tx.execute("UPDATE drawing_assembly_analysis SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=:id", {id:candidate.id});
         const { code, status } = error as {code?:string;status:number};
         const diagnostic = code === "PRINCIPAL_JOB_INITIATOR_REVOKED"
-          ? "先前解析工作的登入已失效。可使用目前的登入重新解析。"
+          ? "先前解析工作的登入已失效。可使用目前的登入重新分析組立結構。"
           : status === 403 ? "解析工作缺少有效的發起者或檔案權限，請確認圖面編輯與原檔下載權限。"
           : "解析來源或圖面基準已變更，請重新讀取圖面。";
         await tx.execute("UPDATE drawing_assembly_packages SET diagnostic=:diagnostic WHERE id=:id", {id:pkg.id,diagnostic});

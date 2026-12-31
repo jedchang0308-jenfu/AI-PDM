@@ -72,8 +72,20 @@ describe("connected computer administration", () => {
     await vi.waitFor(() => expect(hooks.values).toContain("ready"));
     hooks.index = 0;
     const html = renderToStaticMarkup(WindowsServiceSettings());
-    expect(html.includes(">設為共用解析機</button>")).toBe(promote);
-    expect(html.includes(">執行主機預檢</button>")).toBe(check);
-    expect(html).not.toContain(">啟用共用派工</button>");
+    expect(html.includes(">設為公司共用電腦</button>")).toBe(promote);
+    expect(html.includes(">檢查處理功能</button>")).toBe(check);
+    expect(html).not.toContain(">啟用共用處理</button>");
   });
+});
+
+it.each([true, false])("shows installation according to shared dispatch %s", async sharedEnabled => {
+  vi.stubGlobal("window", { location: { search: "", replace } });
+  await load(200, { devices: [], canManageAll: false, sharedEnabled });
+  await vi.waitFor(() => expect(hooks.values).toContain("ready"));
+  hooks.index = 0;
+  const html = renderToStaticMarkup(WindowsServiceSettings());
+  expect(html.includes("無須另外安裝")).toBe(sharedEnabled);
+  expect(html.includes("<details open")).toBe(!sharedEnabled);
+  expect(html).toContain("下載圖檔處理器");
+  expect(html).not.toContain("檢查處理功能");
 });

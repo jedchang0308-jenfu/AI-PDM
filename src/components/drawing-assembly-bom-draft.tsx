@@ -164,7 +164,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
       await assemblyRequest(url.replace(/\/bom$/u,""),{method:"PATCH",headers:{...editHeaders?.(),"content-type":"application/json","idempotency-key":crypto.randomUUID()},
         body:JSON.stringify({selectionVersion:draft.selectionVersion,retryAnalysis:true})});
       onSaved?.();window.location.reload();
-    } catch(reason) {setError(reason instanceof Error?reason.message:"無法重新解析");setReparsing(false);}
+    } catch(reason) {setError(reason instanceof Error?reason.message:"無法重新分析組立結構");setReparsing(false);}
   }
   function details(row:Row) {
     const label=rowLabel(row);
@@ -229,7 +229,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
     {error && <p role="alert">{error}</p>}
     {!draft && !error && <LoadingIndicator>正在讀取 BOM</LoadingIndicator>}
     {graph && draft && view==="files" && !draft.structure && <div>
-      <p>此版未保存完整圖檔結構。請更新 <a href="/settings/windows-service">Windows 解析服務</a> 至支援 v3 的版本，再從可編輯的圖面重新解析。{shortcut}</p>
+      <p>此版未保存完整圖檔結構。請更新 <a href="/settings/windows-service">圖檔處理器</a> 至支援 v3 的版本，再從可編輯的圖面重新分析組立結構。{shortcut}</p>
       {draft.references?.issues.length ? <ul aria-label="已知參照問題">{[...new Set(draft.references.issues.map(issue=>
         (issue.code==="assembly_reference_missing" ? "缺檔 · " : "待核對 · ")+issue.reference))].map(label=><li key={label}>{label}</li>)}</ul>:null}
     </div>}
@@ -237,7 +237,7 @@ export function AssemblyBomDraft({url,editHeaders,configurations,editable,mainEn
     {graph && draft && view==="files" && editable && (!draft.structure || draft.previewCaptureAvailable===false) &&
       (reparseAction !== undefined ? reparseAction :
         <button type="button" className="secondary-button" disabled={reparsing} onClick={()=>void reparse()}>
-          {reparsing?<LoadingIndicator>正在派送解析</LoadingIndicator>:"重新解析"}
+          {reparsing?<LoadingIndicator>正在提交分析工作</LoadingIndicator>:"重新分析組立結構"}
         </button>)}
     {graph && draft && (view==="bom" || draft.structure) && <div className={styles.body}>
       <AssemblyBomTree key={name+view} rows={view==="files"?fileView.rows:bomRows} dependencies={view==="files"?fileView.dependencies:undefined} kind={view} mainEntryKey={mainEntryKey} mainLabel={view==="files"?mainLabel:draft.parentPart?.partNumber||"母件料號待指定"} selected={view==="files"?fileKey:editing}

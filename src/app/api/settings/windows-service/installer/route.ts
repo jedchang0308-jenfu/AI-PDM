@@ -8,6 +8,16 @@ export async function GET(request: Request) {
   return windowsServiceUserReadRoute(request, routePath, async () => {
     try {
       const { manifest, bytes } = await readWindowsServiceInstaller();
+      const staging = "https://ai-pdm-stg-1055054506544.asia-east1.run.app";
+      const configured = process.env.PDM_PUBLIC_BASE_URL?.replace(/\/$/, "");
+      const isTestPackage = manifest.version.startsWith("stg.");
+      if (isTestPackage !== (configured === staging) ||
+          (new URL(request.url).origin === staging && !isTestPackage) ||
+          manifest.fileName !== `AI-PDM-Windows-Setup-${manifest.version}.exe` ||
+          (isTestPackage && (manifest.sourceRevision !== process.env.PDM_SOURCE_REVISION ||
+            manifest.version !== "stg." + manifest.sourceRevision.slice(0, 16)))) {
+        throw new WindowsServiceInstallerError();
+      }
       return new Response(bytes, { headers: {
         "cache-control": "private, no-store",
         "content-disposition": `attachment; filename="${manifest.fileName}"`,

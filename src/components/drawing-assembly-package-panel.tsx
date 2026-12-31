@@ -26,7 +26,7 @@ type Collection = {data:PackageSummary|null;previousActive?:PackageSummary|null}
 const messages:Record<string,string>={uploading:"傳輸中",queued:"等待 Windows 解析",running:"正在檢查參照與建立 BOM",needs_input:"需要選擇",blocked:"組立解析受阻",complete:"參照檢查通過"};
 const ongoing=new Set(["queued","running","uploading"]);
 const diagnostics:Record<string,string>={
-  "工作原登入或來源已失效，請重新登入後重新解析本版內容。":"前次解析未通過授權或來源檢查。請核對目前的組立檔案及操作權限。",
+  "工作原登入或來源已失效，請重新登入後重新分析組立結構本版內容。":"前次解析未通過授權或來源檢查。請核對目前的組立檔案及操作權限。",
   assembly_main_selection_required:"有多個可能的主組立，請選擇包內檔案。",
   assembly_active_configuration_unknown:"無法判定儲存時的組態，請選擇要交付的 SOLIDWORKS 組態。",
   assembly_document_manager_license_missing:"解析裝置尚未取得 Document Manager 授權。",
@@ -154,7 +154,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
   const reparseAction = canEditRelation && pkg && !ongoing.has(pkg.status)
     ? <button type="button" className={styles.reparse} disabled={locked}
         onClick={()=>select({retryAnalysis:true})}>{locked ? <LoadingIndicator>更新組立檔案中</LoadingIndicator> :
-        <><RotateCw size={14} aria-hidden="true"/>重新解析</>}</button> : null;
+        <><RotateCw size={14} aria-hidden="true"/>重新分析組立結構</>}</button> : null;
   const diagnosticText = diagnostic ? diagnostics[diagnostic] ?? diagnostic : null;
   const error = loadError || actionError;
   const relation = <div className="dev129-assembly-relation">
@@ -166,7 +166,7 @@ export function DrawingAssemblyPackagePanel({base,editHeaders,frozen=false,edita
           <span role="status">{messages.blocked}{diagnosticText && ` · ${diagnosticText}`}</span>
           {reparseAction}
         </div> : (!configs.length || pkg.status==="needs_input") && <p role="status">{messages[pkg.status]??"尚無解析結果"}</p>}
-      {pkg.queueNotice && <p role="status">{pkg.queueNotice} <a href="/settings/windows-service">查看解析服務</a></p>}
+      {pkg.queueNotice && <p role="status">{pkg.queueNotice} <a href="/settings/windows-service">查看處理電腦狀態</a></p>}
       {pkg.parserStatus && <CompanyParserWorkNotice status={pkg.parserStatus} onRefresh={() => setDraftRevision(n => n + 1)} />}
       {downloadable && downloadable.packageId!==pkg.packageId && <p>目前可下載 {downloadable.fileName}</p>}
       {diagnosticText && pkg.status!=="blocked" && <p>{diagnosticText}</p>}

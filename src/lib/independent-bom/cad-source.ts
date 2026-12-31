@@ -28,7 +28,7 @@ export function parseBomCadSelection(value: unknown): BomCadSelection {
  * describe placement/file/configuration, deliberately excluding archive, quantity
  * and part mapping so a new archive can be reviewed against the old BOM. */
 export function bomCadCandidates(rows: readonly AssemblyBomRow[], manifest: AssemblyArchiveManifest): BomCadCandidate[] {
-  if (rows.length > 10000 || new Set(rows.map(row => row.rowKey)).size !== rows.length) fail("CAD 用料結構無法辨識，請重新解析");
+  if (rows.length > 10000 || new Set(rows.map(row => row.rowKey)).size !== rows.length) fail("CAD 用料結構無法辨識，請重新分析組立結構");
   const all = new Map(rows.map(row => [row.rowKey, row])), keys = new Map<string, string>();
   const paths = new Map(manifest.entries.map(entry => [entry.entryKey, entry.windowsKey]));
   const local = (row: AssemblyBomRow) => [row.entryKey ? paths.get(row.entryKey) ?? row.entryKey : row.componentName ?? row.reference ?? row.occurrenceKey,
@@ -60,7 +60,7 @@ export function bomCadCandidates(rows: readonly AssemblyBomRow[], manifest: Asse
       partStatus: row.partRecordStatus ?? null, quantity: row.quantity, unit: row.unit ?? "",
       included: typeof row.includedInBom === "boolean" ? row.includedInBom : row.includedInBom === null ? null : row.disposition === "excluded" ? false : true };
   });
-  if (new Set(candidates.map(row => row.key)).size !== candidates.length) fail("CAD 用料位置無法唯一對應，請重新解析");
+  if (new Set(candidates.map(row => row.key)).size !== candidates.length) fail("CAD 用料位置無法唯一對應，請重新分析組立結構");
   return candidates;
 }
 
@@ -122,7 +122,7 @@ export class IndependentBomCadService {
       ? await applyReferenceMaterials(this.bom.tx, pkg, result, selection.configuration) : result;
     const projected = assemblyBomProjection(resolved, {}, selection.configuration, null, true);
     const manifest = assemblyJson<AssemblyArchiveManifest | null>(pkg.manifest_json, null);
-    if (!projected || !manifest || manifest.sha256 !== pkg.archive_sha256 || !pkg.main_entry_key) fail("CAD 來源內容不一致，請重新解析", 409);
+    if (!projected || !manifest || manifest.sha256 !== pkg.archive_sha256 || !pkg.main_entry_key) fail("CAD 來源內容不一致，請重新分析組立結構", 409);
     return { packageId: pkg.id, workId: pkg.work_id, analysisId: analysis.id, drawingId: revision.drawing_id,
       revisionId: pkg.revision_id, revisionLabel: revision.revision, configuration: selection.configuration,
       selectionVersion: Number(pkg.selection_version), draftVersion: Number(analysis.draft_version), archiveSha256: pkg.archive_sha256!,

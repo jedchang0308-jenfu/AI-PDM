@@ -260,7 +260,7 @@ export function canonicalPreviewJobResponse(job: (MasterAttachmentPreviewJob & {
   const headers: Record<string, string> = { "cache-control": "private, no-store" };
   if (job?.status === "queued" || job?.status === "running") {
     return { status: 202, headers: { ...headers, "retry-after": "2", "x-pdm-preview-state": "pending" },
-      body: { error: { code: "PREVIEW_NOT_READY", jobStatus: job.status, message: job.status === "queued" ? "等待解析機" : "正在解析", retryable: true,
+      body: { error: { code: "PREVIEW_NOT_READY", jobStatus: job.status, message: job.status === "queued" ? "等待處理" : "正在產生預覽圖…", retryable: true,
         ...(job.parserStatus && { parserStatus: job.parserStatus }) } } };
   }
   if (!job) return { status: 409, headers: { ...headers, "x-pdm-preview-state": "missing" },
