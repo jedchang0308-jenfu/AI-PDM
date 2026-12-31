@@ -8,10 +8,11 @@ export function assemblyFileRows(structure: AssemblyStructure, mainEntryKey: str
     disposition: row.suppressed || row.entryKey ? "matched" : "missing" }));
   const instances = new Map<string, Map<string,BomTreeRow>>();
   const indexRow = (row: BomTreeRow) => {
-    for (const key of new Set([row.entryKey, row.rowKey])) {
+    for (const key of [row.entryKey, row.rowKey]) {
       if (!key) continue;
-      const keys = instances.get(key) ?? new Map<string,BomTreeRow>();
-      keys.set(row.rowKey,row);instances.set(key, keys);
+      const keys = instances.get(key);
+      if (keys) keys.set(row.rowKey, row);
+      else instances.set(key, new Map([[row.rowKey, row]]));
     }
   };
   for (const row of rows) indexRow(row);

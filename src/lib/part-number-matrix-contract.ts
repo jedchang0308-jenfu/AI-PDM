@@ -72,7 +72,7 @@ export function mergeMatrixDraft(base: PartMatrixPayload, latest: PartMatrixPayl
 }
 
 export function matrixPayloadEqual(left: PartMatrixPayload, right: PartMatrixPayload) {
-  return PART_MATRIX_ROW_REGISTRY.every((row) => matrixPayloadValue(left, row.key) === matrixPayloadValue(right, row.key));
+  return (left === right && left != null) || PART_MATRIX_ROW_REGISTRY.every((row) => matrixPayloadValue(left, row.key) === matrixPayloadValue(right, row.key));
 }
 
 export function matrixRowDiffers(columns: Array<{ payload: PartMatrixPayload }>, key: PartMatrixRowKey) {

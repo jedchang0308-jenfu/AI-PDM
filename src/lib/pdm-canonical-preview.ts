@@ -141,12 +141,14 @@ export function isWorkspacePdf(file: WorkspacePreviewFile) {
 export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
   files: readonly T[], kind: "three-d" | "two-d", selectedBindingId?: string
 ) {
-  const matchesKind = (file: T) => kind === "three-d"
-    ? file.role === "cad_3d"
-    : file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file));
   // Historical files remain references, never current preview sources.
-  const current = files.filter(file => file.current_revision_upload && matchesKind(file));
-  const pdfs = kind === "two-d" ? current.filter(isWorkspacePdf) : [];
+  if (kind === "three-d") {
+    const file = files.find(item => item.current_revision_upload && item.role === "cad_3d" && !isWorkspacePdf(item));
+    return { file: file ?? null, pdfs: [], requiresChoice: false };
+  }
+  const current = files.filter(file => file.current_revision_upload
+    && (file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file))));
+  const pdfs = current.filter(isWorkspacePdf);
   const primaries = pdfs.filter((file) => Boolean(file.is_primary));
   const requiresChoice = pdfs.length > 1 && primaries.length !== 1;
   if (requiresChoice) return { file: pdfs.find(file => file.id === selectedBindingId) ?? null, pdfs, requiresChoice };

@@ -133,11 +133,11 @@ export async function submitDrawingRevisionLifecycle(input: {
     );
   }
   const attachmentById = new Map(context.attachments.map((attachment) => [attachment.id, attachment]));
-  const selected = selectedIds.map((id) => attachmentById.get(id));
-  if (selected.some((attachment) => !attachment)) {
-    throw new DrawingRevisionLifecycleError("DRAWING_SUBMISSION_ATTACHMENT_NOT_FOUND", "選取的附件不存在或已刪除。", 404);
-  }
-  const attachments = selected.filter((attachment): attachment is NonNullable<typeof attachment> => Boolean(attachment));
+  const attachments = selectedIds.map(id => {
+    const file = attachmentById.get(id);
+    if (!file) throw new DrawingRevisionLifecycleError("DRAWING_SUBMISSION_ATTACHMENT_NOT_FOUND", "選取的附件不存在或已刪除。", 404);
+    return file;
+  });
   const ineligible = attachments.filter((attachment) => !attachment.eligibleForSubmission);
   if (ineligible.length > 0) {
     throw new DrawingRevisionLifecycleError(
@@ -146,8 +146,7 @@ export async function submitDrawingRevisionLifecycle(input: {
       400
     );
   }
-  const mismatched = attachments.filter((attachment) => attachment.revision?.trim() !== expectedRevision);
-  if (mismatched.length > 0) {
+  if (attachments.some(attachment => attachment.revision?.trim() !== expectedRevision)) {
     throw new DrawingRevisionLifecycleError(
       "DRAWING_SUBMISSION_REVISION_MISMATCH",
       `選取檔案的版次必須都是 ${expectedRevision}。`,

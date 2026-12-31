@@ -2501,8 +2501,8 @@ async function readAttachmentBytes(attachment: AttachmentRow) {
 }
 
 function revisionFromSelectedAttachments(attachments: DrawingSubmissionAttachment[]) {
-  const revisions = uniqueStrings(attachments.map((attachment) => attachment.revision ?? "").filter(Boolean));
-  return revisions.length === 1 ? revisions[0] : null;
+  const first = attachments.find(file => file.revision)?.revision;
+  return first && attachments.every(file => !file.revision || file.revision === first) ? first : null;
 }
 
 function selectedAttachmentsMatchRevision(attachments: DrawingSubmissionAttachment[], revision: string) {
