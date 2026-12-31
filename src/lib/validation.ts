@@ -1,4 +1,5 @@
 import { revisionValidationMessage, validateRevisionCode } from "@/lib/revision-policy";
+import { getFileExtension } from "@/lib/file-name";
 
 export type SubmissionInput = {
   drawingNumber: string;
@@ -15,7 +16,6 @@ export type SubmissionInput = {
 const weakDescriptions = new Set(["change", "update", "modify", "fix"]);
 const allowedFileExtensions = new Set(["sldprt", "sldasm", "slddrw", "pdf", "dwg", "dxf", "step", "stp", "iges", "igs", "x_t"]);
 const directFileRoles = new Set(["sldprt", "sldasm", "slddrw", "pdf", "dwg"]);
-const intermediateFileExtensions = new Set(["step", "stp", "iges", "igs", "x_t"]);
 
 export function validateSubmissionInput(input: SubmissionInput) {
   const errors: string[] = [];
@@ -60,11 +60,7 @@ export function validateSubmissionInput(input: SubmissionInput) {
 export function normalizeFileRole(filename: string) {
   const ext = getFileExtension(filename);
   if (ext === "dxf") return "dwg";
-  if (ext && directFileRoles.has(ext)) {
-    return ext;
-  }
-  if (ext && intermediateFileExtensions.has(ext)) return "other";
-  return "other";
+  return directFileRoles.has(ext) ? ext : "other";
 }
 
 export function validateUploadedFiles(files: File[], maxFileBytes: number, options: { allowOversizedFiles?: boolean } = {}) {
@@ -84,12 +80,6 @@ export function validateUploadedFiles(files: File[], maxFileBytes: number, optio
   }
 
   return errors;
-}
-
-function getFileExtension(filename: string) {
-  const normalized = filename.trim().toLowerCase();
-  const index = normalized.lastIndexOf(".");
-  return index > 0 && index < normalized.length - 1 ? normalized.slice(index + 1) : "";
 }
 
 function formatBytes(bytes: number) {
