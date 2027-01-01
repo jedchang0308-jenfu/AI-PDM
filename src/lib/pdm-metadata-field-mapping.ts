@@ -26,18 +26,15 @@ export function pickAliasedMetadataFields<TField extends string>(
   aliases: MetadataFieldAliases<TField>
 ): Partial<Record<TField, string>> {
   const result: Partial<Record<TField, string>> = {};
+  const keys = (Object.keys(aliases) as TField[]).flatMap(field =>
+    aliases[field].map(alias => ({ field, key: normalizeMetadataKey(alias) })));
 
   for (const [rawKey, rawValue] of Object.entries(values)) {
     const value = String(rawValue ?? "").trim();
     if (!value) continue;
 
     const normalized = normalizeMetadataKey(rawKey);
-    const field = (Object.keys(aliases) as TField[]).find((candidate) =>
-      aliases[candidate].some((alias) => {
-        const normalizedAlias = normalizeMetadataKey(alias);
-        return normalizedAlias === normalized || normalized.endsWith(`.${normalizedAlias}`);
-      })
-    );
+    const field = keys.find(({ key }) => normalized === key || normalized.endsWith(`.${key}`))?.field;
 
     if (field && !result[field]) result[field] = value;
   }

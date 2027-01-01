@@ -88,31 +88,19 @@ export function compareRevisionCodes(left: string | null | undefined, right: str
 }
 
 export function suggestRevisionCode(revisions: RevisionHistorySource[], lifecycleStage: RevisionLifecycleStage = "release_area") {
-  const parsed = revisions
-    .map((revision) => {
-      const parsedRevision = parseRevisionCode(revision.revision, { allowLegacy: true });
-      return parsedRevision ? { ...parsedRevision, status: revision.status ?? null } : null;
-    })
-    .filter((revision): revision is ParsedRevision & { status: string | null } => Boolean(revision));
-
-  const releasedMajorValues = parsed
-    .filter((revision) => revision.kind === "major" && revision.status === "Released")
-    .map((revision) => revision.major);
-  const currentReleasedMajor = releasedMajorValues.length > 0 ? Math.max(...releasedMajorValues) : null;
-
-  if (lifecycleStage === "release_area") {
-    return currentReleasedMajor === null ? "1" : String(currentReleasedMajor + 1);
+  let major = 0;
+  const minors = new Map<number, number>();
+  for (const row of revisions) {
+    const parsed = parseRevisionCode(row.revision, { allowLegacy: true });
+    if (!parsed) continue;
+    if (parsed.kind === "major") {
+      if (row.status === "Released") major = Math.max(major, parsed.major);
+    } else if (lifecycleStage !== "release_area") {
+      minors.set(parsed.major, Math.max(minors.get(parsed.major) ?? 0, parsed.minor ?? 0));
+    }
   }
-
-  const minorBase = currentReleasedMajor ?? 0;
-  const nextMinor =
-    Math.max(
-      0,
-      ...parsed
-        .filter((revision) => revision.kind === "minor" && revision.major === minorBase)
-        .map((revision) => revision.minor ?? 0)
-    ) + 1;
-  return `${minorBase}.${nextMinor}`;
+  if (lifecycleStage === "release_area") return String(major + 1);
+  return `${major}.${(minors.get(major) ?? 0) + 1}`;
 }
 
 export function revisionValidationMessage(code: string) {

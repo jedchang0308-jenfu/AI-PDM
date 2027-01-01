@@ -3,10 +3,12 @@ export type DrawingTextBox = { x: number; y: number; width: number; height: numb
 
 export function selectDrawingLabelValue<T extends DrawingTextBox>(label: DrawingTextBox, values: T[], labels: DrawingTextBox[]): T | undefined {
   const height = Math.max(1, label.height);
-  const rightBoundary = Math.min(Infinity, ...labels.filter(other => other !== label
-    && other.x > label.x && Math.abs(other.y - label.y) <= height).map(other => other.x));
-  const bottomBoundary = Math.min(Infinity, ...labels.filter(other => other !== label
-    && other.y > label.y + height && Math.abs(other.x - label.x) <= height * 1.5).map(other => other.y));
+  let rightBoundary = Infinity, bottomBoundary = Infinity;
+  for (const other of labels) {
+    if (other === label) continue;
+    if (other.x > label.x && Math.abs(other.y - label.y) <= height) rightBoundary = Math.min(rightBoundary, other.x);
+    if (other.y > label.y + height && Math.abs(other.x - label.x) <= height * 1.5) bottomBoundary = Math.min(bottomBoundary, other.y);
+  }
   const candidates = values.flatMap(value => {
     const tolerance = Math.max(height, value.height, 1);
     const rowGap = value.x - (label.x + label.width);

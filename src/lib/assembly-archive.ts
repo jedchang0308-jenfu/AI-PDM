@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
+import { isAscii } from "node:buffer";
 import { Readable } from "node:stream";
-import { createInflateRaw } from "node:zlib";
+import { createInflateRaw, crc32 } from "node:zlib";
 
 export type AssemblyPackageLimits = { chunkBytes: number; maxArchiveBytes: number; maxExpandedBytes: number; maxEntries: number; validationBudgetMs: number };
 export const ASSEMBLY_PACKAGE_LIMITS = Object.freeze<AssemblyPackageLimits>({ chunkBytes: 8 * 1024 * 1024, maxArchiveBytes: 256 * 1024 * 1024, maxExpandedBytes: 2 * 1024 * 1024 * 1024, maxEntries: 10_000, validationBudgetMs: 180_000 });
@@ -15,16 +16,16 @@ export class AssemblyArchiveError extends Error {
   constructor(public readonly code: string) { super(code); this.name = "AssemblyArchiveError"; }
 }
 function fail(code = "ASSEMBLY_ZIP_INVALID"): never { throw new AssemblyArchiveError(code); }
-const crcTable = Array.from({ length: 256 }, (_, n) => { let v = n; for (let i = 0; i < 8; i++) v = (v >>> 1) ^ ((v & 1) ? 0xedb88320 : 0); return v >>> 0; });
 export function assemblyCrc32(bytes: Uint8Array, previous = 0): number {
-  let crc = (previous ^ 0xffffffff) >>> 0;
-  for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc32(bytes, previous >>> 0);
 }
 const cp437 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
 function filename(raw: Buffer, flags: number, extra: Buffer) {
   let name: string;
-  try { name = flags & 0x800 ? new TextDecoder("utf-8", { fatal: true }).decode(raw) : Array.from(raw, n => n < 128 ? String.fromCharCode(n) : cp437[n - 128]).join(""); }
+  try {
+    name = flags & 0x800 ? new TextDecoder("utf-8", { fatal: true }).decode(raw)
+      : isAscii(raw) ? raw.toString("ascii") : Array.from(raw, n => n < 128 ? String.fromCharCode(n) : cp437[n - 128]).join("");
+  }
   catch { return fail(); }
   for (let pos = 0; pos < extra.length;) {
     if (pos + 4 > extra.length) fail();
@@ -73,7 +74,8 @@ async function digestEntry(source: AssemblyArchiveSource, entry: AssemblyArchive
   raw.on("error", error => output.destroy(error));
   try {
     for await (const chunk of output) {
-      const value = Buffer.from(chunk); byteSize += value.length;
+      const value = !collect && Buffer.isBuffer(chunk) && chunk.buffer instanceof ArrayBuffer ? chunk : Buffer.from(chunk);
+      byteSize += value.length;
       if (Date.now() > deadline) fail("ASSEMBLY_ZIP_TIMEOUT");
       if (byteSize > maxBytes || byteSize > entry.byteSize) fail("ASSEMBLY_ZIP_LIMIT");
       hash.update(value); crc = assemblyCrc32(value, crc); if (collect) chunks.push(value);

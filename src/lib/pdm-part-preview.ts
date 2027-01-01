@@ -149,12 +149,9 @@ function drawingSource(row: PartPreviewDrawingSourceRow): CanonicalPreviewSource
 
 type PartDrawingPreviewCandidate = {
   rowId: string;
-  revisionId: string;
   dataLayer: "drawing_production" | "drawing_rd";
-  drawingNumber: string;
   revision: string;
   updatedAt: number;
-  source: CanonicalPreviewSourceRow | null;
   projection: CanonicalPreviewProjection;
 };
 
@@ -175,15 +172,15 @@ function readyDerivativeTimestamp(
   if (!source) return 0;
   return jobs.reduce((latest, job) => {
     if (job.recordKind !== "derivative"
+      || job.sourceFileAssetId !== source.assetId
+      || job.sourceContentHash !== source.contentHash
       || job.status !== "ready"
       || !job.id
       || !job.storageKey
       || job.mimeType?.toLowerCase() !== "image/png"
       || !["model_preview_png", "thumbnail_png"].includes(job.derivativeKind ?? "")
       || job.generatorProfile === "fake_preview_worker"
-      || job.generatorVersion === "fake-local-pipeline"
-      || job.sourceFileAssetId !== source.assetId
-      || job.sourceContentHash !== source.contentHash) return latest;
+      || job.generatorVersion === "fake-local-pipeline") return latest;
     return Math.max(latest, timestamp(job.createdAt));
   }, 0);
 }
@@ -231,36 +228,28 @@ function resolveAutomaticPartPreview(input: {
         alt
       }
     });
-    const updatedAt = Math.max(
-      ...rows.flatMap((row) => [
-        timestamp(row.binding_updated_at),
-        timestamp(row.revision_updated_at),
-        timestamp(row.state_updated_at)
-      ]),
-      readyDerivativeTimestamp(source, jobs)
-    );
+    let updatedAt = readyDerivativeTimestamp(source, jobs);
+    for (const row of rows) {
+      updatedAt = Math.max(updatedAt, timestamp(row.binding_updated_at), timestamp(row.revision_updated_at), timestamp(row.state_updated_at));
+    }
     return {
       rowId: identity.row_id!,
-      revisionId: identity.revision_id!,
       dataLayer: identity.data_layer!,
-      drawingNumber: identity.drawing_number,
       revision: identity.revision!,
       updatedAt,
-      source,
       projection
     };
   });
 
-  const production = candidates
-    .filter((candidate) => candidate.dataLayer === "drawing_production")
-    .sort(comparePreviewCandidates);
-  const activeRd = candidates
-    .filter((candidate) => candidate.dataLayer === "drawing_rd")
-    .sort(comparePreviewCandidates);
-  const selected = production.find((candidate) => candidate.projection.state === "ready")?.projection
-    ?? activeRd.find((candidate) => candidate.projection.state === "ready")?.projection
-    ?? production[0]?.projection
-    ?? activeRd[0]?.projection;
+  const best = candidates.reduce<PartDrawingPreviewCandidate | undefined>((current, row) => {
+    if (row.dataLayer !== "drawing_production" && row.dataLayer !== "drawing_rd") return current;
+    if (!current) return row;
+    const order = Number(current.projection.state === "ready") - Number(row.projection.state === "ready")
+      || Number(current.dataLayer === "drawing_production") - Number(row.dataLayer === "drawing_production")
+      || comparePreviewCandidates(row, current);
+    return order < 0 ? row : current;
+  }, undefined);
+  const selected = best?.projection;
   if (selected && selected.sourceType !== "none") return selected;
   return {
     state: "missing", media: null, sourceType: "primary_manufacturing_drawing",

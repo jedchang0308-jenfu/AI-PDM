@@ -6,19 +6,23 @@ export function assemblyFileRows(structure: AssemblyStructure, mainEntryKey: str
     partNumber: null,
     fileStatus: row.suppressed ? "suppressed" : row.virtual ? "embedded" : row.entryKey ? "found" : "missing",
     disposition: row.suppressed || row.entryKey ? "matched" : "missing" }));
+  if (!structure.externalReferences.length) return rows;
+  const parents = new Set(structure.externalReferences.map(edge => edge.parentKey));
+  parents.delete(mainEntryKey);
   const instances = new Map<string, Map<string,BomTreeRow>>();
   const indexRow = (row: BomTreeRow) => {
-    for (const key of new Set([row.entryKey, row.rowKey])) {
-      if (!key) continue;
-      const keys = instances.get(key) ?? new Map<string,BomTreeRow>();
-      keys.set(row.rowKey,row);instances.set(key, keys);
+    for (const key of [row.entryKey, row.rowKey]) {
+      if (!key || !parents.has(key)) continue;
+      const keys = instances.get(key);
+      if (keys) keys.set(row.rowKey, row);
+      else instances.set(key, new Map([[row.rowKey, row]]));
     }
   };
   for (const row of rows) indexRow(row);
   for (const [index, edge] of structure.externalReferences.entries()) {
-    const parents = [...instances.get(edge.parentKey)?.values() ?? []]
-      .filter(row=>!edge.parentConfiguration || row.configuration===edge.parentConfiguration);
-    const parentKeys = edge.parentKey === mainEntryKey ? [mainEntryKey] : parents.map(row=>row.rowKey);
+    const parentKeys = edge.parentKey === mainEntryKey ? [mainEntryKey] : [...instances.get(edge.parentKey)?.values() ?? []]
+      .filter(row => !edge.parentConfiguration || row.configuration === edge.parentConfiguration)
+      .map(row => row.rowKey);
     for (const parentKey of parentKeys) {
       const row: BomTreeRow = { rowKey: `external:${index}:${parentKey}`, parentKey,
       entryKey: edge.entryKey, configuration: edge.configuration, reference: edge.reference,
@@ -78,8 +82,8 @@ function groupFileInstances(rows:BomTreeRow[], dependencies:AssemblyFileDependen
     if(visiting.has(row.rowKey))return row.rowKey;
     visiting.add(row.rowKey);
     const value=JSON.stringify([target(row),row.fileStatus,row.disposition,
-      (tree.children.get(row.rowKey)??[]).map(signature).sort(),
-      (dependenciesByOwner.get(row.rowKey)??[]).map(dep=>[target(dep),dep.fileStatus]).sort()]);
+      tree.children.get(row.rowKey)?.map(signature).sort() ?? [],
+      dependenciesByOwner.get(row.rowKey)?.map(dep => [target(dep), dep.fileStatus]).sort() ?? []]);
     visiting.delete(row.rowKey);signatures.set(row.rowKey,value);
     return value;
   }

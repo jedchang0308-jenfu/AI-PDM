@@ -303,13 +303,13 @@ function suggestionReasonCodes(workflowIntent: RevisionWorkflowIntent, releasedM
 }
 
 function latestReleasedMajor(revisions: RevisionHistorySource[]) {
-  const majors = revisions
-    .map((revision) => {
-      const parsed = parseRevisionCode(revision.revision, { allowLegacy: true });
-      return parsed?.kind === "major" && revision.status === "Released" ? parsed.major : null;
-    })
-    .filter((value): value is number => value !== null);
-  return majors.length ? Math.max(...majors) : null;
+  let latest: number | null = null;
+  for (const row of revisions) {
+    if (row.status !== "Released") continue;
+    const parsed = parseRevisionCode(row.revision, { allowLegacy: true });
+    if (parsed?.kind === "major") latest = Math.max(latest ?? 0, parsed.major);
+  }
+  return latest;
 }
 
 function normalizeBasisRecords(revisions: RevisionHistorySource[]) {

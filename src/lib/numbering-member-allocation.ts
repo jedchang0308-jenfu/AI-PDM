@@ -146,8 +146,11 @@ function canReuse(pool: MemberNumberPool, sequence: number) {
 }
 
 function chooseMemberNumber(scope: MemberNumberScope, pool: MemberNumberPool) {
-  const released = [...pool.released].filter(sequence => canReuse(pool, sequence)).sort((a, b) => a - b);
-  const sequenceNo = released[0] ?? pool.next;
+  let sequenceNo = Infinity;
+  for (const n of pool.released) {
+    if (n < sequenceNo && canReuse(pool, n)) sequenceNo = n;
+  }
+  if (sequenceNo === Infinity) sequenceNo = pool.next;
   if (sequenceNo > pool.maximum) throw new Error(scope.kind.toUpperCase() + "_SEQUENCE_EXHAUSTED");
   return { sequenceNo, code: formatMemberNumber(scope, sequenceNo) };
 }

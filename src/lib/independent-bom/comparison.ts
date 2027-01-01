@@ -5,6 +5,7 @@ import { compareBomLines, type BomLine } from "@/lib/independent-bom/contract";
 export function bomComparisonTree(before: readonly BomLine[] | null, after: readonly BomLine[], changedOnly: boolean) {
   const changes = new Map((before ? compareBomLines(before, after) : []).map(diff => [diff.id, diff]));
   const removed = new Set([...changes.values()].filter(diff => !diff.after).map(diff => diff.id));
+  if (before && changedOnly && !changes.size) return { lines: [], removed, changes };
   let lines = [...after, ...(before ?? []).filter(row => removed.has(row.id))];
   if (before && changedOnly) {
     const current = new Map(after.map(row => [row.id, row])), previous = new Map(before.map(row => [row.id, row]));

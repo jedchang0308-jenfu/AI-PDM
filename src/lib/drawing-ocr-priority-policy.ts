@@ -219,8 +219,7 @@ function asciiWord(character: string | undefined) {
   return Boolean(character && /[a-z0-9]/iu.test(character));
 }
 
-function findLabelMatches(line: string) {
-  const normalized = normalizedMatchText(line);
+function findLabelMatches(line: string, firstOnly = false, normalized = normalizedMatchText(line)) {
   const matches: LabelMatch[] = [];
   for (const field of DRAWING_OCR_POLICY.fields) {
     for (const alias of field.aliases) {
@@ -231,28 +230,33 @@ function findLabelMatches(line: string) {
         const requiresRightBoundary = asciiWord(alias.at(-1));
         if ((!requiresLeftBoundary || !asciiWord(normalized[start - 1])) && (!requiresRightBoundary || !asciiWord(normalized[end]))) {
           matches.push({ field, alias, start, end, exact: normalized === alias });
+          if (firstOnly) return matches;
         }
         start = normalized.indexOf(alias, start + Math.max(alias.length, 1));
       }
     }
   }
+  let end = -1;
   return matches
     .sort((left, right) => left.start - right.start || (right.end - right.start) - (left.end - left.start) || left.field.key.localeCompare(right.field.key))
-    .filter((match, index, list) => !list.slice(0, index).some((prior) => prior.start === match.start || (prior.start <= match.start && prior.end >= match.end)));
+    .filter((match) => {
+      if (match.end <= end) return false;
+      end = match.end;
+      return true;
+    });
 }
 
 export function hasKnownDrawingOcrLabel(text: string) {
-  return normalizedText(text).split(/\r?\n/gu).some((line) => findLabelMatches(line).length > 0);
+  return findLabelMatches(normalizedText(text), true).length > 0;
 }
 
 export function drawingOcrTextLayerIsSufficient(pageText: string, documentPrintableCharacters: number) {
   const printable = normalizedText(pageText).replace(/\s+/gu, "").length;
-  const labelPass = !DRAWING_OCR_POLICY.textLayer.requiresKnownLabelPerPage || hasKnownDrawingOcrLabel(pageText);
-  const pagePass = printable >= DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerPage && labelPass;
-  const documentAssistedPass = printable >= Math.max(8, Math.floor(DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerPage / 3))
-    && documentPrintableCharacters >= DRAWING_OCR_POLICY.textLayer.minimumPrintableCharactersPerDocument
-    && labelPass;
-  return pagePass || documentAssistedPass;
+  const limits = DRAWING_OCR_POLICY.textLayer;
+  const enough = printable >= limits.minimumPrintableCharactersPerPage
+    || (printable >= Math.max(8, Math.floor(limits.minimumPrintableCharactersPerPage / 3))
+      && documentPrintableCharacters >= limits.minimumPrintableCharactersPerDocument);
+  return enough && (!limits.requiresKnownLabelPerPage || hasKnownDrawingOcrLabel(pageText));
 }
 
 function confidenceBand(block: DrawingOcrTextBlock): DrawingRecognitionConfidence {
@@ -321,19 +325,19 @@ function potentialFromBlocks(blocks: DrawingOcrTextBlock[]) {
     const lines = block.text.split(/\r?\n/gu).map(normalizedText).filter(Boolean);
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const rawLine = lines[lineIndex];
-      const matches = findLabelMatches(rawLine);
+      const normalizedLine = normalizedMatchText(rawLine);
+      const matches = findLabelMatches(rawLine, false, normalizedLine);
       for (let matchIndex = 0; matchIndex < matches.length; matchIndex += 1) {
         const match = matches[matchIndex];
-        const nextStart = matches[matchIndex + 1]?.start ?? normalizedMatchText(rawLine).length;
+        const nextStart = matches[matchIndex + 1]?.start ?? normalizedLine.length;
         let value = rawLine.slice(match.end, nextStart);
-        if (!trimCandidateValue(value) && match.field.tier === 0 && matches.length === 1 && lines[lineIndex + 1] && findLabelMatches(lines[lineIndex + 1]).length === 0) {
+        if (match.field.tier === 0 && matches.length === 1 && lines[lineIndex + 1] && !trimCandidateValue(value) && findLabelMatches(lines[lineIndex + 1], true).length === 0) {
           value = lines[lineIndex + 1];
         }
         const potential = buildPotential(block, match.field, match.alias, rawLine, value, match.exact);
         if (potential) potentials.push(potential);
       }
       if (matches.length === 0) {
-        const normalizedLine = normalizedMatchText(rawLine);
         const keyword = DRAWING_OCR_POLICY.tier3EngineeringKeywords.find((item) => normalizedLine.includes(item));
         if (keyword && rawLine.length >= 4 && rawLine.length <= DRAWING_OCR_POLICY.limits.maxValueCharacters) {
           const fieldKey = `engineering_keyword_${safeFieldKey(keyword) || "text"}`;
@@ -387,7 +391,7 @@ export function selectDrawingOcrObservations(blocks: DrawingOcrTextBlock[]): Dra
     grouped.set(key, list);
   }
   const unique = [...grouped.values()].map((items) => {
-    const best = [...items].sort(deterministicOrder)[0];
+    const best = items.reduce((a, b) => deterministicOrder(b, a) < 0 ? b : a);
     return {
       ...best,
       score: best.score + Math.max(0, items.length - 1) * DRAWING_OCR_POLICY.utility.corroboration,
@@ -412,15 +416,13 @@ export function selectDrawingOcrObservations(blocks: DrawingOcrTextBlock[]): Dra
     diagnostics.push(`required_field_${outcome}:${field.key}`);
     if (overflow) diagnostics.push(`required_field_conflict_overflow:${field.key}`);
   }
-  const selectedKeys = new Set(selected.map((item) => `${item.fieldKey}\u0000${normalizedMatchText(item.normalizedValue)}`));
+  const required = new Set(selected);
   let tier3Count = 0;
   for (const potential of unique.filter((item) => item.tier > 0).sort(deterministicOrder)) {
     if (selected.length >= DRAWING_OCR_POLICY.limits.observationsPerSource) break;
     if (potential.tier === 3 && tier3Count >= DRAWING_OCR_POLICY.limits.tier3PerSource) continue;
-    const key = `${potential.fieldKey}\u0000${normalizedMatchText(potential.normalizedValue)}`;
-    if (selectedKeys.has(key)) continue;
+    if (required.has(potential)) continue;
     selected.push(potential);
-    selectedKeys.add(key);
     if (potential.tier === 3) tier3Count += 1;
   }
   const selectedByTier = { "0": 0, "1": 0, "2": 0, "3": 0 };

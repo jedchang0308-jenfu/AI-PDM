@@ -43,10 +43,13 @@ function exactLabel(item: PositionedText): ExactLabel | null {
 }
 
 function geometry(items: PositionedText[], pageWidth: number, pageHeight: number, pageRotation: number) {
-  const left = Math.min(...items.map((item) => item.x));
-  const bottom = Math.min(...items.map((item) => item.y));
-  const right = Math.max(...items.map((item) => item.x + item.width));
-  const top = Math.max(...items.map((item) => item.y + item.height));
+  let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+  for (const item of items) {
+    left = Math.min(left, item.x);
+    bottom = Math.min(bottom, item.y);
+    right = Math.max(right, item.x + item.width);
+    top = Math.max(top, item.y + item.height);
+  }
   return {
     coordinateSpace: "normalized_page" as const,
     origin: "top_left" as const,

@@ -6,6 +6,7 @@ export type AssemblyModelPreviewDescriptor = Omit<AssemblyModelPreview, "png">;
 const signature = Buffer.from("89504e470d0a1a0a", "hex");
 
 export function selectAssemblyPreviews(result: Pick<AssemblyAnalysisResult,"mainEntryKey"|"configurations">, previews: AssemblyModelPreview[]) {
+  if (!previews.length) return [];
   const allowed = new Set(result.configurations.flatMap(config => [JSON.stringify([result.mainEntryKey,config.name]),
     ...(config.structure?.rows ?? []).filter(row=>row.entryKey && !row.virtual && !row.suppressed).map(row=>JSON.stringify([row.entryKey,row.configuration]))]));
   const seen = new Set<string>();

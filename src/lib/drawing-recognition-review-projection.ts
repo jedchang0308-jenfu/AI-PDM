@@ -155,18 +155,14 @@ function unique(values: Array<string | null | undefined>) {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
-function fieldKey(group: Pick<ReviewGroupInput, "category" | "fieldKey" | "fieldLabel">) {
-  const canonical = canonicalDisplayFieldKey(group.fieldKey);
-  return canonical ? `field:${canonical}` : `${group.category}:label:${group.fieldLabel}`;
-}
 
 function ownerProjection(
   candidateIds: string[],
-  candidates: RecognitionReviewCandidateDecision[],
+  candidates: Map<string, RecognitionReviewCandidateDecision>,
   partOwnerTargets?: RecognitionPartOwnerTarget[],
   common?: ReadonlySet<string>
 ) {
-  const members = candidateIds.map((id) => candidates.find((candidate) => candidate.id === id)).filter((candidate): candidate is RecognitionReviewCandidateDecision => Boolean(candidate));
+  const members = candidateIds.map((id) => candidates.get(id)).filter((candidate) => candidate !== undefined);
   const ownedPartMembers = members.filter((candidate) => candidate.proposedOwnerType === "part_number" && Boolean(candidate.proposedValue?.trim())
     && !(candidate.category === "part_attribute" && candidate.applicabilityScope === "overall" && !candidate.proposedOwnerId
       && candidate.fieldKey && common?.has(candidate.fieldKey)));
@@ -198,14 +194,24 @@ export function projectDrawingRecognitionReviewFields(
   candidates: RecognitionReviewCandidateDecision[],
   options: { partOwnerTargets?: RecognitionPartOwnerTarget[]; confirmedCommonFields?: ReadonlySet<string> } = {}
 ): RecognitionReviewField[] {
+  const byId = new Map<string, RecognitionReviewCandidateDecision>();
+  for (const candidate of candidates) if (!byId.has(candidate.id)) byId.set(candidate.id, candidate);
   const buckets = new Map<string, ReviewGroupInput[]>();
-  for (const group of groups) buckets.set(fieldKey(group), [...(buckets.get(fieldKey(group)) ?? []), { ...group, fieldKey: canonicalDisplayFieldKey(group.fieldKey) }]);
+  for (const group of groups) {
+    const canonical = canonicalDisplayFieldKey(group.fieldKey);
+    const key = canonical ? `field:${canonical}` : `${group.category}:label:${group.fieldLabel}`;
+    const member = { ...group, fieldKey: canonical };
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(member);
+    else buckets.set(key, [member]);
+  }
   return [...buckets.values()].map((scopes) => {
     const memberCandidateIds = [...new Set(scopes.flatMap((scope) => scope.memberCandidateIds))].sort();
     const distinctValues = unique(scopes.flatMap((scope) => scope.distinctValues.length ? scope.distinctValues : [scope.proposedValue])).sort();
     const observations = [...new Map(scopes.flatMap((scope) => scope.observations).map((observation) => [observation.id, observation])).values()];
     const preferredValue = distinctValues.length === 1 ? distinctValues[0] : null;
-    const primary = (preferredValue ? scopes.find((scope) => unique([...scope.distinctValues, scope.proposedValue]).includes(preferredValue)) : null) ?? scopes[0];
+    const primary = (preferredValue && scopes.find(scope =>
+      scope.proposedValue?.trim() === preferredValue || scope.distinctValues.some(value => value?.trim() === preferredValue))) || scopes[0];
     const currentFormalValue = unique(scopes.map((scope) => scope.currentFormalValue)).join(" ／ ") || null;
     const conflict = distinctValues.length > 1 || scopes.some((scope) => scope.conflictState === "conflict" || scope.reviewState === "conflict");
     const blocked = scopes.some((scope) => scope.reviewState === "blocked");
@@ -220,7 +226,7 @@ export function projectDrawingRecognitionReviewFields(
       currentFormalValue,
       observations,
       scopes,
-      ...ownerProjection(memberCandidateIds, candidates, options.partOwnerTargets, options.confirmedCommonFields)
+      ...ownerProjection(memberCandidateIds, byId, options.partOwnerTargets, options.confirmedCommonFields)
     };
   }).sort((left, right) => `${left.category}:${left.fieldKey ?? ""}:${left.id}`.localeCompare(`${right.category}:${right.fieldKey ?? ""}:${right.id}`));
 }

@@ -20,9 +20,9 @@ const KEYWORD_ALIASES: Record<string, string[]> = {
 export function searchPdmPolicy(query: string) {
   const terms = expandTerms(query);
   const policyChunks = loadPolicyChunks();
+  const exact = query.trim().toLowerCase();
   const ranked = policyChunks.map((chunk) => {
     const haystack = `${chunk.title}\n${chunk.content}`.toLowerCase();
-    const exact = query.trim().toLowerCase();
     const score = terms.reduce((total, term) => total + countMatches(haystack, term), 0);
     return { chunk, score, exact: Boolean(exact && haystack.includes(exact)) };
   })
@@ -96,16 +96,11 @@ function parsePolicyMarkdown(markdown: string): PdmPolicyChunk[] {
 
 function expandTerms(query: string) {
   const normalized = query.toLowerCase();
-  const terms = new Set(
-    normalized
-      .split(/[^\p{L}\p{N}_-]+/u)
-      .map((term) => term.trim())
-      .filter((term) => term.length >= 2)
-  );
+  const terms = new Set(normalized.split(/[^\p{L}\p{N}_-]+/u).filter((term) => term.length >= 2));
 
   for (const aliases of Object.values(KEYWORD_ALIASES)) {
-    if (aliases.some((alias) => normalized.includes(alias.toLowerCase()))) {
-      for (const alias of aliases) terms.add(alias.toLowerCase());
+    if (aliases.some((alias) => normalized.includes(alias))) {
+      for (const alias of aliases) terms.add(alias);
     }
   }
 

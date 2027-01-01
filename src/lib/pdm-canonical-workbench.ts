@@ -658,16 +658,20 @@ export function canonicalPreviewSlot(
   });
   const displayName = source.displayName || source.fileName;
   if (kind === "three-d") {
-    const resolved = resolveCanonicalDrawingPreview({
-      source,
-      derivativeJobs: [
-        ...derivatives.map((item) => ({ recordKind: "derivative" as const, id: item.id, sourceFileAssetId: item.sourceFileAssetId, sourceContentHash: item.sourceContentHash, derivativeKind: item.derivativeKind, storageKey: item.storageKey, mimeType: item.mimeType, generatorProfile: item.generatorProfile, generatorVersion: item.generatorVersion, status: "ready", createdAt: item.createdAt, lastHeartbeatAt: null })),
-        ...jobs.map((item) => ({ recordKind: "job" as const, id: null, sourceFileAssetId: item.sourceFileAssetId, sourceContentHash: item.sourceContentHash, derivativeKind: null, storageKey: null, mimeType: null, generatorProfile: null, generatorVersion: null, status: item.status, createdAt: null, lastHeartbeatAt: item.lastHeartbeatAt }))
-      ]
-    });
+    const current = (item: CanonicalPreviewDerivative | CanonicalPreviewJob) =>
+      item.sourceFileAssetId === source.assetId && item.sourceContentHash === source.contentHash;
+    const derivativeJobs = [];
+    for (const item of derivatives) {
+      if (current(item)) derivativeJobs.push({ ...item, recordKind: "derivative" as const, status: "ready", lastHeartbeatAt: null });
+    }
+    const matchingJobs = jobs.filter(current);
+    for (const item of matchingJobs) {
+      derivativeJobs.push({ recordKind: "job" as const, id: null, sourceFileAssetId: item.sourceFileAssetId, sourceContentHash: item.sourceContentHash,
+        derivativeKind: null, storageKey: null, mimeType: null, generatorProfile: null, generatorVersion: null, status: item.status, createdAt: null, lastHeartbeatAt: item.lastHeartbeatAt });
+    }
+    const resolved = resolveCanonicalDrawingPreview({ source, derivativeJobs });
     const state = resolved.state === "pending" ? "queued" : resolved.state;
-    const waitingJob = state === "ready" ? undefined : jobs.filter(item => item.sourceFileAssetId === source.assetId && item.sourceContentHash === source.contentHash)
-      .sort((a, b) => b.lastHeartbeatAt.localeCompare(a.lastHeartbeatAt))[0];
+    const waitingJob = state === "ready" ? undefined : [...matchingJobs].sort((a, b) => b.lastHeartbeatAt.localeCompare(a.lastHeartbeatAt))[0];
     const guidance = state === "failed" && nativePreviewFailureGuidance(waitingJob?.errorCode, false);
     if (guidance) {
       return { kind, title, fileName: displayName, state, stateTitle: guidance.title, stateText: guidance.action,
@@ -677,9 +681,7 @@ export function canonicalPreviewSlot(
       const waiting = previewJobWaitingState(waitingJob.status, waitingJob.lastHeartbeatAt);
       return { kind, title, fileName: displayName, state, stateTitle: waiting.stateTitle, stateText: waiting.stateText, mediaHref: waitingJob.companyDispatch ? appendQuery(readHref, "preview", "1") : null, downloadHref: readHref, retryCommandRef: null };
     }
-    const recoverableJob = state === "failed" && jobs.some(item => item.sourceFileAssetId === source.assetId
-      && item.sourceContentHash === source.contentHash
-      && isRecoverableUnavailablePreviewJob(item));
+    const recoverableJob = state === "failed" && matchingJobs.some(item => isRecoverableUnavailablePreviewJob(item));
     if (recoverableJob) {
       return { kind, title, fileName: displayName, state: "queued",
         stateTitle: "等待已連結的處理電腦", stateText: "舊的服務未連線紀錄將自動重新排入佇列。",

@@ -68,6 +68,10 @@ export function rootOrdinalToV3(value: number): string {
 export function v3RootToOrdinal(rootCode: string): number {
   const normalized = rootCode.trim().toUpperCase();
   if (!isV3RootCode(normalized)) throw new Error(`INVALID_V3_ROOT_CODE: ${rootCode}`);
+  return ordinalForV3(normalized);
+}
+
+function ordinalForV3(normalized: string) {
   const letterIndex = V3_ROOT_LETTERS.indexOf(normalized[0]);
   const sequence = Number.parseInt(normalized.slice(1), 10);
   return letterIndex * 9999 + sequence;
@@ -75,7 +79,7 @@ export function v3RootToOrdinal(rootCode: string): number {
 
 export function rootCodeToV3Ordinal(rootCode: string): number | null {
   const normalized = rootCode.trim().toUpperCase();
-  if (isV3RootCode(normalized)) return v3RootToOrdinal(normalized);
+  if (isV3RootCode(normalized)) return ordinalForV3(normalized);
   if (/^[0-9]{4,5}$/.test(normalized)) {
     const sequence = Number.parseInt(normalized, 10);
     return sequence >= 1 && sequence <= V3_ROOT_LETTERS.length * 9999 ? sequence : null;
@@ -165,16 +169,13 @@ export function isV3DrawingNumber(value: string): boolean {
 
 export function parseNumberingIdentity(value: string): { kind: NumberingIdentityKind; rootCode: string | null; purposeCode?: DrawingPurposeCode; sequenceCode?: string } {
   const text = value.trim().toUpperCase();
-  if (isV3RootCode(text)) return { kind: "root", rootCode: text };
-  const v3Part = /^([A-Z][0-9]{4})-P([0-9]{2})$/.exec(text);
-  if (v3Part && isV3PartNumber(text)) return { kind: "part", rootCode: v3Part[1], sequenceCode: v3Part[2] };
-  const v3Drawing = /^([A-Z][0-9]{4})-([MR])([0-9]{2})$/.exec(text);
-  if (v3Drawing && isV3DrawingNumber(text)) return { kind: "drawing", rootCode: v3Drawing[1], purposeCode: v3Drawing[2] as DrawingPurposeCode, sequenceCode: v3Drawing[3] };
-  if (isV2RootCode(text)) return { kind: "root", rootCode: text };
-  const v2Part = /^([0-9]{5})-P([0-9]{2})$/.exec(text);
-  if (v2Part) return { kind: "part", rootCode: v2Part[1], sequenceCode: v2Part[2] };
-  const v2Drawing = /^([0-9]{5})-([MR])([0-9]{2})$/.exec(text);
-  if (v2Drawing) return { kind: "drawing", rootCode: v2Drawing[1], purposeCode: v2Drawing[2] as DrawingPurposeCode, sequenceCode: v2Drawing[3] };
+  if (isV3RootCode(text) || isV2RootCode(text)) return { kind: "root", rootCode: text };
+  const member = /^([A-Z0-9][0-9]{4})-([PMR])([0-9]{2})$/.exec(text);
+  if (member && (isV2RootCode(member[1]) || (isV3RootCode(member[1]) && member[3] !== "00"))) {
+    const [, rootCode, purpose, sequenceCode] = member;
+    return purpose === "P" ? { kind: "part", rootCode, sequenceCode }
+      : { kind: "drawing", rootCode, purposeCode: purpose as DrawingPurposeCode, sequenceCode };
+  }
   const v1Part = /^P-([0-9]{4})-([0-9]{3})$/.exec(text);
   if (v1Part) return { kind: "part", rootCode: v1Part[1], sequenceCode: v1Part[2] };
   const v1Drawing = /^D-([0-9]{4})-(MA|OT)([0-9])$/.exec(text);

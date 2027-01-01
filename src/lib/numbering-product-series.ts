@@ -9,7 +9,6 @@ export function productSeriesFromCoreName(coreName: string) {
 }
 
 export function productSeriesOptionsFromCoreNames(coreNames: string[]) {
-  return Array.from(new Set(coreNames.map(productSeriesFromCoreName).filter(Boolean))).sort((left, right) =>
-    left.localeCompare(right, "zh-Hant", { numeric: true, sensitivity: "base" })
-  );
+  const series = new Set(coreNames.map(productSeriesFromCoreName).filter(Boolean));
+  return [...series].sort(new Intl.Collator("zh-Hant", { numeric: true, sensitivity: "base" }).compare);
 }

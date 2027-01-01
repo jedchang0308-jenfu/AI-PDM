@@ -78,13 +78,15 @@ export function projectNativeMetadataHealth(input: {
       }
     };
   }
-  const bad = effective.filter((row) => row && !["succeeded"].includes(row.status)) as AdapterResultRow[];
-  const good = effective.filter((row) => row?.status === "succeeded") as AdapterResultRow[];
-  const affectedSources = nativeSources.filter((source) => {
-    const row = latestBySource.get(source.id);
-    return row ? row.status !== "succeeded" : true;
-  }).map((source) => ({ sourceId: source.id, fileName: source.fileName, status: latestBySource.get(source.id)?.status ?? "missing" }));
-  if (bad.length > 0 && good.length > 0) {
+  const bad: AdapterResultRow[] = [];
+  const affectedSources = [];
+  for (const [index, row] of effective.entries()) {
+    if (!row || row.status === "succeeded") continue;
+    bad.push(row);
+    const source = nativeSources[index];
+    affectedSources.push({ sourceId: source.id, fileName: source.fileName, status: row.status ?? "missing" });
+  }
+  if (bad.length && bad.length < effective.length) {
     const issueCode = issueOf(bad[0]);
     return { nativeMetadata: { state: "partial", issueCode, message: issueCode ? diagnosticMessages[issueCode].message : diagnosticMessages.native_metadata_failed.message, retryable: issueCode ? diagnosticMessages[issueCode].retryable : true, affectedSources } };
   }
@@ -94,7 +96,7 @@ export function projectNativeMetadataHealth(input: {
     const finalCode = unavailable ? "native_metadata_not_configured" : issueCode ?? "native_metadata_failed";
     return { nativeMetadata: { state: unavailable ? "unavailable" : "failed", issueCode: finalCode, message: diagnosticMessages[finalCode].message, retryable: diagnosticMessages[finalCode].retryable, affectedSources } };
   }
-  const hasObservations = good.some((row) => Number(row.observation_count) > 0);
+  const hasObservations = effective.some(row => Number(row?.observation_count) > 0);
   if (!hasObservations) return { nativeMetadata: { state: "empty", issueCode: "native_metadata_empty", message: diagnosticMessages.native_metadata_empty.message, retryable: false, affectedSources: [] } };
   return { nativeMetadata: { state: "ready", issueCode: null, message: null, retryable: false, affectedSources: [] } };
 }

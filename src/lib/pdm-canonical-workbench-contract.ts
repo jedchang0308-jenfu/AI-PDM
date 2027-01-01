@@ -361,41 +361,25 @@ export function normalizeCanonicalWorkbenchQuery(url: URL, domain: WorkbenchEnti
     }
   }
   const allowedLayers = new Set(domainLayers[domain]);
-  const layerInputs = url.searchParams.getAll("layer").flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-  const dataStateInputs = url.searchParams.getAll("stage").flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-  const handlingInputs = url.searchParams.getAll("handling").flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-  const repeated = (key: string) => [...new Set(url.searchParams.getAll(key).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean))].slice(0, 50);
+  const inputs = (key: string) => url.searchParams.getAll(key).join(",").split(",").map(value => value.trim()).filter(Boolean);
+  const layerInputs = inputs("layer");
+  const dataStateInputs = inputs("stage");
+  const handlingInputs = inputs("handling");
+  const repeated = (key: string) => [...new Set(inputs(key))].slice(0, 50);
   const purposeInputs = repeated("purpose");
   const drawingFileTypeInputs = repeated("drawingFileType");
-  const allowedDrawingFileTypes = new Set(["part", "assembly"]);
-  const hasNoLayers = layerInputs.length === 1 && layerInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const hasNoDataStates = dataStateInputs.length === 1 && dataStateInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const hasNoHandling = handlingInputs.length === 1 && handlingInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const hasInvalidLayerNone = layerInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoLayers;
-  const hasInvalidDataStateNone = dataStateInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoDataStates;
-  const hasInvalidHandlingNone = handlingInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoHandling;
-  if (hasInvalidLayerNone || (!hasNoLayers && layerInputs.some((value) => !allowedLayers.has(value as CanonicalLayer)))) {
-    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料層篩選條件無效", 400);
-  }
-  if (hasInvalidDataStateNone || (!hasNoDataStates && dataStateInputs.some((value) => !dataStateValues.has(value as CanonicalDataState)))) {
-    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "資料狀態篩選條件無效", 400);
-  }
-  if (hasInvalidHandlingNone || (!hasNoHandling && handlingInputs.some((value) => !handlingValues.has(value as CanonicalHandling)))) {
-    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "處理狀態篩選條件無效", 400);
-  }
-  const hasNoPurposes = purposeInputs.length === 1 && purposeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const hasNoDrawingFileTypes = drawingFileTypeInputs.length === 1 && drawingFileTypeInputs[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
-  const allowedPurposes = new Set<string>(ACTIVE_DRAWING_PURPOSE_CODES);
-  if ((domain !== "drawing" && purposeInputs.length > 0)
-    || (purposeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoPurposes)
-    || (!hasNoPurposes && purposeInputs.some((value) => !allowedPurposes.has(value)))) {
-    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖面用途篩選條件無效", 400);
-  }
-  if ((domain !== "drawing" && drawingFileTypeInputs.length > 0)
-    || (drawingFileTypeInputs.includes(PDM_WORKBENCH_FILTER_NONE_TOKEN) && !hasNoDrawingFileTypes)
-    || (!hasNoDrawingFileTypes && drawingFileTypeInputs.some((value) => !allowedDrawingFileTypes.has(value)))) {
-    throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "圖檔類型篩選條件無效", 400);
-  }
+  const validate = (values: string[], allowed: ReadonlySet<string>, message: string, drawingOnly = false) => {
+    const none = values.length === 1 && values[0] === PDM_WORKBENCH_FILTER_NONE_TOKEN;
+    if ((drawingOnly && domain !== "drawing" && values.length) || (!none && values.some(value => !allowed.has(value)))) {
+      throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", message, 400);
+    }
+    return none;
+  };
+  const hasNoLayers = validate(layerInputs, allowedLayers, "資料層篩選條件無效");
+  const hasNoDataStates = validate(dataStateInputs, dataStateValues, "資料狀態篩選條件無效");
+  const hasNoHandling = validate(handlingInputs, handlingValues, "處理狀態篩選條件無效");
+  validate(purposeInputs, new Set(ACTIVE_DRAWING_PURPOSE_CODES), "圖面用途篩選條件無效", true);
+  validate(drawingFileTypeInputs, new Set(["part", "assembly"]), "圖檔類型篩選條件無效", true);
   const sortByInput = url.searchParams.get("sortBy")?.trim() || "code";
   if (sortByInput !== "code" && sortByInput !== "name") throw new CanonicalWorkbenchError("WORKBENCH_BAD_REQUEST", "排序欄位無效", 400);
   const sortBy: CanonicalWorkbenchSortField = sortByInput;

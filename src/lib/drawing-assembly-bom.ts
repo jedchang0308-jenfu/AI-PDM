@@ -36,25 +36,27 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
   const byKey=new Map(rows.map(row=>[row.rowKey,row])),children=new Map<string,AssemblyBomRow[]>();
   for(const row of rows)if(row.parentKey && byKey.has(row.parentKey)){const list=children.get(row.parentKey)??[];list.push(row);children.set(row.parentKey,list);}
   const signatures=new Map<string,string|null>();
-  const fingerprint=(row:AssemblyBomRow,ancestors:Set<string>):string|null=>{
+  const ancestors = new Set<string>();
+  const fingerprint = (row: AssemblyBomRow): string | null => {
     if(signatures.has(row.rowKey))return signatures.get(row.rowKey)!;
     if(ancestors.has(row.rowKey) || ancestors.size>256)return null;
-    const next=new Set(ancestors);next.add(row.rowKey);
-    const nested=(children.get(row.rowKey)??[]).map(child=>fingerprint(child,next));
-    const signature=nested.some(value=>value===null)?null:stableHash([row.entryKey,row.configuration,row.partId,row.unit,row.disposition,row.quantity,nested.sort()]);
+    ancestors.add(row.rowKey);
+    const nested = children.get(row.rowKey)?.map(fingerprint);
+    ancestors.delete(row.rowKey);
+    const signature = nested?.includes(null) ? null : stableHash([row.entryKey,row.configuration,row.partId,row.unit,row.disposition,row.quantity,nested?.sort() ?? []]);
     signatures.set(row.rowKey,signature);return signature;
   };
-  for(const row of rows)fingerprint(row,new Set());
+  for (const row of rows) fingerprint(row);
   const output:AssemblyBomRow[]=[],visited=new Set<string>();
   const emit=(siblings:AssemblyBomRow[],parent:string|null,depth=0)=>{
     if(depth>256)return;
     const groups=new Map<string,AssemblyBomRow[]>();
     for(const row of [...siblings].sort((a,b)=>String(a.occurrenceKey??a.rowKey).localeCompare(String(b.occurrenceKey??b.rowKey)))){
       if(visited.has(row.rowKey))continue;
-      const nested=(children.get(row.rowKey)??[]).map(value=>signatures.get(value.rowKey));
+      const nested = children.get(row.rowKey)?.map(value => signatures.get(value.rowKey));
       const materialIdentity = row.disposition==="matched" ? row.partId : row.disposition==="suggested" ? row.suggestedPartId : null;
-      const eligible=row.entryKey && row.quantity && row.unit && materialIdentity && !nested.some(value=>value==null);
-      const key=eligible?JSON.stringify([row.entryKey,row.configuration,materialIdentity,row.unit,nested.sort()]):row.rowKey;
+      const eligible=row.entryKey && row.quantity && row.unit && materialIdentity && !nested?.some(value=>value==null);
+      const key=eligible?JSON.stringify([row.entryKey,row.configuration,materialIdentity,row.unit,nested?.sort() ?? []]):row.rowKey;
       const group=groups.get(key)??[];group.push(row);groups.set(key,group);
     }
     for(const [key,group] of groups){
@@ -67,9 +69,10 @@ export function aggregateAssemblyBomRows(rows:AssemblyBomRow[],sourceIdentity:un
         sourceEvidence:{...(representative.sourceEvidence as Record<string,unknown>),occurrencePaths:group.map(value=>value.occurrenceKey)}});
       // Equal subtree fingerprints prove the same quantities per direct parent.
       // Keep one subtree; multiplying here would count the parent quantity twice.
-      emit(children.get(representative.rowKey)??[],rowKey,depth+1);
-      for(const duplicate of group.slice(1)){
-        const stack=[...(children.get(duplicate.rowKey)??[])];while(stack.length){const child=stack.pop()!;if(visited.has(child.rowKey))continue;visited.add(child.rowKey);stack.push(...children.get(child.rowKey)??[]);}
+      const descendants = children.get(representative.rowKey);
+      if (descendants) emit(descendants, rowKey, depth + 1);
+      for (let i = 1; i < group.length; i++) {
+        const stack=[...(children.get(group[i].rowKey)??[])];while(stack.length){const child=stack.pop()!;if(visited.has(child.rowKey))continue;visited.add(child.rowKey);stack.push(...children.get(child.rowKey)??[]);}
       }
     }
   };

@@ -131,14 +131,13 @@ export async function detectPdmMetadata(
 
   const filenameHints = submissionFiles.map((file) => ({
     filename: file.name,
-    metadata: inferMetadataFromFilename(file.name)
+    metadata: inferMetadataFromFilename(file.name),
+    priority: primaryFilePriority[getFileExtension(file.name)] ?? 99
   }));
   warnings.push(...detectFilenameHintConflicts(filenameHints));
 
-  const primaryFile = selectPrimaryMetadataFile(submissionFiles);
-  if (primaryFile) {
-    mergeMetadata(metadata, inferMetadataFromFilename(primaryFile.name), sources, primaryFile.name, "low");
-  }
+  const primary = filenameHints.reduce((best, hint) => hint.priority < best.priority ? hint : best, filenameHints[0]);
+  if (primary) mergeMetadata(metadata, primary.metadata, sources, primary.filename, "low");
 
   if (files.some((file) => nativeSolidWorksExtensions.has(getFileExtension(file.name))) && nativeMetadataFiles.length === 0 && propertyFiles.length === 0) {
     warnings.push(
@@ -235,16 +234,6 @@ function inferMetadataFromFilename(filename: string): Partial<PdmMetadata> {
   }
 
   return inferred;
-}
-
-function selectPrimaryMetadataFile(files: File[]) {
-  return files
-    .map((file, index) => ({
-      file,
-      index,
-      priority: primaryFilePriority[getFileExtension(file.name)] ?? 99
-    }))
-    .sort((left, right) => left.priority - right.priority || left.index - right.index)[0]?.file;
 }
 
 function detectFilenameHintConflicts(hints: Array<{ filename: string; metadata: Partial<PdmMetadata> }>) {

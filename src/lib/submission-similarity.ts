@@ -35,12 +35,10 @@ export function scoreDesignReuseCandidate<TRow extends ReuseCandidateRow>(
   const candidateFiles = dependencies.splitGroupConcat(row.file_names);
   const matchedFiles: string[] = [];
 
-  if (
-    dependencies.partFamily(source.part_number) &&
-    dependencies.partFamily(source.part_number) === dependencies.partFamily(row.part_number)
-  ) {
+  const family = dependencies.partFamily(source.part_number);
+  if (family && family === dependencies.partFamily(row.part_number)) {
     score += 28;
-    reasons.push(`Same part family ${dependencies.partFamily(row.part_number)}`);
+    reasons.push(`Same part family ${family}`);
   } else {
     const partOverlap = dependencies.tokenOverlap(dependencies.tokens(source.part_number), dependencies.tokens(row.part_number));
     if (partOverlap > 0) {

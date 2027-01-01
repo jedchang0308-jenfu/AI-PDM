@@ -105,15 +105,16 @@ export function evaluateRevisionPackageCompleteness(input: {
   if (input.files.length === 0) return [];
 
   const warnings: RevisionPackageWarning[] = [];
-  const roles = new Set(input.files.map((file) => file.role));
-  const byRole = new Map<RevisionPackageFileRole, Array<{ id?: string; filename: string; role: RevisionPackageFileRole }>>();
+  const byRole = new Map<RevisionPackageFileRole, typeof input.files>();
   for (const file of input.files) {
-    byRole.set(file.role, [...(byRole.get(file.role) ?? []), file]);
+    const group = byRole.get(file.role);
+    if (group) group.push(file);
+    else byRole.set(file.role, [file]);
   }
 
   // Minor revisions are research targets; optional delivery formats are not missing work.
   const researchTarget = /^\d+\.[1-9]\d*$/u.test(input.revision.trim());
-  if (!researchTarget && !roles.has("pdf")) {
+  if (!researchTarget && !byRole.has("pdf")) {
     warnings.push({
       code: "missing_pdf",
       severity: "warning",
@@ -121,7 +122,7 @@ export function evaluateRevisionPackageCompleteness(input: {
       messageForReviewer: "此版次缺少 PDF，系統不阻擋送審，但審核者需確認是否可接受。"
     });
   }
-  if (!researchTarget && !roles.has("dwg_dxf")) {
+  if (!researchTarget && !byRole.has("dwg_dxf")) {
     warnings.push({
       code: "missing_dwg_dxf",
       severity: "warning",
@@ -129,7 +130,7 @@ export function evaluateRevisionPackageCompleteness(input: {
       messageForReviewer: "此版次缺少 DWG/DXF，若需加工交接，請確認是否需退回補件。"
     });
   }
-  if (!roles.has("cad_3d")) {
+  if (!byRole.has("cad_3d")) {
     warnings.push({
       code: "missing_3d_cad",
       severity: "warning",
@@ -161,11 +162,11 @@ export function evaluateRevisionPackageCompleteness(input: {
     }
   }
 
-  const revisionHints = input.revision ? [input.revision, input.revision.replace(/\./g, "")] : [];
+  const revisionHints = input.revision ? [input.revision.toLowerCase(), input.revision.replace(/\./g, "").toLowerCase()] : [];
   const suspiciousFiles = revisionHints.length
     ? input.files.filter((file) => {
         const normalized = file.filename.toLowerCase();
-        return /rev|版次|v\d|[_-]r\d/u.test(normalized) && !revisionHints.some((hint) => normalized.includes(hint.toLowerCase()));
+        return /rev|版次|v\d|[_-]r\d/u.test(normalized) && !revisionHints.some((hint) => normalized.includes(hint));
       })
     : [];
   if (suspiciousFiles.length > 0) {

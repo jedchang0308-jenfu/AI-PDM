@@ -23,6 +23,7 @@ export function fillPendingReferenceLines(payload: BomPayload, current: BomCadSo
       source.analysisId !== current.analysisId || source.selectionVersion !== current.selectionVersion ||
       source.mainEntryKey !== current.mainEntryKey || source.configuration !== current.configuration ||
       source.archiveSha256 !== current.archiveSha256 ||
+      !payload.lines.some(line => line.origin === "cad" && line.sourceKey && !line.partId) ||
       (source.legacy ? source.draftVersion !== current.draftVersion : source.analysisDigest !== current.analysisDigest)) {
     return { payload, autoFilledLineIds };
   }
@@ -114,10 +115,12 @@ export function importBomCad(payload: BomPayload, source: BomCadSource, selected
     const row = candidates.get(key)!, parentId = row.parentKey ? visit(row.parentKey) : null;
     // The parent may be intentionally omitted. Retain a distinct unresolved ID
     // so children cannot accidentally become root uses.
-    const duplicate = row.partId && (!row.parentKey || parentId) ? payload.lines.find(line => line.origin === "manual" && line.partId === row.partId && line.parentId === parentId) : undefined;
-    const id = selected.has(key) ? idForKey(key) : duplicate?.id ?? null;
+    const include = selected.has(key);
+    const duplicate = !include && row.partId && (!row.parentKey || parentId)
+      ? payload.lines.find(line => line.origin === "manual" && line.partId === row.partId && line.parentId === parentId) : undefined;
+    const id = include ? idForKey(key) : duplicate?.id ?? null;
     anchors.set(key, id);
-    if (selected.has(key)) added.push(candidateLine(row, id!, row.parentKey && !parentId ? `missing-cad:${row.parentKey}` : parentId));
+    if (include) added.push(candidateLine(row, id!, row.parentKey && !parentId ? `missing-cad:${row.parentKey}` : parentId));
     return id;
   };
   for (const key of candidates.keys()) visit(key);
@@ -134,9 +137,8 @@ export function resolveBomCad(payload: BomPayload, latest: BomCadSource, resolut
     resolutions.some(row => !differences.has(row.key) || !["adopt", "keep"].includes(row.decision))) throw new Error("BOM_CAD_SELECTION_INVALID");
   let lines = payload.lines.map(row => ({ ...row }));
   const decisions = new Map(payload.sourceDecisions.map(decision => [decision.key, decision]));
-  const adopted = new Set(resolutions.filter(row => row.decision === "adopt").map(row => row.key));
   const ids = new Map(lines.filter(row => row.sourceKey).map(row => [row.sourceKey!, row.id]));
-  for (const key of adopted) if (differences.get(key)!.after && !ids.has(key)) ids.set(key, idForKey(key));
+  for (const { key, decision } of resolutions) if (decision === "adopt" && differences.get(key)!.after && !ids.has(key)) ids.set(key, idForKey(key));
   const candidates = new Map(latest.candidates.map(row => [row.key, row]));
   const parentAnchor = (key: string): string | null => {
     if (ids.has(key)) return ids.get(key)!;
@@ -167,7 +169,7 @@ export function resolveBomCad(payload: BomPayload, latest: BomCadSource, resolut
           if (diff.fields.includes("unit")) patch.unit = next.unit;
           if (diff.fields.includes("parentKey")) patch.parentId = parentId;
           if (diff.fields.includes("included") && current.included !== false) patch.included = next.included;
-          lines = lines.map(row => row.id === current.id ? { ...row, ...patch } : row);
+          for (const row of lines) if (row.id === current.id) Object.assign(row, patch);
         }
       }
     }

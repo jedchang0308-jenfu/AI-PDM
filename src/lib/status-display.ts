@@ -399,18 +399,21 @@ export const drawingRecordStatusFilterValues = ["Draft", "Active", "PendingRevie
 export const partRecordStatusFilterValues = ["Draft", "Active", "PendingReview", "Released", "Obsolete"];
 export const submissionStatusFilterValues = ["Pending", "Releasing", "Released", "Rejected", "ReleaseFailed", "Obsolete", "Cancelled"];
 
-function normalized(value: string) {
-  return value.trim().toLowerCase();
+function findDefinition(raw: string, context: StatusDisplayContext) {
+  const key = raw.toLowerCase();
+  return statusIndex.get(context)?.get(key) ?? statusIndex.get("generic")?.get(key);
 }
 
-function findDefinition(rawStatus: string, context: StatusDisplayContext) {
-  const needle = normalized(rawStatus);
-  const definitions = contextDefinitions[context] ?? contextDefinitions.generic;
-  return (
-    definitions.find((definition) => definition.keys.some((key) => normalized(key) === needle)) ??
-    contextDefinitions.generic.find((definition) => definition.keys.some((key) => normalized(key) === needle))
-  );
-}
+const statusIndex = new Map(Object.entries(contextDefinitions).map(([context, definitions]) => {
+  const index = new Map<string, StatusDefinition>();
+  for (const definition of definitions) {
+    for (const alias of definition.keys) {
+      const key = alias.trim().toLowerCase();
+      if (!index.has(key)) index.set(key, definition);
+    }
+  }
+  return [context, index] as const;
+}));
 
 export function getStatusDisplay(rawStatus: unknown, context: StatusDisplayContext = "generic"): StatusDisplay {
   const raw = String(rawStatus ?? "").trim();
@@ -478,7 +481,8 @@ export function formatStatusErrorForUser(value: unknown, context: StatusDisplayC
   if (/not_found|not found|404/i.test(text)) return "找不到這筆資料。請回上一個清單重新開啟；若清單也找不到，請 Admin 協助確認。";
   if (/forbidden|unauthorized|401|403|Insufficient role permission/i.test(text)) return "你目前不能執行這個動作。請改由負責角色處理，或請主管確認權限。";
   if (/constraint failed|SQLITE_CONSTRAINT|Internal Server Error|HTTP 5\d\d|\/api\//i.test(text)) return "操作未完成。請重新整理後再試；若仍發生，請把這個畫面交給 Admin 檢查。";
-  if (findDefinition(text, context)) return formatStatusForUser(text, context);
+  const definition = findDefinition(text, context);
+  if (definition) return definition.label;
   if (/[一-龥]/u.test(text)) return text;
   return "操作未完成。請重新整理後再試；若仍失敗，請主管或 Admin 協助確認。";
 }

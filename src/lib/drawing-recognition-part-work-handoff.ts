@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import type { AsyncDatabaseClient } from "@/lib/db-async-provider";
 import { getAsyncDatabaseClient } from "@/lib/db-async-provider";
 import { DrawingRecognitionAsyncRepository } from "@/lib/repositories/drawing-recognition-async-repository";
-import { PartChangeWorkAsyncRepository, validatePartChangePayload, type PartChangePayload, type PartWorkBatchMutation } from "@/lib/repositories/part-change-work-async-repository";
+import { PartChangeWorkAsyncRepository, validatePartChangePayload, type PartWorkBatchMutation } from "@/lib/repositories/part-change-work-async-repository";
 import { DrawingRecognitionPartWorkHandoffAsyncRepository, type HandoffScopePart } from "@/lib/repositories/drawing-recognition-part-work-handoff-async-repository";
 import { executePdmCommandWithOutbox } from "@/lib/platform-command-service";
 import { createPdmCommand, type PdmCommandMetadata } from "@/lib/platform-command";
@@ -57,17 +57,11 @@ type PlannedField = { fieldKey: HandoffFieldKey; intent: HandoffIntent; value: s
 
 function text(value: unknown) { return typeof value === "string" ? value.trim() : ""; }
 function equal(a: unknown, b: unknown) { return sha256Canonical(a) === sha256Canonical(b); }
-function payloadFieldKeys(field: HandoffFieldKey): Array<keyof PartChangePayload> {
-  if (field === "material") return ["materialCode", "materialLabel"];
-  if (field === "color") return ["colorCode", "colorLabel"];
-  if (field === "surface_finish") return ["surfaceTreatment"];
-  return ["variantNote"];
-}
+
 function valueForField(payload: Record<string, unknown>, field: HandoffFieldKey) {
   if (field === "material") return payload.materialLabel ?? payload.materialCode ?? null;
   if (field === "color") return payload.colorLabel ?? payload.colorCode ?? null;
-  const key = payloadFieldKeys(field).find((candidate) => payload[candidate] !== null && payload[candidate] !== undefined);
-  return key ? payload[key] : null;
+  return (field === "surface_finish" ? payload.surfaceTreatment : payload.variantNote) ?? null;
 }
 
 function fieldStatus(part: HandoffScopePart, field: HandoffFieldKey) {
@@ -267,7 +261,8 @@ export async function deriveRecognitionPlan(input: {
     }
     const selected = manual ?? group.entries[0];
     const ids = values.get(sha256Canonical([selected.intent, selected.value]))?.ids ?? [];
-    const entry = { ...selected, sourceCandidateId: [...ids].sort()[0] ?? null, sourceCandidateIds: [...new Set(ids)].sort() };
+    const sourceCandidateIds = [...new Set(ids)].sort();
+    const entry = { ...selected, sourceCandidateId: sourceCandidateIds[0] ?? null, sourceCandidateIds };
     if (group.partId) overrides.set(key, entry);
     else common.set(group.fieldKey, entry);
     if (entry.sourceCandidateId) candidateLink.set(key, entry.sourceCandidateId);
@@ -489,9 +484,10 @@ export async function getDrawingRecognitionPartWorkHandoffProjection(input: { se
   const plan = await deriveRecognitionPlan({ client, sessionId: input.sessionId, companyId: input.companyId, eligibleParts: scope.parts, draft });
   const labels: Record<string, string> = { material: "材質", color: "顏色", surface_finish: "表面處理", variant_note: "版本備註" };
   const commonFields = [...plan.common.entries()].map(([fieldKey, entry]) => ({ fieldKey, label: labels[fieldKey] ?? fieldKey, intent: entry.intent, value: entry.value, origin: entry.sourceCandidateId ? "recognition_overall" : "unset", exceptionCount: [...plan.overrides.keys()].filter((key) => key.endsWith(`:${fieldKey}`)).length }));
+  const partsById = new Map([...scope.parts].reverse().map(part => [part.id, part]));
   const exceptions = [...plan.overrides.entries()].map(([key, entry]) => {
     const [partId] = key.split(":");
-    const part = scope.parts!.find((candidate) => candidate.id === partId)!;
+    const part = partsById.get(partId)!;
     return { partId, partNumber: part.partNumber, fieldKey: entry.fieldKey, label: labels[entry.fieldKey] ?? entry.fieldKey, intent: entry.intent, value: entry.value, origin: entry.sourceCandidateId ? "recognition_per_part" : "manual" };
   });
   const workMutationCount = scope.parts.filter((part) => {

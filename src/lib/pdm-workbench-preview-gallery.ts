@@ -5,6 +5,7 @@ import {
 } from "@/lib/preview-derivatives";
 import type { PdmWorkbenchPreviewSummary } from "@/lib/pdm-workbench-contract";
 import { compareRevisionCodes } from "@/lib/revision-policy";
+import { groupPreviewRows } from "@/lib/pdm-canonical-preview";
 
 type DrawingPreviewRow = {
   rowKey: string;
@@ -120,13 +121,14 @@ function latestPrimaryFile(rows: RevisionFileRow[]) {
     .sort((left, right) => Number(left.sort_order) - Number(right.sort_order) || String(left.source_file_asset_id).localeCompare(String(right.source_file_asset_id)))[0] ?? null;
 }
 
+const drawingOrder = new Intl.Collator("zh-Hant", { numeric: true });
+
 export function selectRepresentativeDrawing(rows: readonly RepresentativeDrawingCandidate[]) {
   return rows
-    .filter((row) => !["obsolete", "merged", "cancelled"].includes(String(row.lifecycleState ?? "").toLowerCase()))
-    .filter((row) => row.sequenceNo !== null && row.sequenceNo !== undefined && Number.isFinite(Number(row.sequenceNo)))
-    .filter((row) => Boolean(row.drawingNumber))
+    .filter((row) => !["obsolete", "merged", "cancelled"].includes(String(row.lifecycleState ?? "").toLowerCase())
+      && row.sequenceNo != null && Number.isFinite(Number(row.sequenceNo)) && row.drawingNumber)
     .sort((left, right) => Number(left.sequenceNo) - Number(right.sequenceNo)
-      || String(left.drawingNumber).localeCompare(String(right.drawingNumber), "zh-Hant", { numeric: true })
+      || drawingOrder.compare(String(left.drawingNumber), String(right.drawingNumber))
       || left.id.localeCompare(right.id))[0] ?? null;
 }
 
@@ -150,11 +152,10 @@ function sourceSummary(
   if (!source.sourceContentHash) return { summary: { ...base, state: "unavailable", href: null }, derivativeId: null, sourceFileAssetId: source.sourceFileAssetId, sourceContentHash: null };
 
   const usable = derivatives
-    .filter((row) => row.source_file_asset_id === source.sourceFileAssetId)
-    .filter((row) => row.source_content_hash === source.sourceContentHash)
-    .filter((row) => row.status === "ready" && row.storage_key && row.mime_type?.toLowerCase() === "image/png")
-    .filter((row) => row.derivative_kind === "model_preview_png" || row.derivative_kind === "thumbnail_png")
-    .filter((row) => row.generator_profile !== "fake_preview_worker")
+    .filter((row) => row.source_file_asset_id === source.sourceFileAssetId && row.source_content_hash === source.sourceContentHash
+      && row.status === "ready" && row.storage_key && row.mime_type?.toLowerCase() === "image/png"
+      && (row.derivative_kind === "model_preview_png" || row.derivative_kind === "thumbnail_png")
+      && row.generator_profile !== "fake_preview_worker")
     .sort((left, right) => Number(right.derivative_kind === "model_preview_png") - Number(left.derivative_kind === "model_preview_png") || right.created_at.localeCompare(left.created_at) || left.id.localeCompare(right.id));
   const ready = usable[0];
   if (ready) {
@@ -167,8 +168,11 @@ function sourceSummary(
     };
   }
 
-  const sourceJobs = jobs.filter((row) => row.source_file_asset_id === source.sourceFileAssetId && row.source_content_hash === source.sourceContentHash);
-  const latestJob = sourceJobs.sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+  let latestJob: JobRow | undefined;
+  for (const job of jobs) {
+    if (job.source_file_asset_id === source.sourceFileAssetId && job.source_content_hash === source.sourceContentHash
+      && (!latestJob || job.updated_at.localeCompare(latestJob.updated_at) > 0)) latestJob = job;
+  }
   if (latestJob?.status === "queued" || latestJob?.status === "running") {
     const stale = Date.now() - new Date(latestJob.updated_at).getTime() > previewHeartbeatStaleAfterMs;
     return { summary: { ...base, state: stale ? "delayed" : "pending", href: null }, derivativeId: null, sourceFileAssetId: source.sourceFileAssetId, sourceContentHash: source.sourceContentHash };
@@ -221,12 +225,13 @@ async function resolveForDrawings(
     paramsFor("revisionDrawing", knownIds, { companyId })
   );
   const latestByDrawing = new Map<string, RevisionRow>();
+  const revisions = groupPreviewRows(sourceProjection, row => row.drawing_id);
   for (const drawingId of knownIds) {
-    const selected = latestRevision(sourceProjection.filter((row) => row.drawing_id === drawingId));
+    const selected = latestRevision(revisions.get(drawingId) ?? []);
     if (selected) latestByDrawing.set(drawingId, selected);
   }
-  const revisionIds = [...latestByDrawing.values()].map((row) => row.id);
-  const files = sourceProjection.filter((row) => revisionIds.includes(row.drawing_revision_id));
+  const revisionIds = new Set([...latestByDrawing.values()].map(row => row.id));
+  const files = sourceProjection.filter(row => revisionIds.has(row.drawing_revision_id));
   const assetIds = [...new Set(files.map((row) => row.source_file_asset_id).filter((value): value is string => Boolean(value)))];
   const derivativeJobs = assetIds.length === 0 ? [] : await client.query<DerivativeJobProjectionRow>(
     `SELECT
@@ -262,28 +267,10 @@ async function resolveForDrawings(
        AND source_file_asset_id IN (${inClause("job", assetIds)})`,
     paramsFor("job", assetIds, paramsFor("derivative", assetIds, { companyId }))
   );
-  const derivatives: DerivativeRow[] = derivativeJobs
-    .filter((row): row is DerivativeJobProjectionRow & { record_kind: "derivative"; id: string; derivative_kind: string; generator_profile: string; created_at: string } =>
-      row.record_kind === "derivative" && Boolean(row.id && row.derivative_kind && row.generator_profile && row.created_at))
-    .map((row) => ({
-      id: row.id,
-      source_file_asset_id: row.source_file_asset_id,
-      source_content_hash: row.source_content_hash,
-      derivative_kind: row.derivative_kind,
-      storage_key: row.storage_key,
-      mime_type: row.mime_type,
-      generator_profile: row.generator_profile,
-      status: row.status,
-      created_at: row.created_at
-    }));
-  const jobs: JobRow[] = derivativeJobs
-    .filter((row): row is DerivativeJobProjectionRow & { record_kind: "job"; updated_at: string } => row.record_kind === "job" && Boolean(row.updated_at))
-    .map((row) => ({
-      source_file_asset_id: row.source_file_asset_id,
-      source_content_hash: row.source_content_hash,
-      status: row.status,
-      updated_at: row.updated_at
-    }));
+  const derivatives = derivativeJobs.filter((row): row is DerivativeJobProjectionRow & DerivativeRow =>
+    row.record_kind === "derivative" && Boolean(row.id && row.derivative_kind && row.generator_profile && row.created_at));
+  const jobs = derivativeJobs.filter((row): row is DerivativeJobProjectionRow & JobRow =>
+    row.record_kind === "job" && Boolean(row.updated_at));
   for (const row of rows) {
     const drawing = drawings.find((item) => item.id === row.drawingId);
     const revision = latestByDrawing.get(row.drawingId);
@@ -331,11 +318,12 @@ export async function resolvePartWorkbenchPreviewReferences(client: AsyncDatabas
     }].filter((item): item is RepresentativeDrawingCandidate => Boolean(item)) );
     if (selected) selectedByKey.set(key, selected);
   }
-  const selectedRows = rows.map((row) => {
+  const selectedRows = [];
+  for (const row of rows) {
     const key = row.partRootId ? `root:${row.partRootId}` : row.workspaceId ? `workspace:${row.workspaceId}` : null;
     const selected = key ? selectedByKey.get(key) : null;
-    return selected ? { rowKey: row.rowKey, drawingId: selected.id, sourceKind: "root_representative_latest_3d" as const, projectionToken: row.projectionToken } : null;
-  }).filter((row): row is { rowKey: string; drawingId: string; sourceKind: "root_representative_latest_3d"; projectionToken: string | null | undefined } => Boolean(row));
+    if (selected) selectedRows.push({ rowKey: row.rowKey, drawingId: selected.id, sourceKind: "root_representative_latest_3d" as const, projectionToken: row.projectionToken });
+  }
   const resolved = await resolveForDrawings(client, selectedRows, companyId);
   for (const row of rows) {
     const found = resolved.get(row.rowKey);

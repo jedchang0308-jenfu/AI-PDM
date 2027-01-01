@@ -23,8 +23,12 @@ export async function readAssemblyRawCache(client:AsyncDatabaseClient,pkg:Assemb
 }
 export function mergeAssemblyRawCache(cache:AssemblyRawCache,fresh:AssemblyAnalysisResult,configurations:string[]):AssemblyAnalysisResult {
   if(cache.mainEntryKey!==fresh.mainEntryKey || cache.parserVersion!==fresh.parserVersion)return fresh;
-  const merged=[...fresh.configurations,...cache.configurations.filter(config=>!fresh.configurations.some(value=>value.name===config.name))].filter(config=>configurations.includes(config.name));
-  const allPassed=configurations.length>0 && configurations.every(name=>merged.some(config=>config.name===name && config.references.status==="passed"));
+  const names = new Set(fresh.configurations.map(c => c.name));
+  const selected = new Set(configurations);
+  const merged = [...fresh.configurations, ...cache.configurations.filter(c => !names.has(c.name))]
+    .filter(c => selected.has(c.name));
+  const passed = new Set(merged.filter(c => c.references.status === "passed").map(c => c.name));
+  const allPassed = configurations.length > 0 && configurations.every(name => passed.has(name));
   return {...fresh,status:allPassed?"complete":fresh.status,configurationNames:[...new Set([...fresh.configurationNames,...cache.configurationNames])],configurations:merged,
     previews:fresh.previews===undefined && cache.previews===undefined?undefined:selectAssemblyPreviews({mainEntryKey:fresh.mainEntryKey,configurations:merged},[...fresh.previews??[],...cache.previews??[]])};
 }

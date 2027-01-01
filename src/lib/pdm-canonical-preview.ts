@@ -103,16 +103,18 @@ export function selectCanonicalTwoDSource(
   const candidates = rows.filter((row) => row.revisionId === revisionId
     && (TWO_D_ROLES.includes(row.role as (typeof TWO_D_ROLES)[number]) || TWO_D_EXTENSIONS.has(row.fileExt)));
   const pdfs = candidates.filter(row => isCanonicalPdfSource(row) && (row.role === "pdf" || TWO_D_ROLES.some(role => role === row.role)));
-  const primaryPdfs = pdfs.filter((row) => Boolean(row.isPrimary));
-  const preferredPdf = pdfs.length === 1 ? pdfs[0] : primaryPdfs.length === 1 ? primaryPdfs[0] : null;
-  if (preferredPdf) return preferredPdf;
+  if (pdfs.length === 1) return pdfs[0];
+  if (pdfs.length > 1) {
+    const primary = pdfs.filter(row => row.isPrimary);
+    if (primary.length === 1) return primary[0];
+  }
   // A stable sort is not evidence that one of several PDFs is the main drawing.
   return candidates
     .filter((row) => !isCanonicalPdfSource(row))
-    .sort((left, right) => twoDSourcePriority(left, derivatives) - twoDSourcePriority(right, derivatives)
-      || Number(right.isPrimary) - Number(left.isPrimary)
-      || Number(left.sortOrder) - Number(right.sortOrder)
-      || left.bindingId.localeCompare(right.bindingId))[0] ?? null;
+    .map(row => ({ row, rank: twoDSourcePriority(row, derivatives) }))
+    .sort((a, b) => a.rank - b.rank || Number(b.row.isPrimary) - Number(a.row.isPrimary)
+      || Number(a.row.sortOrder) - Number(b.row.sortOrder)
+      || a.row.bindingId.localeCompare(b.row.bindingId))[0]?.row ?? null;
 }
 
 function isCanonicalPdfSource(source: CanonicalPreviewSourceRow) {
@@ -133,21 +135,22 @@ export type WorkspacePreviewFile = {
 
 export function isWorkspacePdf(file: WorkspacePreviewFile) {
   const mime = normalizeMediaType(file.mime_type);
-  if (isPdfMediaCandidate(file.file_ext || (/\.pdf$/iu.test(file.file_name || file.display_name || "") ? "pdf" : ""), mime)) return true;
-  if (mime) return mime === "application/pdf";
-  return file.file_ext?.toLowerCase().replace(/^\./u, "") === "pdf"
-    || /\.pdf$/iu.test(file.file_name || file.display_name || "");
+  if (mime && mime !== "application/octet-stream") return mime === "application/pdf";
+  return isPdfMediaCandidate(file.file_ext ?? "", mime)
+    || ((!file.file_ext || !mime) && /\.pdf$/iu.test(file.file_name || file.display_name || ""));
 }
 
 export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
   files: readonly T[], kind: "three-d" | "two-d", selectedBindingId?: string
 ) {
-  const matchesKind = (file: T) => kind === "three-d"
-    ? file.role === "cad_3d"
-    : file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file));
   // Historical files remain references, never current preview sources.
-  const current = files.filter(file => file.current_revision_upload && matchesKind(file));
-  const pdfs = kind === "two-d" ? current.filter(isWorkspacePdf) : [];
+  if (kind === "three-d") {
+    const file = files.find(item => item.current_revision_upload && item.role === "cad_3d" && !isWorkspacePdf(item));
+    return { file: file ?? null, pdfs: [], requiresChoice: false };
+  }
+  const current = files.filter(file => file.current_revision_upload
+    && (file.role === "pdf" || TWO_D_ROLES.some(role => role === file.role) || (!file.role && isWorkspacePdf(file))));
+  const pdfs = current.filter(isWorkspacePdf);
   const primaries = pdfs.filter((file) => Boolean(file.is_primary));
   const requiresChoice = pdfs.length > 1 && primaries.length !== 1;
   if (requiresChoice) return { file: pdfs.find(file => file.id === selectedBindingId) ?? null, pdfs, requiresChoice };
@@ -156,10 +159,11 @@ export function selectWorkspacePreviewSource<T extends WorkspacePreviewFile>(
 }
 
 export function workspaceCurrentSourceAssetIds(files: readonly WorkspacePreviewFile[]) {
-  return Array.from(new Set(files
-    .filter((file) => Boolean(file.current_revision_upload) && isEngineeringSourceRole(file.role))
-    .map((file) => file.source_file_asset_id)
-    .filter((id): id is string => Boolean(id))));
+  const ids = new Set<string>();
+  for (const file of files) {
+    if (file.current_revision_upload && file.source_file_asset_id && isEngineeringSourceRole(file.role)) ids.add(file.source_file_asset_id);
+  }
+  return [...ids];
 }
 
 export function resolveCanonicalDrawingPreview(input: {
